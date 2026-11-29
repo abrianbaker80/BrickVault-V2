@@ -4,6 +4,12 @@ import { contentKey, type Contents } from './setContents'
 type Offer = Purchase['offers'][number]
 type Pool = NonNullable<Offer['pool']>
 
+export function backingSummary(pool: Pool) {
+  const count = pool.sources.filter(source => source.backedQuantity > 0).length
+  if (count === 0) return '0 backed'
+  return pool.totalBackedQuantity + ' backed across ' + count + (count === 1 ? ' purchase' : ' purchases')
+}
+
 export function purchasePositions(purchase: Purchase) {
   return [...purchase.deliveries, ...(purchase.derivedLayers ?? [])].flatMap(delivery =>
     delivery.placements.map(position => ({ ...position, delivery: delivery.reference,

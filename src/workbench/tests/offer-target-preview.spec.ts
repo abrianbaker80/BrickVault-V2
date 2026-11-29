@@ -79,6 +79,11 @@ test('a boxed set previews public and stockroom quantities from either purchase 
   await expect(panel).toContainText('2 backed across 1 purchase.')
   await calculate(panel, '2', 'public')
   await expectTarget(panel, 2, 0, 0)
+  await panel.getByRole('button', {name:'Close listing preview'}).click()
+  const entry = page.getByRole('list', {name:'Unpublished offers'}).getByRole('listitem')
+    .filter({has:page.getByText('Offer ' + offerId, {exact:true})})
+  await expect(entry.getByText('2 backed across 1 purchase', {exact:true})).toBeVisible()
+  await expect(entry.getByRole('list', {name:'Contributing purchases'})).toContainText('0 backed')
 })
 
 test('changed backing requires a fresh receiving read and superseded preview replies cannot replace the new result', async ({page}) => {

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { api, ApiFailure, explain, type Catalog, type OfferTargetPreview, type Purchase } from './api'
-import { samePool } from './pooledOffers'
+import { backingSummary, samePool } from './pooledOffers'
 import { itemLabel, legacyPriceCompatible, recordedOfferPrice } from './receiving'
 import { contentKey, contentLabel } from './setContents'
 
@@ -25,7 +25,6 @@ const pool = computed(() => props.offer.pool ?? {
   totalBackedQuantity: props.offer.backedQuantity,
   sources: [{ purchaseId: props.purchaseId, backedQuantity: props.offer.backedQuantity, backing: props.offer.backing }]
 })
-const activePurchaseCount = computed(() => pool.value.sources.filter(source => source.backedQuantity > 0).length)
 const units = computed(() => {
   const n = Number(quantity.value)
   return /^\d+$/.test(quantity.value) && Number.isSafeInteger(n) && n <= 2147483647 ? n : null
@@ -124,7 +123,7 @@ function close() {
         <p v-if="offer.setContents || item?.itemType === 'set'">{{ contentLabel(offer.setContents) }}</p>
         <p>{{ recordedOfferPrice(offer) }}</p>
       </div>
-      <p><strong>{{ pool.totalBackedQuantity }} backed</strong><template v-if="activePurchaseCount"> across {{ activePurchaseCount }} {{ activePurchaseCount === 1 ? 'purchase' : 'purchases' }}</template>.</p>
+      <p><strong>{{ backingSummary(pool) }}</strong>.</p>
       <fieldset class="fields" :disabled="!ready">
         <label>Listing destination
           <select v-model="destination"><option value="public">Public listing</option><option value="stockroom">BrickLink stockroom</option></select>

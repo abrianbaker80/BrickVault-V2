@@ -3,7 +3,7 @@ import { computed, ref } from 'vue'
 import type { Catalog, Purchase, ReceivingWorkspace } from './api'
 import { draftBackingLink, partOutLink } from './countLinks'
 import { itemLabel, receiptCost, recordedOfferPrice } from './receiving'
-import { purchasePositions } from './pooledOffers'
+import { backingSummary, purchasePositions } from './pooledOffers'
 import { contentLabel, inspectionLink } from './setContents'
 import OfferTargetPreview from './OfferTargetPreview.vue'
 const props = defineProps<{ purchase: Purchase; stock: ReceivingWorkspace; catalog: Catalog[]; workspaceId: string; ready: boolean }>()
@@ -74,7 +74,7 @@ const amount = (value: number | string | null) => receiptCost(value, props.purch
           <small v-if="offer.setContents || isSet(offer.catalogId)">{{ contentLabel(offer.setContents) }}</small>
           <p v-if="(offer.pool?.totalBackedQuantity ?? offer.backedQuantity) && !offer.backingCurrent" class="warning">The backing needs renewed catalog confirmation. Check the item revision before using this offer.</p>
           <template v-if="offer.pool">
-            <strong>{{ offer.pool.totalBackedQuantity }} backed across {{ offer.pool.sources.length }} purchases</strong>
+            <strong>{{ backingSummary(offer.pool) }}</strong>
             <ul class="receipt-lines" aria-label="Contributing purchases"><li v-for="source in offer.pool.sources" :key="source.purchaseId">
               <a :href="'#receiving/' + source.purchaseId">{{ purchases.get(source.purchaseId)?.reference }}</a> · {{ source.backedQuantity }} backed
               <ul v-if="source.backing.length" class="bin-rows">
