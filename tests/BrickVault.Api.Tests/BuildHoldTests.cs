@@ -10,17 +10,173 @@ public sealed class BuildHoldCollection;
 [Collection("Build holds")]
 public sealed class BuildHoldTests
 {
-    [Fact]
-    [Trait("Requires", "PostgreSQL")]
-    public async Task NamedReleasePreservesOtherCommitmentsCostAndOpenShortage()
+    private static NpgsqlConnectionStringBuilder TestSettings()
     {
         var cs = Environment.GetEnvironmentVariable("BV_TEST_DB");
         Assert.SkipWhen(string.IsNullOrEmpty(cs), "BV_TEST_DB with a dedicated bv_m2_test_ database is required.");
         var settings = new NpgsqlConnectionStringBuilder(cs);
         Assert.True(settings.Host is "127.0.0.1" or "::1" && settings.Username == "bv_api" &&
             settings.Database?.StartsWith("bv_m2_test_", StringComparison.Ordinal) == true);
+        return settings;
+    }
+
+    [Fact]
+    [Trait("Requires", "PostgreSQL")]
+    public async Task OnlyOneProjectCanReserveTheLastFreeUnitAcrossTwoPostgresSessions()
+    {
         var token = TestContext.Current.CancellationToken;
-        await using var db = NpgsqlDataSource.Create(cs!);
+        var settings = TestSettings();
+        await using var db = NpgsqlDataSource.Create(settings.ConnectionString);
+        var references = new References(db);
+        var receiving = new Receiving(db);
+        var holds = new BuildHolds(db);
+        var key = Guid.NewGuid().ToString("N");
+        var code = "LAST-" + key[..12].ToUpperInvariant();
+        var item = await references.Save(new CatalogCommand
+        {
+            CommandId = Guid.NewGuid(), ExpectedRevision = 0, ItemType = "part", ItemNumber = key, Variant = null,
+            Name = "Fictional last plate", ColorId = 0, ColorState = "known", Condition = "new",
+            Completeness = "complete", Source = "Training inventory", License = "operator-owned", Mapping = "confirmed"
+        }, Guid.NewGuid(), token);
+        var bin = await references.Save(new LocationCommand
+        { CommandId = Guid.NewGuid(), ExpectedRevision = 0, Code = code, Name = "Project hold race bin" }, Guid.NewGuid(), token);
+        var order = await receiving.Save(new PurchaseCommand
+        {
+            CommandId = Guid.NewGuid(), ExpectedRevision = 0, Reference = key, Source = "Fictional invoice",
+            Currency = "USD", OrderedQuantity = 1, PendingChargeMinor = null
+        }, Guid.NewGuid(), token);
+        var delivery = await receiving.Save(new DeliveryCommand
+        {
+            CommandId = Guid.NewGuid(), PurchaseId = order.EntityId, ExpectedRevision = order.Revision,
+            CatalogId = item.EntityId, Reference = "Single plate", Quantity = 1, ItemCostMinor = 173
+        }, Guid.NewGuid(), token);
+        var position = await receiving.Save(new PutawayCommand
+        {
+            CommandId = Guid.NewGuid(), PurchaseId = order.EntityId, ExpectedRevision = delivery.Revision,
+            DeliveryId = delivery.EntityId, CatalogId = item.EntityId, LocationId = bin.EntityId,
+            ConfirmedLocationCode = code, Quantity = 1
+        }, Guid.NewGuid(), token);
+
+        async Task<LossPurchaseRow> Purchase() => Assert.Single((await receiving.LossSnapshot(token,
+            quarantine: true, recoveries: true, partOuts: true, pooledOffers: true)).Purchases, p => p.Id == order.EntityId);
+        var before = await Purchase();
+        Assert.Equal((1L, 0L, 0L, 1L), (before.Balances.PhysicalOnHand, before.Balances.Unavailable,
+            before.Balances.Reserved, before.Balances.Free));
+        Assert.Empty(before.Offers);
+        StockHoldCommand Request(string project) => new()
+        {
+            CommandId = Guid.NewGuid(), PurchaseId = order.EntityId, ExpectedRevision = position.Revision,
+            PositionId = position.EntityId, LocationId = bin.EntityId, ConfirmedLocationCode = code,
+            Quantity = 1, Purpose = project, Reason = "Reserve the remaining plate"
+        };
+        async Task<(StockHoldCommand Request, Receipt? Receipt)> Reserve(NpgsqlDataSource session, StockHoldCommand command)
+        {
+            try { return (command, await new BuildHolds(session).Save(command, Guid.NewGuid(), token)); }
+            catch (Fault fault) when (fault.Status == 409 && fault.Code == "revision_conflict") { return (command, null); }
+        }
+
+        string[] names = ["project-a-" + key, "project-b-" + key];
+        settings.ApplicationName = names[0];
+        await using var first = NpgsqlDataSource.Create(settings.ConnectionString);
+        settings.ApplicationName = names[1];
+        await using var second = NpgsqlDataSource.Create(settings.ConnectionString);
+        await using var gate = await db.OpenConnectionAsync(token);
+        await using var fence = await gate.BeginTransactionAsync(token);
+        await using (var lockPurchase = Database.Query(gate, fence,
+            "SELECT revision FROM brickvault.purchases WHERE id=$1 FOR NO KEY UPDATE", order.EntityId))
+            Assert.Equal(position.Revision, await lockPurchase.ExecuteScalarAsync(token));
+        var attempts = Task.WhenAll(Reserve(first, Request("Display model")), Reserve(second, Request("Workshop model")));
+        await using var observer = await db.OpenConnectionAsync(token);
+        // The second writer can queue behind the first. Verify both sessions are waiting for this fence.
+        await using var waiters = Database.Query(observer, null, """
+            WITH RECURSIVE waiting(writer,pid) AS (
+                SELECT pid,pid FROM pg_stat_activity WHERE datname=current_database() AND application_name=ANY($1)
+                UNION
+                SELECT w.writer,b.pid FROM waiting w CROSS JOIN LATERAL unnest(pg_blocking_pids(w.pid)) b(pid)
+            )
+            SELECT count(*) FROM waiting WHERE pid=$2
+            """, names, gate.ProcessID);
+        var bothWaiting = false;
+        try
+        {
+            var timeout = System.Diagnostics.Stopwatch.StartNew();
+            while (timeout.Elapsed < TimeSpan.FromSeconds(10))
+            {
+                if (await waiters.ExecuteScalarAsync(token) is 2L) { bothWaiting = true; break; }
+                await Task.Delay(20, token);
+            }
+        }
+        finally { await fence.RollbackAsync(token); }
+        var results = await attempts;
+        Assert.True(bothWaiting, "Both distinct PostgreSQL sessions must reach the locked purchase before the race starts.");
+        var winner = Assert.Single(results, result => result.Receipt is not null);
+        var loser = Assert.Single(results, result => result.Receipt is null).Request;
+        var receipt = Assert.IsType<Receipt>(winner.Receipt);
+        Assert.Equal((winner.Request.CommandId, position.Revision + 1, "hold"), (receipt.CommandId, receipt.Revision, receipt.Kind));
+        Assert.Equal(receipt, await holds.Save(winner.Request, Guid.NewGuid(), token));
+        Assert.Equal("unknown_hold_command", (await Assert.ThrowsAsync<Fault>(() =>
+            holds.Snapshot(bin.EntityId, position.EntityId, null, 25, token, loser.CommandId))).Code);
+
+        var after = await Purchase();
+        var balance = after.Balances;
+        Assert.Equal(receipt.Revision, after.Revision);
+        Assert.Equal((1L, 0L, 1L, 0L), (balance.PhysicalOnHand, balance.Unavailable, balance.Reserved, balance.Free));
+        Assert.Equal(balance.PhysicalOnHand, balance.Unavailable + balance.Reserved + balance.Free);
+        Assert.Equal((0L, 0L, 0), (balance.BackedQuantity, balance.WithheldQuantity, balance.PublishedQuantity));
+        Assert.Equal(before.Balances.KnownPurchaseComponentsMinor, balance.KnownPurchaseComponentsMinor);
+        Assert.Equal(173, Assert.Single(after.Deliveries).ItemCostMinor);
+        Assert.Empty(after.Offers);
+        var held = await holds.Snapshot(bin.EntityId, position.EntityId, null, 25, token);
+        Assert.Equal((1, 1, 0, 0), (held.LedgerQuantity, held.ReservedQuantity, held.FreeQuantity, held.AvailableToHoldQuantity));
+        var entry = Assert.Single(held.Holds);
+        Assert.Equal((receipt.EntityId, receipt.CommandId, receipt.CorrelationId, winner.Request.Purpose),
+            (entry.Id, entry.CommandId, entry.CorrelationId, entry.Purpose));
+        await using (var ledger = Database.Query(observer, null, """
+            SELECT d.quantity,p.quantity,d.item_cost_minor,h.id,h.quantity,
+                (SELECT count(*) FROM brickvault.stock_build_hold_releases WHERE hold_id=h.id),
+                (SELECT count(*) FROM brickvault.offer_backing WHERE placement_id=p.id)
+            FROM brickvault.deliveries d JOIN brickvault.placements p ON p.delivery_id=d.id
+            JOIN brickvault.stock_build_holds h ON h.position_id=p.id
+            WHERE d.purchase_id=$1 AND d.id=$2 AND p.id=$3
+            """, order.EntityId, delivery.EntityId, position.EntityId))
+        await using (var rows = await ledger.ExecuteReaderAsync(token))
+        {
+            Assert.True(await rows.ReadAsync(token));
+            var received = rows.GetInt32(0);
+            var placed = rows.GetInt32(1);
+            var reserved = rows.GetInt32(4);
+            Assert.Equal((balance.PhysicalOnHand, balance.Unavailable, balance.Reserved, balance.Free),
+                ((long)received, (long)(received - placed), (long)reserved, (long)(placed - reserved)));
+            Assert.Equal((173, receipt.EntityId, 0L, 0L), (rows.GetInt32(2), rows.GetGuid(3), rows.GetInt64(5), rows.GetInt64(6)));
+            Assert.False(await rows.ReadAsync(token));
+        }
+        foreach (var (commandId, expected) in new[] { (receipt.CommandId, 1L), (loser.CommandId, 0L) })
+        {
+            await using var journal = Database.Query(observer, null, """
+                SELECT (SELECT count(*) FROM brickvault.commands WHERE command_id=$1),
+                       (SELECT count(*) FROM brickvault.audit WHERE command_id=$1),
+                       (SELECT count(*) FROM brickvault.jobs WHERE command_id=$1)
+                """, commandId);
+            await using var row = await journal.ExecuteReaderAsync(token);
+            Assert.True(await row.ReadAsync(token));
+            Assert.Equal((expected, expected, expected), (row.GetInt64(0), row.GetInt64(1), row.GetInt64(2)));
+        }
+
+        // Restore availability through a named release so other tests can read the legacy workspace.
+        await holds.Save(new StockHoldReleaseCommand
+        {
+            CommandId = Guid.NewGuid(), PurchaseId = order.EntityId, ExpectedRevision = receipt.Revision,
+            HoldId = receipt.EntityId, Quantity = 1, Reason = "Project completed"
+        }, Guid.NewGuid(), token);
+        Assert.Equal(before.Balances, (await Purchase()).Balances);
+    }
+
+    [Fact]
+    [Trait("Requires", "PostgreSQL")]
+    public async Task NamedReleasePreservesOtherCommitmentsCostAndOpenShortage()
+    {
+        var token = TestContext.Current.CancellationToken;
+        await using var db = NpgsqlDataSource.Create(TestSettings().ConnectionString);
         var references = new References(db);
         var receiving = new Receiving(db);
         var holds = new BuildHolds(db);
