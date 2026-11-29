@@ -23,6 +23,9 @@ internal static class OfferPriceScale
     internal static bool? Verified(string currency, bool recorded) =>
         recorded && !LegacyCurrencies.Contains(currency) ? true : null;
 
+    internal static bool CanInterpret(string currency, bool recorded) =>
+        recorded || LegacyCurrencies.Contains(currency);
+
     internal static void CheckNewOffer(string currency, bool explicitlyPriced, bool supported)
     {
         if (LegacyCurrencies.Contains(currency)) return;

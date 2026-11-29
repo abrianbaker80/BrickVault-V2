@@ -1,11 +1,15 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import type { Catalog, Purchase, ReceivingWorkspace } from './api'
 import { draftBackingLink, partOutLink } from './countLinks'
 import { itemLabel, receiptCost, recordedOfferPrice } from './receiving'
-import { purchasePositions } from './pooledOffers'
+import { backingSummary, purchasePositions } from './pooledOffers'
 import { contentLabel, inspectionLink } from './setContents'
-const props = defineProps<{ purchase: Purchase; stock: ReceivingWorkspace; catalog: Catalog[] }>()
+import OfferTargetPreview from './OfferTargetPreview.vue'
+const props = defineProps<{ purchase: Purchase; stock: ReceivingWorkspace; catalog: Catalog[]; workspaceId: string; ready: boolean }>()
+const emit = defineEmits<{ failure: [reason: unknown]; refresh: [] }>()
+const selectedOfferId = ref('')
+const selectedOffer = computed(() => props.purchase.offers.find(offer => offer.id === selectedOfferId.value))
 const balances = computed(() => props.purchase.balances)
 const layers=computed(()=>[...props.purchase.deliveries,...(props.purchase.derivedLayers ?? [])])
 const purchases = computed(() => new Map(props.stock.purchases.map(p => [p.id,p])))
@@ -60,7 +64,7 @@ const amount = (value: number | string | null) => receiptCost(value, props.purch
       <dl class="details finance-details">
         <dt>Backed</dt><dd>{{ balances.backedQuantity }}</dd>
         <dt>Free units withheld</dt><dd>{{ balances.withheldQuantity }}</dd>
-        <dt>Published</dt><dd>{{ balances.publishedQuantity }}</dd>
+        <dt>Published by BrickVault</dt><dd>{{ balances.publishedQuantity }}</dd>
       </dl>
       <ul v-if="purchase.offers.length" class="receipt-lines" aria-label="Unpublished offers">
         <li v-for="offer in purchase.offers" :key="offer.id">
@@ -70,7 +74,7 @@ const amount = (value: number | string | null) => receiptCost(value, props.purch
           <small v-if="offer.setContents || isSet(offer.catalogId)">{{ contentLabel(offer.setContents) }}</small>
           <p v-if="(offer.pool?.totalBackedQuantity ?? offer.backedQuantity) && !offer.backingCurrent" class="warning">The backing needs renewed catalog confirmation. Check the item revision before using this offer.</p>
           <template v-if="offer.pool">
-            <strong>{{ offer.pool.totalBackedQuantity }} backed across {{ offer.pool.sources.length }} purchases</strong>
+            <strong>{{ backingSummary(offer.pool) }}</strong>
             <ul class="receipt-lines" aria-label="Contributing purchases"><li v-for="source in offer.pool.sources" :key="source.purchaseId">
               <a :href="'#receiving/' + source.purchaseId">{{ purchases.get(source.purchaseId)?.reference }}</a> · {{ source.backedQuantity }} backed
               <ul v-if="source.backing.length" class="bin-rows">
@@ -89,8 +93,12 @@ const amount = (value: number | string | null) => receiptCost(value, props.purch
               <span v-else>Position {{ b.placementId }}</span><strong>{{ b.quantity }}</strong>
             </li>
           </ul>
+          <button type="button" :disabled="!ready" @click="selectedOfferId = offer.id">Preview listing quantities</button>
         </li>
       </ul>
     </section>
+    <OfferTargetPreview v-if="selectedOffer" :offer="selectedOffer" :purchase-id="purchase.id" :purchases="purchases"
+      :catalog="catalog" :workspace-id="workspaceId" :ready="ready" @close="selectedOfferId = ''"
+      @failure="emit('failure', $event)" @refresh="emit('refresh')" />
   </aside>
 </template>

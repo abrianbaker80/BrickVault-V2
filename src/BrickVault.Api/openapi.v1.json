@@ -5221,6 +5221,107 @@
         },
         "description": "Returns the original receipt when the matching request committed. Otherwise closes that command ID without changing inventory. A later submission of the closed request returns 409 pooled_offer_unapplied. A digest mismatch returns 409 command_mismatch."
       }
+    },
+    "/api/v1/receiving/offers/{offerId}/target-preview": {
+      "get": {
+        "operationId": "previewOfferTarget",
+        "summary": "Preview a proposed public or stockroom quantity for one unpublished offer.",
+        "description": "Reads current backing on all contributing purchases in one database snapshot. Positive requests with any blocking reason have null public, stockroom and withheld quantities. A zero request withholds all backing and continues to disclose any outstanding review reasons. This read neither saves a target nor contacts the marketplace.",
+        "parameters": [
+          {
+            "name": "offerId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "destination",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "public",
+                "stockroom"
+              ]
+            }
+          },
+          {
+            "name": "quantity",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2147483647
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "As-of draft offer target calculation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OfferTargetPreview"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid destination or quantity.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Offer was not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Workspace mismatch or irreconcilable source ledger.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -14285,6 +14386,195 @@
           "setContents",
           "reason",
           "recordedAt"
+        ],
+        "additionalProperties": false
+      },
+      "OfferTargetSource": {
+        "type": "object",
+        "properties": {
+          "purchaseId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "purchaseRevision": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "backedQuantity": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000
+          },
+          "backing": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BackingRow"
+            }
+          }
+        },
+        "required": [
+          "purchaseId",
+          "purchaseRevision",
+          "backedQuantity",
+          "backing"
+        ],
+        "additionalProperties": false
+      },
+      "OfferTargetPreview": {
+        "type": "object",
+        "properties": {
+          "scope": {
+            "type": "string",
+            "const": "offer-target-preview"
+          },
+          "asOf": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "workspaceId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "offerId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "originPurchaseId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "catalogId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "catalogRevision": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "currentCatalogRevision": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "currency": {
+            "type": "string",
+            "pattern": "^[A-Z]{3}$"
+          },
+          "unitPriceMinor": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100000000
+          },
+          "priceVerified": {
+            "type": "boolean",
+            "description": "The recorded currency and integer price can be interpreted at the verified scale."
+          },
+          "setContents": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SetContents"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "destination": {
+            "type": "string",
+            "enum": [
+              "public",
+              "stockroom"
+            ]
+          },
+          "requestedQuantity": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "totalBackedQuantity": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 64000000
+          },
+          "sources": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 64,
+            "items": {
+              "$ref": "#/components/schemas/OfferTargetSource"
+            }
+          },
+          "reasons": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "enum": [
+                "unverified_offer_origin",
+                "catalog_changed",
+                "catalog_ineligible",
+                "set_contents_unverified",
+                "set_contents_mismatch",
+                "price_unverified",
+                "stock_shortage_open",
+                "backing_inconsistent",
+                "quantity_exceeds_backing"
+              ]
+            }
+          },
+          "publicQuantity": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 64000000
+          },
+          "stockroomQuantity": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 64000000
+          },
+          "withheldQuantity": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 64000000
+          },
+          "observedQuantity": {
+            "type": "null",
+            "description": "No marketplace quantity has been observed for this preview."
+          }
+        },
+        "required": [
+          "scope",
+          "asOf",
+          "workspaceId",
+          "offerId",
+          "originPurchaseId",
+          "catalogId",
+          "catalogRevision",
+          "currentCatalogRevision",
+          "currency",
+          "unitPriceMinor",
+          "priceVerified",
+          "setContents",
+          "destination",
+          "requestedQuantity",
+          "totalBackedQuantity",
+          "sources",
+          "reasons",
+          "publicQuantity",
+          "stockroomQuantity",
+          "withheldQuantity",
+          "observedQuantity"
         ],
         "additionalProperties": false
       }

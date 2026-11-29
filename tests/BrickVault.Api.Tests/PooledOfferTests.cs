@@ -61,6 +61,84 @@ public sealed class PooledOfferTests
         ConfirmedLocationCode=s.Code,OfferId=offer,Quantity=quantity,Reason="Operator selected this source.",ExpectedTotalOfferBackedQuantity=previousTotal};
 
     [Fact, Trait("Requires","PostgreSQL")]
+    public async Task OfferTargetAccountsForAllMatchingPositionsAndRetainsAnEmptySource()
+    {
+        await using var db = TestDatabase();
+        var item = await Catalog(db, "set");
+        var contents = new SetContents(true, false);
+        var first = await Buy(db, item, 2, "EUR", 100, contents);
+        var second = await Buy(db, item, 1, "USD", null, contents);
+        var command = Pool(first, second, item, 1, contents) with { Backing = [new(first.Position, 2)] };
+        var receipt = await new Receiving(db).Save(command, Key(), Token);
+        var workspace = Key();
+        var targets = new OfferTargetPreviews(db);
+        Task<OfferTargetPreview> Preview(string destination, int quantity) =>
+            targets.Read(receipt.EntityId, workspace, destination, quantity, Token);
+
+        var sale = await Preview("public", 2);
+        Assert.Equal((receipt.EntityId, first.Purchase, workspace, item.EntityId, item.Revision, item.Revision),
+            (sale.OfferId, sale.OriginPurchaseId, sale.WorkspaceId, sale.CatalogId, sale.CatalogRevision, sale.CurrentCatalogRevision));
+        Assert.Equal((3, 2, 0, 1), (sale.TotalBackedQuantity, sale.PublicQuantity, sale.StockroomQuantity, sale.WithheldQuantity));
+        Assert.Equal(contents, sale.SetContents);
+        Assert.Equal(("USD", 125, true), (sale.Currency, sale.UnitPriceMinor, sale.PriceVerified));
+        Assert.Empty(sale.Reasons);
+        Assert.Null(sale.ObservedQuantity);
+        Assert.Equal(first.Revision + 1, Assert.Single(sale.Sources, s => s.PurchaseId == first.Purchase).PurchaseRevision);
+        Assert.Equal(new(first.Position, 2), Assert.Single(sale.Sources.Single(s => s.PurchaseId == first.Purchase).Backing));
+
+        var stockroom = await Preview("stockroom", 2);
+        Assert.Equal((0, 2, 1), (stockroom.PublicQuantity, stockroom.StockroomQuantity, stockroom.WithheldQuantity));
+        var excess = await Preview("public", 4);
+        Assert.Equal(["quantity_exceeds_backing"], excess.Reasons);
+        Assert.Null(excess.PublicQuantity);
+        Assert.Null(excess.StockroomQuantity);
+        Assert.Null(excess.WithheldQuantity);
+
+        await new DraftBackingWithdrawals(db).Save(Withdraw(first with { Revision = receipt.Revision }, receipt.EntityId, 2, 3), Key(), Token);
+        await new StockCounts(db).Save(new StockCountCommand {
+            CommandId=Key(), PurchaseId=first.Purchase, ExpectedRevision=receipt.Revision+1, PositionId=first.Position,
+            LocationId=first.Bin, ConfirmedLocationCode=first.Code, CountedQuantity=0, Reason="Missing withdrawn sets."
+        }, Key(), Token);
+        var surviving = await Preview("stockroom", 1);
+        Assert.Equal((1, 0, 1, 0), (surviving.TotalBackedQuantity, surviving.PublicQuantity, surviving.StockroomQuantity, surviving.WithheldQuantity));
+        var spent = Assert.Single(surviving.Sources, s => s.PurchaseId == first.Purchase);
+        Assert.Equal((0, receipt.Revision + 2), (spent.BackedQuantity, spent.PurchaseRevision));
+        Assert.Empty(spent.Backing);
+        Assert.Empty(surviving.Reasons);
+
+        await new StockCounts(db).Save(new StockCountCommand {
+            CommandId=Key(), PurchaseId=second.Purchase, ExpectedRevision=second.Revision+1, PositionId=second.Position,
+            LocationId=second.Bin, ConfirmedLocationCode=second.Code, CountedQuantity=0, Reason="Witnessed short count."
+        }, Key(), Token);
+        var disputed = await Preview("public", 1);
+        Assert.Equal(["stock_shortage_open"], disputed.Reasons);
+        Assert.Null(disputed.PublicQuantity);
+        var withheld = await Preview("stockroom", 0);
+        Assert.Equal((0, 0, 1), (withheld.PublicQuantity, withheld.StockroomQuantity, withheld.WithheldQuantity));
+        Assert.Equal(["stock_shortage_open"], withheld.Reasons);
+        Assert.Equal("unknown_offer", await Failure(() => targets.Read(Key(), workspace, "public", 0, Token)));
+    }
+
+    [Fact, Trait("Requires","PostgreSQL")]
+    public async Task SingleOfferTargetRechecksItsRecordedCatalogRevisionAndEligibility()
+    {
+        await using var db = TestDatabase();
+        var item = await Catalog(db, "part");
+        var source = await Buy(db, item, 4, "EUR", null);
+        var offer = await new Receiving(db).Save(Single(source, item, 2), Key(), Token);
+        await new References(db).Save(new CatalogCommand {
+            Id=item.EntityId, CommandId=Key(), ExpectedRevision=item.Revision, ItemType="part", ItemNumber=Key().ToString("N"),
+            Variant=null, Name="Fictional part for review", ColorId=null, ColorState="unknown", Condition="used",
+            Completeness="complete", Source="Manual review", License="operator-owned", Mapping="unmapped"
+        }, Key(), Token);
+        var preview = await new OfferTargetPreviews(db).Read(offer.EntityId, Key(), "stockroom", 1, Token);
+        Assert.Equal(["catalog_changed", "catalog_ineligible"], preview.Reasons);
+        Assert.Equal((item.Revision, item.Revision+1), (preview.CatalogRevision, preview.CurrentCatalogRevision));
+        Assert.Equal(2, Assert.Single(preview.Sources).BackedQuantity);
+        Assert.Null(preview.StockroomQuantity);
+    }
+
+    [Fact, Trait("Requires","PostgreSQL")]
     public async Task ConcurrentPurchasesKeepOneOfferAndSourceSpecificRevisionsThroughWithdrawalAndLoss()
     {
         await using var db=TestDatabase();
