@@ -112,6 +112,13 @@
                     "1"
                   ]
                 }
+              },
+              "X-BrickVault-Invoice-Components": {
+                "description": "The server understood the itemized invoice contract.",
+                "schema": {
+                  "type": "string",
+                  "const": "1"
+                }
               }
             }
           },
@@ -130,7 +137,7 @@
           {
             "name": "audit",
             "in": "query",
-            "description": "Select reference and receiving activity. A client that negotiates set contents also receives set inspections. Omitting audit returns catalog and location activity. Transfer and count history are scoped to the selected bin.",
+            "description": "Select reference and receiving activity. A client that negotiates set contents also receives set inspections. Omitting audit returns catalog and location activity. Transfer and count history are scoped to the selected bin. With the invoice-components header, audit=all also includes invoice entries.",
             "schema": {
               "type": "string",
               "enum": [
@@ -140,6 +147,9 @@
           },
           {
             "$ref": "#/components/parameters/SetContents"
+          },
+          {
+            "$ref": "#/components/parameters/InvoiceComponents"
           }
         ]
       }
@@ -310,6 +320,9 @@
           },
           {
             "$ref": "#/components/parameters/SetContents"
+          },
+          {
+            "$ref": "#/components/parameters/InvoiceComponents"
           }
         ],
         "responses": {
@@ -330,6 +343,13 @@
                   "enum": [
                     "1"
                   ]
+                }
+              },
+              "X-BrickVault-Invoice-Components": {
+                "description": "The server understood the itemized invoice contract.",
+                "schema": {
+                  "type": "string",
+                  "const": "1"
                 }
               }
             }
@@ -1013,6 +1033,13 @@
                   "type": "string",
                   "const": "1"
                 }
+              },
+              "X-BrickVault-Invoice-Components": {
+                "description": "The server understood the itemized invoice contract.",
+                "schema": {
+                  "type": "string",
+                  "const": "1"
+                }
               }
             }
           },
@@ -1097,6 +1124,9 @@
           },
           {
             "$ref": "#/components/parameters/SetContents"
+          },
+          {
+            "$ref": "#/components/parameters/InvoiceComponents"
           }
         ]
       }
@@ -5322,6 +5352,64 @@
           }
         }
       }
+    },
+    "/api/v1/receiving/invoice-components": {
+      "post": {
+        "operationId": "recordInvoiceComponent",
+        "parameters": [
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "description": "The authenticated workspaceId captured when the operator prepared the command. Use that same value for every retry. A missing or mismatched workspace returns 409 workspace_mismatch.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InvoiceComponentCommand"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReceivingReceipt"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "description": "Append one documented freight charge, fee or discount in the purchase currency. The command is revision checked and replayable with its original ID. A null amount records an explicitly unknown figure."
+      }
     }
   },
   "components": {
@@ -5745,7 +5833,8 @@
               "delivery",
               "putaway",
               "offer",
-              "set-inspection"
+              "set-inspection",
+              "invoice-component"
             ]
           },
           "correlationId": {
@@ -5868,7 +5957,8 @@
               "location-archive",
               "location-capacity",
               "set-inspection",
-              "pooled-offer-unapplied"
+              "pooled-offer-unapplied",
+              "invoice-component"
             ]
           },
           "correlationId": {
@@ -6498,7 +6588,8 @@
               "null"
             ],
             "minimum": 0,
-            "maximum": 100000100000000
+            "maximum": 100000100000000,
+            "description": "Historical subtotal of known supplier receipt costs and the original purchase charge. The itemized invoice provides the current known net."
           }
         },
         "required": [
@@ -6637,7 +6728,8 @@
               "purchase",
               "delivery",
               "putaway",
-              "offer"
+              "offer",
+              "invoice-component"
             ]
           },
           "correlationId": {
@@ -8550,7 +8642,8 @@
               "null"
             ],
             "minimum": 0,
-            "maximum": 100000100000000
+            "maximum": 100000100000000,
+            "description": "Historical subtotal of known supplier receipt costs and the original purchase charge. The itemized invoice provides the current known net."
           }
         },
         "required": [
@@ -9436,6 +9529,9 @@
             "items": {
               "$ref": "#/components/schemas/LossDeliveryRow"
             }
+          },
+          "invoice": {
+            "$ref": "#/components/schemas/PurchaseInvoice"
           }
         },
         "required": [
@@ -14577,6 +14673,163 @@
           "observedQuantity"
         ],
         "additionalProperties": false
+      },
+      "InvoiceComponentCommand": {
+        "type": "object",
+        "properties": {
+          "commandId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "expectedRevision": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483646
+          },
+          "purchaseId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "componentKind": {
+            "type": "string",
+            "enum": [
+              "freight",
+              "fee",
+              "discount"
+            ]
+          },
+          "amountMinor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 100000000
+          },
+          "currency": {
+            "type": "string",
+            "pattern": "^[A-Z]{3}$"
+          },
+          "source": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
+          }
+        },
+        "required": [
+          "commandId",
+          "expectedRevision",
+          "purchaseId",
+          "componentKind",
+          "amountMinor",
+          "currency",
+          "source"
+        ],
+        "additionalProperties": false
+      },
+      "InvoiceComponentRow": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "commandId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "correlationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          },
+          "recordedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "componentKind": {
+            "type": "string",
+            "enum": [
+              "freight",
+              "fee",
+              "discount",
+              "unclassified"
+            ]
+          },
+          "amountMinor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 100000000
+          },
+          "source": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
+          }
+        },
+        "required": [
+          "id",
+          "commandId",
+          "correlationId",
+          "revision",
+          "recordedAt",
+          "componentKind",
+          "amountMinor",
+          "source"
+        ],
+        "additionalProperties": false
+      },
+      "PurchaseInvoice": {
+        "type": "object",
+        "properties": {
+          "components": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InvoiceComponentRow"
+            }
+          },
+          "knownNetMinor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^(0|-?[1-9][0-9]*)$",
+            "description": "Exact signed minor units from documented supplier receipt costs plus known unapplied components. Null if no amount is known."
+          },
+          "unappliedMinor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^(0|-?[1-9][0-9]*)$",
+            "description": "Exact signed minor units from known unapplied components, including any original unclassified charge. Discounts subtract. Null if no component amount is known."
+          },
+          "unknownReceiptCount": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "unknownComponentCount": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          }
+        },
+        "required": [
+          "components",
+          "knownNetMinor",
+          "unappliedMinor",
+          "unknownReceiptCount",
+          "unknownComponentCount"
+        ],
+        "additionalProperties": false
       }
     },
     "securitySchemes": {
@@ -14614,6 +14867,18 @@
           ]
         },
         "description": "A single 1 requests the contract for recorded set box and instruction manual contents."
+      },
+      "InvoiceComponents": {
+        "in": "header",
+        "name": "X-BrickVault-Invoice-Components",
+        "required": false,
+        "schema": {
+          "type": "string",
+          "enum": [
+            "1"
+          ]
+        },
+        "description": "Request itemized purchase invoice evidence. A receiving snapshot also requires losses=true to return invoice details."
       }
     }
   },

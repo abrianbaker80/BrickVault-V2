@@ -47,7 +47,7 @@ async function savePurchase() {
   if (!props.enabled || !ordered.value) return
   const iso = currency.value.trim().toUpperCase()
   let pendingChargeMinor: number | null
-  try { pendingChargeMinor = charge.value.trim() ? parseMoney(charge.value, iso) : null }
+  try { pendingChargeMinor = !props.stock.invoiceSupported && charge.value.trim() ? parseMoney(charge.value, iso) : null }
   catch (error) { issue.value = (error as Error).message; return }
   const result = await props.dispatch({ kind: 'purchase', workspaceId: props.workspaceId, body: {
     commandId: crypto.randomUUID(), expectedRevision: 0, reference: reference.value.trim(),
@@ -76,8 +76,10 @@ async function savePurchase() {
         <label>Purchase source<input v-model="source" required maxlength="160" /></label>
         <label>Ordered quantity<input v-model="ordered" type="number" inputmode="numeric" min="1" max="1000000" required /></label>
         <label>Currency code<input v-model="currency" pattern="[A-Za-z]{3}" maxlength="3" placeholder="USD" required /></label>
-        <label>Unallocated purchase charge<input v-model="charge" inputmode="decimal" aria-describedby="charge-hint" /></label>
-        <p id="charge-hint" class="field-hint">Leave blank if unknown. The charge stays separate from item costs.</p>
+        <template v-if="!stock.invoiceSupported">
+          <label>Unallocated purchase charge<input v-model="charge" inputmode="decimal" aria-describedby="charge-hint" /></label>
+          <p id="charge-hint" class="field-hint">Leave blank if unknown. The charge stays separate from item costs.</p>
+        </template>
       </fieldset>
       <p v-if="issue" role="alert" class="warning">{{ issue }}</p>
       <div class="actions"><button type="button" @click="adding = false">Cancel</button><button class="primary" :disabled="!enabled">Save purchase</button></div>
@@ -86,6 +88,7 @@ async function savePurchase() {
   <div v-else-if="purchase" class="receiving-grid">
     <ReceivingTask :key="purchase.id" :purchase="purchase" :stock="stock" :workspace="workspace" :workspace-id="workspaceId" :enabled="enabled" :dispatch="dispatch" />
     <ReceivingBalance :key="purchase.id" :purchase="purchase" :stock="stock" :catalog="workspace.catalog" :workspace-id="workspaceId"
-      :ready="ready && stock.complete && workspace.complete" @failure="emit('failure', $event)" @refresh="emit('refresh')" />
+      :ready="ready && stock.complete && workspace.complete" :enabled="enabled" :uncertain="uncertain" :dispatch="dispatch"
+      @failure="emit('failure', $event)" @refresh="emit('refresh')" />
   </div>
 </template>

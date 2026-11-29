@@ -43,9 +43,13 @@ export function money(minor: number | string | null, currency: string) {
     style: 'currency', currency, currencyDisplay: 'code', minimumFractionDigits: digits, maximumFractionDigits: digits
   })
   if (typeof minor === 'number') return format.format(minor / 10 ** digits)
-  const amount = minor.padStart(digits+1, '0')
+  const negative = minor.startsWith('-')
+  const amount = (negative ? minor.slice(1) : minor).padStart(digits+1, '0')
   const whole = digits ? amount.slice(0,-digits) : amount
-  return format.formatToParts(BigInt(whole)).map(part=>part.type==='fraction' ? amount.slice(-digits) : part.value).join('')
+  const units = BigInt(whole)
+  // Intl needs negative zero to retain the sign on amounts smaller than one whole unit.
+  const signed = negative ? (units === 0n ? -0 : -units) : units
+  return format.formatToParts(signed).map(part=>part.type==='fraction' ? amount.slice(-digits) : part.value).join('')
 }
 
 export function receiptCost(minor: number | string | null, currency: string) {

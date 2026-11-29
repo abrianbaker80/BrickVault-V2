@@ -8,6 +8,7 @@ from uuid import uuid4
 
 from recovery import activate, backup, restore, signatures
 from runtime import start, stop
+from verify_invoice_components import qualify_invoice, verify_restored_invoice
 
 CAPABILITIES = {"X-BrickVault-Set-Contents": "1", "X-BrickVault-Pooled-Offers": "1"}
 CURRENT = "receiving/current?holds=true&losses=true&quarantine=true&recoveries=true&partOuts=true&pooledOffers=true"
@@ -97,7 +98,7 @@ def record_examples(client, observer):
 
 def checked_purchases(client, examples):
     command, receipt, loose, loose_offer = examples
-    page = client.call(CURRENT, headers=CAPABILITIES)
+    page = client.call(CURRENT, headers={**CAPABILITIES, "X-BrickVault-Invoice-Components": "1"})
     assert page["complete"]
     indexed = {p["id"]: p for p in page["purchases"]}
     first = indexed[command["purchaseId"]]
@@ -133,11 +134,13 @@ def qualify_set_workspace(lab, port, init, browser, run_tests, poll):
         closed = {**examples[0], "commandId": str(uuid4())}
         check_closed(client, closed)
         assert checked_purchases(client, examples) == before
+        invoice = qualify_invoice(client, CURRENT, CAPABILITIES)
         poll(lambda: client.call("diagnostics"), lambda status: status["pendingJobs"] == 0)
         facts = signatures(source, source.database)
         previews = checked_previews(client, examples)
         proof = backup(source, archive)
         assert proof["facts"] == facts, "Previewing a target changed durable business records."
+        assert proof["facts"]["purchase_invoice_components"]["rows"] >= 5
         assert proof["facts"]["set_position_inspections"]["rows"] >= 4
         assert proof["facts"]["position_set_contents"]["rows"] >= 4
     finally:
@@ -157,6 +160,7 @@ def qualify_set_workspace(lab, port, init, browser, run_tests, poll):
         restored_client = browser(rescue)
         restored_client.login((rescue.path / "owner-login.txt").read_text().splitlines()[1])
         assert restored_client.lineage == client.lineage
+        verify_restored_invoice(restored_client, CURRENT, CAPABILITIES, invoice)
         assert checked_purchases(restored_client, examples) == before
         assert checked_previews(restored_client, examples) == previews
         command, receipt, _, _ = examples

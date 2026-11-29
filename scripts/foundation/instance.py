@@ -405,6 +405,10 @@ class Instance:
                         catalog_id,catalog_revision,location_id,location_code,quantity,set_contents,reason)
                         ON brickvault.set_position_inspections TO bv_api;
                 END IF;
+                IF (SELECT max(version) FROM brickvault.schema_version) >= 18 THEN
+                    GRANT INSERT (id,command_id,purchase_id,expected_revision,component_kind,amount_minor,currency,source)
+                        ON brickvault.purchase_invoice_components TO bv_api;
+                END IF;
             END $grants$;
             COMMIT;
         """,

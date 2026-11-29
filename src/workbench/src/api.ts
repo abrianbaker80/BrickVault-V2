@@ -2,6 +2,7 @@ import type { components, operations } from './schema'
 import * as valid from './validators.cjs'
 import { sameLabel } from './binLabels'
 import { validOfferSources } from './pooledOffers'
+import { componentNames, validInvoice } from './purchaseInvoice'
 
 type Schema = components['schemas']
 export type Session = Schema['Session']
@@ -36,7 +37,7 @@ export type CountObservation = Schema['StockCountObservation']
 export type TransferPosition = BinTransferSnapshot['positions'][number]
 export type TransferCommand = Schema['TransferCommand']
 export type TransferControls = { enabled: boolean; pending: boolean; feedback: string; workspaceId: string; dispatch: Dispatch }
-export type ReceivingWorkspace = Schema['LossReceivingWorkspace'] & { pooledOffersSupported?: boolean; setContentsSupported?: boolean }
+export type ReceivingWorkspace = Schema['LossReceivingWorkspace'] & { pooledOffersSupported?: boolean; setContentsSupported?: boolean; invoiceSupported?: boolean }
 export type Purchase = ReceivingWorkspace['purchases'][number]
 export type OfferTargetPreview = Schema['OfferTargetPreview']
 export type QuarantineSnapshot = Schema['StockQuarantineSnapshot']
@@ -63,6 +64,7 @@ export type ReceivingCommand = { workspaceId: string } & (
   | { kind: 'offer-withdrawal'; body: Schema['DraftBackingWithdrawalCommand'] }
   | { kind: 'recount'; body: Schema['RecountCommand'] }
   | { kind: 'purchase'; body: Schema['PurchaseCommand'] }
+  | { kind: 'invoice-component'; body: Schema['InvoiceComponentCommand'] }
   | { kind: 'delivery'; body: Schema['DeliveryCommand'] }
   | { kind: 'putaway'; body: Schema['PutawayCommand'] }
   | { kind: 'offer'; body: Schema['OfferCommand'] }
@@ -93,6 +95,7 @@ export function commandLabel(command: Command) {
     case 'offer-withdrawal': return 'Draft backing withdrawal in ' + command.body.confirmedLocationCode
     case 'recount': return 'Recount batch'
     case 'purchase': return 'Purchase ' + command.body.reference
+    case 'invoice-component': return componentNames[command.body.componentKind] + ' · ' + command.body.source
     case 'delivery': return 'Delivery ' + command.body.reference
     case 'putaway': return 'Putaway to ' + command.body.confirmedLocationCode
     case 'offer': return 'Unpublished offer'
@@ -120,6 +123,7 @@ const commands = {
   catalog: { path: 'catalog', valid: valid.CatalogCommand },
   location: { path: 'locations', valid: valid.LocationCommand },
   purchase: { path: 'receiving/purchases', valid: valid.PurchaseCommand },
+  'invoice-component': { path: 'receiving/invoice-components', valid: valid.InvoiceComponentCommand },
   delivery: { path: 'receiving/deliveries', valid: valid.DeliveryCommand },
   putaway: { path: 'receiving/putaway', valid: valid.PutawayCommand },
   offer: { path: 'receiving/offers', valid: valid.OfferCommand },
@@ -152,7 +156,8 @@ async function request(path: string, options: RequestInit = {}) {
   const response = await fetch('/api/v1/' + path, {
     ...options, cache: 'no-store', mode: 'same-origin', credentials: 'same-origin', redirect: 'error',
     signal: AbortSignal.timeout(15000),
-    headers: { Accept: 'application/json', ...options.headers, 'X-BrickVault-Price-Scale': '1', 'X-BrickVault-Set-Contents': '1' }
+    headers: { Accept: 'application/json', ...options.headers, 'X-BrickVault-Price-Scale': '1', 'X-BrickVault-Set-Contents': '1',
+      'X-BrickVault-Invoice-Components': '1' }
   })
   if (!response.ok) {
     const body: unknown = await response.json().catch(() => null)
@@ -174,7 +179,7 @@ async function read<T>(path: string, guard: (value: unknown) => value is T, opti
 async function readWithOfferSources<T>(path: string, guard: (value: unknown) => value is T) {
   const response = await request(path + '&pooledOffers=true')
   return { value: await validatedBody(response, guard), supported: capability(response, 'X-BrickVault-Pooled-Offers'),
-    setContentsSupported: capability(response, 'X-BrickVault-Set-Contents') }
+    setContentsSupported: capability(response, 'X-BrickVault-Set-Contents'), response }
 }
 
 function capability(response: Response, name: string) {
@@ -350,7 +355,13 @@ export const api = {
   async signOut(csrf: string) {
     await request('session', { method: 'DELETE', headers: { 'X-CSRF-Token': csrf } })
   },
-  workspace: (allAudit = false) => read(allAudit ? 'workspace?audit=all' : 'workspace', valid.Workspace),
+  async workspace(allAudit = false) {
+    const response = await request(allAudit ? 'workspace?audit=all' : 'workspace')
+    const workspace = await validatedBody(response, valid.Workspace)
+    if (!capability(response,'X-BrickVault-Invoice-Components') && workspace.audit.some(row => row.kind === 'invoice-component'))
+      throw new ContractFailure()
+    return workspace
+  },
   async positions(query: StockQuery) {
     const params = new URLSearchParams({ quarantine: 'true' })
     for (const [key, value] of Object.entries(query))
@@ -690,7 +701,10 @@ export const api = {
     return page
   },
   async receiving() {
-    const { value: page, supported, setContentsSupported } = await readWithOfferSources('receiving/current?holds=true&losses=true&quarantine=true&recoveries=true&partOuts=true',valid.LossReceivingWorkspace)
+    const { value: page, supported, setContentsSupported, response } = await readWithOfferSources('receiving/current?holds=true&losses=true&quarantine=true&recoveries=true&partOuts=true',valid.LossReceivingWorkspace)
+    const invoiceSupported = capability(response, 'X-BrickVault-Invoice-Components')
+    if (page.purchases.some(purchase => Boolean(purchase.invoice) !== invoiceSupported ||
+      (invoiceSupported && page.complete && !validInvoice(purchase)))) throw new ContractFailure()
     if (!validOfferSources(page, supported, setContentsSupported)) throw new ContractFailure()
     if (page.complete) for (const purchase of page.purchases) {
       if (!purchase.derivedLayers) throw new ContractFailure()
@@ -699,9 +713,14 @@ export const api = {
         verifyRecoveryTotals(layer)
       }
     }
-    return { ...page, pooledOffersSupported: supported, setContentsSupported }
+    return { ...page, pooledOffersSupported: supported, setContentsSupported, invoiceSupported }
   },
-  diagnostic: (id: string) => read('diagnostics/' + encodeURIComponent(id), valid.Diagnostic),
+  async diagnostic(id: string) {
+    const response = await request('diagnostics/' + encodeURIComponent(id))
+    const row = await validatedBody(response, valid.Diagnostic)
+    if (!capability(response,'X-BrickVault-Invoice-Components') && row.kind === 'invoice-component') throw new ContractFailure()
+    return row
+  },
   async save(command: Command, csrf: string) {
     const headers:Record<string,string>={'Content-Type':'application/json','X-CSRF-Token':csrf,'X-Workspace-Id':command.workspaceId}
     if(command.kind==='location' || command.kind==='putaway' || command.kind==='transfer' || command.kind==='part-out')headers['X-BV-Location-Contract']='2'
@@ -727,7 +746,7 @@ export const api = {
       : command.kind === 'count' ? await read(path, valid.StockCountReceipt, options)
       : command.kind === 'transfer' ? await read(path, valid.TransferReceipt, options) : await read(path, valid.ReceivingReceipt, options)
     if (receipt.commandId !== command.body.commandId || receipt.kind !== (command.kind === 'pooled-offer' ? 'offer' : command.kind) ||
-        (command.kind === 'pooled-offer' && receipt.revision !== command.body.expectedRevision + 1) ||
+        ((command.kind === 'pooled-offer' || command.kind === 'invoice-component') && receipt.revision !== command.body.expectedRevision + 1) ||
         (command.kind === 'set-inspection' && receipt.revision !== command.body.expectedRevision + 1) ||
         ((command.kind === 'quarantine' || command.kind === 'quarantine-release') && receipt.revision !== command.body.expectedRevision + 1) ||
         ((command.kind === 'location-capacity' || command.kind === 'location-label' || command.kind === 'location-archive' || command.kind === 'part-out' || command.kind === 'stock-loss-recovery' || command.kind === 'shortage-closure' || command.kind === 'offer-withdrawal') && receipt.revision !== command.body.expectedRevision + 1) ||

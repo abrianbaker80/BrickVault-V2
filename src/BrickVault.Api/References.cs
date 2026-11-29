@@ -104,7 +104,8 @@ internal sealed class References(NpgsqlDataSource db)
         return await Snapshot(connection, tx, true, token);
     }
 
-    public async Task<Workspace> Workspace(CancellationToken token, bool allAudit = false, bool acceptSetInspections = false)
+    public async Task<Workspace> Workspace(CancellationToken token, bool allAudit = false, bool acceptSetInspections = false,
+        bool acceptInvoiceComponents = false)
     {
         await using var connection = await db.OpenConnectionAsync(token);
         await using var tx = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
@@ -113,10 +114,11 @@ internal sealed class References(NpgsqlDataSource db)
             SELECT c.command_id,c.entity_id,c.revision,c.kind,c.correlation_id,a.actor,a.occurred_at
             FROM brickvault.audit a JOIN brickvault.commands c USING (command_id)
             WHERE c.kind IN ('catalog','location')
-               OR ($1 AND (c.kind IN ('purchase','delivery','putaway','offer') OR ($2 AND c.kind='set-inspection')))
+               OR ($1 AND (c.kind IN ('purchase','delivery','putaway','offer') OR ($2 AND c.kind='set-inspection')
+                        OR ($3 AND c.kind='invoice-component')))
             ORDER BY a.occurred_at DESC,c.command_id
             """, r => new AuditRow(r.GetGuid(0),r.GetGuid(1),r.GetInt32(2),r.GetString(3),r.GetGuid(4),
-                r.GetString(5),r.GetDateTime(6)), token, allAudit, acceptSetInspections);
+                r.GetString(5),r.GetDateTime(6)), token, allAudit, acceptSetInspections, acceptInvoiceComponents);
         var health = await Worker.Health(connection, tx, token);
         return new Workspace(snapshot.Scope, snapshot.AsOf, snapshot.Complete, snapshot.Catalog, snapshot.Locations, audit, health);
     }
