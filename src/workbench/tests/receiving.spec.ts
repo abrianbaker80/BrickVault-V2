@@ -146,7 +146,7 @@ test('split receipts, lost confirmation, partial putaway and explicit unpublishe
   await page.reload()
   await expect(page.getByRole('heading', { name: purchase })).toBeVisible()
   await expect(offers).toContainText('7 backed')
-  await expect(page.getByRole('region', { name: 'Price and publication' })).toContainText('Published0')
+  await expect(page.getByRole('region', { name: 'Price and publication' })).toContainText('Published by BrickVault0')
   await revise(2, item, 'used')
   await page.getByRole('button', { name: 'Refresh', exact: true }).click()
   await expect(offers).toContainText('The backing needs renewed catalog confirmation')
@@ -155,7 +155,7 @@ test('split receipts, lost confirmation, partial putaway and explicit unpublishe
   await expect(offers).toContainText('Current catalog (revision 3)')
   await expect(offers).toContainText('used')
   const publication = page.getByRole('region', { name: 'Price and publication' })
-  await expect(publication.locator('dt')).toHaveText(['Backed', 'Free units withheld', 'Published'])
+  await expect(publication.locator('dt')).toHaveText(['Backed', 'Free units withheld', 'Published by BrickVault'])
   await expect(publication.locator('dd')).toHaveText(['7', '4', '0'])
   const reader = await browser.newContext({ baseURL, viewport: { width: 320, height: 800 } })
   try {

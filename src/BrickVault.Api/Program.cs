@@ -31,6 +31,7 @@ try
     var locationRegistry = new LocationRegistry(db);
     var capacities = new LocationCapacities(db);
     var receiving = new Receiving(db);
+    var offerTargets = new OfferTargetPreviews(db);
     var setInspections = new SetPositionInspections(db);
     var counts = new StockCounts(db);
     var closeShortages = new StockShortageClosures(db);
@@ -145,6 +146,7 @@ try
     api.MapPost("/locations/archives", (HttpContext c, CancellationToken ct) =>
         Save<LocationArchiveCommand>(c, locationRegistry.Archive, ct));
     api.MapGet("/receiving", (CancellationToken ct) => receiving.LegacySnapshot(ct)).WithSetDetails().WithOfferPrices();
+    api.MapGet("/receiving/offers/{offerId:guid}/target-preview", offerTargets.Get);
     api.MapGet("/receiving/current", async (HttpContext c, CancellationToken ct) =>
         c.Request.Query["losses"] == "true"
             ? (object)await receiving.LossSnapshot(ct, c.Request.Query["quarantine"] == "true", c.Request.Query["recoveries"] == "true", c.Request.Query["partOuts"] == "true", PooledOffers.Supported(c.Request, receiving: true))

@@ -6,7 +6,7 @@ import json
 from threading import Barrier
 from uuid import uuid4
 
-from recovery import activate, backup, restore
+from recovery import activate, backup, restore, signatures
 from runtime import start, stop
 
 CAPABILITIES = {"X-BrickVault-Set-Contents": "1", "X-BrickVault-Pooled-Offers": "1"}
@@ -134,7 +134,10 @@ def qualify_set_workspace(lab, port, init, browser, run_tests, poll):
         check_closed(client, closed)
         assert checked_purchases(client, examples) == before
         poll(lambda: client.call("diagnostics"), lambda status: status["pendingJobs"] == 0)
+        facts = signatures(source, source.database)
+        previews = checked_previews(client, examples)
         proof = backup(source, archive)
+        assert proof["facts"] == facts, "Previewing a target changed durable business records."
         assert proof["facts"]["set_position_inspections"]["rows"] >= 4
         assert proof["facts"]["position_set_contents"]["rows"] >= 4
     finally:
@@ -155,6 +158,7 @@ def qualify_set_workspace(lab, port, init, browser, run_tests, poll):
         restored_client.login((rescue.path / "owner-login.txt").read_text().splitlines()[1])
         assert restored_client.lineage == client.lineage
         assert checked_purchases(restored_client, examples) == before
+        assert checked_previews(restored_client, examples) == previews
         command, receipt, _, _ = examples
         assert restored_client.call("receiving/pooled-offers", "POST", command, headers=CAPABILITIES) == receipt
         assert settle(restored_client, command, 200) == receipt
@@ -163,3 +167,27 @@ def qualify_set_workspace(lab, port, init, browser, run_tests, poll):
     finally:
         stop(rescue)
     print("Restored signed-in purchase layers, set contents, distinct draft offers and exact pooled receipt: passed.", flush=True)
+
+
+def checked_previews(client, examples):
+    _, receipt, _, loose_offer = examples
+    results = []
+    cases = [
+        (receipt["entityId"], "public", 2, 3, FULL_SET, (2, 0, 1)),
+        (receipt["entityId"], "stockroom", 2, 3, FULL_SET, (0, 2, 1)),
+        (receipt["entityId"], "public", 0, 3, FULL_SET, (0, 0, 3)),
+        (loose_offer, "public", 1, 1, LOOSE_SET, (1, 0, 0)),
+        (loose_offer, "public", 2, 1, LOOSE_SET, (None, None, None)),
+    ]
+    for offer_id, destination, quantity, total, contents, targets in cases:
+        path = f"receiving/offers/{offer_id}/target-preview?destination={destination}&quantity={quantity}"
+        preview = client.call(path)
+        assert preview["workspaceId"] == client.lineage and preview["offerId"] == offer_id
+        assert preview["destination"] == destination and preview["requestedQuantity"] == quantity
+        assert preview["totalBackedQuantity"] == total and preview["setContents"] == contents
+        assert preview["observedQuantity"] is None and preview["priceVerified"]
+        assert (preview["publicQuantity"], preview["stockroomQuantity"], preview["withheldQuantity"]) == targets
+        assert bool(preview["reasons"]) == (quantity > total)
+        assert preview.pop("asOf")
+        results.append(preview)
+    return results

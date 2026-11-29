@@ -132,6 +132,8 @@ Operators can locate a bin by a physical label, archive it after confirming the 
 
 M3 also covers the contents promised to a buyer. Under D13, a set offered with its box and printed instructions has its own backing. A copy missing either accessory requires a distinct offer. Matching units from different acquisitions can share a draft while preserving the quantity, position and cost of each receipt. [Set contents and pooled offers](https://github.com/abrianbaker80/BrickVault-V2/issues/55)
 
+An operator can preview an existing offer for public sale or stockroom placement. The preview checks the whole offer against its current source positions and shows the quantity held back. For an offer that has never been sent to BrickLink, the observed marketplace quantity is unknown. [Offer target preview](https://github.com/abrianbaker80/BrickVault-V2/issues/58)
+
 ## M2 execution checkpoint
 
 The isolated M2 Workbench covers sign-in, persistent operator-authored catalog and location records, audit and job diagnostics, encrypted logical backup and restore to a fresh database. T01–T06 identify where independent evidence or production decisions remain due. The reviewed capacity, isolation, recovery and cost assessment supports the dedicated server-hosted M2 guest. Windows is its browser client. The controller takes an encrypted backup nightly using the existing storage plan. Google Drive and OneDrive are the selected destinations for V2 recovery copies. Licensed catalog acquisition, physical device jobs, live provider operations, migration of V1 data and cutover retain their respective gates. [Foundation runbook](../verification/m2-foundation.md) · [Feature matrix](FEATURE_MATRIX.md) · [M2 issue #6](https://github.com/abrianbaker80/BrickVault-V2/issues/6)

@@ -38,6 +38,7 @@ export type TransferCommand = Schema['TransferCommand']
 export type TransferControls = { enabled: boolean; pending: boolean; feedback: string; workspaceId: string; dispatch: Dispatch }
 export type ReceivingWorkspace = Schema['LossReceivingWorkspace'] & { pooledOffersSupported?: boolean; setContentsSupported?: boolean }
 export type Purchase = ReceivingWorkspace['purchases'][number]
+export type OfferTargetPreview = Schema['OfferTargetPreview']
 export type QuarantineSnapshot = Schema['StockQuarantineSnapshot']
 export type QuarantineEvidence = Schema['StockQuarantineEvidence']
 export type DraftBackingPage = Schema['DraftBackingSnapshot']
@@ -258,6 +259,22 @@ function verifyRegistryRow(row:RegistryRow) {
       row.positionCount>row.physicalQuantity) throw new ContractFailure()
 }
 export const api = {
+  async offerTargetPreview(workspaceId: string, offerId: string, destination: OfferTargetPreview['destination'], quantity: number) {
+    const params = new URLSearchParams({ destination, quantity: String(quantity) })
+    const preview = await read('receiving/offers/' + encodeURIComponent(offerId) + '/target-preview?' + params,
+      valid.OfferTargetPreview, { headers: { 'X-Workspace-Id': workspaceId } })
+    const reasons = new Set(preview.reasons)
+    if (preview.workspaceId !== workspaceId || preview.offerId !== offerId || preview.destination !== destination ||
+        preview.requestedQuantity !== quantity || reasons.size !== preview.reasons.length ||
+        reasons.has('quantity_exceeds_backing') !== (quantity > preview.totalBackedQuantity)) throw new ContractFailure()
+    if (quantity > 0 && reasons.size) {
+      if (preview.publicQuantity !== null || preview.stockroomQuantity !== null || preview.withheldQuantity !== null)
+        throw new ContractFailure()
+    } else if (preview.publicQuantity !== (destination === 'public' ? quantity : 0) ||
+        preview.stockroomQuantity !== (destination === 'stockroom' ? quantity : 0) ||
+        preview.withheldQuantity !== preview.totalBackedQuantity - quantity) throw new ContractFailure()
+    return preview
+  },
   async confirmPooledOffer(command: Extract<ReceivingCommand, {kind:'pooled-offer'}>, csrf: string) {
     const body = command.body
     const sources = [body, ...body.additionalSources].map(source => [

@@ -25,6 +25,14 @@ For example, four otherwise identical used sets in one bin may have four differe
 
 In **Receiving**, select **Prepare offer**, choose the set and its contents, then enter the selling currency and unit price. **Include stock from other purchases** shows matching positions by purchase, receipt and bin. Enter the quantity from each source. After saving, review the quantity supplied by each purchase and the total for the whole offer. A buyer ordering a boxed set with instructions must be able to receive exactly that configuration. Published quantity stays at zero during draft preparation. [Set contents and offer backing](https://github.com/abrianbaker80/BrickVault-V2/issues/55)
 
+## Preview an offer quantity
+
+In **Receiving**, open a purchase that contributes stock to a saved offer. In **Price and publication**, select **Preview listing quantities** for that offer. Check its selling price, currency and promised contents. Choose a **Listing destination**, enter the **Quantity to preview** and select **Calculate preview**.
+
+For example, suppose two purchases supply three boxed copies of a set with instructions. Preview two for public sale. The result should show two public, zero in the stockroom and one held back. Switch the destination to stockroom and preview two again. Public exposure should now be zero, with two in the stockroom and one held back. Entering zero holds all three back. A separate loose copy has its own offer and quantity.
+
+Try four against the three backed copies. Review the explanation and choose a supported quantity. The preview reads the inventory at the time of the request. Previewing a target leaves the stock, price and purchase costs intact. An offer without a BrickLink observation shows that its remote quantity is unknown. [Verification record](https://github.com/abrianbaker80/BrickVault-V2/issues/58)
+
 ## Inspect a storage bin
 
 In **Locations**, open the bin to see its confirmed stock. Each placement retains its purchase and delivery. The inspector shows the whole delivery’s documented cost and currency, or marks the cost unknown. One delivery may occupy several bins. Adding its displayed cost across placements would count the same evidence more than once. Backed and unbacked quantities reconcile to the on-hand count. The amount eligible for new backing also depends on the recorded catalog revision and its current eligibility.

@@ -5,7 +5,8 @@ import ReceivingTask from './ReceivingTask.vue'
 import ReceivingBalance from './ReceivingBalance.vue'
 import { parseMoney } from './receiving'
 
-const props = defineProps<{ stock: ReceivingWorkspace; workspace: Workspace; workspaceId: string; enabled: boolean; uncertain: boolean; dispatch: Dispatch }>()
+const props = defineProps<{ stock: ReceivingWorkspace; workspace: Workspace; workspaceId: string; ready: boolean; enabled: boolean; uncertain: boolean; dispatch: Dispatch }>()
+const emit = defineEmits<{ failure: [reason: unknown]; refresh: [] }>()
 const routeId = () => window.location.hash.startsWith('#receiving/') ? window.location.hash.slice('#receiving/'.length) : ''
 const selected = ref(routeId())
 const purchase = computed(() => props.stock.purchases.find(p => p.id === selected.value))
@@ -84,6 +85,7 @@ async function savePurchase() {
   </section>
   <div v-else-if="purchase" class="receiving-grid">
     <ReceivingTask :key="purchase.id" :purchase="purchase" :stock="stock" :workspace="workspace" :workspace-id="workspaceId" :enabled="enabled" :dispatch="dispatch" />
-    <ReceivingBalance :purchase="purchase" :stock="stock" :catalog="workspace.catalog" />
+    <ReceivingBalance :key="purchase.id" :purchase="purchase" :stock="stock" :catalog="workspace.catalog" :workspace-id="workspaceId"
+      :ready="ready && stock.complete && workspace.complete" @failure="emit('failure', $event)" @refresh="emit('refresh')" />
   </div>
 </template>

@@ -24,7 +24,7 @@ function sameBacking(left: Offer['backing'], right: Offer['backing']) {
     right.every(line => amounts.get(line.placementId) === line.quantity)
 }
 
-function samePool(first: Pool, next: Pool) {
+export function samePool(first: Pool, next: Pool) {
   if (first.originPurchaseId !== next.originPurchaseId || first.totalBackedQuantity !== next.totalBackedQuantity ||
       first.sources.length !== next.sources.length) return false
   const byPurchase = new Map(first.sources.map(source => [source.purchaseId, source]))
