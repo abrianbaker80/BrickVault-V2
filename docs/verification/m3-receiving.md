@@ -118,6 +118,8 @@ For the count slice, test a lower count, duplicate command and stale revision, t
 
 ## Reserve pieces for a project or release a hold
 
+The concurrency case starts with one free piece in a confirmed bin. Two PostgreSQL sessions submit different project holds for the same piece and purchase revision. The verifier observes both sessions waiting before releasing the purchase lock. One project receives a hold receipt. The other receives a revision conflict. Replaying the winning command returns its original receipt. Check custody against the receipt and placement rows, reserved quantity against the named hold, and the command journal for a single winning entry. Releasing that hold makes the piece available again. [Build hold qualification](../../tests/BrickVault.Api.Tests/BuildHoldTests.cs)
+
 In **Locations**, open a bin and choose **Build holds** for the receipt layer. Check the ledger quantity, existing offer backing, project reservations and quantity available for a new hold. Choose **Create build hold**, name the project, confirm the physical bin code, and record the quantity and reason.
 
 If a count shows fewer pieces than expected, follow **Review build holds for this shortage** from the count receipt. Compare the latest count with the ledger and select the named project's **Release pieces** button. Enter how many pieces to release and why. The project's release history links the decision to the witnessed count. The other projects retain their reservations. The shortage stays open for a separate ledger adjustment. Customer-order demand and allocation require trusted order intake in M4.
