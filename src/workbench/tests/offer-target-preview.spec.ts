@@ -70,6 +70,15 @@ test('a boxed set previews public and stockroom quantities from either purchase 
   await expect(result.locator('dd')).toHaveCount(0)
   expect(methods).toEqual(['GET','GET','GET','GET'])
   expect(await purchases(page, ids)).toEqual(before)
+  await panel.getByRole('button', {name:'Close listing preview'}).click()
+  await f.write('inventory/draft-backing-withdrawals', 4, {purchaseId:first.purchaseId, positionId:first.placementId,
+    offerId, locationId:f.a.id, confirmedLocationCode:f.a.code, quantity:1,
+    expectedTotalOfferBackedQuantity:3, reason:'Withdraw the entire first contribution'})
+  await page.reload()
+  panel = await openPreview(page, first.purchaseId, offerId)
+  await expect(panel).toContainText('2 backed across 1 purchase.')
+  await calculate(panel, '2', 'public')
+  await expectTarget(panel, 2, 0, 0)
 })
 
 test('changed backing requires a fresh receiving read and superseded preview replies cannot replace the new result', async ({page}) => {

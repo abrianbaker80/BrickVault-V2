@@ -25,6 +25,7 @@ const pool = computed(() => props.offer.pool ?? {
   totalBackedQuantity: props.offer.backedQuantity,
   sources: [{ purchaseId: props.purchaseId, backedQuantity: props.offer.backedQuantity, backing: props.offer.backing }]
 })
+const activePurchaseCount = computed(() => pool.value.sources.filter(source => source.backedQuantity > 0).length)
 const units = computed(() => {
   const n = Number(quantity.value)
   return /^\d+$/.test(quantity.value) && Number.isSafeInteger(n) && n <= 2147483647 ? n : null
@@ -123,7 +124,7 @@ function close() {
         <p v-if="offer.setContents || item?.itemType === 'set'">{{ contentLabel(offer.setContents) }}</p>
         <p>{{ recordedOfferPrice(offer) }}</p>
       </div>
-      <p><strong>{{ pool.totalBackedQuantity }} backed</strong> across {{ pool.sources.length }} {{ pool.sources.length === 1 ? 'purchase' : 'purchases' }}.</p>
+      <p><strong>{{ pool.totalBackedQuantity }} backed</strong><template v-if="activePurchaseCount"> across {{ activePurchaseCount }} {{ activePurchaseCount === 1 ? 'purchase' : 'purchases' }}</template>.</p>
       <fieldset class="fields" :disabled="!ready">
         <label>Listing destination
           <select v-model="destination"><option value="public">Public listing</option><option value="stockroom">BrickLink stockroom</option></select>
@@ -156,7 +157,7 @@ function close() {
   </dialog>
 </template>
 <style scoped>
-.offer-preview p { margin: 0 }
+.offer-preview p, .offer-preview h3 { margin: 0 }
 .preview-item { display: grid; gap: 4px; overflow-wrap: anywhere }
 .preview-item p { font-size: 14px }
 .offer-preview section { display: grid; gap: 10px }
