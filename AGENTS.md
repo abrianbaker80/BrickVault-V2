@@ -24,6 +24,8 @@ Define the assignment's objective, writable paths, verification and stop conditi
 
 ## Issues, protection and checkpoints
 
+Routine application changes use the nightly offsite backup schedule. Reserve a fresh pre-change capture for migrations and bulk data changes. Verify changes to backup or restore through the affected path. [Backup and release cadence](docs/verification/m2-hosted-backups.md#routine-releases-and-changes-to-stored-data)
+
 Manage routine authorized GitHub and documentation work. Open or reuse the milestone and issue, then link requirements, branch, pull request, reviewed commit, independent review, local checks and hosted CI. Keep the plan, matrix, decision register and changelog accurate.
 
 Use feature branches and pull requests. Verify current required checks and the effective protections before any authorized merge. Keep `main` protected against direct pushes, deletion and force pushes. Treat a failed or unenforceable gate as an open checkpoint requirement. Preserve the candidate and describe what blocks it. Use the [M0 setup](README.md#m0-setup) for local verification.

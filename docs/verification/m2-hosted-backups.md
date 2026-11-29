@@ -33,9 +33,11 @@ journalctl -u brickvault-v2-backup -u brickvault-v2-backup-freshness
 
 Capture runs daily at 02:15 America/Chicago, or 03:15 on the spring clock-change Sunday. The persistent calendar timer runs missed work after boot. The hourly freshness check reads the last capture time and provider verification. It exits unsuccessfully for an overdue capture or a failed latest attempt. The controller keeps the last success and current stage in its private `status.json`. An interrupted publication retains the encrypted point and retries against its original source and provider. The controller's service retries until its start limit. After resolving a fault, use `systemctl reset-failed brickvault-v2-backup.service` followed by `systemctl start brickvault-v2-backup.service`. Review space and retained points as they grow. This profile keeps published points until the operator applies a separate retention decision.
 
-### Before a change
+### Routine releases and changes to stored data
 
-Run the following as the controller operator before a migration, upgrade or other planned change. It captures and verifies a separate point even when today's timer has already completed. Use the printed point as the change's recovery reference. If another capture holds the lock, let it finish and rerun the command. The scheduled run still deduplicates completed work from the same day.
+The nightly schedule handles offsite protection during routine development. For an application-only release that keeps the database and schema in place, retain the previous application for rollback and verify the affected workflow on the running service. Deployment proceeds independently of the backup timer and cloud synchronization.
+
+Before a database migration or bulk data change, run the following as the controller operator. It captures and verifies a separate recovery point even when today's timer has already completed. Use the printed point as the recovery reference. If another capture holds the lock, let it finish and rerun the command. When the change affects backup or restore itself, exercise the affected recovery path as part of its qualification.
 
 ```sh
 python3 /opt/brickvault-v2-backup/scripts/foundation/nightly.py run --before-change \
