@@ -2,7 +2,7 @@
 
 Open **Receiving** in the signed-in Workbench. Use an isolated V2 instance and fictional inventory. Create an eligible catalog reference and two distinct locations in **Catalog** and **Locations**. The purchase, deliveries, placements and offer share PostgreSQL with the reference register.
 
-1. Record a purchase reference, source, currency and expected unit count. Record a purchase charge separately when it still needs allocation.
+1. Record a purchase reference, source, currency and expected unit count.
 2. Count each delivery into intake. Record its own reference, quantity and evidenced item cost. Leave the cost unknown when it has no evidence. An unidentified delivery stays in intake until identification and physical putaway.
 3. Select the delivery, item and destination. Enter the actual bin code and quantity. Each confirmation retains its source delivery, including when only part of the delivery is ready.
 4. In **Prepare offer**, select the item and check **Selling currency**. It starts with the purchase currency. To price the draft in another currency, enter its three-letter code, then enter the manual unit price in that currency. Changing the currency clears the price. Choose how many free units each placement will back and save the unpublished offer. Backing the offer leaves physical custody unchanged.
@@ -16,6 +16,12 @@ The reference case receives eight identified units at a total item cost of USD 8
 If the server rejects a newly entered selling currency, check the server version before trying again. If **Pending confirmation** appears after an interrupted save, reconnect to the updated server and choose **Retry command**. Workbench reuses the original price and command ID. If it asks you to enter a price again, verify the intended currency and decimal amount against your original pricing record before saving.
 
 An older draft can show its currency and an integer labeled **recorded minor units**. The original browser's decimal precision is unknown. Check your original pricing record before using that amount. If an older Workbench asks for an update, reload it before opening the affected offers.
+
+## Record purchase invoice entries
+
+Open the purchase in **Receiving**. Under **Purchase invoice**, choose **Add invoice entry**. Select freight, fee or discount, enter the amount in the purchase currency and identify the source document or line. Enter a discount as a positive amount. Choose **Amount unknown** when the document identifies a charge but gives no figure. Enter zero when the document confirms a charge was waived.
+
+For example, a split order has USD 18.00 in documented receipt costs and a second receipt with unknown cost. Its original USD 1.25 charge appears as unclassified. Adding USD 3.25 freight, a USD 0.50 fee and a USD 6.00 credit gives a known net of USD 17.00 and an unapplied credit of USD 1.00. Workbench identifies the outstanding receipt cost separately. Each receipt retains its cost basis and an existing offer retains its price. [Purchase invoice entries](https://github.com/abrianbaker80/BrickVault-V2/issues/60)
 
 ## Record what comes with a set
 

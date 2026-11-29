@@ -48,7 +48,6 @@ test('split receipts, lost confirmation, partial putaway and explicit unpublishe
   await page.getByLabel('Purchase source').fill('Fictional invoice')
   await page.getByLabel('Ordered quantity').fill('12')
   await page.getByLabel('Currency code').fill('USD')
-  await page.getByLabel('Unallocated purchase charge').fill('0.60')
   await page.getByRole('button', { name: 'Save purchase' }).click()
   await expect(page.getByRole('heading', { name: purchase })).toBeVisible()
 
@@ -123,7 +122,7 @@ test('split receipts, lost confirmation, partial putaway and explicit unpublishe
   await balance(page, 12, 1, 11)
   const cost = page.getByRole('region', { name: 'Cost coverage' })
   await expect(cost).toContainText('8 of 11')
-  await expect(cost).toContainText(/USD\s*8\.60/)
+  await expect(page.getByRole('region', { name: 'Purchase invoice' })).toContainText(/USD\s*8\.00/)
   const lines = page.getByRole('list', { name: 'Deliveries and bin positions' })
   await expect(lines).toContainText('Quarantine1')
   await expect(lines).toContainText('Item cost Unknown')

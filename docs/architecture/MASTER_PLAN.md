@@ -130,6 +130,8 @@ The first workflow connects a purchase and its split deliveries to confirmed bin
 
 Operators can locate a bin by a physical label, archive it after confirming the stock on its shelf, and transfer remaining pieces out. An operator-entered piece limit applies to incoming placements and includes pieces that cannot currently be sold. [Bin labels and archiving](https://github.com/abrianbaker80/BrickVault-V2/issues/43) · [Bin piece limits](https://github.com/abrianbaker80/BrickVault-V2/issues/45)
 
+Under D05, itemized freight, fees and discounts carry their own invoice references. The operator can see what remains unapplied and which costs are still unknown. Allocation of shared charges to individual receipts requires a documented rule. [Purchase invoice entries](https://github.com/abrianbaker80/BrickVault-V2/issues/60)
+
 M3 also covers the contents promised to a buyer. Under D13, a set offered with its box and printed instructions has its own backing. A copy missing either accessory requires a distinct offer. Matching units from different acquisitions can share a draft while preserving the quantity, position and cost of each receipt. [Set contents and pooled offers](https://github.com/abrianbaker80/BrickVault-V2/issues/55)
 
 An operator can preview an existing offer for public sale or stockroom placement. The preview checks the whole offer against its current source positions and shows the quantity held back. For an offer that has never been sent to BrickLink, the observed marketplace quantity is unknown. [Offer target preview](https://github.com/abrianbaker80/BrickVault-V2/issues/58)

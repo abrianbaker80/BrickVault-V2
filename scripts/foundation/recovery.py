@@ -62,6 +62,8 @@ SCHEMA_FACTS[15] = SCHEMA_FACTS[14] + ("location_capacity_events", "location_cap
 SCHEMA_FACTS[16] = SCHEMA_FACTS[15]  # The new denomination is part of each existing offers row signature.
 SCHEMA_FACTS[17] = SCHEMA_FACTS[16] + ("set_position_inspections", "position_set_contents")
 
+SCHEMA_FACTS[18] = SCHEMA_FACTS[17] + ("purchase_invoice_components",)
+
 # Only the stopped-copy upgrade uses these column introductions to reconstruct
 # the historical row shape. Backups and restores sign every current column.
 ADDED_COLUMNS = {

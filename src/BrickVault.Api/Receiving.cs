@@ -39,6 +39,11 @@ internal sealed class Receiving(NpgsqlDataSource db)
         {
             revision = await PooledOffers.AdvanceSources(connection, tx, pool, token);
         }
+        else if (request is InvoiceComponentCommand component)
+        {
+            // The insert advances the purchase after checking the revision and invoice currency together.
+            revision = component.ExpectedRevision + 1;
+        }
         else if (request is PurchaseChange change)
         {
             await using var advance = Query(connection, tx, """
@@ -65,6 +70,12 @@ internal sealed class Receiving(NpgsqlDataSource db)
                         VALUES ($1,$2,1,$3,$4,$5,$6,$7)
                         """, id, p.CommandId, p.Reference, p.Source, p.Currency, p.OrderedQuantity,
                         Nullable(NpgsqlDbType.Integer, p.PendingChargeMinor)),
+                    InvoiceComponentCommand i => Query(connection, tx, """
+                        INSERT INTO brickvault.purchase_invoice_components
+                            (id,command_id,purchase_id,expected_revision,component_kind,amount_minor,currency,source)
+                        VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+                        """, id, i.CommandId, i.PurchaseId, i.ExpectedRevision, i.ComponentKind,
+                        Nullable(NpgsqlDbType.Integer, i.AmountMinor), i.Currency, i.Source),
                     DeliveryCommand d => Query(connection, tx, """
                         INSERT INTO brickvault.deliveries(id,command_id,purchase_id,reference,quantity,
                             catalog_id,item_cost_minor,set_contents)
@@ -92,6 +103,7 @@ internal sealed class Receiving(NpgsqlDataSource db)
             throw Rejected("duplicate_receiving_reference", "This purchase or delivery reference already exists.");
         }
         catch (PostgresException ex) when (ex.ConstraintName is
+            "invoice_revision_conflict" or "invoice_currency_mismatch" or
             "receiving_quantity" or "receiving_catalog" or "receiving_catalog_reconfirmation" or
             "receiving_delivery" or "receiving_bin" or "receiving_backing" or "stock_shortage_open" or "reserved_stock_unavailable" or
             "quarantine_capacity_unavailable" or "location_destination_archived" or "location_capacity_exceeded" or
@@ -99,6 +111,8 @@ internal sealed class Receiving(NpgsqlDataSource db)
         {
             throw ex.ConstraintName switch
             {
+                "invoice_revision_conflict" => Rejected("revision_conflict", "This purchase has changed. Reload its current revision."),
+                "invoice_currency_mismatch" => Rejected("invoice_currency_mismatch", "Record the component in the purchase currency."),
                 "location_destination_archived" => LocationRegistry.ArchivedDestination(),
                 "location_capacity_exceeded" => LocationCapacities.Rejection(ex),
                 "stock_shortage_open" => Fault.StockShortageOpen(),
@@ -179,13 +193,15 @@ internal sealed class Receiving(NpgsqlDataSource db)
                 p.Deliveries.Select(d => new DeliveryRow(d.Id, d.Reference, d.Quantity, d.CatalogId, d.CatalogRevision,
                     d.ItemCostMinor, d.IntakeQuantity, d.Placements,d.SetContents)).ToList(), p.Offers, p.Balances)).ToList());
 
-    public async Task<LossReceivingWorkspace> LossSnapshot(CancellationToken token, bool quarantine = false, bool recoveries = false, bool partOuts = false, bool pooledOffers = false)
+    public async Task<LossReceivingWorkspace> LossSnapshot(CancellationToken token, bool quarantine = false,
+        bool recoveries = false, bool partOuts = false, bool pooledOffers = false, bool invoiceComponents = false)
     {
         await using var connection = await db.OpenConnectionAsync(token);
         await using var tx = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
         await Migration.CheckWithin(connection, tx, token);
         await using var clock = Query(connection, tx, "SELECT transaction_timestamp()");
         var asOf = (DateTime)(await clock.ExecuteScalarAsync(token))!;
+        var invoices = await PurchaseInvoices.Read(connection, tx, invoiceComponents, token);
 
         var purchases = await Rows(connection, tx, """
             SELECT id,revision,reference,source,currency,ordered_quantity,pending_charge_minor
@@ -244,10 +260,11 @@ internal sealed class Receiving(NpgsqlDataSource db)
             var all = layers.Select(d => quarantine ? d.Value with { QuarantinedQuantity = d.Quarantined } : d.Value).ToList();
             var supplier = all.Where(d => d.PartOut?.ParentTransformationId is null).ToList();
             var derived = partOuts ? all.Where(d => d.PartOut?.ParentTransformationId is not null).ToList() : null;
+            var balances = Balance(all, supplier, layers.Sum(d => (long)d.Reserved), layers.Sum(d => (long)d.Quarantined),
+                layers.Where(d => d.Value.ItemCostMinor.HasValue).Sum(d => (long)d.Reserved + d.Quarantined), p.Charge);
+            var invoice = invoices is null ? null : PurchaseInvoice.From(invoices[p.Id].ToList(), supplier, balances.KnownItemCostMinor);
             return new LossPurchaseRow(p.Id, p.Revision, p.Reference, p.Source, p.Currency, p.Ordered, p.Charge,
-                supplier, offers[p.Id].ToList(), Balance(all, supplier, layers.Sum(d => (long)d.Reserved),
-                    layers.Sum(d => (long)d.Quarantined),
-                    layers.Where(d => d.Value.ItemCostMinor.HasValue).Sum(d => (long)d.Reserved + d.Quarantined), p.Charge), derived);
+                supplier, offers[p.Id].ToList(), balances, derived, invoice);
         }).ToList());
     }
 

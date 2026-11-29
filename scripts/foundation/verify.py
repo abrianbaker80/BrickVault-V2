@@ -313,6 +313,15 @@ def migration_test(s):
         "An interrupted pooled offer upgrade changed the previous database.",
     )
     s.sql("ALTER TABLE brickvault.draft_backing_withdrawals DROP CONSTRAINT draft_backing_withdrawal_offer_total", db, "bv_migrator")
+    s.migrate(db, to=17)
+    s.sql("CREATE TABLE brickvault.purchase_invoice_components(test boolean)", db, "bv_migrator")
+    expected_failure(lambda: s.migrate(db))
+    require(
+        s.sql("SELECT max(version) FROM brickvault.schema_version", db) == "17"
+        and s.sql(inspect, db) == expected,
+        "An interrupted invoice upgrade changed the previous database.",
+    )
+    s.sql("DROP TABLE brickvault.purchase_invoice_components", db, "bv_migrator")
     s.migrate(db)
     s.grants(db)
     require(
@@ -326,11 +335,11 @@ def migration_test(s):
     )
     expected_failure(lambda: s.migrate(db))
     require(
-        s.sql("SELECT count(*) FROM brickvault.schema_version", db) == "17",
+        s.sql("SELECT count(*) FROM brickvault.schema_version", db) == "18",
         "Version ledger changed unexpectedly.",
     )
     print(
-        "Migrations through v17, interrupted upgrade rollback, checksum rejection: passed.",
+        "Migrations through v18, interrupted upgrade rollback, checksum rejection: passed.",
         flush=True,
     )
 
@@ -356,6 +365,13 @@ def qualify_staged_upgrade(lab, port, source_version):
 
             basis = "HUF" if source_version == 15 else "USD"
             records = seed_opening_position(original, fixture, basis, independent_price=source_version >= 16)
+            if source_version == 17:
+                # Older purchases could record an amount and acquisition source, but no charge kind.
+                original.sql(f"""
+                    UPDATE brickvault.purchases SET pending_charge_minor=125 WHERE id='{records[0]}';
+                    INSERT INTO brickvault.audit(command_id,actor)
+                        SELECT command_id,'operator' FROM brickvault.purchases WHERE id='{records[0]}';
+                """, role="bv_migrator")
             if source_version >= 4:
                 from verify_transfer import seed_previous_transfer
 
@@ -382,7 +398,7 @@ def qualify_staged_upgrade(lab, port, source_version):
         qualify_windows_pg_stop(original)
     stage_upgrade(original, output)
     candidate = Instance(output / "instance")
-    for inst, schema in ((candidate, "17"), (original, str(source_version))):
+    for inst, schema in ((candidate, "18"), (original, str(source_version))):
         inst.pg_start()
         try:
             require(
@@ -416,6 +432,17 @@ def qualify_staged_upgrade(lab, port, source_version):
                     JOIN brickvault.commands c ON c.command_id=o.command_id
                     WHERE o.id='{records[2]}'
                 """, role="bv_api") == "t", "The original source revision or the API's inspection permissions changed.")
+            if source_version == 17:
+                require(inst.sql(f"""
+                    SELECT pending_charge_minor=125 AND source='Training purchase'
+                    FROM brickvault.purchases WHERE id='{records[0]}'
+                """, role="bv_api") == "t", "The original unclassified purchase charge changed during upgrade.")
+                if inst is candidate:
+                    require(inst.sql("""
+                        SELECT NOT EXISTS (SELECT 1 FROM brickvault.purchase_invoice_components)
+                            AND NOT has_table_privilege('bv_api','brickvault.purchase_invoice_components','UPDATE,DELETE')
+                            AND NOT has_table_privilege('bv_worker','brickvault.purchase_invoice_components','SELECT')
+                    """) == "t", "A historical charge was reclassified or given unsafe access.")
             if source_version >= 8:
                 require(
                     inst.sql("SELECT count(*) FROM brickvault.recount_tasks WHERE observation_id IS NOT NULL") == "1",
@@ -785,7 +812,7 @@ def verify(port):
     qualify_listener_probe()
     with keep_verifier_awake(), tempfile.TemporaryDirectory(prefix="bv-m2-qualification-") as tmp:
         lab = Path(tmp)
-        for source_version in range(2, 17):
+        for source_version in range(2, 18):
             qualify_staged_upgrade(lab, port, source_version)
         from verify_pooled_offers import qualify_set_workspace
         qualify_set_workspace(lab, port, init, Browser, run_workbench_tests, poll)
@@ -1016,7 +1043,8 @@ def verify(port):
             testdb = "bv_m2_test_contract"
             part_out_db = "bv_m2_test_part_out"
             pool_db = "bv_m2_test_pooled_offers"
-            for database in (testdb, part_out_db, pool_db):
+            invoice_db = "bv_m2_test_invoice_components"
+            for database in (testdb, part_out_db, pool_db, invoice_db):
                 s.create_db(database)
                 s.migrate(database)
                 s.grants(database)
@@ -1024,6 +1052,7 @@ def verify(port):
             testenv["BV_TEST_DB"] = testenv["BV_DB"]
             testenv["BV_TEST_PART_OUT_DB"] = s.app_env("bv_api", part_out_db)["BV_DB"]
             testenv["BV_TEST_POOL_DB"] = s.app_env("bv_api", pool_db)["BV_DB"]
+            testenv["BV_TEST_INVOICE_DB"] = s.app_env("bv_api", invoice_db)["BV_DB"]
             project = ROOT / "tests/BrickVault.Api.Tests"
             subprocess.run(
                 [DOTNET, "restore", project, "--locked-mode"],

@@ -123,7 +123,7 @@ try
         return Results.NoContent();
     });
     api.MapGet("/workspace", (HttpContext c, CancellationToken ct) =>
-        references.Workspace(ct, c.Request.Query["audit"] == "all", SetContentsContract.Negotiate(c)));
+        references.Workspace(ct, c.Request.Query["audit"] == "all", SetContentsContract.Negotiate(c), PurchaseInvoices.Negotiate(c)));
     api.MapPost("/catalog", (HttpContext c, CancellationToken ct) => Save<CatalogCommand>(c, references.Save, ct));
     api.MapPost("/locations", (HttpContext c, CancellationToken ct) => Save<LocationCommand>(c, references.Save, ct));
     api.MapGet("/locations/registry", (Guid? after, int? limit, bool? capacity, CancellationToken ct) =>
@@ -149,7 +149,8 @@ try
     api.MapGet("/receiving/offers/{offerId:guid}/target-preview", offerTargets.Get);
     api.MapGet("/receiving/current", async (HttpContext c, CancellationToken ct) =>
         c.Request.Query["losses"] == "true"
-            ? (object)await receiving.LossSnapshot(ct, c.Request.Query["quarantine"] == "true", c.Request.Query["recoveries"] == "true", c.Request.Query["partOuts"] == "true", PooledOffers.Supported(c.Request, receiving: true))
+            ? (object)await receiving.LossSnapshot(ct, c.Request.Query["quarantine"] == "true", c.Request.Query["recoveries"] == "true",
+                c.Request.Query["partOuts"] == "true", PooledOffers.Supported(c.Request, receiving: true), PurchaseInvoices.Negotiate(c))
             : await receiving.CurrentSnapshot(c.Request.Query["holds"] == "true", ct)).WithSetDetails().WithPoolProof(receiving: true).WithOfferPrices();
     api.MapGet("/receiving/bins/{locationId:guid}/positions/{positionId:guid}/holds",
         (Guid locationId, Guid positionId, Guid? after, int? limit, Guid? commandId, bool? quarantine, CancellationToken ct) =>
@@ -233,6 +234,7 @@ try
     api.MapPost("/receiving/transfers", (HttpContext c, CancellationToken ct) =>
         Save<TransferCommand>(c, transfers.Save, ct, TransferCommand.MaxRequestBodyBytes));
     api.MapPost("/receiving/purchases", (HttpContext c, CancellationToken ct) => Save<PurchaseCommand>(c, receiving.Save, ct));
+    api.MapPost("/receiving/invoice-components", (HttpContext c, CancellationToken ct) => Save<InvoiceComponentCommand>(c, receiving.Save, ct));
     api.MapPost("/receiving/deliveries", (HttpContext c, CancellationToken ct) => Save<DeliveryCommand>(c, receiving.Save, ct));
     api.MapPost("/receiving/putaway", (HttpContext c, CancellationToken ct) => Save<PutawayCommand>(c, receiving.Save, ct));
     api.MapPost("/receiving/offers", (HttpContext c, CancellationToken ct) => Save<OfferCommand>(c,
@@ -270,8 +272,10 @@ try
     api.MapGet("/diagnostics/{correlationId:guid}", async (Guid correlationId, HttpContext c, CancellationToken ct) =>
     {
         var supportsContents = SetContentsContract.Negotiate(c);
+        var supportsInvoices = PurchaseInvoices.Negotiate(c);
         var diagnostic = await references.Diagnostic(correlationId, ct);
         if (!supportsContents && diagnostic.Kind is "set-inspection" or PooledOfferConfirmation.Unapplied) throw SetContentsContract.Upgrade();
+        if (!supportsInvoices && diagnostic.Kind == "invoice-component") throw PurchaseInvoices.Upgrade();
         return diagnostic;
     });
     api.MapGet("/export", async (HttpContext c, CancellationToken ct) =>

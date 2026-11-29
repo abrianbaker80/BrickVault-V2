@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import type { Catalog, Purchase, ReceivingWorkspace } from './api'
+import type { Catalog, Dispatch, Purchase, ReceivingWorkspace } from './api'
 import { draftBackingLink, partOutLink } from './countLinks'
 import { itemLabel, receiptCost, recordedOfferPrice } from './receiving'
 import { backingSummary, purchasePositions } from './pooledOffers'
 import { contentLabel, inspectionLink } from './setContents'
 import OfferTargetPreview from './OfferTargetPreview.vue'
-const props = defineProps<{ purchase: Purchase; stock: ReceivingWorkspace; catalog: Catalog[]; workspaceId: string; ready: boolean }>()
+import PurchaseInvoice from './PurchaseInvoice.vue'
+const props = defineProps<{ purchase: Purchase; stock: ReceivingWorkspace; catalog: Catalog[]; workspaceId: string; ready: boolean; enabled: boolean; uncertain: boolean; dispatch: Dispatch }>()
 const emit = defineEmits<{ failure: [reason: unknown]; refresh: [] }>()
 const selectedOfferId = ref('')
 const selectedOffer = computed(() => props.purchase.offers.find(offer => offer.id === selectedOfferId.value))
@@ -53,12 +54,16 @@ const amount = (value: number | string | null) => receiptCost(value, props.purch
       <header class="panel-head"><h2 id="cost-title">Cost coverage</h2></header>
       <dl class="details finance-details">
         <dt>Known item costs</dt><dd>{{ amount(balances.knownItemCostMinor) }}</dd>
-        <dt>Charge awaiting allocation</dt><dd>{{ amount(purchase.pendingChargeMinor) }}</dd>
-        <dt>Known purchase components</dt><dd>{{ amount(balances.knownPurchaseComponentsMinor) }}</dd>
+        <template v-if="!purchase.invoice">
+          <dt>Charge awaiting allocation</dt><dd>{{ amount(purchase.pendingChargeMinor) }}</dd>
+          <dt>Known purchase components</dt><dd>{{ amount(balances.knownPurchaseComponentsMinor) }}</dd>
+        </template>
         <dt>Free units with known item cost</dt><dd>{{ balances.knownCostFreeQuantity }} of {{ balances.free }}</dd>
         <dt>Free units with unknown item cost</dt><dd>{{ balances.unknownCostFreeQuantity }}</dd>
       </dl>
     </section>
+    <PurchaseInvoice v-if="purchase.invoice" :purchase="purchase" :workspace-id="workspaceId"
+      :enabled="enabled" :uncertain="uncertain" :dispatch="dispatch" />
     <section class="panel" role="region" aria-labelledby="offers-title">
       <header class="panel-head"><h2 id="offers-title">Price and publication</h2><span class="tag">Internal only</span></header>
       <dl class="details finance-details">

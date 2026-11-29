@@ -2,6 +2,8 @@
 
 ## M3 receiving
 
+- Receiving now records freight, fees and supplier discounts as separate purchase invoice entries. Each entry keeps its source. Workbench shows the known invoice total, the unapplied balance and any unknown amounts. [Purchase invoice entries](https://github.com/abrianbaker80/BrickVault-V2/issues/60)
+
 - Operators can preview how much of a saved offer would go on public sale, into the BrickLink stockroom, or stay held back. The preview uses the offer’s current backing across all purchases. [Offer target preview](https://github.com/abrianbaker80/BrickVault-V2/issues/58)
 
 - Receiving records a set’s original box and printed instructions separately. Operators can prepare distinct drafts for different contents and select matching stock from more than one purchase. Each contributing purchase keeps its own costs, currency and receipt history. [Set contents and offer backing](https://github.com/abrianbaker80/BrickVault-V2/issues/55)

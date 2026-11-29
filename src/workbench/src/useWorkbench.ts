@@ -320,6 +320,16 @@ export function useWorkbench(page: Ref<string>) {
           if (entry && (entry.kind !== command.kind || entry.revision !== command.body.expectedRevision + 1 ||
               (command.body.id && entry.entityId !== command.body.id))) throw new Error('Reference receipt mismatch')
           committed = entry
+        } else if (command.kind === 'invoice-component') {
+          const body = command.body
+          const stock = await api.receiving()
+          const purchase = stock.purchases.find(p => p.id === body.purchaseId)
+          if (!stock.complete || !stock.invoiceSupported || !purchase?.invoice || purchase.currency !== body.currency)
+            throw new ContractFailure()
+          const entry = purchase.invoice.components.find(row => row.commandId === body.commandId)
+          if (entry && (entry.revision !== body.expectedRevision + 1 || entry.componentKind !== body.componentKind ||
+              entry.amountMinor !== body.amountMinor || entry.source !== body.source)) throw new ContractFailure()
+          committed = entry
         } else if (command.kind === 'pooled-offer') {
           const originalSession = await api.session()
           if (checking !== generation || originalSession.workspaceId !== command.workspaceId) return
@@ -444,9 +454,10 @@ export function useWorkbench(page: Ref<string>) {
       } else if (reason instanceof ApiFailure && reason.detail?.code === 'workspace_mismatch') {
         await refresh()
         error.value = 'The workspace changed. The original command is held for its issuing workspace.'
-      } else if (command.kind === 'pooled-offer' && !firstAttempt && reason instanceof ApiFailure &&
+      } else if ((command.kind === 'pooled-offer' || command.kind === 'invoice-component') && !firstAttempt && reason instanceof ApiFailure &&
           reason.status === 409 && reason.detail?.code === 'command_mismatch') {
-        error.value = 'Confirmation is still pending. The recorded request differs from the original offer. Reference ' +
+        const original = command.kind === 'pooled-offer' ? 'offer' : 'invoice entry'
+        error.value = 'Confirmation is still pending. The recorded request differs from the original ' + original + '. Reference ' +
           reason.detail.correlationId + '.'
         readState.value = 'disconnected'
       } else if (reason instanceof ApiFailure && reason.detail && (confirmsCapacityRejection(command,reason) ||
@@ -457,7 +468,7 @@ export function useWorkbench(page: Ref<string>) {
             'set_inspection_committed','set_inspection_quantity','set_inspection_bin','invalid_set_inspection',
             'invalid_location_capacity','invalid_location_label','invalid_location_archive','invalid_location_registry_command','duplicate_location_label','location_destination_archived',
             'location_archive_stock_changed','location_already_archived','location_label_mismatch','invalid_reference', 'duplicate_reference', 'invalid_receiving', 'duplicate_receiving_reference',
-            'revision_conflict', 'command_mismatch', 'catalog_ineligible', 'catalog_reconfirmation_required', 'bin_confirmation_mismatch',
+            'revision_conflict', 'command_mismatch', 'invoice_currency_mismatch', 'catalog_ineligible', 'catalog_reconfirmation_required', 'bin_confirmation_mismatch',
             'quantity_unavailable', 'delivery_mismatch', 'backing_mismatch', 'invalid_transfer', 'transfer_source_mismatch',
             'transfer_bin_confirmation_mismatch', 'transfer_quantity_unavailable', 'transfer_backing_unavailable', 'transfer_all_backing_requires_full', 'unknown_location',
             'invalid_count', 'count_position_mismatch', 'count_bin_confirmation_mismatch', 'stock_shortage_open', 'invalid_hold', 'hold_position_mismatch',
