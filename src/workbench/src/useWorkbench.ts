@@ -322,13 +322,21 @@ export function useWorkbench(page: Ref<string>) {
           committed = entry
         } else if (command.kind === 'invoice-component') {
           const body = command.body
+          const originalSession = await api.session()
+          if (checking !== generation || originalSession.workspaceId !== command.workspaceId) return
           const stock = await api.receiving()
+          if (checking !== generation) return
           const purchase = stock.purchases.find(p => p.id === body.purchaseId)
           if (!stock.complete || !stock.invoiceSupported || !purchase?.invoice || purchase.currency !== body.currency)
             throw new ContractFailure()
           const entry = purchase.invoice.components.find(row => row.commandId === body.commandId)
           if (entry && (entry.revision !== body.expectedRevision + 1 || entry.componentKind !== body.componentKind ||
               entry.amountMinor !== body.amountMinor || entry.source !== body.source)) throw new ContractFailure()
+          // A delayed original can still commit against the revision in this snapshot.
+          if (!entry && purchase.revision <= body.expectedRevision) {
+            error.value = 'The retry was too large. The original invoice entry is still pending. Retry this same command to confirm it.'
+            return
+          }
           committed = entry
         } else if (command.kind === 'pooled-offer') {
           const originalSession = await api.session()

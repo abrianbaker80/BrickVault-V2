@@ -117,6 +117,70 @@ test('signed invoice totals format without rounding even above the JavaScript sa
   expect(money('-9007199254740993','JPY')).toMatch(/-JPY\s*9,007,199,254,740,993/)
 })
 
+for (const delayedCommits of [true, false]) {
+  test('a size-rejected invoice retry ' + (delayedCommits ? 'keeps a delayed original pending' : 'releases a superseded revision'), async ({page}) => {
+    const f = await fixture(page)
+    await page.goto('/#receiving/' + f.paid.purchaseId)
+    const panel = page.getByRole('region', {name:'Purchase invoice'})
+    const pending = page.getByRole('region', {name:'Pending confirmations'})
+    const retry = pending.getByRole('button', {name:'Retry command'})
+    const endpoint = '/api/v1/receiving/invoice-components'
+    const headers = {...f.headers, 'Content-Type':'application/json'}
+    await startEntry(panel,'freight','1.20','Fictional carrier bill')
+    let original = ''
+    await page.route('**'+endpoint, async route => {
+      original = route.request().postData()!
+      await route.abort('connectionreset')
+    }, {times:1})
+    await panel.getByRole('button', {name:'Save invoice entry'}).click()
+    await expect(pending).toContainText('Fictional carrier bill')
+    const body = JSON.parse(original)
+    await page.reload()
+    await expect(pending).toContainText(body.commandId)
+    if (!delayedCommits) {
+      await f.write('receiving/invoice-components', body.expectedRevision, {purchaseId:body.purchaseId,
+        currency:body.currency, componentKind:'fee', amountMinor:0, source:'Separate waived fee'})
+    }
+    await page.route('**'+endpoint, async route => {
+      expect(route.request().postData()).toBe(original)
+      const postData = original + ' '.repeat(16384)
+      const oversized = await route.fetch({postData, headers:{...route.request().headers(), 'content-length':String(Buffer.byteLength(postData))}})
+      expect(oversized.status()).toBe(413)
+      expect((await oversized.json()).code).toBe('request_too_large')
+      await route.fulfill({response:oversized})
+      await oversized.dispose()
+    }, {times:1})
+    await retry.click()
+    if (!delayedCommits) {
+      await expect(panel.getByRole('button', {name:'Add invoice entry'})).toBeEnabled()
+      await expect(pending).toHaveCount(0)
+      const rejected = await page.request.post(endpoint, {headers, data:original})
+      expect(rejected.status()).toBe(409)
+      expect((await rejected.json()).code).toBe('revision_conflict')
+      const [purchase] = await purchases(page,[body.purchaseId])
+      expect(purchase.invoice!.components.map(row => row.source)).toEqual(['Separate waived fee'])
+      return
+    }
+    await expect(page.getByRole('alert')).toContainText('original invoice entry is still pending')
+    await expect(pending).toContainText(body.commandId)
+    await expect(panel.getByRole('button', {name:'Add invoice entry'})).toBeDisabled()
+    const late = await page.request.post(endpoint, {headers, data:original})
+    expect(late.status()).toBe(200)
+    const receipt = await late.json()
+    await page.reload()
+    await expect(pending).toContainText(body.commandId)
+    const replay = page.waitForResponse(response => response.url().endsWith(endpoint) && response.request().method() === 'POST')
+    await retry.click()
+    const confirmed = await replay
+    expect(confirmed.request().postData()).toBe(original)
+    expect(await confirmed.json()).toEqual(receipt)
+    await expect(pending).toHaveCount(0)
+    await expect(panel.getByRole('listitem').filter({hasText:'Fictional carrier bill'})).toHaveCount(1)
+    const [purchase] = await purchases(page,[body.purchaseId])
+    expect(purchase.revision).toBe(body.expectedRevision + 1)
+  })
+}
+
 test('Workbench requires consistent totals and server support before offering invoice entry', async ({page}) => {
   const f = await fixture(page)
   const current = '**/api/v1/receiving/current?**'

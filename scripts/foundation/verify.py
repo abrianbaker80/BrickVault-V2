@@ -364,7 +364,8 @@ def qualify_staged_upgrade(lab, port, source_version):
             from verify_transfer import seed_opening_position
 
             basis = "HUF" if source_version == 15 else "USD"
-            records = seed_opening_position(original, fixture, basis, independent_price=source_version >= 16)
+            records = seed_opening_position(original, fixture, basis, independent_price=source_version >= 16,
+                                            inspected_set=source_version >= 17)
             if source_version == 17:
                 # Older purchases could record an amount and acquisition source, but no charge kind.
                 original.sql(f"""
@@ -413,10 +414,11 @@ def qualify_staged_upgrade(lab, port, source_version):
             if inst is candidate and source_version >= 3:
                 offer_currency = "IQD" if source_version >= 16 else basis
                 was_verified = "true" if source_version >= 16 else "false"
+                contents_check = "set_contents=3" if source_version >= 17 else "set_contents IS NULL"
                 require(
                     inst.sql(f"""
                         SELECT currency='{offer_currency}' AND price_scale_verified={was_verified}
-                            AND unit_price_minor=150 AND set_contents IS NULL
+                            AND unit_price_minor=150 AND {contents_check}
                             AND NOT has_column_privilege('bv_api','brickvault.offers','currency','UPDATE')
                             AND NOT has_column_privilege('bv_worker','brickvault.offers','currency','SELECT')
                         FROM brickvault.offers WHERE id='{records[2]}'
