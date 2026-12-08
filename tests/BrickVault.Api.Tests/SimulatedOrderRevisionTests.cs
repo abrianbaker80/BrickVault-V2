@@ -114,6 +114,21 @@ public sealed class SimulatedOrderRevisionTests
     }
 
     [Fact]
+    public void MalformedPropertyNamesProduceReviewDuringDocumentParsing()
+    {
+        var original = HeaderBytes(2, 2, 5, 2);
+        var badHeader = Encoding.UTF8.GetString(original).Replace("buyer_name", "\\uD800");
+        var fault = Assert.Throws<OrderPayloadFault>(() => SimulatedOrderDetailClient.DecodeHeader(Encoding.UTF8.GetBytes(badHeader), OrderId));
+        Assert.Equal("invalid-response", fault.Reason);
+
+        var header = SimulatedOrderDetailClient.DecodeHeader(original, OrderId);
+        var badLot = LotA.Replace("description", "\\uD800");
+        var result = ReadItems(header, $"[[{badLot}],[{LotB}]]");
+        Assert.Equal(("items", "invalid-response"), (result.Stage, result.Reason));
+        Assert.Null(result.Snapshot);
+    }
+
+    [Fact]
     public void MissingOrIncoherentEvidenceCannotBecomeAnAcceptedEmptyOrder()
     {
         var header = SimulatedOrderDetailClient.DecodeHeader(HeaderBytes(2, 2, 5, 2), OrderId);

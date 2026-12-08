@@ -125,8 +125,12 @@ internal sealed partial class SimulatedOrderDetailClient(int port) : IDisposable
         catch (JsonException) { return new(null, "items", "invalid-response", header.SimulatorRevision, observed); }
     }
 
-    private static JsonDocument Parse(byte[] bytes) => JsonDocument.Parse(bytes,
-        new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 16 });
+    private static JsonDocument Parse(byte[] bytes)
+    {
+        try { return JsonDocument.Parse(bytes, new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 16 }); }
+        // Duplicate-key validation decodes property names and rejects invalid UTF-16 escapes here.
+        catch (InvalidOperationException) { throw Invalid(); }
+    }
 
     private static void CheckItemOrderIds(JsonElement data, long orderId)
     {
