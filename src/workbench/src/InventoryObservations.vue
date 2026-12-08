@@ -16,6 +16,7 @@ const cursors = ref<string[]>([])
 const older = ref<InventoryObservationPage>()
 const olderError = ref('')
 const historyHeading = ref<HTMLElement>()
+const historyTitle = 'Sweep history'
 const cursor = computed(() => cursors.value.at(-1) || '')
 const history = computed(() => cursor.value ? older.value : first.value)
 const selectedTitle = computed(() => {
@@ -109,12 +110,12 @@ function reasonText(reason: InventoryScopeRead['reason']) {
       <a :href="'#observations/' + latest.id">View latest attempt</a>
     </aside>
     <p v-if="first && !first.latestComplete && latest" class="message" role="status">A complete sweep has yet to be recorded.</p>
-    <section v-if="first && !latest && !sweepId" class="panel" aria-label="Sweep history">
+    <section v-if="first && !latest && !sweepId" class="panel" :aria-label="historyTitle">
       <div class="empty"><strong>No sweeps recorded.</strong><p>Lot observations will appear after the simulator inventory is read.</p></div>
     </section>
     <div v-if="target || latest" class="observation-layout">
-      <section class="panel" aria-labelledby="observation-title">
-        <header class="panel-head"><h2 id="observation-title" ref="detailHeading" tabindex="-1">{{ selectedTitle }}</h2>
+      <section class="panel" :aria-label="selectedTitle">
+        <header class="panel-head"><h2 ref="detailHeading" tabindex="-1">{{ selectedTitle }}</h2>
           <a v-if="sweepId && first?.latestComplete" href="#observations">View latest complete sweep</a>
         </header>
         <p v-if="detailError" class="warning" role="alert">{{ detailError }} <span v-if="detail">Showing the last verified read of this sweep.</span></p>
@@ -148,8 +149,8 @@ function reasonText(reason: InventoryScopeRead['reason']) {
           <p v-else class="empty">{{ detail.attempt.status === 'complete' ? 'Both scopes were read and contained no lots.' : 'No lots were recorded in this attempt.' }}</p>
         </template>
       </section>
-      <section class="panel" aria-labelledby="history-title">
-        <header class="panel-head"><h2 id="history-title" ref="historyHeading" tabindex="-1">Sweep history</h2></header>
+      <section class="panel" :aria-label="historyTitle">
+        <header class="panel-head"><h2 ref="historyHeading" tabindex="-1">{{ historyTitle }}</h2></header>
         <p v-if="olderError" class="warning" role="alert">{{ olderError }}</p>
         <ul v-if="history?.attempts.length" class="history">
           <li v-for="attempt in history.attempts" :key="attempt.id">
