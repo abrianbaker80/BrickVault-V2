@@ -44,12 +44,12 @@ public sealed class SimulatedOrderRevisionTests
         var current = Revision(Candidate(2, 2, $"[[{LotA}],[{LotB}]]"));
         var reordered = Candidate(3, 2, $"[[{LotB}],[{LotA.Replace("1.2300", "1.23")}]]");
         var grouped = Candidate(4, 1, $"[[{LotA},{LotB}]]");
-        Assert.Equal("unchanged", OrderRevisions.Decide(Valid(reordered), current, 2).Status);
-        Assert.Equal("accepted", OrderRevisions.Decide(Valid(grouped), current, 3).Status);
-        Assert.Equal(("review", "revision-conflict", "coherence"), OrderRevisions.Decide(Valid(grouped with { SimulatorRevision = 3 }), current, 3));
+        Assert.Equal("unchanged", OrderRevisions.Decide(Valid(reordered), current, 2, 2).Status);
+        Assert.Equal("accepted", OrderRevisions.Decide(Valid(grouped), current, 3, 3).Status);
+        Assert.Equal(("review", "revision-conflict", "coherence"), OrderRevisions.Decide(Valid(grouped with { SimulatorRevision = 3 }), current, 3, 3));
         var groupedRevision = Revision(grouped);
         var reversedLines = Candidate(5, 1, $"[[{LotB},{LotA}]]");
-        Assert.Equal("unchanged", OrderRevisions.Decide(Valid(reversedLines), groupedRevision, 4).Status);
+        Assert.Equal("unchanged", OrderRevisions.Decide(Valid(reversedLines), groupedRevision, 4, 4).Status);
     }
 
     [Fact]
@@ -58,14 +58,59 @@ public sealed class SimulatedOrderRevisionTests
         var original = Candidate(1, 2, $"[[{LotA}],[{LotB}]]");
         var identicalAtFour = original with { SimulatorRevision = 4 };
         var accepted = Revision(original);
-        Assert.Equal("unchanged", OrderRevisions.Decide(Valid(identicalAtFour), accepted, 1).Status);
+        Assert.Equal("unchanged", OrderRevisions.Decide(Valid(identicalAtFour), accepted, 1, 1).Status);
 
         var changed = Candidate(3, 2, $"[[{LotA.Replace("Box included", "Manual included")}],[{LotB}]]");
-        Assert.Equal(("stale", "older-revision", "coherence"), OrderRevisions.Decide(Valid(changed), accepted, 4));
-        Assert.Equal("review", OrderRevisions.Decide(Valid(changed with { SimulatorRevision = 4 }), accepted, 4).Status);
+        Assert.Equal(("stale", "older-revision", "coherence"), OrderRevisions.Decide(Valid(changed), accepted, 4, 4));
+        Assert.Equal("review", OrderRevisions.Decide(Valid(changed with { SimulatorRevision = 4 }), accepted, 4, 4).Status);
         changed = changed with { SimulatorRevision = 5 };
-        Assert.Equal("accepted", OrderRevisions.Decide(Valid(changed), accepted, 4).Status);
-        Assert.Equal("accepted", OrderRevisions.Decide(Valid(original with { SimulatorRevision = 6 }), Revision(changed), 5).Status);
+        Assert.Equal("accepted", OrderRevisions.Decide(Valid(changed), accepted, 4, 4).Status);
+        Assert.Equal("accepted", OrderRevisions.Decide(Valid(original with { SimulatorRevision = 6 }), Revision(changed), 5, 5).Status);
+    }
+
+    [Fact]
+    public void IncompleteReadFencesOlderSnapshotEvenWithoutAnAcceptedRevision()
+    {
+        var failedAtFour = new OrderReadResult(null, "items", "http-error", 4);
+        var current = Candidate(2, 2, $"[[{LotA}],[{LotB}]]");
+        Assert.Equal(("review", "http-error", "items"), OrderRevisions.Decide(failedAtFour, null, 5, null));
+        Assert.Equal(("stale", "older-revision", "coherence"), OrderRevisions.Decide(Valid(current), null, failedAtFour.SimulatorRevision, null));
+        Assert.Equal("accepted", OrderRevisions.Decide(Valid(current with { SimulatorRevision = 4 }), null, failedAtFour.SimulatorRevision, null).Status);
+    }
+
+    [Fact]
+    public void CrossingMarkersFenceOlderCoherentReadsAndPreserveBothTrustedObservations()
+    {
+        var header = SimulatedOrderDetailClient.DecodeHeader(HeaderBytes(6, 2, 5, 2), OrderId);
+        var crossed = SimulatedOrderDetailClient.DecodeItems(Envelope(8, 2, $"[[{LotA}],[{LotB}]]"), OrderId, header);
+        Assert.Equal(("incoherent-revision", 6, 8, 8), (crossed.Reason, crossed.HeaderSimulatorRevision, crossed.ItemsSimulatorRevision, crossed.SimulatorRevision));
+
+        var accepted = Revision(Candidate(5, 2, $"[[{LotA}],[{LotB}]]"));
+        var change = Candidate(7, 2, $"[[{LotA.Replace("Box included", "Manual included")}],[{LotB}]]");
+        Assert.Equal("stale", OrderRevisions.Decide(Valid(change), accepted, crossed.SimulatorRevision, 5).Status);
+        Assert.Equal("accepted", OrderRevisions.Decide(Valid(change with { SimulatorRevision = 8 }), accepted, crossed.SimulatorRevision, 5).Status);
+        Assert.Equal("review", OrderRevisions.Decide(Valid(change with { SimulatorRevision = 8 }), accepted, crossed.SimulatorRevision, 8).Status);
+
+        var wrong = SimulatedOrderDetailClient.DecodeItems(Envelope(12, 2, $"[[{LotA}],[{LotB}]]", 71001), OrderId, header);
+        Assert.Equal(("mismatched-order", 6, (int?)null, 6), (wrong.Reason, wrong.HeaderSimulatorRevision, wrong.ItemsSimulatorRevision, wrong.SimulatorRevision));
+        var wrongRow = SimulatedOrderDetailClient.DecodeItems(Envelope(12, 2, $"[[],[{LotB.Insert(1, "\"order_id\":71001,")}]]"), OrderId, header);
+        Assert.Equal(("mismatched-order", (int?)null, 6), (wrongRow.Reason, wrongRow.ItemsSimulatorRevision, wrongRow.SimulatorRevision));
+    }
+
+    [Theory]
+    [InlineData("\\uD800")]
+    [InlineData("\\uDC00")]
+    public void InvalidEscapedSurrogatesInHeaderAndLineProduceReview(string surrogate)
+    {
+        var headerBytes = HeaderBytes(6, 2, 5, 2);
+        var malformed = Encoding.UTF8.GetString(headerBytes).Replace("PAID", surrogate);
+        var headerFault = Assert.Throws<OrderPayloadFault>(() => SimulatedOrderDetailClient.DecodeHeader(Encoding.UTF8.GetBytes(malformed), OrderId));
+        Assert.Equal(("invalid-response", 6), (headerFault.Reason, headerFault.ObservedRevision));
+
+        var header = SimulatedOrderDetailClient.DecodeHeader(headerBytes, OrderId);
+        var items = ReadItems(header, $"[[{LotA.Replace("Box included", surrogate)}],[{LotB}]]");
+        Assert.Equal(("review", "invalid-response", "items"), OrderRevisions.Decide(items, null, null, null));
+        Assert.Equal((6, 6), (items.HeaderSimulatorRevision, items.ItemsSimulatorRevision));
     }
 
     [Fact]
@@ -91,7 +136,7 @@ public sealed class SimulatedOrderRevisionTests
         snapshot.Header.Status, snapshot.Header.TotalCount, snapshot.Header.UniqueCount, snapshot.BatchCount, snapshot.Header.DateOrdered,
         snapshot.Header.Cost, snapshot.Lines);
 
-    private static OrderReadResult Valid(OrderSnapshot snapshot) => new(snapshot, null, null, snapshot.SimulatorRevision);
+    private static OrderReadResult Valid(OrderSnapshot snapshot) => new(snapshot, null, null, snapshot.SimulatorRevision, snapshot.SimulatorRevision);
 
     private static OrderSnapshot Candidate(int version, int batches, string items) => Assert.IsType<OrderSnapshot>(ReadItems(
         SimulatedOrderDetailClient.DecodeHeader(HeaderBytes(version, batches, 5, 2), OrderId), items).Snapshot);

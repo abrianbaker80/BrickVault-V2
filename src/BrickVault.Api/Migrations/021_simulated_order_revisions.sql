@@ -9,6 +9,14 @@ CREATE TABLE brickvault.sim_order_read_requests (
 
 CREATE INDEX sim_order_read_requests_history ON brickvault.sim_order_read_requests (order_id, sequence_no DESC);
 
+-- Witness the header before requesting items so interruption cannot discard a trusted marker.
+CREATE TABLE brickvault.sim_order_read_headers (
+    request_id uuid PRIMARY KEY REFERENCES brickvault.sim_order_read_requests(id),
+    simulator_revision integer NOT NULL CHECK (simulator_revision > 0),
+    observed_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    UNIQUE (request_id,simulator_revision)
+);
+
 CREATE TABLE brickvault.sim_order_revisions (
     order_id bigint NOT NULL,
     revision integer NOT NULL CHECK (revision > 0),
@@ -37,15 +45,20 @@ CREATE TABLE brickvault.sim_order_read_attempts (
     reason text,
     stage text CHECK (stage IN ('header','items','coherence')),
     simulator_revision integer CHECK (simulator_revision > 0),
+    header_simulator_revision integer CHECK (header_simulator_revision > 0),
+    items_simulator_revision integer CHECK (items_simulator_revision > 0),
     revision integer,
     FOREIGN KEY (request_id,order_id) REFERENCES brickvault.sim_order_read_requests (id,order_id),
+    FOREIGN KEY (request_id,header_simulator_revision) REFERENCES brickvault.sim_order_read_headers (request_id,simulator_revision),
     FOREIGN KEY (order_id,revision) REFERENCES brickvault.sim_order_revisions (order_id,revision),
+    CHECK (simulator_revision IS NOT DISTINCT FROM greatest(header_simulator_revision,items_simulator_revision)),
+    CHECK (status NOT IN ('accepted','unchanged','stale') OR
+        (simulator_revision IS NOT NULL AND header_simulator_revision IS NOT DISTINCT FROM items_simulator_revision)),
     CHECK (CASE status
-        WHEN 'accepted' THEN reason IS NULL AND stage IS NULL AND simulator_revision IS NOT NULL AND revision IS NOT NULL
-        WHEN 'unchanged' THEN reason IS NULL AND stage IS NULL AND simulator_revision IS NOT NULL AND revision IS NOT NULL
+        WHEN 'accepted' THEN reason IS NULL AND stage IS NULL AND revision IS NOT NULL
+        WHEN 'unchanged' THEN reason IS NULL AND stage IS NULL AND revision IS NOT NULL
         WHEN 'stale' THEN reason IS NOT DISTINCT FROM 'older-revision' AND stage IS NOT DISTINCT FROM 'coherence'
-            AND simulator_revision IS NOT NULL AND revision IS NOT NULL
-        WHEN 'interrupted' THEN reason IS NOT DISTINCT FROM 'interrupted' AND stage IS NULL AND simulator_revision IS NULL
+        WHEN 'interrupted' THEN reason IS NOT DISTINCT FROM 'interrupted' AND stage IS NULL AND items_simulator_revision IS NULL
         ELSE stage IS NOT NULL AND reason IS NOT NULL AND reason IN ('http-error','unavailable','invalid-response','mismatched-order',
             'incoherent-revision','incomplete-batches','count-mismatch','ambiguous-lot','revision-conflict') END)
 );

@@ -15344,7 +15344,8 @@
               "null"
             ],
             "minimum": 1,
-            "maximum": 2147483647
+            "maximum": 2147483647,
+            "description": "The greatest trusted marker observed by either endpoint during this attempt."
           },
           "revision": {
             "type": [
@@ -15353,6 +15354,24 @@
             ],
             "minimum": 1,
             "maximum": 2147483647
+          },
+          "headerSimulatorRevision": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 2147483647,
+            "description": "The origin marker from an identity-validated order header."
+          },
+          "itemsSimulatorRevision": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 2147483647,
+            "description": "The origin marker from an identity-validated order items response."
           }
         },
         "required": [
@@ -15364,7 +15383,9 @@
           "reason",
           "stage",
           "simulatorRevision",
-          "revision"
+          "revision",
+          "headerSimulatorRevision",
+          "itemsSimulatorRevision"
         ],
         "additionalProperties": false
       },

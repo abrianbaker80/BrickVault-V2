@@ -5,9 +5,10 @@ using System.Text.RegularExpressions;
 namespace BrickVault.Api;
 
 internal sealed record OrderHeaderResponse(int SimulatorRevision, int BatchCount, OrderHeader Header);
-internal sealed class OrderPayloadFault(string reason) : Exception
+internal sealed class OrderPayloadFault(string reason, int? observedRevision = null) : Exception
 {
     internal string Reason { get; } = reason;
+    internal int? ObservedRevision { get; } = observedRevision;
 }
 
 internal sealed partial class SimulatedOrderDetailClient(int port) : IDisposable
@@ -17,16 +18,20 @@ internal sealed partial class SimulatedOrderDetailClient(int port) : IDisposable
 
     public void Dispose() => client.Dispose();
 
-    internal async Task<OrderReadResult> Read(long orderId, CancellationToken token)
+    internal async Task<OrderReadResult> Read(long orderId, Func<int, CancellationToken, Task> recordHeader, CancellationToken token)
     {
         var path = "orders/" + orderId.ToString(CultureInfo.InvariantCulture);
         var (headerBytes, headerFailure) = await client.Read(path, token);
         if (headerBytes is null) return new(null, "header", headerFailure);
         OrderHeaderResponse header;
         try { header = DecodeHeader(headerBytes, orderId); }
-        catch (OrderPayloadFault fault) { return new(null, "header", fault.Reason); }
-        catch (JsonException) { return new(null, "header", "invalid-response"); }
+        catch (OrderPayloadFault fault)
+        {
+            if (fault.ObservedRevision is int observed) await recordHeader(observed, token);
+            return new(null, "header", fault.Reason, fault.ObservedRevision);
+        }
 
+        await recordHeader(header.SimulatorRevision, token);
         var (itemBytes, itemFailure) = await client.Read(path + "/items", token);
         if (itemBytes is null) return new(null, "items", itemFailure, header.SimulatorRevision);
         return DecodeItems(itemBytes, orderId, header);
@@ -34,9 +39,21 @@ internal sealed partial class SimulatedOrderDetailClient(int port) : IDisposable
 
     internal static OrderHeaderResponse DecodeHeader(byte[] bytes, long orderId)
     {
-        using var json = Parse(bytes);
-        var (version, batches, data) = Envelope(json.RootElement, orderId);
-        if (DataId(data, "order_id") != orderId) throw new OrderPayloadFault("mismatched-order");
+        int? observed = null;
+        try
+        {
+            using var json = Parse(bytes);
+            var (version, meta, data) = Envelope(json.RootElement, orderId);
+            if (DataId(data, "order_id") != orderId) throw new OrderPayloadFault("mismatched-order");
+            observed = version;
+            return DecodeHeaderData(data, version, Integer(meta, "simulator_batch_count"));
+        }
+        catch (OrderPayloadFault fault) when (observed is not null) { throw new OrderPayloadFault(fault.Reason, observed); }
+        catch (JsonException) { throw new OrderPayloadFault("invalid-response", observed); }
+    }
+
+    private static OrderHeaderResponse DecodeHeaderData(JsonElement data, int version, int batches)
+    {
         var status = Text(Field(data, "status"), 40);
         if (!CodePattern().IsMatch(status)) throw Invalid();
         var total = Integer(data, "total_count");
@@ -57,13 +74,18 @@ internal sealed partial class SimulatedOrderDetailClient(int port) : IDisposable
 
     internal static OrderReadResult DecodeItems(byte[] bytes, long orderId, OrderHeaderResponse header)
     {
+        int? observed = null;
         try
         {
             using var json = Parse(bytes);
-            var (version, batches, data) = Envelope(json.RootElement, orderId);
-            if (version != header.SimulatorRevision) return new(null, "coherence", "incoherent-revision", header.SimulatorRevision);
+            var (version, meta, data) = Envelope(json.RootElement, orderId);
+            // Items carry their identity in the envelope. Any explicit row identity must agree,
+            // even when a different field or batch would fail validation first.
+            CheckItemOrderIds(data, orderId);
+            observed = version;
+            var batches = Integer(meta, "simulator_batch_count");
             if (data.ValueKind != JsonValueKind.Array) throw Invalid();
-            if (batches != header.BatchCount || data.GetArrayLength() != batches) throw new OrderPayloadFault("incomplete-batches");
+            if (data.GetArrayLength() != batches) throw new OrderPayloadFault("incomplete-batches");
 
             var lots = new SortedDictionary<long, OrderRevisionLine>();
             long quantity = 0;
@@ -79,7 +101,6 @@ internal sealed partial class SimulatedOrderDetailClient(int port) : IDisposable
                 {
                     lineIndex++;
                     if (row.ValueKind != JsonValueKind.Object) throw Invalid();
-                    if (Present(row, "order_id") && DataId(row, "order_id") != orderId) throw new OrderPayloadFault("mismatched-order");
                     var id = DataId(row, "inventory_id") ?? throw new OrderPayloadFault("ambiguous-lot");
                     if (lots.ContainsKey(id)) throw new OrderPayloadFault("ambiguous-lot");
                     var condition = Text(Field(row, "new_or_used"), 1);
@@ -94,25 +115,40 @@ internal sealed partial class SimulatedOrderDetailClient(int port) : IDisposable
                     quantity += count;
                 }
             }
+            if (version != header.SimulatorRevision)
+                return new(null, "coherence", "incoherent-revision", header.SimulatorRevision, version);
+            if (batches != header.BatchCount) throw new OrderPayloadFault("incomplete-batches");
             if (lots.Count != header.Header.UniqueCount || quantity != header.Header.TotalCount) throw new OrderPayloadFault("count-mismatch");
-            return new(new(version, batches, header.Header, lots.Values.ToArray()), null, null, version);
+            return new(new(version, batches, header.Header, lots.Values.ToArray()), null, null, version, version);
         }
-        catch (OrderPayloadFault fault) { return new(null, "items", fault.Reason, header.SimulatorRevision); }
-        catch (JsonException) { return new(null, "items", "invalid-response", header.SimulatorRevision); }
+        catch (OrderPayloadFault fault) { return new(null, "items", fault.Reason, header.SimulatorRevision, observed); }
+        catch (JsonException) { return new(null, "items", "invalid-response", header.SimulatorRevision, observed); }
     }
 
     private static JsonDocument Parse(byte[] bytes) => JsonDocument.Parse(bytes,
         new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 16 });
 
-    private static (int Version, int Batches, JsonElement Data) Envelope(JsonElement root, long orderId)
+    private static void CheckItemOrderIds(JsonElement data, long orderId)
+    {
+        if (data.ValueKind != JsonValueKind.Array) return;
+        foreach (var batch in data.EnumerateArray())
+        {
+            if (batch.ValueKind != JsonValueKind.Array) continue;
+            foreach (var row in batch.EnumerateArray())
+            {
+                if (Present(row, "order_id") && DataId(row, "order_id") != orderId)
+                    throw new OrderPayloadFault("mismatched-order");
+            }
+        }
+    }
+
+    private static (int Version, JsonElement Meta, JsonElement Data) Envelope(JsonElement root, long orderId)
     {
         var meta = Field(root, "meta");
         if (Integer(meta, "code") != 200) throw Invalid();
         if (DataId(meta, "simulator_order_id") != orderId) throw new OrderPayloadFault("mismatched-order");
         var version = Integer(meta, "simulator_revision", minimum: 1);
-        var batches = Integer(meta, "simulator_batch_count");
-        var data = Field(root, "data");
-        return (version, batches, data);
+        return (version, meta, Field(root, "data"));
     }
 
     private static JsonElement Field(JsonElement parent, string name) =>
@@ -127,10 +163,15 @@ internal sealed partial class SimulatedOrderDetailClient(int port) : IDisposable
     private static long? DataId(JsonElement parent, string name) =>
         Field(parent, name) is { ValueKind: JsonValueKind.Number } value && value.TryGetInt64(out var number) && number > 0 ? number : null;
 
-    private static string Text(JsonElement value, int max, bool description = false) =>
-        value.ValueKind == JsonValueKind.String && value.GetString() is { } text && text.Length <= max &&
-        (description || !string.IsNullOrWhiteSpace(text)) &&
-        !text.Any(c => char.IsControl(c) && !(description && c is '\n' or '\r' or '\t')) ? text : throw Invalid();
+    private static string Text(JsonElement value, int max, bool description = false)
+    {
+        if (value.ValueKind != JsonValueKind.String) throw Invalid();
+        string? text;
+        try { text = value.GetString(); }
+        catch (InvalidOperationException) { throw Invalid(); }
+        return text is not null && text.Length <= max && (description || !string.IsNullOrWhiteSpace(text)) &&
+            !text.Any(c => char.IsControl(c) && !(description && c is '\n' or '\r' or '\t')) ? text : throw Invalid();
+    }
 
     private static string? OptionalText(JsonElement parent, string name, int max, bool description = false) =>
         Field(parent, name) is { ValueKind: JsonValueKind.Undefined or JsonValueKind.Null } ? null : Text(Field(parent, name), max, description);

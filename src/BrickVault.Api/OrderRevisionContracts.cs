@@ -29,9 +29,14 @@ internal sealed record OrderSnapshot(int SimulatorRevision, int BatchCount, Orde
         return value == "-0" ? "0" : value;
     }
 }
-internal sealed record OrderReadResult(OrderSnapshot? Snapshot, string? Stage, string? Reason, int? SimulatorRevision = null);
+internal sealed record OrderReadResult(OrderSnapshot? Snapshot, string? Stage, string? Reason,
+    int? HeaderSimulatorRevision = null, int? ItemsSimulatorRevision = null)
+{
+    internal int? SimulatorRevision => HeaderSimulatorRevision is int header && ItemsSimulatorRevision is int items
+        ? Math.Max(header, items) : HeaderSimulatorRevision ?? ItemsSimulatorRevision;
+}
 internal sealed record OrderReadAttempt(Guid Id, string OrderId, DateTime StartedAt, DateTime? FinishedAt, string Status,
-    string? Reason, string? Stage, int? SimulatorRevision, int? Revision);
+    string? Reason, string? Stage, int? SimulatorRevision, int? Revision, int? HeaderSimulatorRevision, int? ItemsSimulatorRevision);
 internal record OrderRevisionSummary(int Revision, int SimulatorRevision, DateTime ObservedAt, Guid RequestId,
     string Status, int TotalCount, int UniqueCount, int BatchCount);
 internal sealed record OrderRevision(int Revision, int SimulatorRevision, DateTime ObservedAt, Guid RequestId,

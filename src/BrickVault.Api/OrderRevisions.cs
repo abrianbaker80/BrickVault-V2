@@ -11,8 +11,10 @@ internal sealed class OrderRevisions(NpgsqlDataSource db)
 {
     private const string Source = "bricklink-simulator";
     private const string AttemptColumns = """
-        SELECT r.id,r.order_id::text,r.started_at,a.finished_at,COALESCE(a.status,'pending'),a.reason,a.stage,a.simulator_revision,a.revision
+        SELECT r.id,r.order_id::text,r.started_at,a.finished_at,COALESCE(a.status,'pending'),a.reason,a.stage,
+            COALESCE(a.simulator_revision,h.simulator_revision),a.revision,h.simulator_revision,a.items_simulator_revision
         FROM brickvault.sim_order_read_requests r LEFT JOIN brickvault.sim_order_read_attempts a ON a.request_id=r.id
+        LEFT JOIN brickvault.sim_order_read_headers h ON h.request_id=r.id
         """;
     private const string RevisionColumns = """
         SELECT revision,simulator_revision,observed_at,request_id,status,total_count,unique_count,batch_count
@@ -63,7 +65,8 @@ internal sealed class OrderRevisions(NpgsqlDataSource db)
         {
             var replay = await Start(connection, orderId, requestId, token);
             if (replay is not null) return replay;
-            return await Finish(connection, orderId, requestId, await simulator.Read(orderId, token), token);
+            var result = await simulator.Read(orderId, (version, ct) => RecordHeader(connection, requestId, version, ct), token);
+            return await Finish(connection, orderId, requestId, result, token);
         }
         finally
         {
@@ -93,10 +96,11 @@ internal sealed class OrderRevisions(NpgsqlDataSource db)
 
         // A stopped collector may leave a pending request. Never attach a new fetch to that UUID.
         await using var close = Query(connection, tx, """
-            INSERT INTO brickvault.sim_order_read_attempts(request_id,order_id,status,reason,revision)
-            SELECT r.id,r.order_id,'interrupted','interrupted',(
+            INSERT INTO brickvault.sim_order_read_attempts(request_id,order_id,status,reason,simulator_revision,header_simulator_revision,revision)
+            SELECT r.id,r.order_id,'interrupted','interrupted',h.simulator_revision,h.simulator_revision,(
                 SELECT max(revision) FROM brickvault.sim_order_revisions v WHERE v.order_id=r.order_id)
             FROM (SELECT id,order_id FROM brickvault.sim_order_read_requests ORDER BY sequence_no DESC LIMIT 1) r
+            LEFT JOIN brickvault.sim_order_read_headers h ON h.request_id=r.id
             WHERE NOT EXISTS (SELECT 1 FROM brickvault.sim_order_read_attempts a WHERE a.request_id=r.id)
             """);
         await close.ExecuteNonQueryAsync(token);
@@ -113,17 +117,28 @@ internal sealed class OrderRevisions(NpgsqlDataSource db)
         return replay;
     }
 
+    private static async Task RecordHeader(NpgsqlConnection connection, Guid requestId, int revision, CancellationToken token)
+    {
+        await using var tx = await connection.BeginTransactionAsync(token);
+        await Migration.CheckWithin(connection, tx, token);
+        await using var command = Query(connection, tx, """
+            INSERT INTO brickvault.sim_order_read_headers(request_id,simulator_revision) VALUES ($1,$2)
+            """, requestId, revision);
+        await command.ExecuteNonQueryAsync(token);
+        await tx.CommitAsync(token);
+    }
+
     private static async Task<OrderReadAttempt> Finish(NpgsqlConnection connection, long orderId, Guid requestId,
         OrderReadResult result, CancellationToken token)
     {
         await using var tx = await connection.BeginTransactionAsync(token);
         await Migration.CheckWithin(connection, tx, token);
         var current = await Revision(connection, tx, orderId, null, token);
-        await using var watermark = Query(connection, tx, """
-            SELECT max(simulator_revision) FROM brickvault.sim_order_read_attempts WHERE order_id=$1 AND status IN ('accepted','unchanged')
-            """, orderId);
-        var version = await watermark.ExecuteScalarAsync(token) as int?;
-        var (state, reason, stage) = Decide(result, current, version);
+        var (observed, coherent) = (await Rows(connection, tx, """
+            SELECT max(simulator_revision),max(simulator_revision) FILTER (WHERE status IN ('accepted','unchanged'))
+            FROM brickvault.sim_order_read_attempts WHERE order_id=$1
+            """, row => (Optional<int>(row, 0), Optional<int>(row, 1)), token, orderId)).Single();
+        var (state, reason, stage) = Decide(result, current, observed, coherent);
         var ordinal = current?.Revision;
         if (state == "accepted" && result.Snapshot is { } snapshot)
         {
@@ -136,23 +151,26 @@ internal sealed class OrderRevisions(NpgsqlDataSource db)
             }
         }
         await using var outcome = Query(connection, tx, """
-            INSERT INTO brickvault.sim_order_read_attempts(request_id,order_id,status,reason,stage,simulator_revision,revision)
-            VALUES ($1,$2,$3,$4,$5,$6,$7)
+            INSERT INTO brickvault.sim_order_read_attempts(request_id,order_id,status,reason,stage,simulator_revision,revision,
+                header_simulator_revision,items_simulator_revision)
+            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
             """, requestId, orderId, state, Nullable(NpgsqlDbType.Text, reason), Nullable(NpgsqlDbType.Text, stage),
-            Nullable(NpgsqlDbType.Integer, result.SimulatorRevision), Nullable(NpgsqlDbType.Integer, ordinal));
+            Nullable(NpgsqlDbType.Integer, result.SimulatorRevision), Nullable(NpgsqlDbType.Integer, ordinal),
+            Nullable(NpgsqlDbType.Integer, result.HeaderSimulatorRevision), Nullable(NpgsqlDbType.Integer, result.ItemsSimulatorRevision));
         await outcome.ExecuteNonQueryAsync(token);
         var attempt = (await ByRequest(connection, tx, requestId, token))!;
         await tx.CommitAsync(token);
         return attempt;
     }
 
-    internal static (string Status, string? Reason, string? Stage) Decide(OrderReadResult result, OrderRevision? current, int? version)
+    internal static (string Status, string? Reason, string? Stage) Decide(OrderReadResult result, OrderRevision? current,
+        int? observedVersion, int? coherentVersion)
     {
         if (result.Snapshot is not { } incoming) return ("review", result.Reason, result.Stage);
+        if (incoming.SimulatorRevision < observedVersion) return ("stale", "older-revision", "coherence");
         if (current is null) return ("accepted", null, null);
-        if (incoming.SimulatorRevision < version) return ("stale", "older-revision", "coherence");
         if (incoming.Matches(current)) return ("unchanged", null, null);
-        return incoming.SimulatorRevision == version ? ("review", "revision-conflict", "coherence") : ("accepted", null, null);
+        return incoming.SimulatorRevision == coherentVersion ? ("review", "revision-conflict", "coherence") : ("accepted", null, null);
     }
 
     private static async Task<bool> ConflictsWithKnownLot(NpgsqlConnection connection, NpgsqlTransaction tx, long orderId,
@@ -190,7 +208,7 @@ internal sealed class OrderRevisions(NpgsqlDataSource db)
 
     private static OrderReadAttempt Attempt(NpgsqlDataReader row) => new(row.GetGuid(0), row.GetString(1), row.GetDateTime(2),
         Optional<DateTime>(row, 3), row.GetString(4), row.IsDBNull(5) ? null : row.GetString(5), row.IsDBNull(6) ? null : row.GetString(6),
-        Optional<int>(row, 7), Optional<int>(row, 8));
+        Optional<int>(row, 7), Optional<int>(row, 8), Optional<int>(row, 9), Optional<int>(row, 10));
 
     private static OrderRevisionSummary RevisionSummary(NpgsqlDataReader row) => new(row.GetInt32(0), row.GetInt32(1), row.GetDateTime(2),
         row.GetGuid(3), row.GetString(4), row.GetInt32(5), row.GetInt32(6), row.GetInt32(7));
