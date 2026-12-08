@@ -18,7 +18,7 @@ test('checked positions survive filters and replay a lost queue receipt, then a 
   const f=await fixture(page)
   const snapshots=await page.request.get('/api/v1/receiving/bins/'+f.a.id+'/counts')
   const line=(await snapshots.json()).positions.find((p:{purchaseId:string})=>p.purchaseId===f.unknown.purchaseId)
-  await page.getByRole('link',{name:'Inventory'}).click()
+  await page.getByRole('link', { name: 'Inventory', exact: true }).click()
   await search(page,f.a.code)
   for(const id of [f.position,line.positionId]) await page.getByRole('checkbox',{name:'Select position '+id+' for recount'}).check()
   await search(page,f.b.code)
@@ -99,7 +99,7 @@ test('all matches are previewed and queued across register pages; permanently de
   const drop=await f.write('receiving/deliveries',1,{purchaseId:buy,reference:'Shelves',quantity:26,catalogId:f.catalogId,itemCostMinor:null})
   for(let i=0;i<26;i++) await f.write('receiving/putaway',2+i,{purchaseId:buy,deliveryId:drop,catalogId:f.catalogId,quantity:1,
     locationId:f.a.id,confirmedLocationCode:f.a.code})
-  await page.getByRole('link',{name:'Inventory'}).click()
+  await page.getByRole('link', { name: 'Inventory', exact: true }).click()
   await search(page,name)
   await expect(page.getByRole('group',{name:'Matching inventory totals'})).toContainText('26')
   const snap=page.waitForResponse(r=>r.request().method()==='POST' && r.url().endsWith('/recounts/previews'))
@@ -139,7 +139,7 @@ test('all matches are previewed and queued across register pages; permanently de
 
 test('partial or foreign preview and an offline connection keep the frozen selection pending review', async ({page,context}) => {
   const f=await fixture(page)
-  await page.getByRole('link',{name:'Inventory'}).click()
+  await page.getByRole('link', { name: 'Inventory', exact: true }).click()
   await search(page,f.a.code)
   await page.getByRole('checkbox',{name:'Select position '+f.position+' for recount'}).check()
   let attempt=0, writes=0
@@ -197,7 +197,7 @@ test('partial or foreign preview and an offline connection keep the frozen selec
 
 test('a delayed recount confirmation preserves a newly opened receipt lot and retains the saved batch link', async ({page}) => {
   const f = await fixture(page)
-  await page.getByRole('link', {name:'Inventory'}).click()
+  await page.getByRole('link', { name: 'Inventory', exact: true }).click()
   await search(page, f.a.code)
   await page.getByRole('checkbox', {name:'Select position '+f.position+' for recount'}).check()
   await go(page).click()

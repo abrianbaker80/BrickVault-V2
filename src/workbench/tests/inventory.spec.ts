@@ -63,7 +63,7 @@ test('registered shelf labels find occupied stock and freeze the same recount sc
     expectedPhysicalQuantity: 27, expectedPositionCount: 27 })
   expect(await freezeOriginal()).toBe(0)
 
-  await page.getByRole('link', { name: 'Inventory' }).click()
+  await page.getByRole('link', { name: 'Inventory', exact: true }).click()
   await search(page, label.toLowerCase())
   await totals(page, 27, 27)
   await search(page, label.slice(0, -2))
@@ -129,7 +129,7 @@ test('Inventory searches across types and bins, pages by position, and retains s
   await moreType(f, itemNumber)
   const binReads: string[] = []
   page.on('request', r => { if (new URL(r.url()).pathname.startsWith('/api/v1/receiving/bins/')) binReads.push(r.url()) })
-  await page.getByRole('link', { name: 'Inventory' }).click()
+  await page.getByRole('link', { name: 'Inventory', exact: true }).click()
   await expect(query(page)).toBeVisible()
   await page.keyboard.press('/')
   await expect(query(page)).toBeFocused()
@@ -233,7 +233,7 @@ test('Inventory searches across types and bins, pages by position, and retains s
 test('Inventory isolates failures, partial and stale reads from confirmed empty results', async ({ page, context }) => {
   const f = await fixture(page)
   const { paid } = await positions(page, f)
-  await page.getByRole('link', { name: 'Inventory' }).click()
+  await page.getByRole('link', { name: 'Inventory', exact: true }).click()
   await search(page, paid.deliveryId)
   await totals(page, 2, 8)
   const pageUrl = (url: URL) => url.pathname.endsWith('/inventory/positions') && !url.searchParams.has('positionId')

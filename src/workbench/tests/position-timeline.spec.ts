@@ -197,7 +197,7 @@ test('undated facts retain their revision and a late response cannot populate a 
 
 test('a competing transfer between register selection and timeline read shows the paired zero balance and movement', async ({page}) => {
   const f = await fixture(page)
-  await page.getByRole('link',{name:'Inventory'}).click()
+  await page.getByRole('link', { name: 'Inventory', exact: true }).click()
   const query = page.getByRole('searchbox',{name:'Search stock positions'})
   await query.fill(f.paid.purchase)
   await query.press('Enter')
