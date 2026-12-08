@@ -35,8 +35,8 @@ def command(page, offer, contents):
             "reason": "Compared this observed lot with the inspected training set."}
 
 
-def order_lines(client, order):
-    page = client.call(f"marketplace/orders/{order}/revisions/1/lot-ownership")
+def order_lines(client, order, revision=1):
+    page = client.call(f"marketplace/orders/{order}/revisions/{revision}/lot-ownership")
     return {row["inventoryId"]: row for row in page["lines"]}
 
 
@@ -68,7 +68,7 @@ def bind_boxed(instance, client, observer, full, loose):
         assert observe(instance, port, str(uuid4()))["status"] == "complete"
         listed = selection(client, "41001", full)
         assert listed["lot"]["description"] == BOXED and listed["offer"]["setContents"] == FULL_SET
-        assert listed["offer"]["unitPriceMinor"] == 4900
+        assert listed["offer"]["unitPriceMinor"] == 4900 and listed["offer"]["priceScaleVerified"]
         stale = command(listed, full, FULL_SET)
         store.change("S", available=False)
         assert observe(instance, port, str(uuid4()))["status"] == "incomplete"
@@ -98,10 +98,22 @@ def bind_boxed(instance, client, observer, full, loose):
     return winning, receipt, binding
 
 
-def accept_sale(instance, store, order, *, template=None, sale_time=None, change_description=False):
+def accept_sale(instance, store, order, *, template=None, sale_time=None, change_description=False,
+                boxed_quantity=None, revision=1, status="PAID"):
     header, items = store_sale(template or order, sale_time or datetime.now(timezone.utc))
     for doc in (header, items):
-        doc["meta"]["simulator_order_id"] = order
+        doc["meta"].update(simulator_order_id=order, simulator_revision=revision)
+    if boxed_quantity is not None:
+        for batch in items["data"]:
+            for line in batch:
+                if line["inventory_id"] == 41001:
+                    line["quantity"] = boxed_quantity
+        items["data"] = [[line for line in batch if line["quantity"]] for batch in items["data"]]
+        items["data"] = [batch for batch in items["data"] if batch]
+    for doc in (header, items):
+        doc["meta"]["simulator_batch_count"] = len(items["data"])
+    header["data"].update(status=status, total_count=sum(line["quantity"] for b in items["data"] for line in b),
+                          unique_count=sum(map(len, items["data"])))
     header["data"]["order_id"] = order
     if change_description:
         for batch in items["data"]:
@@ -119,7 +131,7 @@ def exercise(instance, client, observer, run_tests):
     examples = record_examples(client, observer)
     _, full_receipt, _, loose = examples
     full = full_receipt["entityId"]
-    first, _, _ = checked_purchases(client, examples)
+    first, second, _ = checked_purchases(client, examples)
     before = stock_signatures(instance)
     assert before["current_build_holds"]["rows"] and before["current_offer_backing"]["rows"] == 3
     type(client)(instance).call(f"{LOTS}?inventoryId=41001", expected=401)
@@ -143,11 +155,27 @@ def exercise(instance, client, observer, run_tests):
     assert accept_sale(instance, orders, 71014, template=71011,
                        sale_time=datetime.now(timezone.utc) + timedelta(days=1))["status"] == "accepted"
     assert order_lines(client, 71014)["41001"]["reason"] == "order_time_unverified"
+    initial_sale_time = datetime.now(timezone.utc)
+    for order, quantity in ((71015, 0), (71017, 1)):
+        assert accept_sale(instance, orders, order, template=71011, sale_time=initial_sale_time,
+                           boxed_quantity=quantity)["status"] == "accepted"
+    assert "41001" not in order_lines(client, 71015)
+    assert order_lines(client, 71017)["41001"]["state"] == "ready"
     run_tests(instance, "lot-ownership")
     full_history, = selection(client, "41001", full)["bindings"]
     loose_history, = selection(client, "41002", loose)["bindings"]
     assert full_history["id"] == binding["id"] and full_history["retiredAt"] is not None
     assert loose_history["lot"]["description"] == LOOSE and loose_history["retiredAt"] is None
+
+    # A new or increased line after retirement cannot borrow the original order date.
+    for order, quantity in ((71015, 1), (71017, 2)):
+        for revision, status in ((2, "PAID"), (3, "SHIPPED")):
+            assert accept_sale(instance, orders, order, template=71011, sale_time=initial_sale_time,
+                               boxed_quantity=quantity, revision=revision, status=status)["status"] == "accepted"
+            changed = order_lines(client, order, revision)["41001"]
+            assert (changed["state"], changed["reason"]) == ("review", "amendment_time_unverified"), changed
+    assert order_lines(client, 71017)["41001"]["state"] == "ready"
+    assert client.call("receiving/pooled-offers", "POST", examples[0], headers=CAPABILITIES) == full_receipt
 
     saved = order_lines(client, 71011)
     matched = saved["41001"]
@@ -185,6 +213,38 @@ def exercise(instance, client, observer, run_tests):
     assert after_move["current_build_holds"] == before["current_build_holds"]
     assert order_lines(client, 71011)["41001"]["resolution"] == matched["resolution"]
 
+    # Confirm a witnessed shortage cannot reduce an offer through the draft-only loss path.
+    ctx = dict(purchaseId=second["id"], positionId=dest["positionId"], locationId=dest["locationId"],
+               confirmedLocationCode=dest["locationCode"])
+    def witness(path, revision, **fields):
+        body = dict(commandId=str(uuid4()), expectedRevision=revision, **fields)
+        return client.call(path, "POST", body, headers=CAPABILITIES, expected=(200, 201))
+    count = witness("receiving/counts", second["revision"], **ctx, countedQuantity=1, reason="One training set counted")
+    loc, pos, obs = dest["locationId"], dest["positionId"], count["entityId"]
+    case = client.call(f"receiving/bins/{loc}/counts?observationId={obs}")["shortages"][0]["id"]
+    review = client.call(f"receiving/bins/{loc}/positions/{pos}/shortages/{case}/adjustment-review")
+    assert review["minimumOfferBackingReduction"] == 1 and not review["offers"][0]["draftReductionEligible"]
+    loss = dict(commandId=str(uuid4()), expectedRevision=count["revision"], **ctx, caseId=case,
+                expectedObservationId=obs, offerReductions=[{"offerId": full, "quantity": 1}],
+                reason="Confirm witnessed shortage")
+    audit_tables = STOCK + ("stock_loss_postings", "stock_loss_offer_reductions", "commands", "audit")
+    before_loss = row_signatures(instance, instance.database, audit_tables)
+    refused = client.call("receiving/stock-losses", "POST", loss, headers=CAPABILITIES, expected=409)
+    assert refused["code"] == "offer_reduction_requires_draft", refused
+    assert row_signatures(instance, instance.database, audit_tables) == before_loss
+
+    # Updating the catalog invalidates fresh matches while frozen evidence remains readable.
+    assert accept_sale(instance, orders, 71016, template=71012)["status"] == "accepted"
+    assert order_lines(client, 71016)["41002"]["state"] == "ready"
+    catalog_id = examples[0]["catalogId"]
+    current = next(row for row in client.call("workspace")["catalog"] if row["id"] == catalog_id)
+    fields = {k: current[k] for k in ("id", "itemType", "itemNumber", "variant", "colorState", "colorId",
+                                       "condition", "completeness", "source", "license", "mapping")}
+    witness("catalog", current["revision"], **fields, name="Rechecked training train")
+    stale_offer = order_lines(client, 71016)["41002"]
+    assert (stale_offer["state"], stale_offer["reason"]) == ("review", "catalog_unverified"), stale_offer
+    final_stock = stock_signatures(instance)
+
     def verify_readback(reader):
         assert order_lines(reader, 71011) == saved
         assert order_lines(reader, 71012)["41002"]["resolution"] == linked
@@ -192,7 +252,7 @@ def exercise(instance, client, observer, run_tests):
         assert reader.call(LOTS + "/bind", "POST", winning) == receipt
         assert reader.call(LOTS + "/resolve", "POST", resolved_body) == resolved_receipt
 
-    return verify_readback, after_move
+    return verify_readback, final_stock
 
 
 def qualify_lot_workspace(lab, port, init, browser, run_tests):

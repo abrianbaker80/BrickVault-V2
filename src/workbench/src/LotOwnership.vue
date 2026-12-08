@@ -211,11 +211,12 @@ function retire() {
             <h3>Simulated lot {{ lotId }}</h3>
             <p class="description">{{ lot?.description || 'No buyer-visible description recorded.' }}</p>
             <p>Observed quantity {{ lot?.quantity }}</p>
+            <p>Observed listing price unknown</p>
           </div>
           <div>
             <h3>Selected local offer</h3>
             <p v-if="set"><strong>{{ contentLabel(comparison.setContents) }}</strong></p>
-            <p>{{ recordedOfferPrice(comparison) }} · {{ comparison.backedQuantity }} backed</p>
+            <p>Local price {{ recordedOfferPrice(comparison) }} · {{ comparison.backedQuantity }} backed</p>
             <p>{{ comparison.id }}</p>
           </div>
         </div>
