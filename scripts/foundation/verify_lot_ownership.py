@@ -222,7 +222,9 @@ def exercise(instance, client, observer, run_tests):
     count = witness("receiving/counts", second["revision"], **ctx, countedQuantity=1, reason="One training set counted")
     loc, pos, obs = dest["locationId"], dest["positionId"], count["entityId"]
     case = client.call(f"receiving/bins/{loc}/counts?observationId={obs}")["shortages"][0]["id"]
-    review = client.call(f"receiving/bins/{loc}/positions/{pos}/shortages/{case}/adjustment-review")
+    review_path = f"receiving/bins/{loc}/positions/{pos}/shortages/{case}/adjustment-review"
+    assert client.call(review_path, expected=426)["code"] == "draft_reduction_client_upgrade_required"
+    review = client.call(review_path + "?draftEligibility=true")
     assert review["minimumOfferBackingReduction"] == 1 and not review["offers"][0]["draftReductionEligible"]
     loss = dict(commandId=str(uuid4()), expectedRevision=count["revision"], **ctx, caseId=case,
                 expectedObservationId=obs, offerReductions=[{"offerId": full, "quantity": 1}],

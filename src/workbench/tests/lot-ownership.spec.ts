@@ -59,7 +59,7 @@ test('compares distinct set promises and preserves accepted order lot evidence t
   await compare.click()
   await expect(comparison.getByText('No box Â· No instructions', { exact: true })).toBeVisible()
   await expect(comparison.getByText('Observed listing price unknown')).toBeVisible()
-  await expect(comparison.getByText(/Local price USD 31.00 per unit/)).toBeVisible()
+  await expect(comparison.getByText('Local price USD 31.00 per unit · 1 backed', { exact: true })).toBeVisible()
   const box = page.getByRole('combobox', { name: 'Original box promised to buyer', exact: true })
   const manual = page.getByRole('combobox', { name: 'Printed manual promised to buyer', exact: true })
   await box.selectOption('yes')
