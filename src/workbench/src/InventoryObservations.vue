@@ -15,6 +15,7 @@ const detailHeading = ref<HTMLElement>()
 const cursors = ref<string[]>([])
 const older = ref<InventoryObservationPage>()
 const olderError = ref('')
+const historyHeading = ref<HTMLElement>()
 const cursor = computed(() => cursors.value.at(-1) || '')
 const history = computed(() => cursor.value ? older.value : first.value)
 const selectedTitle = computed(() => {
@@ -31,6 +32,11 @@ function readError(reason: unknown, fallback: string) {
 watch(() => props.sweepId, async () => {
   await nextTick()
   detailHeading.value?.focus()
+})
+
+watch(cursor, async () => {
+  await nextTick()
+  historyHeading.value?.focus()
 })
 
 watch([() => props.workspace, () => props.connected], async (_, __, onCleanup) => {
@@ -143,7 +149,7 @@ function reasonText(reason: InventoryScopeRead['reason']) {
         </template>
       </section>
       <section class="panel" aria-labelledby="history-title">
-        <header class="panel-head"><h2 id="history-title">Sweep history</h2></header>
+        <header class="panel-head"><h2 id="history-title" ref="historyHeading" tabindex="-1">Sweep history</h2></header>
         <p v-if="olderError" class="warning" role="alert">{{ olderError }}</p>
         <ul v-if="history?.attempts.length" class="history">
           <li v-for="attempt in history.attempts" :key="attempt.id">
