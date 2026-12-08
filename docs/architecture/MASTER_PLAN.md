@@ -122,6 +122,10 @@ Phase 0 recorded the architecture review. The owner accepted M0 and M1. M2 is in
 | Physical custody at transition and ancillary V1 workflows | Recount/review designated high-risk lots and any active pick/packed parcel. Approve a retention or replacement plan for every used capability before retirement. |
 | Repository protection and project-scoped orchestration | Verify enforceable rules and a successful required check on the public repository. Witness the full Insiders sidebar delegation, correction, review and approval-pause exercise. |
 
+## M4 inventory observation checkpoint
+
+The first simulator workflow records available and stockroom A inventory separately. Signed-in Workbench identifies each lot by its store ID, shows the most recent complete sweep and preserves what was read during later incomplete attempts. Actual store reads, offer bindings, order-demand qualification and publication remain open. [Simulator workflow](../verification/m4-inventory-observations.md) · [Live lot comparison](https://github.com/abrianbaker80/BrickVault-V2/issues/56)
+
 ## M3 receiving checkpoint
 
 The split-purchase scenario covers putaway and a priced unpublished offer. Separate scenarios cover a witnessed count, quarantine and release. Verification replays physical, reserved and backed movements against Receiving. A PostgreSQL test queues two project holds for the last free piece at the same purchase revision and checks the winning reservation against the receipt, position and journal. The held second-workstation test remains with M2. Customer-order priority and verification of separate BrickLink lots carry forward to M4. [Receiving qualification](../verification/m3-receiving.md) · [Customer-order priority](https://github.com/abrianbaker80/BrickVault-V2/issues/49) · [BrickLink lot matching](https://github.com/abrianbaker80/BrickVault-V2/issues/56)

@@ -5410,6 +5410,95 @@
         },
         "description": "Append one documented freight charge, fee or discount in the purchase currency. The command is revision checked and replayable with its original ID. A null amount records an explicitly unknown figure."
       }
+    },
+    "/api/v1/marketplace/observations": {
+      "get": {
+        "operationId": "listInventoryObservations",
+        "description": "Read the latest complete simulated inventory sweep and a page of attempts, newest first. Use nextBefore to retrieve preceding attempts.",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "before",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InventoryObservationPage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/marketplace/observations/{sweepId}": {
+      "get": {
+        "operationId": "getInventoryObservation",
+        "description": "Read the recorded lots of a single simulated sweep. Only successfully read scopes contribute lots.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sweepId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InventorySweepDetail"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -14830,6 +14919,253 @@
           "unknownComponentCount"
         ],
         "additionalProperties": false
+      },
+      "ObservedInventoryLot": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "inventoryId": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "Y",
+              "S"
+            ]
+          },
+          "itemNumber": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "itemType": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32
+          },
+          "condition": {
+            "type": "string",
+            "enum": [
+              "N",
+              "U"
+            ]
+          },
+          "completeness": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "maxLength": 32
+          },
+          "colorId": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "quantity": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 4096
+          },
+          "isStockRoom": {
+            "type": "boolean"
+          },
+          "stockRoomId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "A",
+              null
+            ]
+          }
+        },
+        "required": [
+          "inventoryId",
+          "scope",
+          "itemNumber",
+          "itemType",
+          "condition",
+          "completeness",
+          "colorId",
+          "quantity",
+          "description",
+          "isStockRoom",
+          "stockRoomId"
+        ]
+      },
+      "InventoryScopeRead": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "scope": {
+            "type": "string",
+            "enum": [
+              "Y",
+              "S"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "read",
+              "failed",
+              "unread",
+              "pending",
+              "interrupted"
+            ]
+          },
+          "observedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "lotCount": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 10000
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "http-error",
+              "invalid-response",
+              "unavailable",
+              "interrupted",
+              null
+            ]
+          }
+        },
+        "required": [
+          "scope",
+          "status",
+          "observedAt",
+          "lotCount",
+          "reason"
+        ]
+      },
+      "InventorySweepSummary": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "startedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "finishedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "complete",
+              "incomplete",
+              "unfinished"
+            ]
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InventoryScopeRead"
+            },
+            "minItems": 2,
+            "maxItems": 2
+          }
+        },
+        "required": [
+          "id",
+          "startedAt",
+          "finishedAt",
+          "status",
+          "scopes"
+        ]
+      },
+      "InventoryObservationPage": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "source": {
+            "type": "string",
+            "const": "bricklink-simulator"
+          },
+          "latestComplete": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InventorySweepSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "attempts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InventorySweepSummary"
+            }
+          },
+          "nextBefore": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "source",
+          "latestComplete",
+          "attempts",
+          "nextBefore"
+        ]
+      },
+      "InventorySweepDetail": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "source": {
+            "type": "string",
+            "const": "bricklink-simulator"
+          },
+          "attempt": {
+            "$ref": "#/components/schemas/InventorySweepSummary"
+          },
+          "lots": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ObservedInventoryLot"
+            }
+          }
+        },
+        "required": [
+          "source",
+          "attempt",
+          "lots"
+        ]
       }
     },
     "securitySchemes": {

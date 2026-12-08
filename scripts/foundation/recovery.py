@@ -63,6 +63,7 @@ SCHEMA_FACTS[16] = SCHEMA_FACTS[15]  # The new denomination is part of each exis
 SCHEMA_FACTS[17] = SCHEMA_FACTS[16] + ("set_position_inspections", "position_set_contents")
 
 SCHEMA_FACTS[18] = SCHEMA_FACTS[17] + ("purchase_invoice_components",)
+SCHEMA_FACTS[19] = SCHEMA_FACTS[18] + ("sim_inventory_sweeps", "sim_inventory_scopes", "sim_inventory_lots")
 
 # Only the stopped-copy upgrade uses these column introductions to reconstruct
 # the historical row shape. Backups and restores sign every current column.
