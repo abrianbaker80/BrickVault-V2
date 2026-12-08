@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import type { OrderRevisionLine } from './api'
 
-defineProps<{ line: OrderRevisionLine; change?: 'Added' | 'Amended' | 'Removed' }>()
+defineProps<{ line: OrderRevisionLine; change?: 'Added' | 'Amended' | 'Removed'; standalone?: boolean }>()
 </script>
 
 <template>
   <div class="order-line">
     <div class="line-heading">
-      <component :is="change === 'Removed' ? 'h3' : 'h4'">{{ line.itemType }} {{ line.itemNumber }}</component>
+      <component :is="standalone || change === 'Removed' ? 'h3' : 'h4'">{{ line.itemType }} {{ line.itemNumber }}</component>
       <span v-if="change" class="tag" :class="{ held: change === 'Removed' }">{{ change }}</span>
     </div>
     <dl>

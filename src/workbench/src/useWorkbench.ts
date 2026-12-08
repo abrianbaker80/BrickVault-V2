@@ -1,5 +1,5 @@
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch, type Ref } from 'vue'
-import { api, ApiFailure, commandLabel, ContractFailure, explain, forget, InvalidCommand, readJournal, remember } from './api'
+import { api, ApiFailure, commandLabel, ContractFailure, explain, forget, InvalidCommand, isOwnershipCommand, readJournal, remember } from './api'
 import { recoverPartOut } from './recoverPartOut'
 import { contentKey, inspectionLink } from './setContents'
 import {validOfferCatalog} from './pooledOffers'
@@ -163,6 +163,11 @@ export function useWorkbench(page: Ref<string>) {
   const canCreate = computed(() => canSend.value && !pending.value.length)
 
   async function resolveSizeRejection(command: Command, reason: ApiFailure, firstAttempt: boolean) {
+    if (!firstAttempt && isOwnershipCommand(command)) {
+      error.value = 'The retry was too large. Confirmation is still pending for the original lot ownership command.'
+      readState.value = 'disconnected'
+      return
+    }
     // A previous attempt may already have committed before its response was lost.
     if (!firstAttempt) {
       const checking = generation
@@ -462,6 +467,17 @@ export function useWorkbench(page: Ref<string>) {
       } else if (reason instanceof ApiFailure && reason.detail?.code === 'workspace_mismatch') {
         await refresh()
         error.value = 'The workspace changed. The original command is held for its issuing workspace.'
+      } else if (isOwnershipCommand(command) && reason instanceof ApiFailure && reason.detail &&
+          ['lot_ownership_stale', 'lot_ownership_blocked', 'lot_set_contents_mismatch',
+            'lot_binding_retired', 'unknown_lot_binding', 'unknown_order_lot', 'order_lot_already_resolved',
+            'invalid_lot_ownership_command'].includes(reason.detail.code)) {
+        forget(command)
+        loadPending()
+        await refresh()
+        error.value = explain(reason) + ' Review current lot ownership before confirming again.'
+      } else if (isOwnershipCommand(command) && reason instanceof ApiFailure && reason.detail?.code === 'command_mismatch') {
+        error.value = 'Confirmation is still pending. The recorded request differs from the original lot ownership command. Reference ' + reason.detail.correlationId + '.'
+        readState.value = 'disconnected'
       } else if ((command.kind === 'pooled-offer' || command.kind === 'invoice-component') && !firstAttempt && reason instanceof ApiFailure &&
           reason.status === 409 && reason.detail?.code === 'command_mismatch') {
         const original = command.kind === 'pooled-offer' ? 'offer' : 'invoice entry'
@@ -483,7 +499,7 @@ export function useWorkbench(page: Ref<string>) {
             'hold_bin_confirmation_mismatch', 'hold_catalog_ineligible', 'hold_quantity_unavailable', 'hold_shortage_frontier_conflict',
             'reserved_stock_unavailable','invalid_stock_loss','stock_loss_position_mismatch','stock_loss_bin_confirmation_mismatch',
             'stock_loss_case_conflict','stock_loss_observation_conflict','stock_loss_no_loss','stock_loss_protected_shortfall',
-            'stock_loss_offer_reduction_mismatch','stock_loss_quarantine_attribution_mismatch','invalid_shortage_closure','shortage_closure_position_mismatch',
+            'stock_loss_offer_reduction_mismatch','offer_reduction_requires_draft','stock_loss_quarantine_attribution_mismatch','invalid_shortage_closure','shortage_closure_position_mismatch',
             'shortage_closure_bin_conflict','shortage_closure_case_conflict','shortage_closure_observation_conflict',
             'shortage_closure_count_not_exact','shortage_closure_commitments_inconsistent','invalid_stock_loss_recovery','stock_loss_recovery_scope',
             'stock_loss_recovery_bin','stock_loss_recovery_catalog','stock_loss_recovery_amount','invalid_stock_part_out','part_out_scope','part_out_bin',

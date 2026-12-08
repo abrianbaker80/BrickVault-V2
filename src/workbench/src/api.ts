@@ -17,6 +17,10 @@ export type OrderDiscoverySweepSummary = Schema['OrderDiscoverySweepSummary']
 export type OrderRevisionPage = Schema['OrderRevisionPage']
 export type OrderRevision = NonNullable<OrderRevisionPage['selected']>
 export type OrderRevisionLine = OrderRevision['lines'][number]
+export type LotOwnershipPage = Schema['LotOwnershipPage']
+export type LotOwnershipBinding = Schema['LotOwnershipBinding']
+export type LotOwnershipBacking = Schema['LotOwnershipBacking']
+export type OrderLotOwnershipPage = Schema['OrderLotOwnershipPage']
 export type Catalog = Schema['CatalogRow']
 export type Location = Schema['LocationRow']
 export type CapacityPage = Schema['LocationCapacitySnapshot']
@@ -88,11 +92,18 @@ export type ReceivingCommand = { workspaceId: string } & (
   | { kind: 'shortage-closure'; body: Schema['StockShortageClosureCommand'] }
   | { kind: 'hold'; body: Schema['StockHoldCommand'] }
   | { kind: 'hold-release'; locationId: string; positionId: string; body: Schema['StockHoldReleaseCommand'] })
-export type Command = ReceivingCommand | { workspaceId: string } & (
+export type OwnershipCommand = { workspaceId: string } & (
+  | { kind: 'sim-lot-bind'; body: Schema['BindSimLotCommand'] }
+  | { kind: 'sim-lot-retire'; body: Schema['RetireSimLotCommand'] }
+  | { kind: 'sim-order-lot-resolve'; body: Schema['ResolveSimOrderLotCommand'] })
+export type Command = ReceivingCommand | OwnershipCommand | { workspaceId: string } & (
   | { kind: 'catalog'; body: Schema['CatalogCommand'] }
   | { kind: 'location'; body: Schema['LocationCommand'] })
+export function isOwnershipCommand(command: Command): command is OwnershipCommand {
+  return command.kind === 'sim-lot-bind' || command.kind === 'sim-lot-retire' || command.kind === 'sim-order-lot-resolve'
+}
 export type Held = { workspaceId: string | null; commandId: string }
-export type Dispatch = (command: ReceivingCommand) => Promise<Schema['SetInspectionReceipt'] | Schema['Receipt'] | Schema['ReceivingReceipt'] | Schema['TransferReceipt'] | Schema['StockCountReceipt'] | Schema['StockHoldReceipt'] | Schema['StockLossReceipt'] | Schema['RecountReceipt'] | Schema['StockQuarantineReceipt'] | Schema['DraftBackingWithdrawalReceipt'] | Schema['StockShortageClosureReceipt'] | Schema['StockLossRecoveryReceipt'] | Schema['StockPartOutReceipt'] | Schema['LocationLabelReceipt'] | Schema['LocationArchiveReceipt'] | Schema['LocationCapacityReceipt'] | undefined>
+export type Dispatch = (command: ReceivingCommand) => Promise<Schema['SetInspectionReceipt'] | Schema['Receipt'] | Schema['ReceivingReceipt'] | Schema['TransferReceipt'] | Schema['StockCountReceipt'] | Schema['StockHoldReceipt'] | Schema['StockLossReceipt'] | Schema['RecountReceipt'] | Schema['StockQuarantineReceipt'] | Schema['DraftBackingWithdrawalReceipt'] | Schema['StockShortageClosureReceipt'] | Schema['StockLossRecoveryReceipt'] | Schema['StockPartOutReceipt'] | Schema['LocationLabelReceipt'] | Schema['LocationArchiveReceipt'] | Schema['LocationCapacityReceipt'] | Schema['LotOwnershipReceipt'] | undefined>
 
 export function commandLabel(command: Command) {
   switch (command.kind) {
@@ -110,6 +121,9 @@ export function commandLabel(command: Command) {
     case 'putaway': return 'Putaway to ' + command.body.confirmedLocationCode
     case 'offer': return 'Unpublished offer'
     case 'pooled-offer': return 'Unpublished offer from multiple purchases'
+    case 'sim-lot-bind': return 'binding for lot ' + command.body.inventoryId
+    case 'sim-lot-retire': return 'retirement of binding ' + command.body.bindingId
+    case 'sim-order-lot-resolve': return 'review of order ' + command.body.orderId + ' lot ' + command.body.inventoryId
     case 'set-inspection': return 'Set inspection in ' + command.body.confirmedLocationCode
     case 'hold': return 'Build hold for ' + command.body.purpose
     case 'hold-release': return 'Release of ' + command.body.quantity + (command.body.quantity === 1 ? ' held unit' : ' held units')
@@ -138,6 +152,9 @@ const commands = {
   putaway: { path: 'receiving/putaway', valid: valid.PutawayCommand },
   offer: { path: 'receiving/offers', valid: valid.OfferCommand },
   'pooled-offer': { path: 'receiving/pooled-offers', valid: valid.PooledOfferCommand },
+  'sim-lot-bind': { path: 'marketplace/lot-ownership/bind', valid: valid.BindSimLotCommand },
+  'sim-lot-retire': { path: 'marketplace/lot-ownership/retire', valid: valid.RetireSimLotCommand },
+  'sim-order-lot-resolve': { path: 'marketplace/lot-ownership/resolve', valid: valid.ResolveSimOrderLotCommand },
   'set-inspection': { path: 'inventory/set-inspections', valid: valid.SetInspectionCommand },
   'shortage-closure': { path:'receiving/shortage-closures', valid: valid.StockShortageClosureCommand },
   'part-out': { path: 'receiving/part-outs', valid: valid.StockPartOutCommand },
@@ -286,6 +303,27 @@ function validOrderSweep(sweep: OrderDiscoverySweepSummary) {
 }
 
 export const api = {
+  async lotOwnership(workspaceId: string, inventoryId: string, offerId?: string) {
+    const params = new URLSearchParams({ inventoryId })
+    if (offerId) params.set('offerId', offerId)
+    const page = await read('marketplace/lot-ownership?' + params, valid.LotOwnershipPage,
+      { headers: { 'X-Workspace-Id': workspaceId } })
+    if (page.inventoryId !== inventoryId || (page.lot && (page.lot.inventoryId !== inventoryId || !page.sweepId || !page.observedAt)) ||
+        (page.offer && page.offer.id !== offerId) || (page.selectionToken && (!page.lot || !page.offer)) ||
+        page.bindings.some(binding => binding.inventoryId !== inventoryId || binding.lot.inventoryId !== inventoryId ||
+          binding.offerId !== binding.offer.id) || page.bindings.filter(binding => !binding.retiredAt).length > 1) throw new ContractFailure()
+    return page
+  },
+  async orderLotOwnership(workspaceId: string, orderId: string, revision: number) {
+    const path = 'marketplace/orders/' + encodeURIComponent(orderId) + '/revisions/' + revision + '/lot-ownership'
+    const page = await read(path, valid.OrderLotOwnershipPage, { headers: { 'X-Workspace-Id': workspaceId } })
+    if (page.orderId !== orderId || page.revision !== revision ||
+        new Set(page.lines.map(line => line.inventoryId)).size !== page.lines.length ||
+        page.lines.some(line => (line.binding && line.binding.inventoryId !== line.inventoryId) ||
+          (line.state === 'resolved' && (!line.resolution || !line.binding || line.resolution.bindingId !== line.binding.id)) ||
+          (line.resolution?.state === 'resolved' && line.state !== 'resolved'))) throw new ContractFailure()
+    return page
+  },
   async orderRevisions(workspaceId: string, orderId: string, revision?: number) {
     const path = 'marketplace/orders/' + encodeURIComponent(orderId) + '/revisions'
     const page = await read(path + (revision === undefined ? '' : '?revision=' + revision),
@@ -821,6 +859,7 @@ export const api = {
     const path = commands[command.kind].path
     const receipt = command.kind === 'catalog' || command.kind === 'location'
       ? await read(path, valid.Receipt, options)
+      : isOwnershipCommand(command) ? await read(path, valid.LotOwnershipReceipt, options)
       : command.kind === 'set-inspection' ? await read(path,valid.SetInspectionReceipt,options)
       : command.kind === 'location-capacity' ? await read(path,valid.LocationCapacityReceipt,options)
       : command.kind === 'location-label' ? await read(path,valid.LocationLabelReceipt,options)
@@ -840,7 +879,8 @@ export const api = {
         (command.kind === 'set-inspection' && receipt.revision !== command.body.expectedRevision + 1) ||
         ((command.kind === 'quarantine' || command.kind === 'quarantine-release') && receipt.revision !== command.body.expectedRevision + 1) ||
         ((command.kind === 'location-capacity' || command.kind === 'location-label' || command.kind === 'location-archive' || command.kind === 'part-out' || command.kind === 'stock-loss-recovery' || command.kind === 'shortage-closure' || command.kind === 'offer-withdrawal') && receipt.revision !== command.body.expectedRevision + 1) ||
-        (command.kind === 'recount' && (receipt.entityId !== command.body.previewId || receipt.revision !== 1))) throw new ContractFailure()
+        (command.kind === 'recount' && (receipt.entityId !== command.body.previewId || receipt.revision !== 1)) ||
+        (command.kind === 'sim-lot-retire' && receipt.entityId !== command.body.bindingId)) throw new ContractFailure()
     return receipt
   }
 }

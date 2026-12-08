@@ -1,0 +1,22 @@
+import { label } from './presentation'
+
+const reviewReasons: Record<string, string> = {
+  complete_sweep_required: 'The lot needs evidence from the latest complete inventory sweep.',
+  lot_not_observed: 'This lot was absent from the current complete sweep.',
+  unknown_offer: 'The selected local offer could not be found.',
+  offer_already_bound: 'This local offer already has a current binding.',
+  lot_already_bound: 'This inventory lot already has a current binding.',
+  lot_has_other_owner: 'This inventory lot belongs to a different local offer history.',
+  incompatible_offer: 'The local offer does not match the lot identity or recorded terms.',
+  unverified_backing: 'The local offer’s current receipt backing could not be verified.',
+  order_time_unknown: 'The original order does not have a known sale date.',
+  order_time_unverified: 'The original order date could not be verified against the binding evidence.',
+  no_historical_binding: 'No verified binding covers the original order date.',
+  ambiguous_binding: 'More than one binding could cover the original order date.',
+  order_lot_mismatch: 'The accepted order line does not match the binding evidence.',
+  insufficient_backing: 'The offer does not have enough verified receipt backing for this line.'
+}
+
+export function ownershipReason(reason: string) {
+  return reviewReasons[reason] ?? label(reason.replaceAll('_', ' '))
+}
