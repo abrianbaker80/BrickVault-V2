@@ -1839,6 +1839,14 @@
             "description": "Include quarantine quantities or recorded quarantine events for this scope."
           },
           {
+            "name": "draftEligibility",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Set to true to include the draftReductionEligible flag on each offer. Retained clients receive the original offer shape when all current backing is draft-eligible."
+          },
+          {
             "$ref": "#/components/parameters/OfferPriceScale"
           }
         ],
@@ -1875,7 +1883,7 @@
             }
           },
           "426": {
-            "description": "The retained client contract cannot represent quarantine in this scope. A selling price may also require a minor-unit-aware client.",
+            "description": "The retained client contract cannot represent quarantine or a selling price in this scope. draft_reduction_client_upgrade_required means some current backing at this position is protected from draft reductions and the client must request draftEligibility=true.",
             "content": {
               "application/json": {
                 "schema": {
@@ -9184,7 +9192,7 @@
           },
           "draftReductionEligible": {
             "type": "boolean",
-            "description": "Whether this offer can participate in a draft-only backing reduction. Marketplace binding history makes the backing ineligible even after retirement."
+            "description": "Included when draftEligibility=true. Whether this offer can participate in a draft-only backing reduction. Marketplace binding history makes the backing ineligible even after retirement."
           },
           "unitPriceMinor": {
             "type": "integer",
@@ -9207,8 +9215,7 @@
           "id",
           "backedQuantity",
           "unitPriceMinor",
-          "currency",
-          "draftReductionEligible"
+          "currency"
         ],
         "additionalProperties": false
       },

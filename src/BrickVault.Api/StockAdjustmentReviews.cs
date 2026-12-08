@@ -9,7 +9,7 @@ namespace BrickVault.Api;
 internal sealed class StockAdjustmentReviews(NpgsqlDataSource db)
 {
     public async Task<StockAdjustmentReview> Read(Guid locationId, Guid positionId, Guid caseId, string? after,
-        int limit, CancellationToken token, bool quarantine = false)
+        int limit, CancellationToken token, bool quarantine = false, bool draftEligibility = false)
     {
         if (limit is < 1 or > 100)
             throw new Fault(400, "invalid_adjustment_page", "Choose an offer page size from 1 to 100.");
@@ -25,7 +25,8 @@ internal sealed class StockAdjustmentReviews(NpgsqlDataSource db)
                 sc.id, COALESCE((SELECT sum(h.remaining_quantity) FROM brickvault.current_build_holds h
                     WHERE h.position_id=p.id),0)::integer,
                 offers.backed,offers.entries,
-                COALESCE((SELECT q.quantity FROM brickvault.current_position_quarantine q WHERE q.position_id=p.id),0)
+                COALESCE((SELECT q.quantity FROM brickvault.current_position_quarantine q WHERE q.position_id=p.id),0),
+                offers.has_protected_backing
             FROM brickvault.current_placement_stock p
             JOIN brickvault.locations l ON l.id=p.location_id
             JOIN brickvault.purchases buy ON buy.id=p.purchase_id
@@ -33,8 +34,10 @@ internal sealed class StockAdjustmentReviews(NpgsqlDataSource db)
             LEFT JOIN brickvault.stock_shortage_cases sc
                 ON sc.position_id=p.id AND sc.id=$3 AND sc.resolved_by_command_id IS NULL
             CROSS JOIN LATERAL (
-                SELECT COALESCE(sum(b.quantity),0)::integer AS backed,count(*)::integer AS entries
-                FROM brickvault.current_offer_backing b WHERE b.placement_id=p.id
+                SELECT COALESCE(sum(b.quantity),0)::integer AS backed,count(*)::integer AS entries,
+                    COALESCE(bool_or(draft.id IS NULL),false) AS has_protected_backing
+                FROM brickvault.current_offer_backing b LEFT JOIN brickvault.internal_draft_offers draft ON draft.id=b.offer_id
+                WHERE b.placement_id=p.id
             ) offers
             WHERE p.id=$1 AND p.location_id=$2
             """, r => (AsOf: r.GetDateTime(0), Location: new LocationRow(r.GetGuid(1), r.GetInt32(2), r.GetString(3), r.GetString(4)),
@@ -42,7 +45,7 @@ internal sealed class StockAdjustmentReviews(NpgsqlDataSource db)
                 Receipt: new AdjustmentReceiptEvidence(r.GetGuid(8), r.GetString(9), r.GetInt32(10), Optional<int>(r, 11),
                     r.GetString(12), r.GetGuid(13), r.GetGuid(14), r.GetInt32(15)),
                 Case: Optional<Guid>(r, 16), Protected: r.GetInt32(17), Backed: r.GetInt32(18), OfferCount: r.GetInt32(19),
-                Quarantined: r.GetInt32(20)),
+                Quarantined: r.GetInt32(20), HasProtectedBacking: r.GetBoolean(21)),
             token, positionId, locationId, caseId);
         if (rows.Count == 0)
             throw new Fault(404, "unknown_adjustment_position", "No receipt position with that identifier belongs to this bin.");
@@ -57,6 +60,9 @@ internal sealed class StockAdjustmentReviews(NpgsqlDataSource db)
         if (latest.LedgerQuantity != position.Ledger)
             throw new Fault(409, "stock_recount_required", "Stock changed after the latest witness. Record a fresh count for this receipt position before reviewing a loss.");
         if (!quarantine && position.Quarantined > 0) throw StockQuarantines.Upgrade();
+        // A retained client uses whole-position totals for its loss form, across all offer pages.
+        if (!draftEligibility && position.HasProtectedBacking)
+            throw new Fault(426, "draft_reduction_client_upgrade_required", "Update Workbench to review offers protected from draft reductions.");
 
         var cursor = await CheckCursor(connection, tx, caseId, positionId, position.Revision, after, token);
         var offers = await Rows(connection, tx, """
@@ -66,7 +72,7 @@ internal sealed class StockAdjustmentReviews(NpgsqlDataSource db)
             WHERE b.placement_id=$1 AND ($2::uuid IS NULL OR o.id>$2)
             ORDER BY o.id LIMIT $3
             """, r => new AdjustmentOfferBacking(r.GetGuid(0), r.GetInt32(1), r.GetInt32(2), r.GetString(3),
-                r.GetBoolean(4), OfferPriceScale.Verified(r.GetString(3), r.GetBoolean(5))),
+                draftEligibility ? r.GetBoolean(4) : null, OfferPriceScale.Verified(r.GetString(3), r.GetBoolean(5))),
             token, positionId, Nullable(NpgsqlDbType.Uuid, cursor), limit + 1);
         string? next = null;
         if (offers.Count > limit)
