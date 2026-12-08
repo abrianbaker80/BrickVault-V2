@@ -43,11 +43,7 @@ internal sealed partial class LotOwnership(NpgsqlDataSource db)
             // Share the inventory collector's gate so a concurrent sweep cannot replace the selected evidence mid-confirmation.
             await using (var sweepGate = Query(connection, tx, "SELECT pg_advisory_xact_lock(471139,63)"))
                 await sweepGate.ExecuteNonQueryAsync(token);
-            await LockSourcePurchases(connection, tx, command.OfferId, token);
-            await using (var catalog = Query(connection, tx, """
-                SELECT c.id FROM brickvault.catalog c JOIN brickvault.offers o ON o.catalog_id=c.id WHERE o.id=$1 FOR SHARE OF c
-                """, command.OfferId))
-                await catalog.ExecuteNonQueryAsync(token);
+            await LockOfferEvidence(connection, tx, command.OfferId, token);
             var selection = await Candidate(connection, tx, inventoryId, command.OfferId, token);
             if (selection.SweepId != command.SweepId || selection.SelectionToken != command.SelectionToken) throw Stale();
             if (selection.Reasons.Count != 0 || selection.Offer is null)
@@ -95,9 +91,9 @@ internal sealed partial class LotOwnership(NpgsqlDataSource db)
             var line = order.Lines.SingleOrDefault(l => l.InventoryId == command.InventoryId) ??
                 throw new Fault(404, "unknown_order_lot", "The selected lot does not belong to that accepted order revision.");
             var bindings = await Bindings(connection, tx, [inventoryId], token);
-            var (orderedAt, _) = LotOwnershipRules.OrderTime(order.DateOrdered, order.ObservedAt);
-            var historical = MatchingBindings(bindings, orderedAt);
-            if (historical.Count == 1) await LockSourcePurchases(connection, tx, historical[0].OfferId, token);
+            // An inventory ID has one historical owner. Lock all its evidence before selecting an interval.
+            foreach (var offerId in bindings.Select(binding => binding.OfferId).Distinct().Order())
+                await LockOfferEvidence(connection, tx, offerId, token);
             var view = (await OrderLines(connection, tx, orderId, order, [line], token)).Single();
             if (view.State == "resolved") throw new Fault(409, "order_lot_already_resolved", "The selected line already has a resolution receipt.");
             if (view.SelectionToken != command.SelectionToken) throw Stale();
@@ -136,7 +132,7 @@ internal sealed partial class LotOwnership(NpgsqlDataSource db)
         }
     }
 
-    private static async Task LockSourcePurchases(NpgsqlConnection connection, NpgsqlTransaction tx, Guid offerId, CancellationToken token)
+    private static async Task LockOfferEvidence(NpgsqlConnection connection, NpgsqlTransaction tx, Guid offerId, CancellationToken token)
     {
         // A transfer stays within its source purchase. Original backing membership therefore fences all current positions.
         await using var command = Query(connection, tx, """
@@ -146,6 +142,10 @@ internal sealed partial class LotOwnership(NpgsqlDataSource db)
             ) ORDER BY p.id FOR UPDATE
             """, offerId);
         await command.ExecuteNonQueryAsync(token);
+        await using var catalog = Query(connection, tx, """
+            SELECT c.id FROM brickvault.catalog c JOIN brickvault.offers o ON o.catalog_id=c.id WHERE o.id=$1 FOR SHARE OF c
+            """, offerId);
+        await catalog.ExecuteNonQueryAsync(token);
     }
 
     private static NpgsqlParameter Evidence<T>(T data) => Nullable(NpgsqlDbType.Jsonb, JsonSerializer.Serialize(data, Wire.Json));

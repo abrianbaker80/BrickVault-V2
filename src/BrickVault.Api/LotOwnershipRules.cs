@@ -31,6 +31,13 @@ internal static class LotOwnershipRules
     internal static bool Contains(DateTime effectiveAt, DateTime? retiredAt, DateTime orderedAt) =>
         effectiveAt <= orderedAt && (retiredAt is null || orderedAt < retiredAt.Value);
 
+    internal static bool Covers(DateTime effectiveAt, DateTime? retiredAt, OrderLineAmendment amendment) =>
+        amendment.Ordered && amendment.PreviousObservation < amendment.ChangeObservation &&
+        Contains(effectiveAt, retiredAt, amendment.PreviousObservation) && Contains(effectiveAt, retiredAt, amendment.ChangeObservation);
+
+    internal static bool CoversAcquisition(DateTime effectiveAt, DateTime? retiredAt, DateTime orderedAt, OrderLineAmendment amendment) =>
+        (!amendment.IncludesOriginalLine || Contains(effectiveAt, retiredAt, orderedAt)) && Covers(effectiveAt, retiredAt, amendment);
+
     internal static (DateTime? Date, string? Reason) OrderTime(string? claimed, DateTime observedAt)
     {
         if (!DateTimeOffset.TryParse(claimed, CultureInfo.InvariantCulture, DateTimeStyles.None, out var date))
@@ -44,4 +51,45 @@ internal static class LotOwnershipRules
 
     internal static bool IsToken(string? value) => value is { Length: 64 } && value.All(char.IsAsciiHexDigitUpper);
     internal static bool IsReason(string? value) => value is { Length: > 0 and <= 200 } && value.Trim() == value && !value.Any(char.IsControl);
+}
+
+internal sealed record OrderLineAmendment(DateTime PreviousObservation, DateTime ChangeObservation,
+    bool IncludesOriginalLine, bool Ordered = true);
+
+internal sealed class OrderAmendmentHistory
+{
+    private Dictionary<string, OrderRevisionLine> previous = [];
+    private readonly Dictionary<string, OrderLineAmendment> changes = [];
+    private DateTime? previousObservation;
+
+    internal DateTime? FirstObservation { get; private set; }
+
+    internal void Observe(DateTime observedAt, IReadOnlyList<OrderRevisionLine> lines)
+    {
+        FirstObservation ??= observedAt;
+        if (previousObservation is DateTime from)
+        {
+            foreach (var line in lines)
+            {
+                if (!previous.TryGetValue(line.InventoryId, out var old))
+                    changes[line.InventoryId] = new(from, observedAt, false, from < observedAt);
+                else if (NeedsFreshBinding(old, line))
+                {
+                    var earlier = changes.GetValueOrDefault(line.InventoryId);
+                    changes[line.InventoryId] = new(earlier?.PreviousObservation ?? from, observedAt, earlier?.IncludesOriginalLine ?? true,
+                        (earlier?.Ordered ?? true) && from < observedAt && (earlier is null || earlier.ChangeObservation <= from));
+                }
+            }
+        }
+        previous = lines.ToDictionary(line => line.InventoryId);
+        previousObservation = observedAt;
+    }
+
+    internal OrderLineAmendment? Change(string inventoryId) => changes.GetValueOrDefault(inventoryId);
+
+    private static bool NeedsFreshBinding(OrderRevisionLine before, OrderRevisionLine after) =>
+        after.Quantity > before.Quantity || before.ItemNumber != after.ItemNumber || before.ItemType != after.ItemType ||
+        before.ColorId != after.ColorId || before.Condition != after.Condition || before.Completeness != after.Completeness ||
+        before.Description != after.Description || before.CurrencyCode != after.CurrencyCode ||
+        OrderSnapshot.AmountValue(before.UnitPrice) != OrderSnapshot.AmountValue(after.UnitPrice);
 }

@@ -9182,6 +9182,10 @@
             "maximum": 1000000,
             "description": "Current backing from this position only."
           },
+          "draftReductionEligible": {
+            "type": "boolean",
+            "description": "Whether this offer can participate in a draft-only backing reduction. Marketplace binding history makes the backing ineligible even after retirement."
+          },
           "unitPriceMinor": {
             "type": "integer",
             "minimum": 1,
@@ -9203,7 +9207,8 @@
           "id",
           "backedQuantity",
           "unitPriceMinor",
-          "currency"
+          "currency",
+          "draftReductionEligible"
         ],
         "additionalProperties": false
       },
@@ -16185,6 +16190,10 @@
             "type": "integer",
             "minimum": 1
           },
+          "priceScaleVerified": {
+            "type": "boolean",
+            "description": "The recorded selling amount can be interpreted in the minor units of the stated currency."
+          },
           "setContents": {
             "anyOf": [
               {
@@ -16220,6 +16229,7 @@
           "variant",
           "currency",
           "unitPriceMinor",
+          "priceScaleVerified",
           "setContents",
           "backedQuantity",
           "backing"

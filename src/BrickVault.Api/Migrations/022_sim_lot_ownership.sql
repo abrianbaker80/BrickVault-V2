@@ -73,7 +73,8 @@ CREATE TABLE brickvault.sim_order_lot_resolutions (
     FOREIGN KEY (binding_id,inventory_id) REFERENCES brickvault.sim_lot_bindings(id,inventory_id),
     CHECK (CASE WHEN state='resolved' THEN binding_id IS NOT NULL AND reason IS NULL AND jsonb_array_length(backing)>0
         ELSE reason IS NOT NULL AND reason IN ('order_time_unknown','order_time_unverified','no_historical_binding',
-            'ambiguous_binding','order_lot_mismatch','insufficient_backing','unverified_backing') END)
+            'ambiguous_binding','order_lot_mismatch','amendment_time_unverified','catalog_unverified',
+            'insufficient_backing','unverified_backing') END)
 );
 CREATE UNIQUE INDEX sim_order_lot_resolved_once ON brickvault.sim_order_lot_resolutions (order_id,revision,inventory_id)
     WHERE state='resolved';

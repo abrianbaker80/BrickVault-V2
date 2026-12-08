@@ -7,7 +7,7 @@ public sealed class LotOwnershipTests
     private static readonly ObservedInventoryLot Observed = new("41001", "Y", "LAB-TRAIN", "SET", "U", "C", 0, 3,
         "Box and printed instructions included", false, null);
     private static readonly LotOwnershipOffer Boxed = new(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), 1,
-        "LAB-TRAIN", "set", "used", "not-applicable", null, "complete", null, "USD", 1950, new(true, true), 3, []);
+        "LAB-TRAIN", "set", "used", "not-applicable", null, "complete", null, "USD", 1950, true, new(true, true), 3, []);
 
     [Fact]
     public void SameCatalogVariantsRequireExplicitStructuredSetTerms()
@@ -58,6 +58,47 @@ public sealed class LotOwnershipTests
         Assert.Equal((null, "order_time_unverified"), LotOwnershipRules.OrderTime("2026-01-03T00:00:00Z", binding));
         Assert.Equal((binding, null), LotOwnershipRules.OrderTime("2026-01-01T18:00:00-06:00", binding));
     }
+
+    [Fact]
+    public void AnAddedOrIncreasedLineRetainsItsOwnWindowAcrossUnrelatedRevisions()
+    {
+        var history = new OrderAmendmentHistory();
+        var first = DateTime.UnixEpoch.AddDays(10);
+        var existing = Line("41001");
+        var added = Line("41002");
+        var stable = Line("41003");
+        history.Observe(first, [existing, stable]);
+        history.Observe(first.AddDays(2), [existing with { Quantity = 3 }, added, stable]);
+        history.Observe(first.AddDays(3), [existing with { Quantity = 3, Batch = 2 }, added with { UnitPrice = "1.2300" }, stable]);
+
+        var increase = Assert.IsType<OrderLineAmendment>(history.Change(existing.InventoryId));
+        var addition = Assert.IsType<OrderLineAmendment>(history.Change(added.InventoryId));
+        Assert.Equal(new(first, first.AddDays(2), true), increase);
+        Assert.Equal(new(first, first.AddDays(2), false), addition);
+        Assert.Null(history.Change(stable.InventoryId));
+        Assert.False(LotOwnershipRules.CoversAcquisition(first.AddDays(-1), first.AddDays(1), first, increase));
+        Assert.False(LotOwnershipRules.CoversAcquisition(first.AddDays(-1), first.AddDays(1), first, addition));
+        Assert.True(LotOwnershipRules.Contains(first.AddDays(-1), first.AddDays(1), first));
+        Assert.True(LotOwnershipRules.CoversAcquisition(first, null, first.AddDays(-1), addition));
+        Assert.False(LotOwnershipRules.CoversAcquisition(first, null, first.AddDays(-1), increase));
+    }
+
+    [Fact]
+    public void MultipleChangesKeepTheUnverifiedPortionWhileReappearanceStartsAtLastAbsence()
+    {
+        var history = new OrderAmendmentHistory();
+        var first = DateTime.UnixEpoch.AddDays(10);
+        var line = Line("41001");
+        history.Observe(first, [line]);
+        history.Observe(first.AddDays(2), [line with { Description = "Changed terms" }]);
+        history.Observe(first.AddDays(3), [line with { Quantity = 2, Description = "Changed terms" }]);
+        Assert.Equal(new(first, first.AddDays(3), true), history.Change(line.InventoryId));
+        history.Observe(first.AddDays(4), []);
+        history.Observe(first.AddDays(5), [line]);
+        Assert.Equal(new(first.AddDays(4), first.AddDays(5), false), history.Change(line.InventoryId));
+    }
+
+    private static OrderRevisionLine Line(string id) => new(id, "LAB-TRAIN", "SET", 0, 1, "U", "C", Observed.Description, "1.23", "USD", 1, 1);
 
     [Fact]
     public void CommandDigestIsScopedAndPreservesTheOperatorsConfirmation()

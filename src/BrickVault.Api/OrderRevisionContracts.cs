@@ -23,7 +23,7 @@ internal sealed record OrderSnapshot(int SimulatorRevision, int BatchCount, Orde
         AmountValue(cost.Shipping), AmountValue(cost.Insurance), AmountValue(cost.Etc1), AmountValue(cost.Etc2), AmountValue(cost.Credit),
         AmountValue(cost.Coupon));
 
-    private static string? AmountValue(string? amount)
+    internal static string? AmountValue(string? amount)
     {
         var value = amount?.Contains('.') == true ? amount.TrimEnd('0').TrimEnd('.') : amount;
         return value == "-0" ? "0" : value;

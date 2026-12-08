@@ -116,8 +116,8 @@ public sealed class StockAdjustmentReviewTests
         Assert.Null(second.NextAfter);
         Assert.Equal(first with { AsOf = second.AsOf, Offers = second.Offers, NextAfter = null }, second);
         var allOffers = first.Offers.Concat(second.Offers).ToDictionary(o => o.Id);
-        Assert.Equal(new AdjustmentOfferBacking(offerA.EntityId, 3, 125, "USD"), allOffers[offerA.EntityId]);
-        Assert.Equal(new AdjustmentOfferBacking(offerB.EntityId, 3, 250, "USD"), allOffers[offerB.EntityId]);
+        Assert.Equal(new AdjustmentOfferBacking(offerA.EntityId, 3, 125, "USD", true), allOffers[offerA.EntityId]);
+        Assert.Equal(new AdjustmentOfferBacking(offerB.EntityId, 3, 250, "USD", true), allOffers[offerB.EntityId]);
 
         var other = await adjustments.Read(b.Id, sibling.EntityId, otherCount.EntityId, null, 25, token);
         Assert.Null(other.Receipt.ItemCostMinor);

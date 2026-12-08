@@ -6,6 +6,7 @@ internal sealed record AdjustmentReceiptEvidence(Guid DeliveryId, string Deliver
     int? ItemCostMinor, string Currency, Guid OriginPlacementId, Guid CatalogId, int CatalogRevision);
 
 internal sealed record AdjustmentOfferBacking(Guid Id, int BackedQuantity, int UnitPriceMinor, string Currency,
+    bool DraftReductionEligible,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? PriceScaleVerified = null);
 
 internal sealed record StockAdjustmentReview(string Scope, DateTime AsOf, bool Complete, LocationRow Location,
