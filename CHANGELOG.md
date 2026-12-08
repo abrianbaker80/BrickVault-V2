@@ -2,6 +2,8 @@
 
 ## M4 BrickLink observations
 
+- Workbench shows which received order IDs the local simulator last reported as filed or unfiled. An incomplete scan preserves earlier sightings and the most recent complete scan. [Received-order discovery](https://github.com/abrianbaker80/BrickVault-V2/issues/66)
+
 - Workbench shows dated inventory observations from the local BrickLink simulator. Separate lot IDs preserve different buyer-visible descriptions for otherwise identical sets. Incomplete attempts retain the last complete quantities. [Simulated inventory observations](https://github.com/abrianbaker80/BrickVault-V2/issues/63)
 
 ## M3 receiving

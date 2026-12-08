@@ -416,6 +416,9 @@ class Instance:
                     REVOKE ALL ON FUNCTION brickvault.record_sim_inventory_scope(uuid,text,text,text,jsonb) FROM PUBLIC;
                     GRANT EXECUTE ON FUNCTION brickvault.record_sim_inventory_scope(uuid,text,text,text,jsonb) TO bv_worker;
                 END IF;
+                IF (SELECT max(version) FROM brickvault.schema_version) >= 20 THEN
+                    GRANT SELECT, INSERT ON brickvault.sim_order_scans, brickvault.sim_order_scan_scopes TO bv_worker;
+                END IF;
             END $grants$;
             COMMIT;
         """,

@@ -65,6 +65,8 @@ SCHEMA_FACTS[17] = SCHEMA_FACTS[16] + ("set_position_inspections", "position_set
 SCHEMA_FACTS[18] = SCHEMA_FACTS[17] + ("purchase_invoice_components",)
 SCHEMA_FACTS[19] = SCHEMA_FACTS[18] + ("sim_inventory_sweeps", "sim_inventory_scopes", "sim_inventory_lots")
 
+SCHEMA_FACTS[20] = SCHEMA_FACTS[19] + ("sim_order_scans", "sim_order_scan_scopes")
+
 # Only the stopped-copy upgrade uses these column introductions to reconstruct
 # the historical row shape. Backups and restores sign every current column.
 ADDED_COLUMNS = {

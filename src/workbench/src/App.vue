@@ -6,6 +6,7 @@ import stockIcon from 'lucide-static/icons/package-search.svg?raw'
 import activity from 'lucide-static/icons/clipboard-list.svg?raw'
 import intake from 'lucide-static/icons/package-open.svg?raw'
 import store from 'lucide-static/icons/store.svg?raw'
+import listChecks from 'lucide-static/icons/list-checks.svg?raw'
 import brand from './assets/brand.webp'
 import Register from './Register.vue'
 import Activity from './Activity.vue'
@@ -20,12 +21,14 @@ import { time } from './presentation'
 const Receiving = defineAsyncComponent(() => import('./Receiving.vue'))
 const Inventory = defineAsyncComponent(() => import('./Inventory.vue'))
 const InventoryObservations = defineAsyncComponent(() => import('./InventoryObservations.vue'))
+const OrderDiscovery = defineAsyncComponent(() => import('./OrderDiscovery.vue'))
 const pages = {
   catalog: { title: 'Catalog', icon: boxes, description: 'Inspect item identity, source rights and catalog mappings.' },
   inventory: { title: 'Inventory', icon: stockIcon, description: 'Find receipt-layer stock across bins and trace its custody.' },
   locations: { title: 'Locations', icon: locations, description: 'Register storage locations and inspect the stock confirmed in each bin.' },
   receiving: { title: 'Receiving', icon: intake, description: 'Receive deliveries, confirm bin counts and prepare unpublished offers.' },
   observations: { title: 'BrickLink inventory', icon: store, description: 'Review lot observations from the simulated BrickLink store.' },
+  'order-discovery': { title: 'Order discovery', icon: listChecks, description: 'Review received order IDs discovered in the simulated BrickLink store.' },
   activity: { title: 'Activity', icon: activity, description: 'Trace recorded changes and check background work.' }
 }
 type Page = keyof typeof pages
@@ -35,7 +38,7 @@ const route = () => {
   if (hash === 'receiving' || hash.startsWith('receiving/')) return 'receiving'
   if (hash === 'locations' || hash.startsWith('locations/')) return 'locations'
   if (hash === 'observations' || hash.startsWith('observations/')) return 'observations'
-  return hash === 'activity' ? hash : 'catalog'
+  return hash === 'activity' || hash === 'order-discovery' ? hash : 'catalog'
 }
 const page = ref<Page>(route())
 const hash = ref(window.location.hash)
@@ -54,6 +57,11 @@ const password = ref('')
 const dialogKind = ref<'catalog' | 'location' | null>(null)
 const formWorkspace = ref('')
 const heading = ref<HTMLElement>()
+const orderRefresh = ref(0)
+function refreshPage() {
+  if (page.value === 'order-discovery') orderRefresh.value++
+  void refresh()
+}
 watch(() => session.value?.workspaceId, async () => {
   dialogKind.value = null
   await nextTick()
@@ -142,7 +150,7 @@ function openForm() {
             <span class="read-state" role="status"><i :class="{ live: readState === 'ready' }" aria-hidden="true"></i>{{ status }}</span>
             <span v-if="page === 'receiving' && receiving">Last read {{ time(receiving.asOf) }}</span>
             <span v-else-if="workspace && (referencePage || (page === 'activity' && activityWorkspace))">Last read {{ time(workspace.asOf) }}</span>
-            <button :disabled="readState === 'loading' || submitting || authBusy" @click="refresh()">Refresh</button>
+            <button :disabled="readState === 'loading' || submitting || authBusy" @click="refreshPage">Refresh</button>
           </div>
           <p v-if="error && !dialogKind" class="warning" role="alert">{{ error }}</p>
           <p v-if="journalError" class="warning" role="alert">{{ journalError }}</p>
@@ -176,8 +184,10 @@ function openForm() {
                 <small>Command {{ item.commandId }}</small></div>
             </li></ul>
           </section>
-          <p v-if="!workspace && readState === 'loading'" role="status">Loading workspace…</p>
-          <div v-if="workspace">
+          <OrderDiscovery v-if="page === 'order-discovery'" :key="session.workspaceId" :workspace-id="session.workspaceId"
+            :refresh-key="orderRefresh" @failure="expired" />
+          <p v-else-if="!workspace && readState === 'loading'" role="status">Loading workspace…</p>
+          <div v-else-if="workspace">
             <div v-if="referencePage" class="metrics" role="group" :aria-label="readState === 'ready' ? 'Reference totals' : 'Last received reference counts'">
               <div><span>Catalog items</span><strong>{{ workspace.catalog.length }}</strong></div>
               <div><span>Locations</span><strong>{{ workspace.locations.length }}</strong></div>
