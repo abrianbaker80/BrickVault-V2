@@ -137,7 +137,13 @@ test('compares distinct set promises and preserves accepted order lot evidence t
   const competingPage = await page.context().newPage()
   try {
     await competingPage.goto(boxedLotUrl)
+    const retireButton = page.getByRole('button', { name: 'Retire binding', exact: true })
+    await page.bringToFront()
+    await retireButton.click()
+    await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+    await expect(retireButton).toBeFocused()
     for (const tab of [page, competingPage]) {
+      await tab.bringToFront()
       await tab.getByRole('button', { name: 'Retire binding', exact: true }).click()
       await expect(tab.getByRole('heading', { name: 'Retire this binding' })).toBeFocused()
       await tab.getByLabel('Retirement reason').fill('The simulated boxed lot is retired after the recorded sale.')

@@ -29,8 +29,8 @@ const retiring = ref(false)
 const retiringReason = ref('')
 const sending = ref(false)
 const comparisonHeading = ref<HTMLElement>()
-const retirementHeading = ref<HTMLElement>()
-const retirementButton = ref<HTMLButtonElement>()
+const retirementHeadings = ref<HTMLElement[]>([])
+const retirementButtons = ref<HTMLButtonElement[]>([])
 const historyHeading = ref<HTMLElement>()
 const evidenceTitle = 'Dated lot observation'
 const selectionTitle = 'Select a local offer'
@@ -149,12 +149,12 @@ async function beginRetirement() {
   retiringReason.value = ''
   retiring.value = true
   await nextTick()
-  retirementHeading.value?.focus()
+  retirementHeadings.value[0]?.focus()
 }
 async function cancelRetirement() {
   retiring.value = false
   await nextTick()
-  retirementButton.value?.focus()
+  retirementButtons.value[0]?.focus()
 }
 function retire() {
   if (!writable.value || !current.value || !retiringReason.value.trim()) return
@@ -262,7 +262,7 @@ function retire() {
         </template>
         <template v-if="!binding.retiredAt">
           <form v-if="retiring" class="confirm" @submit.prevent="retire">
-            <h4 ref="retirementHeading" tabindex="-1">Retire this binding</h4>
+            <h4 ref="retirementHeadings" tabindex="-1">Retire this binding</h4>
             <p>Retirement closes the effective date range. Earlier orders can still use its recorded evidence.</p>
             <label>Retirement reason<input v-model="retiringReason" required maxlength="200" :disabled="!writable" /></label>
             <div class="actions">
@@ -270,7 +270,7 @@ function retire() {
               <button type="submit" class="primary" :disabled="!writable || !retiringReason.trim()">Confirm retirement</button>
             </div>
           </form>
-          <button v-else ref="retirementButton" type="button" :disabled="!writable" @click="beginRetirement">Retire binding</button>
+          <button v-else ref="retirementButtons" type="button" :disabled="!writable" @click="beginRetirement">Retire binding</button>
         </template>
       </div>
     </section>
