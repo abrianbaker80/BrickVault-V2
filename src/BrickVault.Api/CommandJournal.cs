@@ -26,7 +26,7 @@ internal static class CommandJournal
     }
 
     public static async Task Append(NpgsqlConnection connection, NpgsqlTransaction tx, Receipt receipt,
-        byte[] digest, string jobKind, CancellationToken token)
+        byte[] digest, string? jobKind, CancellationToken token)
     {
         await using (var command = Query(connection, tx, """
             INSERT INTO brickvault.commands(command_id,kind,digest,entity_id,revision,correlation_id)
@@ -36,9 +36,12 @@ internal static class CommandJournal
         await using (var audit = Query(connection, tx,
             "INSERT INTO brickvault.audit(command_id,actor) VALUES ($1,'operator')", receipt.CommandId))
             await audit.ExecuteNonQueryAsync(token);
-        await using (var job = Query(connection, tx, """
-            INSERT INTO brickvault.jobs(command_id,kind,payload_version) VALUES ($1,$2,1)
-            """, receipt.CommandId, jobKind))
+        if (jobKind is not null)
+        {
+            await using var job = Query(connection, tx, """
+                INSERT INTO brickvault.jobs(command_id,kind,payload_version) VALUES ($1,$2,1)
+                """, receipt.CommandId, jobKind);
             await job.ExecuteNonQueryAsync(token);
+        }
     }
 }

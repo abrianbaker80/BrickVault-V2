@@ -213,7 +213,7 @@ internal sealed class OrderRevisions(NpgsqlDataSource db)
     private static OrderRevisionSummary RevisionSummary(NpgsqlDataReader row) => new(row.GetInt32(0), row.GetInt32(1), row.GetDateTime(2),
         row.GetGuid(3), row.GetString(4), row.GetInt32(5), row.GetInt32(6), row.GetInt32(7));
 
-    private static async Task<OrderRevision?> Revision(NpgsqlConnection connection, NpgsqlTransaction tx, long orderId, int? revision,
+    internal static async Task<OrderRevision?> Revision(NpgsqlConnection connection, NpgsqlTransaction tx, long orderId, int? revision,
         CancellationToken token) => (await Rows(connection, tx, RevisionColumns + """
         ,evidence FROM brickvault.sim_order_revisions WHERE order_id=$1 AND ($2::integer IS NULL OR revision=$2)
         ORDER BY revision DESC LIMIT 1

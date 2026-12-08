@@ -2,10 +2,11 @@
 
 import argparse
 from copy import deepcopy
+from datetime import datetime, timezone
 import re
 from threading import Lock
 
-from inventory_simulator import server_for
+from inventory_simulator import BOXED, LOOSE, server_for
 
 
 ORDERS = "/api/store/v1/orders"
@@ -47,6 +48,24 @@ def order_documents(order_id, scenario="baseline"):
     if scenario == "review":
         items["data"] = batches[:1]
     return details, items
+
+
+def store_sale(order_id, ordered_at):
+    """Orders 71011/71012 use the buyer-visible terms of the fictional store at sale time."""
+    if order_id not in (71011, 71012) or ordered_at.utcoffset() is None:
+        raise ValueError("Choose a sample sale and an order time with a UTC offset.")
+    header, items = order_documents(order_id, "amended" if order_id == 71011 else "baseline")
+    for document in (header, items):
+        document["meta"]["simulator_revision"] = 1
+    for batch in items["data"]:
+        for line in batch:
+            if line["inventory_id"] == 41001:
+                line["description"] = BOXED
+            elif line["inventory_id"] == 41002:
+                line.update(description=LOOSE, quantity=1)
+    header["data"]["date_ordered"] = ordered_at.astimezone(timezone.utc).isoformat()
+    header["data"]["total_count"] = sum(line["quantity"] for batch in items["data"] for line in batch)
+    return header, items
 
 
 class SimulatedOrders:
@@ -113,11 +132,19 @@ def main():
     parser.add_argument("--scenario", choices=("baseline", "interrupted", "catch-up"), default="baseline")
     parser.add_argument("--contents", choices=("baseline", "reordered", "amended", "review", "reversed"),
                         default="baseline", help="Order 71001 detail and item responses.")
+    parser.add_argument("--sale-at", type=datetime.fromisoformat,
+                        help="Also list fictional orders 71011 and 71012 with this offset-aware order time.")
     args = parser.parse_args()
+    if args.sale_at is not None and args.sale_at.utcoffset() is None:
+        parser.error("--sale-at requires a timestamp with a UTC offset")
     if not 1024 <= args.port <= 65535:
         parser.error("Choose an unprivileged port.")
     store = SimulatedOrders()
     store.set_documents(71001, *order_documents(71001, args.contents))
+    if args.sale_at is not None:
+        for order_id in (71011, 71012):
+            store.record(order_id, filed=False)
+            store.set_documents(order_id, *store_sale(order_id, args.sale_at))
     if args.scenario != "baseline":
         store.record(71001, filed=True)
         store.record(71003, filed=False)

@@ -1839,6 +1839,14 @@
             "description": "Include quarantine quantities or recorded quarantine events for this scope."
           },
           {
+            "name": "draftEligibility",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Set to true to include the draftReductionEligible flag on each offer. Retained clients receive the original offer shape when all current backing is draft-eligible."
+          },
+          {
             "$ref": "#/components/parameters/OfferPriceScale"
           }
         ],
@@ -1875,7 +1883,7 @@
             }
           },
           "426": {
-            "description": "The retained client contract cannot represent quarantine in this scope. A selling price may also require a minor-unit-aware client.",
+            "description": "The retained client contract cannot represent quarantine or a selling price in this scope. draft_reduction_client_upgrade_required means some current backing at this position is protected from draft reductions and the client must request draftEligibility=true.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5597,6 +5605,271 @@
           }
         }
       }
+    },
+    "/api/v1/marketplace/lot-ownership": {
+      "get": {
+        "operationId": "lotOwnership",
+        "description": "Read the latest complete observation for a simulator lot and compare it with a selected local offer. The newest sweep must be complete.",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "inventoryId",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/DiscoveredOrderId"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offerId",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LotOwnershipPage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/marketplace/lot-ownership/bind": {
+      "post": {
+        "operationId": "bindSimLot",
+        "description": "Confirm a simulator lot and selected compatible local offer from exact current evidence. Set box and instruction terms require explicit confirmation.",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-CSRF-Token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Workspace-Id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BindSimLotCommand"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LotOwnershipReceipt"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/marketplace/lot-ownership/retire": {
+      "post": {
+        "operationId": "retireSimLot",
+        "description": "End a local binding interval. The provider listing remains outside this operation.",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-CSRF-Token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Workspace-Id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RetireSimLotCommand"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LotOwnershipReceipt"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/marketplace/lot-ownership/resolve": {
+      "post": {
+        "operationId": "resolveSimOrderLot",
+        "description": "Record a selected accepted line’s historical lot ownership and dated backing evidence, or record its review reason.",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-CSRF-Token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Workspace-Id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResolveSimOrderLotCommand"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LotOwnershipReceipt"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/marketplace/orders/{orderId}/revisions/{revision}/lot-ownership": {
+      "get": {
+        "operationId": "orderLotOwnership",
+        "description": "Trace the exact accepted order revision’s lines to dated binding and backing evidence.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "orderId",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/DiscoveredOrderId"
+            }
+          },
+          {
+            "in": "path",
+            "name": "revision",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderLotOwnershipPage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -8916,6 +9189,10 @@
             "minimum": 1,
             "maximum": 1000000,
             "description": "Current backing from this position only."
+          },
+          "draftReductionEligible": {
+            "type": "boolean",
+            "description": "Included when draftEligibility=true. Whether this offer can participate in a draft-only backing reduction. Marketplace binding history makes the backing ineligible even after retirement."
           },
           "unitPriceMinor": {
             "type": "integer",
@@ -15681,6 +15958,634 @@
           "batchCount",
           "dateOrdered",
           "cost",
+          "lines"
+        ],
+        "additionalProperties": false
+      },
+      "LotOwnershipReceipt": {
+        "type": "object",
+        "properties": {
+          "commandId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "entityId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "sim-lot-bind",
+              "sim-lot-retire",
+              "sim-order-lot-resolve"
+            ]
+          },
+          "correlationId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "commandId",
+          "entityId",
+          "revision",
+          "kind",
+          "correlationId"
+        ],
+        "additionalProperties": false
+      },
+      "BindSimLotCommand": {
+        "type": "object",
+        "properties": {
+          "commandId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sweepId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "inventoryId": {
+            "$ref": "#/components/schemas/DiscoveredOrderId"
+          },
+          "offerId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "selectionToken": {
+            "type": "string",
+            "pattern": "^[0-9A-F]{64}$"
+          },
+          "setContents": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SetContents"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "commandId",
+          "sweepId",
+          "inventoryId",
+          "offerId",
+          "selectionToken",
+          "reason"
+        ],
+        "additionalProperties": false
+      },
+      "RetireSimLotCommand": {
+        "type": "object",
+        "properties": {
+          "commandId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "bindingId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "commandId",
+          "bindingId",
+          "reason"
+        ],
+        "additionalProperties": false
+      },
+      "ResolveSimOrderLotCommand": {
+        "type": "object",
+        "properties": {
+          "commandId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "orderId": {
+            "$ref": "#/components/schemas/DiscoveredOrderId"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "inventoryId": {
+            "$ref": "#/components/schemas/DiscoveredOrderId"
+          },
+          "selectionToken": {
+            "type": "string",
+            "pattern": "^[0-9A-F]{64}$"
+          }
+        },
+        "required": [
+          "commandId",
+          "orderId",
+          "revision",
+          "inventoryId",
+          "selectionToken"
+        ],
+        "additionalProperties": false
+      },
+      "LotOwnershipBacking": {
+        "type": "object",
+        "properties": {
+          "purchaseId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "deliveryId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "positionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "locationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "locationCode": {
+            "type": "string"
+          },
+          "quantity": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "purchaseId",
+          "deliveryId",
+          "positionId",
+          "locationId",
+          "locationCode",
+          "quantity"
+        ],
+        "additionalProperties": false
+      },
+      "LotOwnershipOffer": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "originPurchaseId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "catalogId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "catalogRevision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "itemNumber": {
+            "type": "string"
+          },
+          "itemType": {
+            "type": "string"
+          },
+          "condition": {
+            "type": "string"
+          },
+          "colorState": {
+            "type": "string"
+          },
+          "colorId": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "completeness": {
+            "type": "string"
+          },
+          "variant": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "currency": {
+            "type": "string"
+          },
+          "unitPriceMinor": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "priceScaleVerified": {
+            "type": "boolean",
+            "description": "The recorded selling amount can be interpreted in the minor units of the stated currency."
+          },
+          "setContents": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SetContents"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "backedQuantity": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "backing": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LotOwnershipBacking"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "originPurchaseId",
+          "catalogId",
+          "catalogRevision",
+          "itemNumber",
+          "itemType",
+          "condition",
+          "colorState",
+          "colorId",
+          "completeness",
+          "variant",
+          "currency",
+          "unitPriceMinor",
+          "priceScaleVerified",
+          "setContents",
+          "backedQuantity",
+          "backing"
+        ],
+        "additionalProperties": false
+      },
+      "LotOwnershipBinding": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "commandId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "offerId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "inventoryId": {
+            "$ref": "#/components/schemas/DiscoveredOrderId"
+          },
+          "sweepId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "observedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "effectiveAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "retiredAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "retirementCommandId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "retirementReason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "setContents": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SetContents"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "lot": {
+            "$ref": "#/components/schemas/ObservedInventoryLot"
+          },
+          "offer": {
+            "$ref": "#/components/schemas/LotOwnershipOffer"
+          }
+        },
+        "required": [
+          "id",
+          "commandId",
+          "offerId",
+          "inventoryId",
+          "sweepId",
+          "observedAt",
+          "effectiveAt",
+          "retiredAt",
+          "retirementCommandId",
+          "retirementReason",
+          "reason",
+          "setContents",
+          "lot",
+          "offer"
+        ],
+        "additionalProperties": false
+      },
+      "LotOwnershipPage": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "const": "bricklink-simulator"
+          },
+          "inventoryId": {
+            "$ref": "#/components/schemas/DiscoveredOrderId"
+          },
+          "sweepId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "observedAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "lot": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ObservedInventoryLot"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "offer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LotOwnershipOffer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "selectionToken": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9A-F]{64}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reasons": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "bindings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LotOwnershipBinding"
+            }
+          }
+        },
+        "required": [
+          "source",
+          "inventoryId",
+          "sweepId",
+          "observedAt",
+          "lot",
+          "offer",
+          "selectionToken",
+          "reasons",
+          "bindings"
+        ],
+        "additionalProperties": false
+      },
+      "OrderLotResolution": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "commandId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "recordedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "review",
+              "resolved"
+            ]
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "bindingId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "backing": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LotOwnershipBacking"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "commandId",
+          "recordedAt",
+          "state",
+          "reason",
+          "bindingId",
+          "backing"
+        ],
+        "additionalProperties": false
+      },
+      "OrderLotOwnershipLine": {
+        "type": "object",
+        "properties": {
+          "inventoryId": {
+            "$ref": "#/components/schemas/DiscoveredOrderId"
+          },
+          "quantity": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "review",
+              "resolved"
+            ]
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "selectionToken": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9A-F]{64}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "binding": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LotOwnershipBinding"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "backing": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LotOwnershipBacking"
+            }
+          },
+          "resolution": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OrderLotResolution"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "inventoryId",
+          "quantity",
+          "state",
+          "reason",
+          "selectionToken",
+          "binding",
+          "backing",
+          "resolution"
+        ],
+        "additionalProperties": false
+      },
+      "OrderLotOwnershipPage": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "const": "bricklink-simulator"
+          },
+          "orderId": {
+            "$ref": "#/components/schemas/DiscoveredOrderId"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OrderLotOwnershipLine"
+            }
+          }
+        },
+        "required": [
+          "source",
+          "orderId",
+          "revision",
           "lines"
         ],
         "additionalProperties": false

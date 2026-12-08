@@ -352,6 +352,16 @@ def migration_test(s):
         "An interrupted order contents upgrade changed the discovery database.",
     )
     s.sql("DROP TABLE brickvault.sim_order_revisions", db, "bv_migrator")
+    s.migrate(db, to=21)
+    s.sql("CREATE TABLE brickvault.sim_order_lot_resolutions(test boolean)", db, "bv_migrator")
+    expected_failure(lambda: s.migrate(db))
+    require(
+        s.sql("SELECT max(version) FROM brickvault.schema_version", db) == "21"
+        and s.sql("SELECT to_regclass('brickvault.sim_lot_bindings') IS NULL", db) == "t"
+        and s.sql(inspect, db) == expected,
+        "A failed ownership migration changed the prior order database.",
+    )
+    s.sql("DROP TABLE brickvault.sim_order_lot_resolutions", db, "bv_migrator")
     s.migrate(db)
     s.grants(db)
     require(
@@ -365,11 +375,11 @@ def migration_test(s):
     )
     expected_failure(lambda: s.migrate(db))
     require(
-        s.sql("SELECT count(*) FROM brickvault.schema_version", db) == "21",
+        s.sql("SELECT count(*) FROM brickvault.schema_version", db) == "22",
         "Version ledger changed unexpectedly.",
     )
     print(
-        "Migrations through v21, interrupted upgrade rollback, checksum rejection: passed.",
+        "Migrations through v22, interrupted upgrade rollback, checksum rejection: passed.",
         flush=True,
     )
 
@@ -448,6 +458,15 @@ def qualify_staged_upgrade(lab, port, source_version):
                 INSERT INTO brickvault.sim_order_scan_scopes(scan_id,filed,status,reason,order_ids) VALUES
                     ('{scan_id}',false,'read',NULL,'["71001"]'), ('{scan_id}',true,'failed','http-error',NULL);
             """, role="bv_worker")
+        if source_version == 21:
+            order_read = new_id()
+            original.sql(f"""
+                INSERT INTO brickvault.sim_order_read_requests(id,order_id,sequence_no) VALUES ('{order_read}',71001,1);
+                INSERT INTO brickvault.sim_order_read_headers(request_id,simulator_revision) VALUES ('{order_read}',4);
+                INSERT INTO brickvault.sim_order_read_attempts
+                    (request_id,order_id,status,reason,stage,simulator_revision,header_simulator_revision)
+                    VALUES ('{order_read}',71001,'review','unavailable','items',4,4);
+            """, role="bv_worker")
         expected_failure(lambda: stage_upgrade(original, output))
         require(not output.exists(), "Running source created a staged directory.")
     finally:
@@ -457,7 +476,7 @@ def qualify_staged_upgrade(lab, port, source_version):
         qualify_windows_pg_stop(original)
     stage_upgrade(original, output)
     candidate = Instance(output / "instance")
-    for inst, schema in ((candidate, "21"), (original, str(source_version))):
+    for inst, schema in ((candidate, "22"), (original, str(source_version))):
         inst.pg_start()
         try:
             require(
@@ -540,6 +559,21 @@ def qualify_staged_upgrade(lab, port, source_version):
                         AND NOT has_table_privilege('bv_worker','brickvault.sim_order_revisions','UPDATE,DELETE')
                         AND NOT has_table_privilege('bv_worker','brickvault.stock_build_holds','INSERT,UPDATE,DELETE')""") == "t",
                         "Upgrade introduced order revisions or excess stock authority.")
+            if source_version == 21:
+                require(inst.sql(f"""SELECT a.status='review' AND a.header_simulator_revision=h.simulator_revision
+                        AND h.simulator_revision=4 AND a.items_simulator_revision IS NULL
+                    FROM brickvault.sim_order_read_attempts a JOIN brickvault.sim_order_read_headers h USING(request_id)
+                    WHERE a.request_id='{order_read}'""", role="bv_api") == "t",
+                    "Ownership migration changed historical order evidence.")
+                if inst is candidate:
+                    require(inst.sql("""SELECT NOT EXISTS (SELECT FROM brickvault.sim_lot_bindings)
+                        AND NOT EXISTS (SELECT FROM brickvault.sim_order_lot_resolutions)
+                        AND NOT has_table_privilege('bv_api','brickvault.sim_lot_bindings','UPDATE,DELETE')
+                        AND NOT has_column_privilege('bv_api','brickvault.sim_lot_bindings','effective_at','INSERT')
+                        AND NOT has_column_privilege('bv_api','brickvault.sim_lot_binding_retirements','retired_at','INSERT')
+                        AND NOT has_table_privilege('bv_worker','brickvault.sim_lot_bindings','INSERT,UPDATE,DELETE')
+                        AND NOT has_table_privilege('bv_worker','brickvault.sim_order_lot_resolutions','INSERT,UPDATE,DELETE')""") == "t",
+                        "Upgrade invented ownership or granted excess access.")
             if source_version >= 8:
                 require(
                     inst.sql("SELECT count(*) FROM brickvault.recount_tasks WHERE observation_id IS NOT NULL") == "1",
@@ -909,10 +943,12 @@ def verify(port):
     qualify_listener_probe()
     with keep_verifier_awake(), tempfile.TemporaryDirectory(prefix="bv-m2-qualification-") as tmp:
         lab = Path(tmp)
-        for source_version in range(2, 21):
+        for source_version in range(2, 22):
             qualify_staged_upgrade(lab, port, source_version)
         from verify_pooled_offers import qualify_set_workspace
         qualify_set_workspace(lab, port, init, Browser, run_workbench_tests, poll)
+        from verify_lot_ownership import qualify_lot_workspace
+        qualify_lot_workspace(lab, port, init, Browser, run_workbench_tests)
         from verify_withdrawals import verify_legacy_allocation
         legacy = init(lab / "legacy-withdrawal", lab / "legacy-keys", port)
         try:

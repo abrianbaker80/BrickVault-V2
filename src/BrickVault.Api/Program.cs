@@ -66,6 +66,7 @@ try
     var observations = new InventoryObservations(db);
     var orderDiscovery = new OrderDiscovery(db);
     var orderRevisions = new OrderRevisions(db);
+    var lotOwnership = new LotOwnership(db);
     var setInspections = new SetPositionInspections(db);
     var counts = new StockCounts(db);
     var closeShortages = new StockShortageClosures(db);
@@ -187,6 +188,13 @@ try
         orderDiscovery.Page(before, limit ?? 20, ct));
     api.MapGet("/marketplace/orders/{orderId}/revisions", (string orderId, int? revision, CancellationToken ct) =>
         orderRevisions.Get(orderId, revision, ct));
+    api.MapGet("/marketplace/lot-ownership", (string inventoryId, Guid? offerId, CancellationToken ct) =>
+        lotOwnership.Get(inventoryId, offerId, ct));
+    api.MapGet("/marketplace/orders/{orderId}/revisions/{revision:int}/lot-ownership", (string orderId, int revision, CancellationToken ct) =>
+        lotOwnership.GetOrder(orderId, revision, ct));
+    api.MapPost("/marketplace/lot-ownership/bind", (HttpContext c, CancellationToken ct) => Save<BindSimLotCommand>(c, lotOwnership.Bind, ct));
+    api.MapPost("/marketplace/lot-ownership/retire", (HttpContext c, CancellationToken ct) => Save<RetireSimLotCommand>(c, lotOwnership.Retire, ct));
+    api.MapPost("/marketplace/lot-ownership/resolve", (HttpContext c, CancellationToken ct) => Save<ResolveSimOrderLotCommand>(c, lotOwnership.Resolve, ct));
     api.MapGet("/receiving", (CancellationToken ct) => receiving.LegacySnapshot(ct)).WithSetDetails().WithOfferPrices();
     api.MapGet("/receiving/offers/{offerId:guid}/target-preview", offerTargets.Get);
     api.MapGet("/receiving/current", async (HttpContext c, CancellationToken ct) =>
@@ -203,8 +211,8 @@ try
     api.MapPost("/receiving/holds", (HttpContext c, CancellationToken ct) => Save<StockHoldCommand>(c, holds.Save, ct));
     api.MapPost("/receiving/holds/release", (HttpContext c, CancellationToken ct) => Save<StockHoldReleaseCommand>(c, holds.Save, ct));
     api.MapGet("/receiving/bins/{locationId:guid}/positions/{positionId:guid}/shortages/{caseId:guid}/adjustment-review",
-        (Guid locationId, Guid positionId, Guid caseId, string? after, int? limit, bool? quarantine, CancellationToken ct) =>
-            adjustmentReviews.Read(locationId, positionId, caseId, after, limit ?? 25, ct, quarantine == true)).WithOfferPrices();
+        (Guid locationId, Guid positionId, Guid caseId, string? after, int? limit, bool? quarantine, bool? draftEligibility, CancellationToken ct) =>
+            adjustmentReviews.Read(locationId, positionId, caseId, after, limit ?? 25, ct, quarantine == true, draftEligibility == true)).WithOfferPrices();
     api.MapGet("/receiving/bins/{locationId:guid}/counts",
         (Guid locationId, Guid? positionId, Guid? after, int? limit, Guid? observationId, Guid? commandId, bool? closures,
             CancellationToken ct) => counts.Snapshot(locationId, ct, positionId, after, limit ?? 25, observationId, commandId, closures == true));

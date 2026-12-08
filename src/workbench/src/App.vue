@@ -23,6 +23,8 @@ const Inventory = defineAsyncComponent(() => import('./Inventory.vue'))
 const InventoryObservations = defineAsyncComponent(() => import('./InventoryObservations.vue'))
 const OrderDiscovery = defineAsyncComponent(() => import('./OrderDiscovery.vue'))
 const OrderRevisions = defineAsyncComponent(() => import('./OrderRevisions.vue'))
+const LotOwnership = defineAsyncComponent(() => import('./LotOwnership.vue'))
+const OrderLotOwnership = defineAsyncComponent(() => import('./OrderLotOwnership.vue'))
 const pages = {
   catalog: { title: 'Catalog', icon: boxes, description: 'Inspect item identity, source rights and catalog mappings.' },
   inventory: { title: 'Inventory', icon: stockIcon, description: 'Find receipt-layer stock across bins and trace its custody.' },
@@ -46,8 +48,18 @@ const page = ref<Page>(route())
 const hash = ref(window.location.hash)
 const orderDetail = computed(() => hash.value.startsWith('#order-discovery/'))
 const orderRoute = computed(() => /^#order-discovery\/([1-9][0-9]{0,18})(?:\/revisions\/([1-9][0-9]{0,9}))?$/.exec(hash.value))
-const pageTitle = computed(() => orderDetail.value ? (orderRoute.value ? 'Order ' + orderRoute.value[1] : 'Order revisions') : pages[page.value].title)
-const pageDescription = computed(() => orderDetail.value ? 'Review order evidence from the simulated BrickLink store.' : pages[page.value].description)
+const lotRoute = computed(() => /^#observations\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\/lots\/([1-9][0-9]{0,18})$/.exec(hash.value))
+const orderLotRoute = computed(() => /^#order-discovery\/([1-9][0-9]{0,18})\/revisions\/([1-9][0-9]{0,9})\/lots\/([1-9][0-9]{0,18})$/.exec(hash.value))
+const pageTitle = computed(() => {
+  if (lotRoute.value) return 'Inventory lot ' + lotRoute.value[2]
+  if (orderLotRoute.value) return 'Order ' + orderLotRoute.value[1] + ' lot ' + orderLotRoute.value[3]
+  return orderDetail.value ? (orderRoute.value ? 'Order ' + orderRoute.value[1] : 'Order revisions') : pages[page.value].title
+})
+const pageDescription = computed(() => {
+  if (lotRoute.value) return 'Compare a simulated lot with local offers and review its binding history.'
+  if (orderLotRoute.value) return 'Trace an accepted order line to its local offer and recorded backing.'
+  return orderDetail.value ? 'Review order evidence from the simulated BrickLink store.' : pages[page.value].description
+})
 const countLink = computed(() => readCountLink(hash.value))
 const { session, workspace, activityWorkspace, receiving, signedOut, readState, error, notice, pending, held, journalError, authBusy, submitting,
   canSend, canCreate, refresh, signIn, signOut, create, record, send, expired } = useWorkbench(page)
@@ -64,8 +76,11 @@ const dialogKind = ref<'catalog' | 'location' | null>(null)
 const formWorkspace = ref('')
 const heading = ref<HTMLElement>()
 const orderRefresh = ref(0)
+const ownershipRefresh = ref(0)
+watch(notice, value => { if (value) ownershipRefresh.value++ })
 function refreshPage() {
   if (page.value === 'order-discovery') orderRefresh.value++
+  ownershipRefresh.value++
   void refresh()
 }
 watch(() => session.value?.workspaceId, async () => {
@@ -76,8 +91,9 @@ watch(() => session.value?.workspaceId, async () => {
 const addButton = ref<HTMLButtonElement>()
 const status = computed(() => ({ loading: 'Loading', ready: 'Connected', disconnected: 'Disconnected', partial: 'Partial read' })[readState.value])
 async function navigate() {
-  const viewHandlesFocus = page.value === route() && (page.value === 'locations' || page.value === 'observations')
+  const wasLot = !!lotRoute.value
   hash.value = window.location.hash
+  const viewHandlesFocus = page.value === route() && (page.value === 'locations' || (page.value === 'observations' && !wasLot && !lotRoute.value))
   page.value = route()
   dialogKind.value = null
   await nextTick()
@@ -190,7 +206,13 @@ function openForm() {
                 <small>Command {{ item.commandId }}</small></div>
             </li></ul>
           </section>
-          <OrderRevisions v-if="orderRoute" :key="session.workspaceId + '/' + orderRoute[1]" :workspace-id="session.workspaceId"
+          <OrderLotOwnership v-if="orderLotRoute" :key="session.workspaceId + hash" :workspace-id="session.workspaceId"
+            :order-id="orderLotRoute[1]" :revision="Number(orderLotRoute[2])" :lot-id="orderLotRoute[3]"
+            :refresh-key="ownershipRefresh" :enabled="canCreate" :dispatch="record" @failure="expired" />
+          <LotOwnership v-else-if="lotRoute" :key="session.workspaceId + hash" :workspace-id="session.workspaceId"
+            :sweep-id="lotRoute[1]" :lot-id="lotRoute[2]" :catalog="workspace?.catalog ?? []"
+            :refresh-key="ownershipRefresh" :enabled="canCreate" :dispatch="record" @failure="expired" />
+          <OrderRevisions v-else-if="orderRoute" :key="session.workspaceId + '/' + orderRoute[1]" :workspace-id="session.workspaceId"
             :order-id="orderRoute[1]" :revision="orderRoute[2] ? Number(orderRoute[2]) : undefined" :refresh-key="orderRefresh" @failure="expired" />
           <template v-else-if="orderDetail">
             <p class="warning" role="alert">This order revision link is invalid.</p>

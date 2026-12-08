@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Npgsql;
 using Xunit;
 
@@ -6,6 +7,16 @@ namespace BrickVault.Api.Tests;
 [Collection("Build holds")]
 public sealed class StockAdjustmentReviewTests
 {
+    [Fact]
+    public void LegacyDraftOfferRetainsItsSerializedShape()
+    {
+        var offer = new AdjustmentOfferBacking(Guid.Parse("10000000-0000-0000-0000-000000000001"), 3, 125, "USD");
+        Assert.Equal("""{"id":"10000000-0000-0000-0000-000000000001","backedQuantity":3,"unitPriceMinor":125,"currency":"USD"}""",
+            JsonSerializer.Serialize(offer, Wire.Json));
+        Assert.Contains("\"draftReductionEligible\":true", JsonSerializer.Serialize(offer with { DraftReductionEligible = true }, Wire.Json));
+        Assert.Contains("\"draftReductionEligible\":false", JsonSerializer.Serialize(offer with { DraftReductionEligible = false }, Wire.Json));
+    }
+
     [Fact]
     [Trait("Requires", "PostgreSQL")]
     public async Task ReviewUsesTheLatestWitnessAndPositionScopedCommitmentsWithoutChangingLedger()
@@ -94,7 +105,7 @@ public sealed class StockAdjustmentReviewTests
         }, Guid.NewGuid(), token);
 
         Task<StockAdjustmentReview> Read(string? after = null, int limit = 25) =>
-            adjustments.Read(a.Id, selected.EntityId, count.EntityId, after, limit, token);
+            adjustments.Read(a.Id, selected.EntityId, count.EntityId, after, limit, token, draftEligibility: true);
         async Task<string> Failure(Func<Task> read) => (await Assert.ThrowsAsync<Fault>(read)).Code;
 
         var first = await Read(limit: 1);
@@ -116,8 +127,11 @@ public sealed class StockAdjustmentReviewTests
         Assert.Null(second.NextAfter);
         Assert.Equal(first with { AsOf = second.AsOf, Offers = second.Offers, NextAfter = null }, second);
         var allOffers = first.Offers.Concat(second.Offers).ToDictionary(o => o.Id);
-        Assert.Equal(new AdjustmentOfferBacking(offerA.EntityId, 3, 125, "USD"), allOffers[offerA.EntityId]);
-        Assert.Equal(new AdjustmentOfferBacking(offerB.EntityId, 3, 250, "USD"), allOffers[offerB.EntityId]);
+        Assert.Equal(new AdjustmentOfferBacking(offerA.EntityId, 3, 125, "USD", true), allOffers[offerA.EntityId]);
+        Assert.Equal(new AdjustmentOfferBacking(offerB.EntityId, 3, 250, "USD", true), allOffers[offerB.EntityId]);
+        var legacy = await adjustments.Read(a.Id, selected.EntityId, count.EntityId, null, 25, token);
+        Assert.Equal(2, legacy.Offers.Count);
+        Assert.All(legacy.Offers, offer => Assert.Null(offer.DraftReductionEligible));
 
         var other = await adjustments.Read(b.Id, sibling.EntityId, otherCount.EntityId, null, 25, token);
         Assert.Null(other.Receipt.ItemCostMinor);

@@ -57,6 +57,12 @@ def qualify_loss(client, catalog_id):
     choice = [{"offerId": a["entityId"], "quantity": 1}, {"offerId": b["entityId"], "quantity": 2}]
     intended = dict(**ctx, caseId=case, expectedObservationId=count["entityId"], reason="Confirmed source tray loss")
     review = client.call(f"{base}/shortages/{case}/adjustment-review")
+    legacy_offer_fields = {"id", "backedQuantity", "unitPriceMinor", "currency"}
+    assert review["offers"] and all(set(offer) == legacy_offer_fields for offer in review["offers"])
+    negotiated = client.call(f"{base}/shortages/{case}/adjustment-review?draftEligibility=true")
+    assert all(offer["draftReductionEligible"] for offer in negotiated["offers"])
+    assert [{k: v for k, v in offer.items() if k != "draftReductionEligible"}
+            for offer in negotiated["offers"]] == review["offers"]
     assert (review["ledgerQuantity"], review["protectedProjectQuantity"], review["minimumOfferBackingReduction"]) == (10, 2, 3)
     revision = released["revision"]
     endpoint = "receiving/stock-losses"

@@ -144,6 +144,9 @@ function reasonText(reason: InventoryScopeRead['reason']) {
               <div class="location-qty"><strong>Quantity {{ lot.quantity }}</strong><span>{{ scopeName(lot.scope) }}</span></div>
               <p class="description">{{ lot.description || 'No buyer-visible description recorded.' }}</p>
               <p class="lot-attributes">Color ID {{ lot.colorId }}<template v-if="lot.completeness"> · Completeness {{ lot.completeness }}</template></p>
+              <a v-if="detail.attempt.status === 'complete' && !detailError"
+                :href="'#observations/' + detail.attempt.id + '/lots/' + lot.inventoryId">{{ detail.attempt.id === first?.latestComplete?.id
+                  ? 'Compare lot ' + lot.inventoryId + ' with local offers' : 'Review lot ' + lot.inventoryId + ' ownership' }}</a>
             </li>
           </ul>
           <p v-else class="empty">{{ detail.attempt.status === 'complete' ? 'Both scopes were read and contained no lots.' : 'No lots were recorded in this attempt.' }}</p>

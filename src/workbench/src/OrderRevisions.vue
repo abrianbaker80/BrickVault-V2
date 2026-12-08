@@ -166,7 +166,10 @@ const removed = computed(() => {
         <div v-for="(batch, index) in batches" :key="index" class="batch">
           <h3>Batch {{ index + 1 }}</h3>
           <ol>
-            <li v-for="line in batch" :key="line.inventoryId"><OrderRevisionLine :line="line" :change="change(line)" /></li>
+            <li v-for="line in batch" :key="line.inventoryId">
+              <OrderRevisionLine :line="line" :change="change(line)" />
+              <a class="lot-evidence" :href="href(selected.revision) + '/lots/' + line.inventoryId">Review lot {{ line.inventoryId }} ownership</a>
+            </li>
           </ol>
         </div>
       </section>
@@ -201,4 +204,5 @@ const removed = computed(() => {
 .history a:focus-visible { outline-offset: -3px }
 .history time { color: var(--muted) }
 .comparison a { display: inline-block; min-height: 24px }
+.lot-evidence { display: inline-block; margin: 0 16px 14px; min-height: 24px; font-size: 13px }
 </style>

@@ -37,7 +37,7 @@ const retry = ref(0)
 const resolved = ref('')
 const closedWithoutLoss = ref('')
 const selected = computed(() => Object.values(selections.value))
-const validQuantity = (entry: {offer: Offer; quantity: string}) => /^[0-9]+$/.test(entry.quantity) &&
+const validQuantity = (entry: {offer: Offer; quantity: string}) => entry.offer.draftReductionEligible && /^[0-9]+$/.test(entry.quantity) &&
   Number(entry.quantity) > 0 && Number(entry.quantity) <= entry.offer.backedQuantity
 const chosen = computed(() => selected.value.reduce((total, row) => total + (validQuantity(row) ? Number(row.quantity) : 0),0))
 const ready = computed(() => props.connected && props.controls.enabled && !sending.value && !loading.value &&
@@ -99,6 +99,9 @@ watch(() => [props.caseId, props.asOf, props.connected, requested.value, quarant
     if ((value.nextAfter && cursors.includes(value.nextAfter)) || (paired?.nextAfter && qCursors.includes(paired.nextAfter))) {
       error.value='The loss review returned a repeated page. Refresh before posting.'
       return
+    }
+    for (const offer of value.offers) {
+      if (!offer.draftReductionEligible) delete selections.value[offer.id]
     }
     const moved = cursors.length !== displayed.value.length
     stock.value=paired
@@ -223,8 +226,9 @@ async function post() {
           <ul v-if="page.offers.length" class="receipt-lines" aria-label="Offer backing on this position">
             <li v-for="offer in page.offers" :key="offer.id">
               <strong>{{ recordedOfferPrice(offer) }} · {{ offer.backedQuantity }} backed here</strong>
-              <label>Reduce units for offer {{ offer.id }}
+              <label v-if="offer.draftReductionEligible">Reduce units for offer {{ offer.id }}
                 <input type="text" inputmode="numeric" pattern="[0-9]+" :value="selections[offer.id]?.quantity || ''" :disabled="!permitted" @input="edit(offer,$event)" /></label>
+              <small v-else>Offer {{ offer.id }} has a marketplace binding history. Its backing is protected.</small>
               <small v-if="selections[offer.id] && !validQuantity(selections[offer.id])" class="warning">Enter 0–{{ offer.backedQuantity }} whole units.</small>
             </li></ul>
           <p v-else-if="!page.offerCount">No unpublished offers use this position.</p>
