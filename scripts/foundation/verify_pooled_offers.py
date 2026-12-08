@@ -9,6 +9,7 @@ from uuid import uuid4
 from recovery import activate, backup, restore, signatures
 from runtime import start, stop
 from verify_invoice_components import qualify_invoice, verify_restored_invoice
+from verify_order_revisions import qualify_order_revisions, check_restored_revisions
 from verify_order_discovery import qualify_order_discovery, check_restored_discovery
 from verify_market_observations import qualify_market_observations, verify_restored_market_observations
 
@@ -144,6 +145,8 @@ def qualify_set_workspace(lab, port, init, browser, run_tests, poll):
         assert checked_purchases(client, examples) == before, "The simulator sweep changed local stock, costs or offers."
         orders = qualify_order_discovery(source, client, run_tests)
         assert checked_purchases(client, examples) == before, "Order discovery changed local stock, costs or offers."
+        revisions = qualify_order_revisions(source, client, run_tests)
+        assert checked_purchases(client, examples) == before, "Order contents changed local stock, costs or offers."
         invoice = qualify_invoice(client, CURRENT, CAPABILITIES)
         poll(lambda: client.call("diagnostics"), lambda status: status["pendingJobs"] == 0)
         facts = signatures(source, source.database)
@@ -172,6 +175,7 @@ def qualify_set_workspace(lab, port, init, browser, run_tests, poll):
         assert restored_client.lineage == client.lineage
         verify_restored_market_observations(rescue, restored_client, observed)
         check_restored_discovery(rescue, restored_client, orders)
+        check_restored_revisions(rescue, restored_client, revisions)
         verify_restored_invoice(restored_client, CURRENT, CAPABILITIES, invoice)
         assert checked_purchases(restored_client, examples) == before
         assert checked_previews(restored_client, examples) == previews

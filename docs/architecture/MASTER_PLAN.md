@@ -124,7 +124,7 @@ Phase 0 recorded the architecture review. The owner accepted M0 and M1. M2 is in
 
 ## M4 received-order discovery checkpoint
 
-Signed-in Workbench shows the last sighting of distinct simulated received-order IDs, including orders filed while the collector was offline. Each on-demand scan records both filing scopes independently. Order scheduling, detailed line intake and the buyer-priority workflow remain open. [Order discovery](../verification/m4-order-discovery.md) · [Buyer demand and named holds](https://github.com/abrianbaker80/BrickVault-V2/issues/49)
+Signed-in Workbench shows the last sighting of distinct simulated received-order IDs, including orders filed while the collector was offline. Each on-demand scan records both filing scopes independently. Selecting a discovered ID opens its [accepted order contents](../verification/m4-order-revisions.md), including dated amendments and the last accepted revision during an incomplete read. Order scheduling, live provider revalidation, and the buyer-priority workflow remain open. [Order discovery](../verification/m4-order-discovery.md) · [Buyer demand and named holds](https://github.com/abrianbaker80/BrickVault-V2/issues/49)
 
 ## M4 inventory observation checkpoint
 

@@ -103,7 +103,7 @@ function coverage(scope: OrderDiscoverySweepSummary['scopes'][number]) {
             <thead><tr><th scope="col">Order ID</th><th scope="col">Last seen</th><th scope="col">Filing at last sighting</th></tr></thead>
             <tbody>
               <tr v-for="order in result.orders" :key="order.orderId">
-                <th scope="row">{{ order.orderId }}</th>
+                <th scope="row"><a :href="'#order-discovery/' + order.orderId">{{ order.orderId }}</a></th>
                 <td><time :datetime="order.lastSeenAt">{{ time(order.lastSeenAt) }}</time></td>
                 <td>{{ order.filed ? 'Filed' : 'Unfiled' }}</td>
               </tr>
@@ -134,6 +134,7 @@ function coverage(scope: OrderDiscoverySweepSummary['scopes'][number]) {
 .paging button[aria-disabled=true] { opacity: .55; cursor: default }
 thead th:first-child { width: 28% }
 tbody th { color: var(--ink); background: none; font-size: 13px; letter-spacing: normal; font-variant-numeric: tabular-nums }
+tbody a { color: var(--ink); display: inline-block; min-height: 24px; padding-block: 3px }
 @media (max-width: 900px) { .sweeps { grid-template-columns: minmax(0, 1fr) } }
 @media (max-width: 480px) {
   th, td { padding-inline: 8px }

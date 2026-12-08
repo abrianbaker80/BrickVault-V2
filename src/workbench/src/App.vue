@@ -22,6 +22,7 @@ const Receiving = defineAsyncComponent(() => import('./Receiving.vue'))
 const Inventory = defineAsyncComponent(() => import('./Inventory.vue'))
 const InventoryObservations = defineAsyncComponent(() => import('./InventoryObservations.vue'))
 const OrderDiscovery = defineAsyncComponent(() => import('./OrderDiscovery.vue'))
+const OrderRevisions = defineAsyncComponent(() => import('./OrderRevisions.vue'))
 const pages = {
   catalog: { title: 'Catalog', icon: boxes, description: 'Inspect item identity, source rights and catalog mappings.' },
   inventory: { title: 'Inventory', icon: stockIcon, description: 'Find receipt-layer stock across bins and trace its custody.' },
@@ -38,10 +39,15 @@ const route = () => {
   if (hash === 'receiving' || hash.startsWith('receiving/')) return 'receiving'
   if (hash === 'locations' || hash.startsWith('locations/')) return 'locations'
   if (hash === 'observations' || hash.startsWith('observations/')) return 'observations'
-  return hash === 'activity' || hash === 'order-discovery' ? hash : 'catalog'
+  if (hash === 'order-discovery' || hash.startsWith('order-discovery/')) return 'order-discovery'
+  return hash === 'activity' ? hash : 'catalog'
 }
 const page = ref<Page>(route())
 const hash = ref(window.location.hash)
+const orderDetail = computed(() => hash.value.startsWith('#order-discovery/'))
+const orderRoute = computed(() => /^#order-discovery\/([1-9][0-9]{0,18})(?:\/revisions\/([1-9][0-9]{0,9}))?$/.exec(hash.value))
+const pageTitle = computed(() => orderDetail.value ? (orderRoute.value ? 'Order ' + orderRoute.value[1] : 'Order revisions') : pages[page.value].title)
+const pageDescription = computed(() => orderDetail.value ? 'Review order evidence from the simulated BrickLink store.' : pages[page.value].description)
 const countLink = computed(() => readCountLink(hash.value))
 const { session, workspace, activityWorkspace, receiving, signedOut, readState, error, notice, pending, held, journalError, authBusy, submitting,
   canSend, canCreate, refresh, signIn, signOut, create, record, send, expired } = useWorkbench(page)
@@ -77,8 +83,8 @@ async function navigate() {
   await nextTick()
   if (!viewHandlesFocus) heading.value?.focus()
 }
-watch([page, session], () => {
-  document.title = (session.value ? pages[page.value].title : 'Sign in') + ' · BrickVault'
+watch([pageTitle, session], () => {
+  document.title = (session.value ? pageTitle.value : 'Sign in') + ' · BrickVault'
   if (!session.value) { dialogKind.value = null; password.value = '' }
 }, { immediate: true })
 onMounted(() => window.addEventListener('hashchange', navigate))
@@ -143,7 +149,7 @@ function openForm() {
         </template>
         <template v-else>
           <div class="page-heading">
-            <div><h1 ref="heading" tabindex="-1">{{ pages[page].title }}</h1><p>{{ pages[page].description }}</p></div>
+            <div><h1 ref="heading" tabindex="-1">{{ pageTitle }}</h1><p>{{ pageDescription }}</p></div>
             <button v-if="referencePage" ref="addButton" class="primary add" :disabled="!canCreate" @click="openForm"><span aria-hidden="true">+</span> {{ page === 'catalog' ? 'New catalog item' : 'New location' }}</button>
           </div>
           <div class="read-bar">
@@ -184,7 +190,13 @@ function openForm() {
                 <small>Command {{ item.commandId }}</small></div>
             </li></ul>
           </section>
-          <OrderDiscovery v-if="page === 'order-discovery'" :key="session.workspaceId" :workspace-id="session.workspaceId"
+          <OrderRevisions v-if="orderRoute" :key="session.workspaceId + '/' + orderRoute[1]" :workspace-id="session.workspaceId"
+            :order-id="orderRoute[1]" :revision="orderRoute[2] ? Number(orderRoute[2]) : undefined" :refresh-key="orderRefresh" @failure="expired" />
+          <template v-else-if="orderDetail">
+            <p class="warning" role="alert">This order revision link is invalid.</p>
+            <a href="#order-discovery">Back to order discovery</a>
+          </template>
+          <OrderDiscovery v-else-if="page === 'order-discovery'" :key="session.workspaceId" :workspace-id="session.workspaceId"
             :refresh-key="orderRefresh" @failure="expired" />
           <p v-else-if="!workspace && readState === 'loading'" role="status">Loading workspace…</p>
           <div v-else-if="workspace">

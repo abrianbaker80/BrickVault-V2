@@ -1,6 +1,8 @@
 """Fictional received-order lists served exclusively on loopback."""
 
 import argparse
+from copy import deepcopy
+import re
 from threading import Lock
 
 from inventory_simulator import server_for
@@ -10,10 +12,49 @@ ORDERS = "/api/store/v1/orders"
 LIST_PATHS = {filed: f"{ORDERS}?direction=in&filed={str(filed).lower()}" for filed in (False, True)}
 
 
+def order_documents(order_id, scenario="baseline"):
+    """Return one fictional header and its nested batches as they appeared on separate reads."""
+    boxed = {"inventory_id": 41001, "item": {"type": "SET", "no": "LAB-TRAIN"},
+             "color_id": 0, "new_or_used": "U", "completeness": "C", "quantity": 1,
+             "description": "Original box and printed instructions included", "unit_price": "1.2300",
+             "currency_code": "USD"}
+    loose = {**boxed, "inventory_id": 41002, "quantity": 2,
+             "description": "No box or printed instructions", "unit_price": None}
+    brick = {"inventory_id": 41003, "item": {"type": "PART", "no": "LAB-BRICK"},
+             "color_id": 5, "new_or_used": "N", "quantity": 4,
+             "description": None, "unit_price": "0.0750", "currency_code": "USD"}
+    batches = [[boxed], [loose]]
+    version = 1
+    if scenario == "reordered":
+        batches.reverse()
+    elif scenario in ("amended", "review"):
+        batches = [[brick], [{**boxed, "quantity": 2}]]
+        version = 2
+    elif scenario == "reversed":
+        version = 3
+    elif scenario != "baseline":
+        raise ValueError("Unknown simulated order contents.")
+    meta = {"code": 200, "message": "OK", "simulator_order_id": order_id,
+            "simulator_revision": version, "simulator_batch_count": len(batches)}
+    header = {"order_id": order_id, "status": "COMPLETED" if order_id == 71002 else "PAID",
+              "date_ordered": "2026-01-05T12:00:00Z", "buyer_name": "Fictional private buyer",
+              "unique_count": sum(map(len, batches)),
+              "total_count": sum(line["quantity"] for batch in batches for line in batch),
+              "cost": {"currency_code": "USD", "subtotal": "2.7600" if version == 2 else None,
+                       "shipping": "0.0000"}}
+    details = {"meta": dict(meta), "data": header}
+    items = {"meta": dict(meta), "data": batches}
+    if scenario == "review":
+        items["data"] = batches[:1]
+    return details, items
+
+
 class SimulatedOrders:
     def __init__(self):
         self.filed = {71001: False, 71002: True}
         self.failed = set()
+        self.documents = {}
+        self.summaries = {}
         self.requests = []
         self.lock = Lock()
 
@@ -22,6 +63,16 @@ class SimulatedOrders:
             raise ValueError("Expected a positive order ID and a filing state.")
         with self.lock:
             self.filed[order_id] = filed
+
+    def set_documents(self, order_id, header, items):
+        with self.lock:
+            self.documents[order_id] = deepcopy((header, items))
+            if header is not None and header.get("data", {}).get("order_id") == order_id:
+                self.summaries[order_id] = self.summary(header["data"])
+
+    @staticmethod
+    def summary(header):
+        return {field: header[field] for field in ("order_id", "status", "buyer_name", "total_count", "unique_count")}
 
     def set_available(self, *, filed, available):
         with self.lock:
@@ -41,11 +92,18 @@ class SimulatedOrders:
                 if filed in self.failed:
                     return 503, {"meta": {"code": 503, "message": "SERVICE_UNAVAILABLE"}}
                 data = [
-                    {"order_id": order_id, "status": "COMPLETED" if order_id == 71002 else "PAID",
-                     "buyer_name": "Fictional private buyer", "total_count": 3, "unique_count": 2}
+                    self.summaries.get(order_id) or self.summary(order_documents(order_id)[0]["data"])
                     for order_id, current in self.filed.items() if current == filed
                 ]
                 return 200, {"meta": {"code": 200, "message": "OK"}, "data": data}
+            match = re.fullmatch(re.escape(ORDERS) + r"/([1-9][0-9]{0,18})(/items)?", path)
+            if match and int(match[1]) in self.filed:
+                order_id = int(match[1])
+                documents = self.documents.get(order_id) or order_documents(order_id)
+                document = documents[bool(match[2])]
+                if document is None:
+                    return 503, {"meta": {"code": 503, "message": "SERVICE_UNAVAILABLE"}}
+                return 200, deepcopy(document)
             return 404, {"meta": {"code": 404, "message": "RESOURCE_NOT_FOUND"}}
 
 
@@ -53,10 +111,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, required=True)
     parser.add_argument("--scenario", choices=("baseline", "interrupted", "catch-up"), default="baseline")
+    parser.add_argument("--contents", choices=("baseline", "reordered", "amended", "review", "reversed"),
+                        default="baseline", help="Order 71001 detail and item responses.")
     args = parser.parse_args()
     if not 1024 <= args.port <= 65535:
         parser.error("Choose an unprivileged port.")
     store = SimulatedOrders()
+    store.set_documents(71001, *order_documents(71001, args.contents))
     if args.scenario != "baseline":
         store.record(71001, filed=True)
         store.record(71003, filed=False)

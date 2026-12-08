@@ -14,6 +14,9 @@ export type InventoryScopeRead = Schema['InventoryScopeRead']
 export type InventorySweepDetail = Schema['InventorySweepDetail']
 export type OrderDiscoveryPage = Schema['OrderDiscoveryPage']
 export type OrderDiscoverySweepSummary = Schema['OrderDiscoverySweepSummary']
+export type OrderRevisionPage = Schema['OrderRevisionPage']
+export type OrderRevision = NonNullable<OrderRevisionPage['selected']>
+export type OrderRevisionLine = OrderRevision['lines'][number]
 export type Catalog = Schema['CatalogRow']
 export type Location = Schema['LocationRow']
 export type CapacityPage = Schema['LocationCapacitySnapshot']
@@ -283,6 +286,38 @@ function validOrderSweep(sweep: OrderDiscoverySweepSummary) {
 }
 
 export const api = {
+  async orderRevisions(workspaceId: string, orderId: string, revision?: number) {
+    const path = 'marketplace/orders/' + encodeURIComponent(orderId) + '/revisions'
+    const page = await read(path + (revision === undefined ? '' : '?revision=' + revision),
+      valid.OrderRevisionPage, { headers: { 'X-Workspace-Id': workspaceId } })
+    const { selected, previous, revisions, latestAttempt, openReview } = page
+    const expected = revision ?? revisions[0]?.revision
+    if (page.orderId !== orderId || (selected?.revision !== expected) ||
+        (previous?.revision !== (selected && selected.revision > 1 ? selected.revision - 1 : undefined)) ||
+        (latestAttempt && latestAttempt.orderId !== orderId) ||
+        (openReview && (openReview.orderId !== orderId || !['review', 'interrupted'].includes(openReview.status))) ||
+        page.attempts.some(attempt => attempt.orderId !== orderId) ||
+        revisions.some((row, index) => index > 0 && row.revision !== revisions[index - 1].revision - 1)) throw new ContractFailure()
+    for (const detail of [selected, previous]) {
+      if (!detail) continue
+      const summary = revisions.find(row => row.revision === detail.revision)
+      if (summary ? summary.simulatorRevision !== detail.simulatorRevision || summary.requestId !== detail.requestId ||
+          summary.observedAt !== detail.observedAt || summary.status !== detail.status || summary.batchCount !== detail.batchCount ||
+          summary.uniqueCount !== detail.uniqueCount || summary.totalCount !== detail.totalCount :
+          !revisions.length || detail.revision >= revisions.at(-1)!.revision) throw new ContractFailure()
+      if (detail.lines.length !== detail.uniqueCount || new Set(detail.lines.map(line => line.inventoryId)).size !== detail.uniqueCount)
+        throw new ContractFailure()
+      let batch = 0, ordinal = 0, quantity = 0
+      detail.lines.sort((a, b) => a.batch - b.batch || a.line - b.line)
+      for (const line of detail.lines) {
+        if (line.batch === batch + 1) { batch++; ordinal = 0 }
+        if (line.batch !== batch || line.line !== ++ordinal) throw new ContractFailure()
+        quantity += line.quantity
+      }
+      if (batch !== detail.batchCount || quantity !== detail.totalCount) throw new ContractFailure()
+    }
+    return page
+  },
   async orderDiscovery(workspaceId: string, before = '') {
     const params = new URLSearchParams({ limit: '25' })
     if (before) params.set('before', before)

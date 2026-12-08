@@ -5549,6 +5549,54 @@
           }
         }
       }
+    },
+    "/api/v1/marketplace/orders/{orderId}/revisions": {
+      "get": {
+        "operationId": "orderRevisions",
+        "description": "Read the latest accepted simulated received-order revision or select an exact ordinal. Includes its previous accepted evidence, latest read attempt, open review and recent history.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "orderId",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/DiscoveredOrderId"
+            }
+          },
+          {
+            "in": "query",
+            "name": "revision",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderRevisionPage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -15224,6 +15272,494 @@
           }
         },
         "required": ["source", "latestComplete", "latestAttempt", "orders", "nextBefore"],
+        "additionalProperties": false
+      },
+      "OrderReadAttempt": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "orderId": {
+            "$ref": "#/components/schemas/DiscoveredOrderId"
+          },
+          "startedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "finishedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "accepted",
+              "unchanged",
+              "stale",
+              "review",
+              "interrupted"
+            ]
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "http-error",
+              "unavailable",
+              "invalid-response",
+              "mismatched-order",
+              "incoherent-revision",
+              "incomplete-batches",
+              "count-mismatch",
+              "ambiguous-lot",
+              "revision-conflict",
+              "older-revision",
+              "interrupted",
+              null
+            ]
+          },
+          "stage": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "header",
+              "items",
+              "coherence",
+              null
+            ]
+          },
+          "simulatorRevision": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 2147483647,
+            "description": "The greatest trusted marker observed by either endpoint during this attempt."
+          },
+          "revision": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "headerSimulatorRevision": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 2147483647,
+            "description": "The origin marker from an identity-validated order header."
+          },
+          "itemsSimulatorRevision": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 2147483647,
+            "description": "The origin marker from an identity-validated order items response."
+          }
+        },
+        "required": [
+          "id",
+          "orderId",
+          "startedAt",
+          "finishedAt",
+          "status",
+          "reason",
+          "stage",
+          "simulatorRevision",
+          "revision",
+          "headerSimulatorRevision",
+          "itemsSimulatorRevision"
+        ],
+        "additionalProperties": false
+      },
+      "OrderRevisionSummary": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "simulatorRevision": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "observedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "requestId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string"
+          },
+          "totalCount": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "uniqueCount": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000
+          },
+          "batchCount": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000
+          }
+        },
+        "required": [
+          "revision",
+          "simulatorRevision",
+          "observedAt",
+          "requestId",
+          "status",
+          "totalCount",
+          "uniqueCount",
+          "batchCount"
+        ],
+        "additionalProperties": false
+      },
+      "OrderCost": {
+        "type": "object",
+        "properties": {
+          "currencyCode": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[A-Z]{3}$"
+          },
+          "subtotal": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^-?(0|[1-9][0-9]*)(\\.[0-9]+)?$",
+            "maxLength": 64
+          },
+          "grandTotal": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^-?(0|[1-9][0-9]*)(\\.[0-9]+)?$",
+            "maxLength": 64
+          },
+          "shipping": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^-?(0|[1-9][0-9]*)(\\.[0-9]+)?$",
+            "maxLength": 64
+          },
+          "insurance": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^-?(0|[1-9][0-9]*)(\\.[0-9]+)?$",
+            "maxLength": 64
+          },
+          "etc1": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^-?(0|[1-9][0-9]*)(\\.[0-9]+)?$",
+            "maxLength": 64
+          },
+          "etc2": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^-?(0|[1-9][0-9]*)(\\.[0-9]+)?$",
+            "maxLength": 64
+          },
+          "credit": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^-?(0|[1-9][0-9]*)(\\.[0-9]+)?$",
+            "maxLength": 64
+          },
+          "coupon": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^-?(0|[1-9][0-9]*)(\\.[0-9]+)?$",
+            "maxLength": 64
+          }
+        },
+        "required": [
+          "currencyCode",
+          "subtotal",
+          "grandTotal",
+          "shipping",
+          "insurance",
+          "etc1",
+          "etc2",
+          "credit",
+          "coupon"
+        ],
+        "additionalProperties": false
+      },
+      "OrderRevisionLine": {
+        "type": "object",
+        "properties": {
+          "inventoryId": {
+            "$ref": "#/components/schemas/DiscoveredOrderId"
+          },
+          "itemNumber": {
+            "type": "string"
+          },
+          "itemType": {
+            "type": "string"
+          },
+          "colorId": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "quantity": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "condition": {
+            "type": "string",
+            "enum": [
+              "N",
+              "U"
+            ]
+          },
+          "completeness": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "unitPrice": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^-?(0|[1-9][0-9]*)(\\.[0-9]+)?$",
+            "maxLength": 64
+          },
+          "currencyCode": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[A-Z]{3}$"
+          },
+          "batch": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647,
+            "description": "One-based original batch position."
+          },
+          "line": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647,
+            "description": "One-based original line position in the batch."
+          }
+        },
+        "required": [
+          "inventoryId",
+          "itemNumber",
+          "itemType",
+          "colorId",
+          "quantity",
+          "condition",
+          "completeness",
+          "description",
+          "unitPrice",
+          "currencyCode",
+          "batch",
+          "line"
+        ],
+        "additionalProperties": false
+      },
+      "OrderRevision": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "simulatorRevision": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "observedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "requestId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string"
+          },
+          "totalCount": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "uniqueCount": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000
+          },
+          "batchCount": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000
+          },
+          "dateOrdered": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "cost": {
+            "$ref": "#/components/schemas/OrderCost"
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OrderRevisionLine"
+            }
+          }
+        },
+        "required": [
+          "revision",
+          "simulatorRevision",
+          "observedAt",
+          "requestId",
+          "status",
+          "totalCount",
+          "uniqueCount",
+          "batchCount",
+          "dateOrdered",
+          "cost",
+          "lines"
+        ],
+        "additionalProperties": false
+      },
+      "OrderRevisionPage": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "const": "bricklink-simulator"
+          },
+          "orderId": {
+            "$ref": "#/components/schemas/DiscoveredOrderId"
+          },
+          "latestAttempt": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OrderReadAttempt"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "openReview": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OrderReadAttempt"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "attempts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OrderReadAttempt"
+            },
+            "maxItems": 50
+          },
+          "revisions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OrderRevisionSummary"
+            },
+            "maxItems": 50
+          },
+          "selected": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OrderRevision"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "previous": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OrderRevision"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "source",
+          "orderId",
+          "latestAttempt",
+          "openReview",
+          "attempts",
+          "revisions",
+          "selected",
+          "previous"
+        ],
         "additionalProperties": false
       },
       "InventorySweepSummary": {
