@@ -109,6 +109,8 @@ def stage_upgrade(source, output, release=RELEASE):
                         projections += ("delivery_loss_balances",)
                     if "stock_part_outs" in before:
                         projections += ("delivery_part_out_balances",)
+                    if "sim_lot_bindings" in before:
+                        projections += ("current_sim_lot_bindings",)
                     opening = None
                     if "placement_positions" in before:
                         opening = row_signatures(candidate, candidate.database, projections)

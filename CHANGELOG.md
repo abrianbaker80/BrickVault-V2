@@ -2,6 +2,8 @@
 
 ## M4 BrickLink observations
 
+- Operators can confirm which local offer owns a simulated marketplace lot, retire the link, and trace a dated order line to its receipt positions. Saved order evidence survives later transfers. [Lot ownership](docs/verification/m4-lot-ownership.md)
+
 - Select a discovered order to see its accepted header, item batches, lot quantities and original prices. Workbench keeps each amendment and shows the last accepted contents when a read needs review. [Order contents](docs/verification/m4-order-revisions.md)
 
 - Workbench shows which received order IDs the local simulator last reported as filed or unfiled. An incomplete scan preserves earlier sightings and the most recent complete scan. [Received-order discovery](https://github.com/abrianbaker80/BrickVault-V2/issues/66)

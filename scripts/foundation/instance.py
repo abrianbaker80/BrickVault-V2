@@ -423,6 +423,13 @@ class Instance:
                     GRANT SELECT, INSERT ON brickvault.sim_order_read_requests,
                         brickvault.sim_order_read_headers, brickvault.sim_order_read_attempts, brickvault.sim_order_revisions TO bv_worker;
                 END IF;
+                IF (SELECT max(version) FROM brickvault.schema_version) >= 22 THEN
+                    GRANT INSERT (id,command_id,sweep_id,inventory_id,offer_id,reason,set_contents,offer_evidence)
+                        ON brickvault.sim_lot_bindings TO bv_api;
+                    GRANT INSERT (binding_id,command_id,reason) ON brickvault.sim_lot_binding_retirements TO bv_api;
+                    GRANT INSERT (id,sequence_no,command_id,order_id,revision,inventory_id,binding_id,state,reason,backing)
+                        ON brickvault.sim_order_lot_resolutions TO bv_api;
+                END IF;
             END $grants$;
             COMMIT;
         """,

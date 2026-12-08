@@ -71,6 +71,10 @@ SCHEMA_FACTS[21] = SCHEMA_FACTS[20] + (
     "sim_order_read_requests", "sim_order_read_headers", "sim_order_read_attempts", "sim_order_revisions",
 )
 
+SCHEMA_FACTS[22] = SCHEMA_FACTS[21] + (
+    "sim_lot_bindings", "sim_lot_binding_retirements", "sim_order_lot_resolutions",
+)
+
 # Only the stopped-copy upgrade uses these column introductions to reconstruct
 # the historical row shape. Backups and restores sign every current column.
 ADDED_COLUMNS = {
