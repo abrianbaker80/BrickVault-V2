@@ -2,6 +2,8 @@
 
 ## M4 BrickLink observations
 
+- Select a discovered order to see its accepted header, item batches, lot quantities and original prices. Workbench keeps each amendment and shows the last accepted contents when a read needs review. [Order contents](docs/verification/m4-order-revisions.md)
+
 - Workbench shows which received order IDs the local simulator last reported as filed or unfiled. An incomplete scan preserves earlier sightings and the most recent complete scan. [Received-order discovery](https://github.com/abrianbaker80/BrickVault-V2/issues/66)
 
 - Workbench shows dated inventory observations from the local BrickLink simulator. Separate lot IDs preserve different buyer-visible descriptions for otherwise identical sets. Incomplete attempts retain the last complete quantities. [Simulated inventory observations](https://github.com/abrianbaker80/BrickVault-V2/issues/63)

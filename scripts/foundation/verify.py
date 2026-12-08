@@ -342,6 +342,16 @@ def migration_test(s):
         "An interrupted order discovery upgrade changed the previous database.",
     )
     s.sql("DROP TABLE brickvault.sim_order_scan_scopes", db, "bv_migrator")
+    s.migrate(db, to=20)
+    s.sql("CREATE TABLE brickvault.sim_order_revisions(test boolean)", db, "bv_migrator")
+    expected_failure(lambda: s.migrate(db))
+    require(
+        s.sql("SELECT max(version) FROM brickvault.schema_version", db) == "20"
+        and s.sql("SELECT to_regclass('brickvault.sim_order_read_requests') IS NULL", db) == "t"
+        and s.sql(inspect, db) == expected,
+        "An interrupted order contents upgrade changed the discovery database.",
+    )
+    s.sql("DROP TABLE brickvault.sim_order_revisions", db, "bv_migrator")
     s.migrate(db)
     s.grants(db)
     require(
@@ -355,11 +365,11 @@ def migration_test(s):
     )
     expected_failure(lambda: s.migrate(db))
     require(
-        s.sql("SELECT count(*) FROM brickvault.schema_version", db) == "20",
+        s.sql("SELECT count(*) FROM brickvault.schema_version", db) == "21",
         "Version ledger changed unexpectedly.",
     )
     print(
-        "Migrations through v20, interrupted upgrade rollback, checksum rejection: passed.",
+        "Migrations through v21, interrupted upgrade rollback, checksum rejection: passed.",
         flush=True,
     )
 
@@ -431,6 +441,13 @@ def qualify_staged_upgrade(lab, port, source_version):
                 SELECT brickvault.record_sim_inventory_scope('{previous_sweep}','Y','read',NULL,'[]'::jsonb);
                 SELECT brickvault.record_sim_inventory_scope('{previous_sweep}','S','failed','http-error','[]'::jsonb);
             """, role="bv_worker")
+        if source_version == 20:
+            scan_id = new_id()
+            original.sql(f"""
+                INSERT INTO brickvault.sim_order_scans(id,sequence_no) VALUES ('{scan_id}',1);
+                INSERT INTO brickvault.sim_order_scan_scopes(scan_id,filed,status,reason,order_ids) VALUES
+                    ('{scan_id}',false,'read',NULL,'["71001"]'), ('{scan_id}',true,'failed','http-error',NULL);
+            """, role="bv_worker")
         expected_failure(lambda: stage_upgrade(original, output))
         require(not output.exists(), "Running source created a staged directory.")
     finally:
@@ -440,7 +457,7 @@ def qualify_staged_upgrade(lab, port, source_version):
         qualify_windows_pg_stop(original)
     stage_upgrade(original, output)
     candidate = Instance(output / "instance")
-    for inst, schema in ((candidate, "20"), (original, str(source_version))):
+    for inst, schema in ((candidate, "21"), (original, str(source_version))):
         inst.pg_start()
         try:
             require(
@@ -511,6 +528,18 @@ def qualify_staged_upgrade(lab, port, source_version):
                         AND NOT has_table_privilege('bv_worker','brickvault.sim_order_scan_scopes','UPDATE,DELETE')
                         AND NOT has_table_privilege('bv_worker','brickvault.offers','INSERT,UPDATE,DELETE')""") == "t",
                         "Order discovery introduced orders or excess access during upgrade.")
+            if source_version == 20:
+                require(inst.sql(f"""SELECT count(*)=2 AND bool_and(
+                    CASE WHEN filed THEN status='failed' AND order_ids IS NULL
+                         ELSE status='read' AND order_ids='["71001"]'::jsonb END)
+                    FROM brickvault.sim_order_scan_scopes WHERE scan_id='{scan_id}'""", role="bv_api") == "t",
+                    "The incomplete filing scan changed during upgrade.")
+                if inst is candidate:
+                    require(inst.sql("""SELECT NOT EXISTS (SELECT FROM brickvault.sim_order_revisions)
+                        AND NOT has_table_privilege('bv_api','brickvault.sim_order_revisions','INSERT,UPDATE,DELETE')
+                        AND NOT has_table_privilege('bv_worker','brickvault.sim_order_revisions','UPDATE,DELETE')
+                        AND NOT has_table_privilege('bv_worker','brickvault.stock_build_holds','INSERT,UPDATE,DELETE')""") == "t",
+                        "Upgrade introduced order revisions or excess stock authority.")
             if source_version >= 8:
                 require(
                     inst.sql("SELECT count(*) FROM brickvault.recount_tasks WHERE observation_id IS NOT NULL") == "1",
@@ -880,7 +909,7 @@ def verify(port):
     qualify_listener_probe()
     with keep_verifier_awake(), tempfile.TemporaryDirectory(prefix="bv-m2-qualification-") as tmp:
         lab = Path(tmp)
-        for source_version in range(2, 20):
+        for source_version in range(2, 21):
             qualify_staged_upgrade(lab, port, source_version)
         from verify_pooled_offers import qualify_set_workspace
         qualify_set_workspace(lab, port, init, Browser, run_workbench_tests, poll)

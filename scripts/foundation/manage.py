@@ -49,6 +49,7 @@ def main():
             "configure-lan",
             "observe-inventory",
             "discover-orders",
+            "read-order",
         ],
     )
     p.add_argument("--state", type=Path, default=default / "foundation")
@@ -69,12 +70,24 @@ def main():
     p.add_argument("--target")
     p.add_argument("--simulator-port", type=int, help="Port of the local fictional store simulator.")
     p.add_argument("--sweep-id", type=uuid.UUID, help="Stable ID for this sweep or its replay.")
+    p.add_argument("--order-id", type=int, help="Discovered received order to read.")
+    p.add_argument("--request-id", type=uuid.UUID, help="Stable ID for this order read or its replay.")
     args = p.parse_args()
-    if args.action in ("observe-inventory", "discover-orders"):
-        if args.simulator_port is None or not 1024 <= args.simulator_port <= 65535 or not args.sweep_id or not args.sweep_id.int:
-            p.error(f"{args.action} requires --simulator-port (1024-65535) and a nonempty --sweep-id")
-    elif args.simulator_port is not None or args.sweep_id is not None:
-        p.error("--simulator-port and --sweep-id apply to observe-inventory or discover-orders")
+    scan = args.action in ("observe-inventory", "discover-orders")
+    if scan or args.action == "read-order":
+        if args.simulator_port is None or not 1024 <= args.simulator_port <= 65535:
+            p.error(f"{args.action} requires --simulator-port (1024-65535)")
+    elif args.simulator_port is not None:
+        p.error("--simulator-port applies to the simulator collectors")
+    if scan and (not args.sweep_id or not args.sweep_id.int):
+        p.error(f"{args.action} requires a nonempty --sweep-id")
+    if not scan and args.sweep_id is not None:
+        p.error("--sweep-id applies to observe-inventory or discover-orders")
+    if args.action == "read-order":
+        if not args.request_id or not args.request_id.int or not args.order_id or not 1 <= args.order_id < 2**63:
+            p.error("read-order requires a positive 64-bit --order-id and a nonempty --request-id")
+    elif args.order_id is not None or args.request_id is not None:
+        p.error("--order-id and --request-id apply to read-order")
     if args.action == "stage-upgrade" and not args.output:
         p.error("stage-upgrade requires --output")
     if args.action != "stage-upgrade" and (args.output or args.release):
@@ -125,10 +138,12 @@ def main():
                     {"origin": s.origin, "running": running(s), "ready": ready(s)}
                 )
             )
-        elif args.action in ("observe-inventory", "discover-orders"):
+        elif scan or args.action == "read-order":
+            identity = (["--sweep-id", str(args.sweep_id)] if scan else
+                        ["--order-id", str(args.order_id), "--request-id", str(args.request_id)])
             print(execute(
                 [DOTNET, s.path / "release/BrickVault.Api.dll", args.action,
-                 "--port", str(args.simulator_port), "--sweep-id", str(args.sweep_id)],
+                 "--port", str(args.simulator_port), *identity],
                 env=s.app_env("bv_worker"), cwd=s.path / "release",
             ))
         elif args.action == "rotate":
