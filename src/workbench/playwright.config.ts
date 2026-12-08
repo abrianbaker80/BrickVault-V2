@@ -15,6 +15,7 @@ if (!/^[a-f0-9-]{36}$/.test(process.env.BV_BROWSER_RUN_ID)) throw new Error('Inv
 const setStockTests = /(?:invoice-components|offer-target-preview|part-out|pooled-offers|pooled-offer-confirmation|set-contents-inspection|set-contents-transfer)\.spec\.ts$/
 const observationTests = /market-observations\.spec\.ts$/
 const orderDiscoveryTests = /order-discovery\.spec\.ts$/
+const orderRevisionTests = /order-revisions\.spec\.ts$/
 
 export default defineConfig({
   testDir: './tests',
@@ -25,10 +26,11 @@ export default defineConfig({
   timeout: 45_000,
   reporter: 'list',
   projects: [
-    { name: 'workbench', testIgnore: [setStockTests, observationTests, orderDiscoveryTests] },
+    { name: 'workbench', testIgnore: [setStockTests, observationTests, orderDiscoveryTests, orderRevisionTests] },
     { name: 'set-stock', testMatch: setStockTests, dependencies: ['workbench'] },
     { name: 'market-observations', testMatch: observationTests },
-    { name: 'order-discovery', testMatch: orderDiscoveryTests }
+    { name: 'order-discovery', testMatch: orderDiscoveryTests },
+    { name: 'order-revisions', testMatch: orderRevisionTests }
   ],
   use: {
     baseURL: origin.origin,
