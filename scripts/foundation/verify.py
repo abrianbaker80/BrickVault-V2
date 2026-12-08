@@ -322,6 +322,16 @@ def migration_test(s):
         "An interrupted invoice upgrade changed the previous database.",
     )
     s.sql("DROP TABLE brickvault.purchase_invoice_components", db, "bv_migrator")
+    s.migrate(db, to=18)
+    s.sql("CREATE TABLE brickvault.sim_inventory_lots(test boolean)", db, "bv_migrator")
+    expected_failure(lambda: s.migrate(db))
+    require(
+        s.sql("SELECT max(version) FROM brickvault.schema_version", db) == "18"
+        and s.sql("SELECT to_regclass('brickvault.sim_inventory_sweeps') IS NULL", db) == "t"
+        and s.sql(inspect, db) == expected,
+        "An interrupted observation upgrade changed the previous database.",
+    )
+    s.sql("DROP TABLE brickvault.sim_inventory_lots", db, "bv_migrator")
     s.migrate(db)
     s.grants(db)
     require(
@@ -335,11 +345,11 @@ def migration_test(s):
     )
     expected_failure(lambda: s.migrate(db))
     require(
-        s.sql("SELECT count(*) FROM brickvault.schema_version", db) == "18",
+        s.sql("SELECT count(*) FROM brickvault.schema_version", db) == "19",
         "Version ledger changed unexpectedly.",
     )
     print(
-        "Migrations through v18, interrupted upgrade rollback, checksum rejection: passed.",
+        "Migrations through v19, interrupted upgrade rollback, checksum rejection: passed.",
         flush=True,
     )
 
@@ -390,6 +400,20 @@ def qualify_staged_upgrade(lab, port, source_version):
                 if source_version >= 9:
                     from verify_withdrawals import seed_prior_withdrawal
                     prior_withdrawal = seed_prior_withdrawal(original, records[0], records[2])
+        if source_version == 18:
+            invoice_command, component = new_id(), new_id()
+            original.sql(f"""
+                BEGIN;
+                INSERT INTO brickvault.purchase_invoice_components
+                    (id,command_id,purchase_id,expected_revision,component_kind,amount_minor,currency,source)
+                    SELECT '{component}','{invoice_command}',id,revision,'discount',125,currency,'Supplier credit'
+                    FROM brickvault.purchases WHERE id='{records[0]}';
+                INSERT INTO brickvault.commands(command_id,kind,digest,entity_id,revision,correlation_id)
+                    SELECT '{invoice_command}','invoice-component',decode(repeat('00',32),'hex'),'{component}',
+                        expected_revision+1,gen_random_uuid() FROM brickvault.purchase_invoice_components WHERE id='{component}';
+                INSERT INTO brickvault.audit(command_id,actor) VALUES ('{invoice_command}','operator');
+                COMMIT;
+            """, role="bv_migrator")
         expected_failure(lambda: stage_upgrade(original, output))
         require(not output.exists(), "Running source created a staged directory.")
     finally:
@@ -399,7 +423,7 @@ def qualify_staged_upgrade(lab, port, source_version):
         qualify_windows_pg_stop(original)
     stage_upgrade(original, output)
     candidate = Instance(output / "instance")
-    for inst, schema in ((candidate, "18"), (original, str(source_version))):
+    for inst, schema in ((candidate, "19"), (original, str(source_version))):
         inst.pg_start()
         try:
             require(
@@ -445,6 +469,18 @@ def qualify_staged_upgrade(lab, port, source_version):
                             AND NOT has_table_privilege('bv_api','brickvault.purchase_invoice_components','UPDATE,DELETE')
                             AND NOT has_table_privilege('bv_worker','brickvault.purchase_invoice_components','SELECT')
                     """) == "t", "A historical charge was reclassified or given unsafe access.")
+            if source_version == 18:
+                require(inst.sql(f"""
+                    SELECT amount_minor=125 AND component_kind='discount' AND source='Supplier credit'
+                    FROM brickvault.purchase_invoice_components WHERE command_id='{invoice_command}'
+                """, role="bv_api") == "t", "The documented supplier credit changed during upgrade.")
+                if inst is candidate:
+                    require(inst.sql("""
+                        SELECT NOT EXISTS (SELECT 1 FROM brickvault.sim_inventory_sweeps)
+                            AND NOT has_table_privilege('bv_api','brickvault.sim_inventory_lots','INSERT,UPDATE,DELETE')
+                            AND NOT has_table_privilege('bv_worker','brickvault.sim_inventory_lots','UPDATE,DELETE')
+                            AND NOT has_table_privilege('bv_worker','brickvault.offers','INSERT,UPDATE,DELETE')
+                    """) == "t", "Simulated inventory was invented or granted excess access on upgrade.")
             if source_version >= 8:
                 require(
                     inst.sql("SELECT count(*) FROM brickvault.recount_tasks WHERE observation_id IS NOT NULL") == "1",
@@ -814,7 +850,7 @@ def verify(port):
     qualify_listener_probe()
     with keep_verifier_awake(), tempfile.TemporaryDirectory(prefix="bv-m2-qualification-") as tmp:
         lab = Path(tmp)
-        for source_version in range(2, 18):
+        for source_version in range(2, 19):
             qualify_staged_upgrade(lab, port, source_version)
         from verify_pooled_offers import qualify_set_workspace
         qualify_set_workspace(lab, port, init, Browser, run_workbench_tests, poll)

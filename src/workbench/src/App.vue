@@ -5,6 +5,7 @@ import locations from 'lucide-static/icons/layout-grid.svg?raw'
 import stockIcon from 'lucide-static/icons/package-search.svg?raw'
 import activity from 'lucide-static/icons/clipboard-list.svg?raw'
 import intake from 'lucide-static/icons/package-open.svg?raw'
+import store from 'lucide-static/icons/store.svg?raw'
 import brand from './assets/brand.webp'
 import Register from './Register.vue'
 import Activity from './Activity.vue'
@@ -18,11 +19,13 @@ import { time } from './presentation'
 
 const Receiving = defineAsyncComponent(() => import('./Receiving.vue'))
 const Inventory = defineAsyncComponent(() => import('./Inventory.vue'))
+const InventoryObservations = defineAsyncComponent(() => import('./InventoryObservations.vue'))
 const pages = {
   catalog: { title: 'Catalog', icon: boxes, description: 'Inspect item identity, source rights and catalog mappings.' },
   inventory: { title: 'Inventory', icon: stockIcon, description: 'Find receipt-layer stock across bins and trace its custody.' },
   locations: { title: 'Locations', icon: locations, description: 'Register storage locations and inspect the stock confirmed in each bin.' },
   receiving: { title: 'Receiving', icon: intake, description: 'Receive deliveries, confirm bin counts and prepare unpublished offers.' },
+  observations: { title: 'BrickLink inventory', icon: store, description: 'Review lot observations from the simulated BrickLink store.' },
   activity: { title: 'Activity', icon: activity, description: 'Trace recorded changes and check background work.' }
 }
 type Page = keyof typeof pages
@@ -31,6 +34,7 @@ const route = () => {
   if (hash === 'inventory' || hash.startsWith('inventory/')) return 'inventory'
   if (hash === 'receiving' || hash.startsWith('receiving/')) return 'receiving'
   if (hash === 'locations' || hash.startsWith('locations/')) return 'locations'
+  if (hash === 'observations' || hash.startsWith('observations/')) return 'observations'
   return hash === 'activity' ? hash : 'catalog'
 }
 const page = ref<Page>(route())
@@ -58,12 +62,12 @@ watch(() => session.value?.workspaceId, async () => {
 const addButton = ref<HTMLButtonElement>()
 const status = computed(() => ({ loading: 'Loading', ready: 'Connected', disconnected: 'Disconnected', partial: 'Partial read' })[readState.value])
 async function navigate() {
-  const returningWithinLocations = page.value === 'locations' && route() === 'locations'
+  const viewHandlesFocus = page.value === route() && (page.value === 'locations' || page.value === 'observations')
   hash.value = window.location.hash
   page.value = route()
   dialogKind.value = null
   await nextTick()
-  if (!returningWithinLocations) heading.value?.focus()
+  if (!viewHandlesFocus) heading.value?.focus()
 }
 watch([page, session], () => {
   document.title = (session.value ? pages[page.value].title : 'Sign in') + ' · BrickVault'
@@ -185,6 +189,8 @@ function openForm() {
             </template>
             <Inventory v-else-if="page === 'inventory'" :key="session.workspaceId" :workspace="workspace" :connected="readState !== 'disconnected'"
               :csrf="session.csrfToken" :controls="{ enabled: canCreate, pending: pending.length > 0, feedback: error || journalError, workspaceId: session.workspaceId, dispatch: record }" @failure="expired" @refresh="refresh()" />
+            <InventoryObservations v-else-if="page === 'observations'" :key="session.workspaceId" :workspace="workspace" :workspace-id="session.workspaceId"
+              :connected="readState !== 'disconnected'" :sweep-id="hash.slice('#observations/'.length)" @failure="expired" />
             <template v-else-if="page === 'receiving'">
               <Receiving v-if="receiving" :key="session.workspaceId" :stock="receiving" :workspace="workspace" :workspace-id="session.workspaceId" :ready="readState === 'ready'" :enabled="canCreate" :uncertain="pending.length > 0 && !submitting" :dispatch="record" @failure="expired" @refresh="refresh()" />
               <p v-else role="status">{{ readState === 'loading' ? 'Loading receiving records…' : 'Receiving records are unavailable.' }}</p>

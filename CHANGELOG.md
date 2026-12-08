@@ -1,5 +1,9 @@
 # Changelog
 
+## M4 BrickLink observations
+
+- Workbench shows dated inventory observations from the local BrickLink simulator. Separate lot IDs preserve different buyer-visible descriptions for otherwise identical sets. Incomplete attempts retain the last complete quantities. [Simulated inventory observations](https://github.com/abrianbaker80/BrickVault-V2/issues/63)
+
 ## M3 receiving
 
 - Receiving now records freight, fees and supplier discounts as separate purchase invoice entries. Each entry keeps its source. Workbench shows the known invoice total, the unapplied balance and any unknown amounts. [Purchase invoice entries](https://github.com/abrianbaker80/BrickVault-V2/issues/60)

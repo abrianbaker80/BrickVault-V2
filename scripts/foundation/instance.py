@@ -409,6 +409,10 @@ class Instance:
                     GRANT INSERT (id,command_id,purchase_id,expected_revision,component_kind,amount_minor,currency,source)
                         ON brickvault.purchase_invoice_components TO bv_api;
                 END IF;
+                IF (SELECT max(version) FROM brickvault.schema_version) >= 19 THEN
+                    GRANT SELECT, INSERT ON brickvault.sim_inventory_sweeps, brickvault.sim_inventory_scopes,
+                        brickvault.sim_inventory_lots TO bv_worker;
+                END IF;
             END $grants$;
             COMMIT;
         """,

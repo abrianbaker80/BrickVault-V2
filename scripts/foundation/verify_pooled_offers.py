@@ -9,6 +9,7 @@ from uuid import uuid4
 from recovery import activate, backup, restore, signatures
 from runtime import start, stop
 from verify_invoice_components import qualify_invoice, verify_restored_invoice
+from verify_market_observations import qualify_market_observations, verify_restored_market_observations
 
 CAPABILITIES = {"X-BrickVault-Set-Contents": "1", "X-BrickVault-Pooled-Offers": "1"}
 CURRENT = "receiving/current?holds=true&losses=true&quarantine=true&recoveries=true&partOuts=true&pooledOffers=true"
@@ -134,6 +135,8 @@ def qualify_set_workspace(lab, port, init, browser, run_tests, poll):
         closed = {**examples[0], "commandId": str(uuid4())}
         check_closed(client, closed)
         assert checked_purchases(client, examples) == before
+        observed = qualify_market_observations(source, client, run_tests)
+        assert checked_purchases(client, examples) == before, "The simulator sweep changed local stock, costs or offers."
         invoice = qualify_invoice(client, CURRENT, CAPABILITIES)
         poll(lambda: client.call("diagnostics"), lambda status: status["pendingJobs"] == 0)
         facts = signatures(source, source.database)
@@ -160,6 +163,7 @@ def qualify_set_workspace(lab, port, init, browser, run_tests, poll):
         restored_client = browser(rescue)
         restored_client.login((rescue.path / "owner-login.txt").read_text().splitlines()[1])
         assert restored_client.lineage == client.lineage
+        verify_restored_market_observations(restored_client, observed)
         verify_restored_invoice(restored_client, CURRENT, CAPABILITIES, invoice)
         assert checked_purchases(restored_client, examples) == before
         assert checked_previews(restored_client, examples) == previews

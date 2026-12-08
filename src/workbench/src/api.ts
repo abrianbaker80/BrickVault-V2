@@ -3,10 +3,15 @@ import * as valid from './validators.cjs'
 import { sameLabel } from './binLabels'
 import { validOfferSources } from './pooledOffers'
 import { componentNames, validInvoice } from './purchaseInvoice'
+import { validSweep, validSweepLots } from './observationChecks'
 
 type Schema = components['schemas']
 export type Session = Schema['Session']
 export type Workspace = Schema['Workspace']
+export type InventoryObservationPage = Schema['InventoryObservationPage']
+export type InventorySweepSummary = Schema['InventorySweepSummary']
+export type InventoryScopeRead = Schema['InventoryScopeRead']
+export type InventorySweepDetail = Schema['InventorySweepDetail']
 export type Catalog = Schema['CatalogRow']
 export type Location = Schema['LocationRow']
 export type CapacityPage = Schema['LocationCapacitySnapshot']
@@ -264,6 +269,23 @@ function verifyRegistryRow(row:RegistryRow) {
       row.positionCount>row.physicalQuantity) throw new ContractFailure()
 }
 export const api = {
+  async inventoryObservations(workspaceId: string, before = '') {
+    const page = await read('marketplace/observations' + (before ? '?before=' + encodeURIComponent(before) : ''),
+      valid.InventoryObservationPage, { headers: { 'X-Workspace-Id': workspaceId } })
+    if (!page.attempts.every(validSweep) ||
+        (page.latestComplete && (page.latestComplete.status !== 'complete' || !validSweep(page.latestComplete))) ||
+        (!page.latestComplete && page.attempts.some(attempt => attempt.status === 'complete')) ||
+        new Set(page.attempts.map(attempt => attempt.id)).size !== page.attempts.length ||
+        (page.nextBefore && page.nextBefore !== page.attempts.at(-1)?.id)) throw new ContractFailure()
+    return page
+  },
+  async inventorySweep(workspaceId: string, id: string) {
+    if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id)) throw new ContractFailure()
+    const detail = await read('marketplace/observations/' + encodeURIComponent(id), valid.InventorySweepDetail,
+      { headers: { 'X-Workspace-Id': workspaceId } })
+    if (detail.attempt.id !== id || !validSweep(detail.attempt) || !validSweepLots(detail)) throw new ContractFailure()
+    return detail
+  },
   async offerTargetPreview(workspaceId: string, offerId: string, destination: OfferTargetPreview['destination'], quantity: number) {
     const params = new URLSearchParams({ destination, quantity: String(quantity) })
     const preview = await read('receiving/offers/' + encodeURIComponent(offerId) + '/target-preview?' + params,

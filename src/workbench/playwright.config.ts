@@ -13,6 +13,7 @@ process.env.BV_BROWSER_RUN_ID ??= randomUUID()
 if (!/^[a-f0-9-]{36}$/.test(process.env.BV_BROWSER_RUN_ID)) throw new Error('Invalid browser run ID.')
 
 const setStockTests = /(?:invoice-components|offer-target-preview|part-out|pooled-offers|pooled-offer-confirmation|set-contents-inspection|set-contents-transfer)\.spec\.ts$/
+const observationTests = /market-observations\.spec\.ts$/
 
 export default defineConfig({
   testDir: './tests',
@@ -23,8 +24,9 @@ export default defineConfig({
   timeout: 45_000,
   reporter: 'list',
   projects: [
-    { name: 'workbench', testIgnore: setStockTests },
-    { name: 'set-stock', testMatch: setStockTests, dependencies: ['workbench'] }
+    { name: 'workbench', testIgnore: [setStockTests, observationTests] },
+    { name: 'set-stock', testMatch: setStockTests, dependencies: ['workbench'] },
+    { name: 'market-observations', testMatch: observationTests }
   ],
   use: {
     baseURL: origin.origin,
