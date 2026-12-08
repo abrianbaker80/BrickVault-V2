@@ -1,0 +1,158 @@
+using System.Globalization;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+
+namespace BrickVault.Api;
+
+internal sealed record OrderHeaderResponse(int SimulatorRevision, int BatchCount, OrderHeader Header);
+internal sealed class OrderPayloadFault(string reason) : Exception
+{
+    internal string Reason { get; } = reason;
+}
+
+internal sealed partial class SimulatedOrderDetailClient(int port) : IDisposable
+{
+    private const int MaxLots = 10_000;
+    private readonly SimulatedStoreClient client = new(port);
+
+    public void Dispose() => client.Dispose();
+
+    internal async Task<OrderReadResult> Read(long orderId, CancellationToken token)
+    {
+        var path = "orders/" + orderId.ToString(CultureInfo.InvariantCulture);
+        var (headerBytes, headerFailure) = await client.Read(path, token);
+        if (headerBytes is null) return new(null, "header", headerFailure);
+        OrderHeaderResponse header;
+        try { header = DecodeHeader(headerBytes, orderId); }
+        catch (OrderPayloadFault fault) { return new(null, "header", fault.Reason); }
+        catch (JsonException) { return new(null, "header", "invalid-response"); }
+
+        var (itemBytes, itemFailure) = await client.Read(path + "/items", token);
+        if (itemBytes is null) return new(null, "items", itemFailure, header.SimulatorRevision);
+        return DecodeItems(itemBytes, orderId, header);
+    }
+
+    internal static OrderHeaderResponse DecodeHeader(byte[] bytes, long orderId)
+    {
+        using var json = Parse(bytes);
+        var (version, batches, data) = Envelope(json.RootElement, orderId);
+        if (DataId(data, "order_id") != orderId) throw new OrderPayloadFault("mismatched-order");
+        var status = Text(Field(data, "status"), 40);
+        if (!CodePattern().IsMatch(status)) throw Invalid();
+        var total = Integer(data, "total_count");
+        var lots = Integer(data, "unique_count");
+        if (lots > MaxLots || lots > total) throw new OrderPayloadFault("count-mismatch");
+        if (batches > lots || (batches == 0 && lots > 0)) throw new OrderPayloadFault("incomplete-batches");
+        var date = OptionalText(data, "date_ordered", 64);
+        if (date is not null && (!DatePattern().IsMatch(date) ||
+            !DateTimeOffset.TryParse(date, CultureInfo.InvariantCulture, DateTimeStyles.None, out _))) throw Invalid();
+        var cost = Field(data, "cost");
+        if (cost.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null or JsonValueKind.Object)) throw Invalid();
+        if (Present(cost, "grand_total") && Present(cost, "grandtotal")) throw Invalid();
+        return new(version, batches, new(status, total, lots, date,
+            new(Currency(cost), Amount(cost, "subtotal"), Amount(cost, Present(cost, "grandtotal") ? "grandtotal" : "grand_total"),
+                Amount(cost, "shipping"), Amount(cost, "insurance"), Amount(cost, "etc1"), Amount(cost, "etc2"),
+                Amount(cost, "credit"), Amount(cost, "coupon"))));
+    }
+
+    internal static OrderReadResult DecodeItems(byte[] bytes, long orderId, OrderHeaderResponse header)
+    {
+        try
+        {
+            using var json = Parse(bytes);
+            var (version, batches, data) = Envelope(json.RootElement, orderId);
+            if (version != header.SimulatorRevision) return new(null, "coherence", "incoherent-revision", header.SimulatorRevision);
+            if (data.ValueKind != JsonValueKind.Array) throw Invalid();
+            if (batches != header.BatchCount || data.GetArrayLength() != batches) throw new OrderPayloadFault("incomplete-batches");
+
+            var lots = new SortedDictionary<long, OrderRevisionLine>();
+            long quantity = 0;
+            var batchIndex = 0;
+            foreach (var batch in data.EnumerateArray())
+            {
+                batchIndex++;
+                if (batch.ValueKind != JsonValueKind.Array || batch.GetArrayLength() == 0)
+                    throw new OrderPayloadFault("incomplete-batches");
+                if (batch.GetArrayLength() > MaxLots - lots.Count) throw new OrderPayloadFault("count-mismatch");
+                var lineIndex = 0;
+                foreach (var row in batch.EnumerateArray())
+                {
+                    lineIndex++;
+                    if (row.ValueKind != JsonValueKind.Object) throw Invalid();
+                    if (Present(row, "order_id") && DataId(row, "order_id") != orderId) throw new OrderPayloadFault("mismatched-order");
+                    var id = DataId(row, "inventory_id") ?? throw new OrderPayloadFault("ambiguous-lot");
+                    if (lots.ContainsKey(id)) throw new OrderPayloadFault("ambiguous-lot");
+                    var condition = Text(Field(row, "new_or_used"), 1);
+                    if (condition is not ("N" or "U")) throw Invalid();
+                    var count = Integer(row, "quantity", minimum: 1);
+                    var item = Field(row, "item");
+                    var itemType = Text(Field(item, "type"), 32);
+                    if (!CodePattern().IsMatch(itemType)) throw Invalid();
+                    lots.Add(id, new(id.ToString(CultureInfo.InvariantCulture), Text(Field(item, "no"), 128), itemType,
+                        Integer(row, "color_id"), count, condition, OptionalText(row, "completeness", 32),
+                        OptionalText(row, "description", 4096, description: true), Amount(row, "unit_price"), Currency(row), batchIndex, lineIndex));
+                    quantity += count;
+                }
+            }
+            if (lots.Count != header.Header.UniqueCount || quantity != header.Header.TotalCount) throw new OrderPayloadFault("count-mismatch");
+            return new(new(version, batches, header.Header, lots.Values.ToArray()), null, null, version);
+        }
+        catch (OrderPayloadFault fault) { return new(null, "items", fault.Reason, header.SimulatorRevision); }
+        catch (JsonException) { return new(null, "items", "invalid-response", header.SimulatorRevision); }
+    }
+
+    private static JsonDocument Parse(byte[] bytes) => JsonDocument.Parse(bytes,
+        new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 16 });
+
+    private static (int Version, int Batches, JsonElement Data) Envelope(JsonElement root, long orderId)
+    {
+        var meta = Field(root, "meta");
+        if (Integer(meta, "code") != 200) throw Invalid();
+        if (DataId(meta, "simulator_order_id") != orderId) throw new OrderPayloadFault("mismatched-order");
+        var version = Integer(meta, "simulator_revision", minimum: 1);
+        var batches = Integer(meta, "simulator_batch_count");
+        var data = Field(root, "data");
+        return (version, batches, data);
+    }
+
+    private static JsonElement Field(JsonElement parent, string name) =>
+        parent.ValueKind == JsonValueKind.Object && parent.TryGetProperty(name, out var value) ? value : default;
+
+    private static bool Present(JsonElement parent, string name) => Field(parent, name).ValueKind != JsonValueKind.Undefined;
+
+    private static int Integer(JsonElement parent, string name, int minimum = 0) =>
+        Field(parent, name) is { ValueKind: JsonValueKind.Number } value && value.TryGetInt32(out var number) && number >= minimum
+            ? number : throw Invalid();
+
+    private static long? DataId(JsonElement parent, string name) =>
+        Field(parent, name) is { ValueKind: JsonValueKind.Number } value && value.TryGetInt64(out var number) && number > 0 ? number : null;
+
+    private static string Text(JsonElement value, int max, bool description = false) =>
+        value.ValueKind == JsonValueKind.String && value.GetString() is { } text && text.Length <= max &&
+        (description || !string.IsNullOrWhiteSpace(text)) &&
+        !text.Any(c => char.IsControl(c) && !(description && c is '\n' or '\r' or '\t')) ? text : throw Invalid();
+
+    private static string? OptionalText(JsonElement parent, string name, int max, bool description = false) =>
+        Field(parent, name) is { ValueKind: JsonValueKind.Undefined or JsonValueKind.Null } ? null : Text(Field(parent, name), max, description);
+
+    private static string? Amount(JsonElement parent, string name)
+    {
+        var amount = OptionalText(parent, name, 64);
+        return amount is null || AmountPattern().IsMatch(amount) ? amount : throw Invalid();
+    }
+
+    private static string? Currency(JsonElement parent)
+    {
+        var currency = OptionalText(parent, "currency_code", 3);
+        return currency is null || (currency.Length == 3 && currency.All(c => c is >= 'A' and <= 'Z')) ? currency : throw Invalid();
+    }
+
+    private static OrderPayloadFault Invalid() => new("invalid-response");
+
+    [GeneratedRegex("\\A[A-Z][A-Z0-9_-]*\\z")]
+    private static partial Regex CodePattern();
+    [GeneratedRegex("\\A-?(0|[1-9][0-9]*)(\\.[0-9]+)?\\z")]
+    private static partial Regex AmountPattern();
+    [GeneratedRegex("\\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,7})?(Z|[+-][0-9]{2}:[0-9]{2})\\z")]
+    private static partial Regex DatePattern();
+}

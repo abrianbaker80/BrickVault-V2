@@ -17,7 +17,7 @@ internal static class Foundation
         {
             "migrate" => "bv_migrator",
             "serve" => "bv_api",
-            "worker" or "observe-inventory" or "discover-orders" => "bv_worker",
+            "worker" or "observe-inventory" or "discover-orders" or "read-order" => "bv_worker",
             _ => throw new StartupFault("expected_migrate_serve_or_worker")
         };
         var config = new NpgsqlConnectionStringBuilder(Required("BV_DB"));

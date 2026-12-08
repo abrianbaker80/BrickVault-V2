@@ -1,0 +1,111 @@
+using System.Text;
+using System.Text.Json;
+using Xunit;
+
+namespace BrickVault.Api.Tests;
+
+public sealed class SimulatedOrderRevisionTests
+{
+    private const long OrderId = 9_007_199_254_740_993;
+    private const string LotA = """
+        {"inventory_id":9007199254740995,"item":{"no":"LAB-TRAIN","type":"SET"},"color_id":0,"quantity":2,
+         "new_or_used":"U","completeness":"C","description":"Box included","currency_code":"USD","unit_price":"1.2300",
+         "remarks":"Private warehouse note"}
+        """;
+    private const string LotB = """
+        {"inventory_id":9007199254740994,"item":{"no":"LAB-TRAIN","type":"SET"},"color_id":0,"quantity":3,
+         "new_or_used":"U","completeness":"B","description":"Missing box","currency_code":"USD","unit_price":null}
+        """;
+
+    [Theory]
+    [InlineData("grand_total")]
+    [InlineData("grandtotal")]
+    public void PreservesExactAmountsDistinctLotsAndOriginalBatchPositions(string grandTotal)
+    {
+        var header = SimulatedOrderDetailClient.DecodeHeader(HeaderBytes(2, 2, 5, 2, grandTotal), OrderId);
+        var read = ReadItems(header, $"[[{LotA}],[{LotB}]]");
+        var snapshot = Assert.IsType<OrderSnapshot>(read.Snapshot);
+        Assert.Equal("2026-12-01T12:01:02.000Z", snapshot.Header.DateOrdered);
+        Assert.Equal("3.0000", snapshot.Header.Cost.GrandTotal);
+        Assert.Null(snapshot.Header.Cost.Subtotal);
+        Assert.Equal(2, snapshot.BatchCount);
+        Assert.Equal("9007199254740994", snapshot.Lines[0].InventoryId);
+        Assert.Equal((2, 1, 0, "USD", null), (snapshot.Lines[0].Batch, snapshot.Lines[0].Line,
+            snapshot.Lines[0].ColorId, snapshot.Lines[0].CurrencyCode, snapshot.Lines[0].UnitPrice));
+        Assert.Equal((1, 1, "1.2300"), (snapshot.Lines[1].Batch, snapshot.Lines[1].Line, snapshot.Lines[1].UnitPrice));
+        var evidence = JsonSerializer.Serialize(new OrderRevisionEvidence(snapshot.Header.DateOrdered, snapshot.Header.Cost, snapshot.Lines), Wire.Json);
+        Assert.DoesNotContain("Private", evidence);
+        Assert.Equal(snapshot.Lines, JsonSerializer.Deserialize<OrderRevisionEvidence>(evidence, Wire.Json)!.Lines);
+    }
+
+    [Fact]
+    public void ComparesReorderingIndependentlyOfMembershipAndAmountFormatting()
+    {
+        var current = Revision(Candidate(2, 2, $"[[{LotA}],[{LotB}]]"));
+        var reordered = Candidate(3, 2, $"[[{LotB}],[{LotA.Replace("1.2300", "1.23")}]]");
+        var grouped = Candidate(4, 1, $"[[{LotA},{LotB}]]");
+        Assert.Equal("unchanged", OrderRevisions.Decide(Valid(reordered), current, 2).Status);
+        Assert.Equal("accepted", OrderRevisions.Decide(Valid(grouped), current, 3).Status);
+        Assert.Equal(("review", "revision-conflict", "coherence"), OrderRevisions.Decide(Valid(grouped with { SimulatorRevision = 3 }), current, 3));
+        var groupedRevision = Revision(grouped);
+        var reversedLines = Candidate(5, 1, $"[[{LotB},{LotA}]]");
+        Assert.Equal("unchanged", OrderRevisions.Decide(Valid(reversedLines), groupedRevision, 4).Status);
+    }
+
+    [Fact]
+    public void HoldsHighWaterAcrossIdenticalReadsAndAcceptsARealReversal()
+    {
+        var original = Candidate(1, 2, $"[[{LotA}],[{LotB}]]");
+        var identicalAtFour = original with { SimulatorRevision = 4 };
+        var accepted = Revision(original);
+        Assert.Equal("unchanged", OrderRevisions.Decide(Valid(identicalAtFour), accepted, 1).Status);
+
+        var changed = Candidate(3, 2, $"[[{LotA.Replace("Box included", "Manual included")}],[{LotB}]]");
+        Assert.Equal(("stale", "older-revision", "coherence"), OrderRevisions.Decide(Valid(changed), accepted, 4));
+        Assert.Equal("review", OrderRevisions.Decide(Valid(changed with { SimulatorRevision = 4 }), accepted, 4).Status);
+        changed = changed with { SimulatorRevision = 5 };
+        Assert.Equal("accepted", OrderRevisions.Decide(Valid(changed), accepted, 4).Status);
+        Assert.Equal("accepted", OrderRevisions.Decide(Valid(original with { SimulatorRevision = 6 }), Revision(changed), 5).Status);
+    }
+
+    [Fact]
+    public void MissingOrIncoherentEvidenceCannotBecomeAnAcceptedEmptyOrder()
+    {
+        var header = SimulatedOrderDetailClient.DecodeHeader(HeaderBytes(2, 2, 5, 2), OrderId);
+        Assert.Equal("incomplete-batches", ReadItems(header, $"[[{LotA}]]").Reason);
+        Assert.Equal("incomplete-batches", ReadItems(header, $"[[{LotA}],[]]").Reason);
+        Assert.Equal("count-mismatch", ReadItems(header, $"[[{LotA.Replace("quantity\":2", "quantity\":1")}],[{LotB}]]").Reason);
+        Assert.Equal("ambiguous-lot", ReadItems(header, $"[[{LotA}],[{LotA}]]").Reason);
+        Assert.Equal("ambiguous-lot", ReadItems(header, $"[[{LotA.Replace("9007199254740995", "null")}],[{LotB}]]").Reason);
+        Assert.Equal("invalid-response", ReadItems(header, $"[[{LotA.Replace("\"1.2300\"", "1.23")}],[{LotB}]]").Reason);
+        Assert.Equal("incoherent-revision", SimulatedOrderDetailClient.DecodeItems(Envelope(3, 2, $"[[{LotA}],[{LotB}]]"), OrderId, header).Reason);
+        Assert.Equal("mismatched-order", SimulatedOrderDetailClient.DecodeItems(Envelope(2, 2, $"[[{LotA}],[{LotB}]]", 71001), OrderId, header).Reason);
+        Assert.Equal("mismatched-order", Assert.Throws<OrderPayloadFault>(() =>
+            SimulatedOrderDetailClient.DecodeHeader(HeaderBytes(2, 2, 5, 2, actualOrder: 71001), OrderId)).Reason);
+
+        var empty = SimulatedOrderDetailClient.DecodeHeader(HeaderBytes(4, 0, 0, 0), OrderId);
+        Assert.Empty(Assert.IsType<OrderSnapshot>(ReadItems(empty, "[]").Snapshot).Lines);
+    }
+
+    private static OrderRevision Revision(OrderSnapshot snapshot) => new(1, snapshot.SimulatorRevision, DateTime.UnixEpoch, Guid.Empty,
+        snapshot.Header.Status, snapshot.Header.TotalCount, snapshot.Header.UniqueCount, snapshot.BatchCount, snapshot.Header.DateOrdered,
+        snapshot.Header.Cost, snapshot.Lines);
+
+    private static OrderReadResult Valid(OrderSnapshot snapshot) => new(snapshot, null, null, snapshot.SimulatorRevision);
+
+    private static OrderSnapshot Candidate(int version, int batches, string items) => Assert.IsType<OrderSnapshot>(ReadItems(
+        SimulatedOrderDetailClient.DecodeHeader(HeaderBytes(version, batches, 5, 2), OrderId), items).Snapshot);
+
+    private static OrderReadResult ReadItems(OrderHeaderResponse header, string items) => SimulatedOrderDetailClient.DecodeItems(
+        Envelope(header.SimulatorRevision, header.BatchCount, items), OrderId, header);
+
+    private static byte[] HeaderBytes(int version, int batches, int quantity, int unique, string grandTotal = "grand_total",
+        long actualOrder = OrderId) => Envelope(version, batches, $$"""
+        {"order_id":{{actualOrder}},"date_ordered":"2026-12-01T12:01:02.000Z","status":"PAID","total_count":{{quantity}},"unique_count":{{unique}},
+         "buyer_name":"Private buyer","cost":{"currency_code":"USD","{{grandTotal}}":"3.0000","subtotal":null} }
+        """);
+
+    private static byte[] Envelope(int version, int batches, string data, long metaOrder = OrderId) => Encoding.UTF8.GetBytes($$"""
+        {"meta":{"code":200,"simulator_order_id":{{metaOrder}},"simulator_revision":{{version}},"simulator_batch_count":{{batches}}},"data":{{data}}}
+        """);
+}
