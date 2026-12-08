@@ -9,6 +9,7 @@ from uuid import uuid4
 from instance import DOTNET, NO_WINDOW
 from inventory_simulator import running_simulator
 from order_simulator import LIST_PATHS, SimulatedOrders
+from recovery import row_signatures
 from runtime import start, stop
 from verify_market_observations import run_sweep
 
@@ -69,6 +70,9 @@ def stop_during_filing_read(instance, client, previous):
 
 
 def qualify_order_discovery(instance, client, run_tests):
+    hold_tables = ("stock_build_holds", "stock_build_hold_releases", "current_build_holds")
+    holds = row_signatures(instance, instance.database, hold_tables)
+    assert holds["current_build_holds"]["rows"] > 0
     initial = client.call(DISCOVERY)
     assert initial == {"source": "bricklink-simulator", "latestAttempt": None,
                        "latestComplete": None, "orders": [], "nextBefore": None}
@@ -131,18 +135,23 @@ def qualify_order_discovery(instance, client, run_tests):
     with running_simulator(empty_unfiled) as port:
         complete_empty = scan(instance, port, str(uuid4()))
         assert complete_empty["status"] == "complete" and complete_empty["scopes"][0]["orderCount"] == 0
-        before_failure = client.call(DISCOVERY)
         empty_unfiled.set_available(filed=False, available=False)
+        empty_unfiled.record(71005, filed=True)
         failed = scan(instance, port, str(uuid4()))
-        assert [(s["status"], s["orderCount"]) for s in failed["scopes"]] == [("failed", None), ("unread", None)]
-        assert client.call(DISCOVERY)["orders"] == before_failure["orders"]
-    assert empty_unfiled.requests == requests(False, True, False)
+        assert [(s["status"], s["orderCount"]) for s in failed["scopes"]] == [("failed", None), ("read", 3)]
+        other_scope = client.call(DISCOVERY)
+        assert other_scope["latestAttempt"] == failed and other_scope["latestComplete"] == complete_empty
+        assert sightings(other_scope) == [("71005", True), *sightings(page)]
+    assert empty_unfiled.requests == requests(False, True, False, True)
     stop_during_filing_read(instance, client, complete_empty)
     saved = client.call(DISCOVERY)
     print("Order discovery passed both filing scopes, catch-up, duplicate sighting, interrupted collector and replay.", flush=True)
-    return saved
+    assert row_signatures(instance, instance.database, hold_tables) == holds
+    return saved, holds
 
 
-def check_restored_discovery(client, before):
-    assert client.call(DISCOVERY) == before
+def check_restored_discovery(instance, client, before):
+    page, holds = before
+    assert client.call(DISCOVERY) == page
+    assert row_signatures(instance, instance.database, holds) == holds
     print("Restored the original discovery receipts, scope coverage and last sightings.", flush=True)

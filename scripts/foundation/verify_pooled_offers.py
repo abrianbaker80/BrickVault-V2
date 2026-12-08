@@ -58,11 +58,11 @@ def record_examples(client, observer):
                        quantity=2, catalogId=catalog, itemCostMinor=amount, setContents=contents)
         position = post("receiving/putaway", 2, purchaseId=order, deliveryId=receipt, catalogId=catalog,
                         locationId=location, confirmedLocationCode=label, quantity=2, setContents=contents)
-        return order, position
+        return order, position, location
 
-    first, first_position = purchase("TRAIN-A", "EUR", 8500, FULL_SET)
-    second, second_position = purchase("TRAIN-B", "USD", None, FULL_SET)
-    loose, loose_position = purchase("TRAIN-C", "EUR", 0, LOOSE_SET)
+    first, first_position, _ = purchase("TRAIN-A", "EUR", 8500, FULL_SET)
+    second, second_position, _ = purchase("TRAIN-B", "USD", None, FULL_SET)
+    loose, loose_position, loose_location = purchase("TRAIN-C", "EUR", 0, LOOSE_SET)
     command = {"commandId": str(uuid4()), "purchaseId": first, "expectedRevision": 3, "catalogId": catalog,
                "expectedCatalogRevision": 1, "currency": "USD", "unitPriceMinor": 4900, "setContents": FULL_SET,
                "backing": [{"placementId": first_position, "quantity": 1}],
@@ -95,6 +95,10 @@ def record_examples(client, observer):
     assert settle(client, command, 200) == receipt
     loose_offer = post("receiving/offers", 3, purchaseId=loose, catalogId=catalog, currency="USD", unitPriceMinor=3100,
                        setContents=LOOSE_SET, backing=[{"placementId": loose_position, "quantity": 1}])
+    hold = post("receiving/holds", 4, purchaseId=loose, locationId=loose_location, positionId=loose_position,
+                confirmedLocationCode="TRAIN-C", quantity=1, purpose="Training display", reason="Reserve one used train")
+    held = client.call(f"receiving/bins/{loose_location}/positions/{loose_position}/holds")
+    assert any(row["id"] == hold and row["remainingQuantity"] == 1 for row in held["holds"])
     return command, receipt, loose, loose_offer
 
 
@@ -167,7 +171,7 @@ def qualify_set_workspace(lab, port, init, browser, run_tests, poll):
         restored_client.login((rescue.path / "owner-login.txt").read_text().splitlines()[1])
         assert restored_client.lineage == client.lineage
         verify_restored_market_observations(rescue, restored_client, observed)
-        check_restored_discovery(restored_client, orders)
+        check_restored_discovery(rescue, restored_client, orders)
         verify_restored_invoice(restored_client, CURRENT, CAPABILITIES, invoice)
         assert checked_purchases(restored_client, examples) == before
         assert checked_previews(restored_client, examples) == previews

@@ -23,7 +23,7 @@ $$;
 CREATE TABLE brickvault.sim_order_scan_scopes (
     scan_id uuid NOT NULL REFERENCES brickvault.sim_order_scans(id),
     filed boolean NOT NULL,
-    status text NOT NULL CHECK (status IN ('read','failed','unread','interrupted')),
+    status text NOT NULL CHECK (status IN ('read','failed','interrupted')),
     reason text,
     recorded_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     order_ids jsonb,

@@ -73,12 +73,10 @@ internal sealed class OrderDiscovery(NpgsqlDataSource db)
             var replay = await Start(connection, id, token);
             if (replay is not null) return replay;
 
-            var unfiled = await simulator.Read(filed: false, token);
-            await Record(connection, id, filed: false, unfiled, token);
-            if (unfiled.Failure is null)
+            foreach (var filed in new[] { false, true })
             {
-                var filed = await simulator.Read(filed: true, token);
-                await Record(connection, id, filed: true, filed, token);
+                var observation = await simulator.Read(filed, token);
+                await Record(connection, id, filed, observation, token);
             }
             return (await Summary(connection, null, One, token, id))!;
         }
@@ -128,13 +126,6 @@ internal sealed class OrderDiscovery(NpgsqlDataSource db)
             """, id, filed, observation.Failure is null ? "read" : "failed",
             Nullable(NpgsqlDbType.Text, observation.Failure), Nullable(NpgsqlDbType.Jsonb, ids));
         await receipt.ExecuteNonQueryAsync(token);
-        if (!filed && observation.Failure is not null)
-        {
-            await using var unread = Query(connection, tx, """
-                INSERT INTO brickvault.sim_order_scan_scopes(scan_id,filed,status) VALUES ($1,true,'unread')
-                """, id);
-            await unread.ExecuteNonQueryAsync(token);
-        }
         await tx.CommitAsync(token);
     }
 

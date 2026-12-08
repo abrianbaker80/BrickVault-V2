@@ -53,7 +53,7 @@ watch(() => props.refreshKey, () => { void load([]) }, { immediate: true })
 onBeforeUnmount(() => { ++generation })
 
 const unknownCoverage = {
-  failed: 'Read failed', unread: 'Unread', interrupted: 'Read interrupted', pending: 'Read pending'
+  failed: 'Read failed', interrupted: 'Read interrupted', pending: 'Read pending'
 }
 const failureReasons = {
   'http-error': 'The simulator returned an error.',

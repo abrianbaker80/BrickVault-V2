@@ -2,7 +2,7 @@
 
 Open **Order discovery** in the signed-in Workbench. It shows when the latest complete scan finished, which filing scopes the latest attempt read, and where each order ID was last seen. A failed or interrupted scope has an unknown count. A successful empty scope has a recorded count of zero.
 
-Each scan requests the unfiled and filed lists of received orders on the local simulator. Both requests include all order statuses. An order can move between lists while a scan is running. A single order ID can therefore be seen in both reads, and later scans can discover an order that neither read saw. The known-order list keeps each ID once with the time and scope of its most recent sighting. Order disappearance, item quantities, cancellations and reservations require additional evidence. [BrickLink order list and order items](https://static.bricklink.com/alpha/default/api_wiki.html)
+Each scan requests the unfiled and filed lists of received orders on the local simulator. Both requests include all order statuses. If either request fails, the other can still contribute newly discovered IDs. An order can move between lists while a scan is running. A single order ID can therefore be seen in both reads, and later scans can discover an order that neither read saw. The known-order list keeps each ID once with the time and scope of its most recent sighting. Order disappearance, item quantities, cancellations and reservations require additional evidence. [BrickLink order list and order items](https://static.bricklink.com/alpha/default/api_wiki.html)
 
 ## Run a scan
 

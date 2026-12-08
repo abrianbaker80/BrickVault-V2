@@ -15140,7 +15140,7 @@
           },
           "status": {
             "type": "string",
-            "enum": ["read", "failed", "unread", "interrupted", "pending"]
+            "enum": ["read", "failed", "interrupted", "pending"]
           },
           "observedAt": {
             "type": ["string", "null"],
