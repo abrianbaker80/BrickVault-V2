@@ -163,7 +163,7 @@ def qualify_set_workspace(lab, port, init, browser, run_tests, poll):
         restored_client = browser(rescue)
         restored_client.login((rescue.path / "owner-login.txt").read_text().splitlines()[1])
         assert restored_client.lineage == client.lineage
-        verify_restored_market_observations(restored_client, observed)
+        verify_restored_market_observations(rescue, restored_client, observed)
         verify_restored_invoice(restored_client, CURRENT, CAPABILITIES, invoice)
         assert checked_purchases(restored_client, examples) == before
         assert checked_previews(restored_client, examples) == previews

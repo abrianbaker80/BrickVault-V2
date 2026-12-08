@@ -80,9 +80,51 @@ def qualify_collector_interruption(instance, client, last_complete):
         return sweep_id
 
 
+def check_sealed_scope(instance, client, sweep_id):
+    # Exercise the deployed worker identity against both ways a late lot could reach the ledger.
+    before = detail(client, sweep_id)
+    worker_checks = f"""
+        DO $test$
+        BEGIN
+          BEGIN
+            INSERT INTO brickvault.sim_inventory_lots
+                (sweep_id,scope,inventory_id,item_number,item_type,condition,color_id,quantity,description)
+                VALUES ('{sweep_id}','Y',41003,'LAB-TRAIN','SET','U',0,1,'Late addition');
+            RAISE EXCEPTION 'Worker added a lot after the scope was sealed';
+          EXCEPTION WHEN insufficient_privilege THEN NULL;
+          END;
+          BEGIN
+            PERFORM brickvault.record_sim_inventory_scope('{sweep_id}','Y','read',NULL,'[]'::jsonb);
+            RAISE EXCEPTION 'Worker replaced a sealed scope';
+          EXCEPTION WHEN unique_violation THEN NULL;
+          END;
+        END $test$;
+    """
+    instance.sql(worker_checks, role="bv_worker")
+    assert detail(client, sweep_id) == before
+
+
+def qualify_empty_available_scope(instance, client):
+    class EmptyAvailable(SimulatedStore):
+        def read(self, method, path, peer):
+            code, payload = super().read(method, path, peer)
+            if code == 200 and path == f"{PATH}?status=Y":
+                payload["data"] = []
+            return code, payload
+
+    sweep_id = str(uuid4())
+    with running_simulator(EmptyAvailable()) as port:
+        snapshot = observe(instance, port, sweep_id)
+    assert snapshot["status"] == "complete" and snapshot["scopes"][0]["lotCount"] == 0
+    check_sealed_scope(instance, client, sweep_id)
+    return sweep_id
+
+
 def qualify_market_observations(instance, client, run_browser_tests):
     store = SimulatedStore()
     first, partial, latest = [str(uuid4()) for _ in range(3)]
+    anonymous = type(client)(instance)
+    anonymous.call(OBSERVATIONS, expected=401)
     initial_lots = [("41001", "Y", 3, BOXED), ("41002", "S", 2, LOOSE)]
     changed_lots = [("41001", "Y", 1, BOXED), ("41002", "S", 2, LOOSE)]
     empty = client.call(OBSERVATIONS)
@@ -92,6 +134,7 @@ def qualify_market_observations(instance, client, run_browser_tests):
         with ThreadPoolExecutor(max_workers=2) as pool:
             attempts = list(pool.map(lambda _: observe(instance, port, first), range(2)))
         assert attempts[0] == attempts[1] and attempts[0]["status"] == "complete"
+        anonymous.call(f"{OBSERVATIONS}/{first}", expected=401)
         original = detail(client, first)
         assert_lots(original, initial_lots)
         store.change("Y", quantity=1)
@@ -103,6 +146,7 @@ def qualify_market_observations(instance, client, run_browser_tests):
         assert page["latestComplete"] == attempts[0] and page["attempts"] == [incomplete, attempts[0]]
         assert_lots(detail(client, partial), changed_lots[:1])
         run_browser_tests(instance, "market-observations")
+        check_sealed_scope(instance, client, first)
         stop(instance)
         start(instance)
         assert observe(instance, port, first) == attempts[0]
@@ -115,19 +159,23 @@ def qualify_market_observations(instance, client, run_browser_tests):
             ("GET", f"{PATH}?status={scope}", "127.0.0.1")
             for _ in range(3) for scope in ("Y", "S")
         ], "A sweep replay or a write reached the simulator."
-    interrupted = qualify_collector_interruption(instance, client, latest)
+    empty_available = qualify_empty_available_scope(instance, client)
+    interrupted = qualify_collector_interruption(instance, client, empty_available)
     snapshot = client.call(OBSERVATIONS)
-    assert [entry["id"] for entry in snapshot["attempts"]] == [interrupted, latest, partial, first]
-    assert snapshot["latestComplete"]["id"] == latest
+    assert [entry["id"] for entry in snapshot["attempts"]] == [interrupted, empty_available, latest, partial, first]
+    assert snapshot["latestComplete"]["id"] == empty_available
     page = client.call(OBSERVATIONS + "?limit=1")
     earlier = client.call(f"{OBSERVATIONS}?limit=1&before={page['nextBefore']}")
     assert earlier["attempts"] == [snapshot["latestComplete"]]
-    return snapshot, [detail(client, sweep_id) for sweep_id in (first, partial, latest, interrupted)]
+    return snapshot, [detail(client, sweep_id) for sweep_id in (first, partial, latest, empty_available, interrupted)]
 
 
-def verify_restored_market_observations(client, before):
+def verify_restored_market_observations(instance, client, before):
     page, details = before
     assert client.call(OBSERVATIONS) == page
+    assert instance.sql("""SELECT NOT has_function_privilege('bv_api',
+        'brickvault.record_sim_inventory_scope(uuid,text,text,text,jsonb)','EXECUTE')""") == "t"
+    check_sealed_scope(instance, client, page["latestComplete"]["id"])
     for original in details:
         assert detail(client, original["attempt"]["id"]) == original
     print("Restored complete and incomplete simulated inventory sweeps, exact lot identities and source descriptions.", flush=True)

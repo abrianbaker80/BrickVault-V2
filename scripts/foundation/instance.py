@@ -410,8 +410,11 @@ class Instance:
                         ON brickvault.purchase_invoice_components TO bv_api;
                 END IF;
                 IF (SELECT max(version) FROM brickvault.schema_version) >= 19 THEN
-                    GRANT SELECT, INSERT ON brickvault.sim_inventory_sweeps, brickvault.sim_inventory_scopes,
-                        brickvault.sim_inventory_lots TO bv_worker;
+                    GRANT SELECT, INSERT ON brickvault.sim_inventory_sweeps TO bv_worker;
+                    GRANT SELECT ON brickvault.sim_inventory_scopes, brickvault.sim_inventory_lots TO bv_worker;
+                    -- Logical restores intentionally omit ACLs, including PostgreSQL's default PUBLIC execute.
+                    REVOKE ALL ON FUNCTION brickvault.record_sim_inventory_scope(uuid,text,text,text,jsonb) FROM PUBLIC;
+                    GRANT EXECUTE ON FUNCTION brickvault.record_sim_inventory_scope(uuid,text,text,text,jsonb) TO bv_worker;
                 END IF;
             END $grants$;
             COMMIT;

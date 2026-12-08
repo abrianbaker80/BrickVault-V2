@@ -135,8 +135,7 @@ internal sealed class InventoryObservations(NpgsqlDataSource db)
         // Only the newest attempt can have missing scope receipts while this session owns the lock.
         // Close an abandoned attempt without combining readings across a process restart.
         await using var close = Query(connection, tx, """
-            INSERT INTO brickvault.sim_inventory_scopes(sweep_id,scope,status,reason)
-            SELECT last.id,k.scope,'interrupted','interrupted' FROM
+            SELECT brickvault.record_sim_inventory_scope(last.id,k.scope,'interrupted','interrupted','[]'::jsonb) FROM
                 (SELECT id FROM brickvault.sim_inventory_sweeps ORDER BY sequence_no DESC LIMIT 1) last
             CROSS JOIN (VALUES ('Y'),('S')) k(scope)
             WHERE NOT EXISTS (SELECT 1 FROM brickvault.sim_inventory_scopes done WHERE done.sweep_id=last.id AND done.scope=k.scope)
@@ -161,25 +160,14 @@ internal sealed class InventoryObservations(NpgsqlDataSource db)
     {
         await using var tx = await connection.BeginTransactionAsync(token);
         await Migration.CheckWithin(connection, tx, token);
-        await using var receipt = Query(connection, tx, """
-            INSERT INTO brickvault.sim_inventory_scopes(sweep_id,scope,status,reason) VALUES ($1,$2,$3,$4)
-            """, id, scope, observation.Failure is null ? "read" : "failed", Nullable(NpgsqlDbType.Text, observation.Failure));
+        await using var receipt = Query(connection, tx, "SELECT brickvault.record_sim_inventory_scope($1,$2,$3,$4,$5)",
+            id, scope, observation.Failure is null ? "read" : "failed", Nullable(NpgsqlDbType.Text, observation.Failure),
+            Nullable(NpgsqlDbType.Jsonb, JsonSerializer.Serialize(observation.Lots, Wire.Json)));
         await receipt.ExecuteNonQueryAsync(token);
-        if (observation.Lots.Count > 0)
-        {
-            await using var insert = Query(connection, tx, """
-                INSERT INTO brickvault.sim_inventory_lots(sweep_id,scope,inventory_id,item_number,item_type,condition,
-                    completeness,color_id,quantity,description,stock_room_id)
-                SELECT $1,$2,"inventoryId"::bigint,"itemNumber","itemType",condition,completeness,"colorId",quantity,description,"stockRoomId"
-                FROM jsonb_to_recordset($3) AS lots("inventoryId" text,"itemNumber" text,"itemType" text,condition text,
-                    completeness text,"colorId" integer,quantity integer,description text,"stockRoomId" text)
-                """, id, scope, Nullable(NpgsqlDbType.Jsonb, JsonSerializer.Serialize(observation.Lots, Wire.Json)));
-            await insert.ExecuteNonQueryAsync(token);
-        }
         if (scope == "Y" && observation.Failure is not null)
         {
             await using var skipped = Query(connection, tx, """
-                INSERT INTO brickvault.sim_inventory_scopes(sweep_id,scope,status) VALUES ($1,'S','unread')
+                SELECT brickvault.record_sim_inventory_scope($1,'S','unread',NULL,'[]'::jsonb)
                 """, id);
             await skipped.ExecuteNonQueryAsync(token);
         }

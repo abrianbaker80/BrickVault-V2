@@ -478,7 +478,10 @@ def qualify_staged_upgrade(lab, port, source_version):
                     require(inst.sql("""
                         SELECT NOT EXISTS (SELECT 1 FROM brickvault.sim_inventory_sweeps)
                             AND NOT has_table_privilege('bv_api','brickvault.sim_inventory_lots','INSERT,UPDATE,DELETE')
-                            AND NOT has_table_privilege('bv_worker','brickvault.sim_inventory_lots','UPDATE,DELETE')
+                            AND NOT has_table_privilege('bv_worker','brickvault.sim_inventory_lots','INSERT,UPDATE,DELETE')
+                            AND NOT has_table_privilege('bv_worker','brickvault.sim_inventory_scopes','INSERT,UPDATE,DELETE')
+                            AND NOT has_function_privilege('bv_api',
+                                'brickvault.record_sim_inventory_scope(uuid,text,text,text,jsonb)','EXECUTE')
                             AND NOT has_table_privilege('bv_worker','brickvault.offers','INSERT,UPDATE,DELETE')
                     """) == "t", "Simulated inventory was invented or granted excess access on upgrade.")
             if source_version >= 8:
