@@ -226,13 +226,17 @@ def exercise(instance, client, observer, run_tests):
     assert client.call(review_path, expected=426)["code"] == "draft_reduction_client_upgrade_required"
     review = client.call(review_path + "?draftEligibility=true")
     assert review["minimumOfferBackingReduction"] == 1 and not review["offers"][0]["draftReductionEligible"]
-    loss = dict(commandId=str(uuid4()), expectedRevision=count["revision"], **ctx, caseId=case,
-                expectedObservationId=obs, offerReductions=[{"offerId": full, "quantity": 1}],
+    loss = dict(expectedRevision=count["revision"], **ctx, caseId=case,
+                expectedObservationId=obs,
                 reason="Confirm witnessed shortage")
     audit_tables = STOCK + ("stock_loss_postings", "stock_loss_offer_reductions", "commands", "audit")
     before_loss = row_signatures(instance, instance.database, audit_tables)
-    refused = client.call("receiving/stock-losses", "POST", loss, headers=CAPABILITIES, expected=409)
-    assert refused["code"] == "offer_reduction_requires_draft", refused
+    for offer, quantity, error in ((str(uuid4()), 1, "stock_loss_offer_reduction_mismatch"),
+                                   (full, 2, "stock_loss_offer_reduction_mismatch"),
+                                   (full, 1, "offer_reduction_requires_draft")):
+        attempt = {**loss, "commandId": str(uuid4()), "offerReductions": [{"offerId": offer, "quantity": quantity}]}
+        refused = client.call("receiving/stock-losses", "POST", attempt, headers=CAPABILITIES, expected=409)
+        assert refused["code"] == error, refused
     assert row_signatures(instance, instance.database, audit_tables) == before_loss
 
     # Updating the catalog invalidates fresh matches while frozen evidence remains readable.
