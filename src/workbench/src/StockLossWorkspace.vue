@@ -231,7 +231,7 @@ async function post() {
               <small v-else>Offer {{ offer.id }} has a marketplace binding history. Its backing is protected.</small>
               <small v-if="selections[offer.id] && !validQuantity(selections[offer.id])" class="warning">Enter 0–{{ offer.backedQuantity }} whole units.</small>
             </li></ul>
-          <p v-else-if="!page.offerCount">No offers use this position.</p>
+          <p v-else-if="!page.offerCount">No unpublished offers use this position.</p>
           <nav v-if="displayed.length > 1 || page.nextAfter" aria-label="Reduction offer pages">
             <button type="button" :disabled="!ready || displayed.length < 2" @click="requested = displayed.slice(0,-1)">Previous offers</button>
             <span>Page {{ displayed.length }}</span>
