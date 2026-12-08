@@ -66,6 +66,7 @@ try
     var observations = new InventoryObservations(db);
     var orderDiscovery = new OrderDiscovery(db);
     var orderRevisions = new OrderRevisions(db);
+    var lotOwnership = new LotOwnership(db);
     var setInspections = new SetPositionInspections(db);
     var counts = new StockCounts(db);
     var closeShortages = new StockShortageClosures(db);
@@ -187,6 +188,13 @@ try
         orderDiscovery.Page(before, limit ?? 20, ct));
     api.MapGet("/marketplace/orders/{orderId}/revisions", (string orderId, int? revision, CancellationToken ct) =>
         orderRevisions.Get(orderId, revision, ct));
+    api.MapGet("/marketplace/lot-ownership", (string inventoryId, Guid? offerId, CancellationToken ct) =>
+        lotOwnership.Get(inventoryId, offerId, ct));
+    api.MapGet("/marketplace/orders/{orderId}/revisions/{revision:int}/lot-ownership", (string orderId, int revision, CancellationToken ct) =>
+        lotOwnership.GetOrder(orderId, revision, ct));
+    api.MapPost("/marketplace/lot-ownership/bind", (HttpContext c, CancellationToken ct) => Save<BindSimLotCommand>(c, lotOwnership.Bind, ct));
+    api.MapPost("/marketplace/lot-ownership/retire", (HttpContext c, CancellationToken ct) => Save<RetireSimLotCommand>(c, lotOwnership.Retire, ct));
+    api.MapPost("/marketplace/lot-ownership/resolve", (HttpContext c, CancellationToken ct) => Save<ResolveSimOrderLotCommand>(c, lotOwnership.Resolve, ct));
     api.MapGet("/receiving", (CancellationToken ct) => receiving.LegacySnapshot(ct)).WithSetDetails().WithOfferPrices();
     api.MapGet("/receiving/offers/{offerId:guid}/target-preview", offerTargets.Get);
     api.MapGet("/receiving/current", async (HttpContext c, CancellationToken ct) =>

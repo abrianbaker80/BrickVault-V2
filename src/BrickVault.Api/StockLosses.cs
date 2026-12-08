@@ -62,7 +62,7 @@ internal sealed class StockLosses(NpgsqlDataSource db)
             "stock_loss_revision" or "stock_loss_position_mismatch" or "stock_loss_bin_confirmation_mismatch" or
             "stock_loss_case_conflict" or "stock_loss_observation_conflict" or "stock_loss_no_loss" or
             "stock_loss_protected_shortfall" or "stock_loss_offer_reduction_mismatch" or "stock_loss_quarantine_unresolved" or
-            "stock_loss_offer_reductions_offer_id_fkey" or "stock_loss_quarantine_attribution_mismatch")
+            "stock_loss_offer_reductions_offer_id_fkey" or "stock_loss_quarantine_attribution_mismatch" or "offer_reduction_requires_draft")
         {
             throw ex.ConstraintName switch
             {
@@ -76,6 +76,8 @@ internal sealed class StockLosses(NpgsqlDataSource db)
                 "stock_loss_quarantine_unresolved" => Conflict(ex.ConstraintName, "Confirm zero quarantined units missing or identify the missing quantity on each affected quarantine receipt."),
                 "stock_loss_quarantine_attribution_mismatch" => Conflict(ex.ConstraintName,
                     "Attribute only witnessed missing units on active quarantine receipts at this position. Reconcile the ordinary and quarantined quantities."),
+                "offer_reduction_requires_draft" => Conflict(ex.ConstraintName,
+                    "This offer has marketplace binding history. Its backing cannot be reduced as a draft offer."),
                 _ => Conflict("stock_loss_offer_reduction_mismatch", "Choose exact reductions for offers backed at this position up to the required total.")
             };
         }
