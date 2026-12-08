@@ -122,6 +122,10 @@ Phase 0 recorded the architecture review. The owner accepted M0 and M1. M2 is in
 | Physical custody at transition and ancillary V1 workflows | Recount/review designated high-risk lots and any active pick/packed parcel. Approve a retention or replacement plan for every used capability before retirement. |
 | Repository protection and project-scoped orchestration | Verify enforceable rules and a successful required check on the public repository. Witness the full Insiders sidebar delegation, correction, review and approval-pause exercise. |
 
+## M4 received-order discovery checkpoint
+
+Signed-in Workbench shows the last sighting of distinct simulated received-order IDs, including orders filed while the collector was offline. Each on-demand scan records both filing scopes independently. Order scheduling, detailed line intake and the buyer-priority workflow remain open. [Order discovery](../verification/m4-order-discovery.md) · [Buyer demand and named holds](https://github.com/abrianbaker80/BrickVault-V2/issues/49)
+
 ## M4 inventory observation checkpoint
 
 The first simulator workflow records available and stockroom A inventory separately. Signed-in Workbench identifies each lot by its store ID, shows the most recent complete sweep and preserves what was read during later incomplete attempts. Actual store reads, offer bindings, order-demand qualification and publication remain open. [Simulator workflow](../verification/m4-inventory-observations.md) · [Live lot comparison](https://github.com/abrianbaker80/BrickVault-V2/issues/56)

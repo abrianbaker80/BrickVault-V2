@@ -1,6 +1,4 @@
 using System.Globalization;
-using System.Net;
-using System.Net.Http.Headers;
 using System.Text.Json;
 
 namespace BrickVault.Api;
@@ -9,42 +7,17 @@ internal sealed record ObservedInventoryLot(string InventoryId, string Scope, st
     string Condition, string? Completeness, int ColorId, int Quantity, string Description, bool IsStockRoom, string? StockRoomId);
 internal sealed record ScopeObservation(List<ObservedInventoryLot> Lots, string? Failure);
 
-internal sealed class SimulatedInventoryClient : IDisposable
+internal sealed class SimulatedInventoryClient(int port) : IDisposable
 {
-    private readonly HttpClient client;
-
-    internal SimulatedInventoryClient(int port)
-    {
-        if (port is < 1 or > 65535) throw new ArgumentOutOfRangeException(nameof(port));
-        client = new HttpClient(new SocketsHttpHandler
-        {
-            AllowAutoRedirect = false, UseProxy = false, UseCookies = false,
-            Credentials = null, ActivityHeadersPropagator = null
-        })
-        {
-            BaseAddress = new Uri($"http://127.0.0.1:{port}/api/store/v1/"),
-            MaxResponseContentBufferSize = 4 * 1024 * 1024,
-            Timeout = TimeSpan.FromSeconds(10)
-        };
-        client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
-    }
+    private readonly SimulatedStoreClient client = new(port);
 
     public void Dispose() => client.Dispose();
 
     internal async Task<ScopeObservation> Read(string scope, HashSet<string> earlier, CancellationToken token)
     {
         if (scope is not ("Y" or "S")) throw new ArgumentOutOfRangeException(nameof(scope));
-        try
-        {
-            using var response = await client.GetAsync("inventories?status=" + scope, token);
-            if (response.StatusCode != HttpStatusCode.OK) return new([], "http-error");
-            if (!string.Equals(response.Content.Headers.ContentType?.MediaType, "application/json", StringComparison.OrdinalIgnoreCase))
-                return new([], "invalid-response");
-            var bytes = await response.Content.ReadAsByteArrayAsync(token);
-            return Decode(bytes, scope, earlier);
-        }
-        catch (HttpRequestException) { return new([], "unavailable"); }
-        catch (OperationCanceledException) when (!token.IsCancellationRequested) { return new([], "unavailable"); }
+        var (bytes, failure) = await client.Read("inventories?status=" + scope, token);
+        return bytes is null ? new([], failure) : Decode(bytes, scope, earlier);
     }
 
     internal static ScopeObservation Decode(byte[] bytes, string scope, HashSet<string> earlier)

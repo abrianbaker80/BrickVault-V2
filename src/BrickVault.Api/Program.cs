@@ -19,6 +19,16 @@ try
         return 0;
     }
     await Migration.Check(db, token);
+    if (args is ["discover-orders", "--port", var orderPort, "--sweep-id", var orderSweep])
+    {
+        if (!int.TryParse(orderPort, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture,
+                out var port) || port is < 1024 or > 65535 || !Guid.TryParseExact(orderSweep, "D", out var id) || id == Guid.Empty)
+            throw new StartupFault("invalid_simulator_arguments");
+        using var simulator = new SimulatedOrderClient(port);
+        var result = await new OrderDiscovery(db).Discover(id, simulator, token);
+        Console.WriteLine(JsonSerializer.Serialize(result, Wire.Json));
+        return 0;
+    }
     if (args is ["observe-inventory", "--port", var portText, "--sweep-id", var sweepText])
     {
         if (!int.TryParse(portText, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture,
@@ -43,6 +53,7 @@ try
     var receiving = new Receiving(db);
     var offerTargets = new OfferTargetPreviews(db);
     var observations = new InventoryObservations(db);
+    var orderDiscovery = new OrderDiscovery(db);
     var setInspections = new SetPositionInspections(db);
     var counts = new StockCounts(db);
     var closeShortages = new StockShortageClosures(db);
@@ -160,6 +171,8 @@ try
         observations.Page(before, limit ?? 20, ct));
     api.MapGet("/marketplace/observations/{sweepId:guid}", (Guid sweepId, CancellationToken ct) =>
         observations.Detail(sweepId, ct));
+    api.MapGet("/marketplace/order-discovery", (string? before, int? limit, CancellationToken ct) =>
+        orderDiscovery.Page(before, limit ?? 20, ct));
     api.MapGet("/receiving", (CancellationToken ct) => receiving.LegacySnapshot(ct)).WithSetDetails().WithOfferPrices();
     api.MapGet("/receiving/offers/{offerId:guid}/target-preview", offerTargets.Get);
     api.MapGet("/receiving/current", async (HttpContext c, CancellationToken ct) =>
@@ -308,7 +321,7 @@ try
     await app.RunAsync();
     return 0;
 }
-catch (OperationCanceledException) { return args.FirstOrDefault() == "observe-inventory" ? 1 : 0; }
+catch (OperationCanceledException) { return args.FirstOrDefault() is "observe-inventory" or "discover-orders" ? 1 : 0; }
 catch (Exception e)
 {
     // Keep provider details, file paths and environment values out of process logs.

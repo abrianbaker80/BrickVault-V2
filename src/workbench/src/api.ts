@@ -12,6 +12,8 @@ export type InventoryObservationPage = Schema['InventoryObservationPage']
 export type InventorySweepSummary = Schema['InventorySweepSummary']
 export type InventoryScopeRead = Schema['InventoryScopeRead']
 export type InventorySweepDetail = Schema['InventorySweepDetail']
+export type OrderDiscoveryPage = Schema['OrderDiscoveryPage']
+export type OrderDiscoverySweepSummary = Schema['OrderDiscoverySweepSummary']
 export type Catalog = Schema['CatalogRow']
 export type Location = Schema['LocationRow']
 export type CapacityPage = Schema['LocationCapacitySnapshot']
@@ -268,7 +270,38 @@ function verifyRegistryRow(row:RegistryRow) {
       !Number.isSafeInteger(row.physicalQuantity) || !Number.isSafeInteger(row.positionCount) ||
       row.positionCount>row.physicalQuantity) throw new ContractFailure()
 }
+
+function validOrderSweep(sweep: OrderDiscoverySweepSummary) {
+  const { scopes, status, finishedAt } = sweep
+  return scopes.length === 2 && !scopes[0].filed && scopes[1].filed &&
+    (status === 'unfinished') === (finishedAt === null) &&
+    (status === 'complete') === scopes.every(scope => scope.status === 'read') &&
+    scopes.every(scope => {
+      if (scope.status === 'read') return scope.orderCount !== null && scope.observedAt !== null && scope.reason === null
+      return scope.orderCount === null && (status === 'unfinished' || scope.status !== 'pending')
+    })
+}
+
 export const api = {
+  async orderDiscovery(workspaceId: string, before = '') {
+    const params = new URLSearchParams({ limit: '25' })
+    if (before) params.set('before', before)
+    const page = await read('marketplace/order-discovery?' + params,
+      valid.OrderDiscoveryPage, { headers: { 'X-Workspace-Id': workspaceId } })
+    const { latestComplete, latestAttempt, orders, nextBefore } = page
+    if ((latestComplete && (!latestAttempt || latestComplete.status !== 'complete' || !validOrderSweep(latestComplete))) ||
+        (latestAttempt && (!validOrderSweep(latestAttempt) ||
+          (latestAttempt.status === 'complete' && latestAttempt.id !== latestComplete?.id))) ||
+        (!latestAttempt && orders.length) ||
+        (nextBefore !== null && nextBefore !== orders.at(-1)?.orderId)) throw new ContractFailure()
+    let previous = before ? BigInt(before) : undefined
+    for (const order of orders) {
+      const id = BigInt(order.orderId)
+      if (id > 9223372036854775807n || (previous !== undefined && id >= previous)) throw new ContractFailure()
+      previous = id
+    }
+    return page
+  },
   async inventoryObservations(workspaceId: string, before = '') {
     const page = await read('marketplace/observations' + (before ? '?before=' + encodeURIComponent(before) : ''),
       valid.InventoryObservationPage, { headers: { 'X-Workspace-Id': workspaceId } })

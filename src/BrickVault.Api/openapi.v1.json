@@ -5499,6 +5499,56 @@
           }
         }
       }
+    },
+    "/api/v1/marketplace/order-discovery": {
+      "get": {
+        "operationId": "orderDiscovery",
+        "description": "Read the latest complete and attempted received-order scans and a descending numeric page of known simulated order IDs. Successful scopes contribute observations even when a scan is incomplete. The filed flag describes the most recent scope in which the ID was seen.",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "before",
+            "required": false,
+            "description": "Return order IDs smaller than this cursor. Use nextBefore from the previous page.",
+            "schema": {
+              "$ref": "#/components/schemas/DiscoveredOrderId"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderDiscoveryPage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -15059,6 +15109,122 @@
           "lotCount",
           "reason"
         ]
+      },
+      "DiscoveredOrderId": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]{0,18}$",
+        "description": "Canonical base-10 order ID from 1 through 9223372036854775807, inclusive."
+      },
+      "DiscoveredOrder": {
+        "type": "object",
+        "properties": {
+          "orderId": {
+            "$ref": "#/components/schemas/DiscoveredOrderId"
+          },
+          "lastSeenAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "filed": {
+            "type": "boolean"
+          }
+        },
+        "required": ["orderId", "lastSeenAt", "filed"],
+        "additionalProperties": false
+      },
+      "OrderDiscoveryScope": {
+        "type": "object",
+        "properties": {
+          "filed": {
+            "type": "boolean"
+          },
+          "status": {
+            "type": "string",
+            "enum": ["read", "failed", "unread", "interrupted", "pending"]
+          },
+          "observedAt": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          },
+          "orderCount": {
+            "type": ["integer", "null"],
+            "minimum": 0,
+            "maximum": 10000
+          },
+          "reason": {
+            "type": ["string", "null"],
+            "enum": ["http-error", "invalid-response", "unavailable", "interrupted", null]
+          }
+        },
+        "required": ["filed", "status", "observedAt", "orderCount", "reason"],
+        "additionalProperties": false
+      },
+      "OrderDiscoverySweepSummary": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "startedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "finishedAt": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          },
+          "status": {
+            "type": "string",
+            "enum": ["complete", "incomplete", "unfinished"]
+          },
+          "scopes": {
+            "type": "array",
+            "description": "Unfiled scope followed by filed scope.",
+            "minItems": 2,
+            "maxItems": 2,
+            "items": {
+              "$ref": "#/components/schemas/OrderDiscoveryScope"
+            }
+          }
+        },
+        "required": ["id", "startedAt", "finishedAt", "status", "scopes"],
+        "additionalProperties": false
+      },
+      "OrderDiscoveryPage": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "const": "bricklink-simulator"
+          },
+          "latestComplete": {
+            "anyOf": [
+              {"$ref": "#/components/schemas/OrderDiscoverySweepSummary"},
+              {"type": "null"}
+            ]
+          },
+          "latestAttempt": {
+            "anyOf": [
+              {"$ref": "#/components/schemas/OrderDiscoverySweepSummary"},
+              {"type": "null"}
+            ]
+          },
+          "orders": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DiscoveredOrder"
+            }
+          },
+          "nextBefore": {
+            "anyOf": [
+              {"$ref": "#/components/schemas/DiscoveredOrderId"},
+              {"type": "null"}
+            ]
+          }
+        },
+        "required": ["source", "latestComplete", "latestAttempt", "orders", "nextBefore"],
+        "additionalProperties": false
       },
       "InventorySweepSummary": {
         "type": "object",

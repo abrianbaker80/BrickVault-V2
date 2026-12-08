@@ -48,6 +48,7 @@ def main():
             "activate",
             "configure-lan",
             "observe-inventory",
+            "discover-orders",
         ],
     )
     p.add_argument("--state", type=Path, default=default / "foundation")
@@ -66,14 +67,14 @@ def main():
     p.add_argument("--release", type=Path, help="Built Workbench directory for stage-upgrade.")
     p.add_argument("--identity", type=Path)
     p.add_argument("--target")
-    p.add_argument("--simulator-port", type=int, help="Port of the local fictional inventory simulator.")
-    p.add_argument("--sweep-id", type=uuid.UUID, help="Stable ID for this observation or its replay.")
+    p.add_argument("--simulator-port", type=int, help="Port of the local fictional store simulator.")
+    p.add_argument("--sweep-id", type=uuid.UUID, help="Stable ID for this sweep or its replay.")
     args = p.parse_args()
-    if args.action == "observe-inventory":
+    if args.action in ("observe-inventory", "discover-orders"):
         if args.simulator_port is None or not 1024 <= args.simulator_port <= 65535 or not args.sweep_id or not args.sweep_id.int:
-            p.error("observe-inventory requires --simulator-port (1024-65535) and a nonempty --sweep-id")
+            p.error(f"{args.action} requires --simulator-port (1024-65535) and a nonempty --sweep-id")
     elif args.simulator_port is not None or args.sweep_id is not None:
-        p.error("--simulator-port and --sweep-id apply to observe-inventory")
+        p.error("--simulator-port and --sweep-id apply to observe-inventory or discover-orders")
     if args.action == "stage-upgrade" and not args.output:
         p.error("stage-upgrade requires --output")
     if args.action != "stage-upgrade" and (args.output or args.release):
@@ -124,9 +125,9 @@ def main():
                     {"origin": s.origin, "running": running(s), "ready": ready(s)}
                 )
             )
-        elif args.action == "observe-inventory":
+        elif args.action in ("observe-inventory", "discover-orders"):
             print(execute(
-                [DOTNET, s.path / "release/BrickVault.Api.dll", "observe-inventory",
+                [DOTNET, s.path / "release/BrickVault.Api.dll", args.action,
                  "--port", str(args.simulator_port), "--sweep-id", str(args.sweep_id)],
                 env=s.app_env("bv_worker"), cwd=s.path / "release",
             ))

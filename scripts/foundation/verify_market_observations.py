@@ -17,13 +17,17 @@ OBSERVATIONS = "marketplace/observations"
 MANAGE = Path(__file__).with_name("manage.py")
 
 
-def observe(instance, port, sweep_id):
+def run_sweep(instance, port, sweep_id, action):
     result = subprocess.run(
-        [sys.executable, str(MANAGE), "observe-inventory", "--state", str(instance.path),
+        [sys.executable, str(MANAGE), action, "--state", str(instance.path),
          "--simulator-port", str(port), "--sweep-id", str(sweep_id)],
         capture_output=True, text=True, check=True, timeout=45, creationflags=NO_WINDOW,
     )
     return json.loads(result.stdout)
+
+
+def observe(instance, port, sweep_id):
+    return run_sweep(instance, port, sweep_id, "observe-inventory")
 
 
 def detail(client, sweep_id):
