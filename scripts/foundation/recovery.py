@@ -67,7 +67,9 @@ SCHEMA_FACTS[19] = SCHEMA_FACTS[18] + ("sim_inventory_sweeps", "sim_inventory_sc
 
 SCHEMA_FACTS[20] = SCHEMA_FACTS[19] + ("sim_order_scans", "sim_order_scan_scopes")
 
-SCHEMA_FACTS[21] = SCHEMA_FACTS[20] + ("sim_order_read_requests", "sim_order_read_attempts", "sim_order_revisions")
+SCHEMA_FACTS[21] = SCHEMA_FACTS[20] + (
+    "sim_order_read_requests", "sim_order_read_headers", "sim_order_read_attempts", "sim_order_revisions",
+)
 
 # Only the stopped-copy upgrade uses these column introductions to reconstruct
 # the historical row shape. Backups and restores sign every current column.

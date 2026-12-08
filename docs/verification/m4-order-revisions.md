@@ -31,7 +31,7 @@ Restart the simulator with the desired `--contents` option between reads. Order 
 
 ## How the collector decides what to accept
 
-The fictional service includes an order ID, a monotonically increasing order version, and the expected batch count in both response envelopes. These are simulator extensions. A changed snapshot must have a newer version and complete matching evidence from both reads. A newer confirmation of identical contents advances the version checked for freshness. Older observations cannot replace accepted contents. Conflicting evidence at the same version opens a review.
+The fictional service includes an order ID, a monotonically increasing order version, and the expected batch count in both response envelopes. These are simulator extensions. A changed snapshot must have a newer version and complete matching evidence from both reads. A newer confirmation of identical contents advances the version checked for freshness. If a validated header reports a newer version and the items fail to load, that version still fences older results. When the two reads report different versions for the requested order, a complete recheck must reach the higher version. The same rule applies before the first accepted revision. Conflicting evidence at the same version opens a review.
 
 The collector compares the provider inventory IDs and buyer-visible details across batches. Conflicting or absent lot identity, a failed read, mismatched order IDs, or incomplete batch coverage leaves the last accepted contents in place. A later successful recheck can clear the review. Retrying an interrupted request returns its interruption receipt. Use a fresh request ID for a new read.
 

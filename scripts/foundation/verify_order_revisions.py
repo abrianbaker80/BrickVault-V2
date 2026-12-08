@@ -42,37 +42,79 @@ def assert_lines(revision, expected):
     assert actual == expected, actual
 
 
-def check_interrupted_read(instance, client, first):
+def check_interrupted_read(instance, client, first, order=ORDER, version=1):
+    page = f"marketplace/orders/{order}/revisions"
     waiting, resume = Event(), Event()
 
     class PausedItems(SimulatedOrders):
         def read(self, method, path, peer):
-            if path == f"{ORDERS}/{ORDER}/items":
+            if path == f"{ORDERS}/{order}/items":
                 waiting.set()
                 if not resume.wait(20):
                     raise TimeoutError("Timed out waiting for the interrupted collector.")
             return super().read(method, path, peer)
 
     store, key = PausedItems(), str(uuid4())
+    header, items = order_documents(order)
+    for doc in (header, items):
+        doc["meta"]["simulator_revision"] = version
+    store.set_documents(order, header, items)
     with running_simulator(store) as port:
         directory = instance.path / "release"
         with subprocess.Popen(
             [DOTNET, directory / "BrickVault.Api.dll", "read-order", "--port", str(port),
-             "--order-id", str(ORDER), "--request-id", key], cwd=directory, env=instance.app_env("bv_worker"),
+             "--order-id", str(order), "--request-id", key], cwd=directory, env=instance.app_env("bv_worker"),
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=NO_WINDOW,
         ) as process:
             try:
                 assert waiting.wait(15)
-                pending = client.call(PAGE)
+                pending = client.call(page)
                 assert pending["latestAttempt"]["status"] == "pending" and pending["selected"] == first
             finally:
                 process.kill()
                 process.wait(timeout=10)
                 resume.set()
-        receipt = collect(instance, port, key)
-        assert receipt["status"] == "interrupted" and client.call(PAGE)["openReview"] == receipt
-        assert collect(instance, port, key) == receipt and client.call(PAGE)["selected"] == first
+        receipt = collect(instance, port, key, order_id=order)
+        assert (receipt["headerSimulatorRevision"], receipt["itemsSimulatorRevision"]) == (version, None)
+        assert receipt["status"] == "interrupted" and client.call(page)["openReview"] == receipt
+        assert collect(instance, port, key, order_id=order) == receipt and client.call(page)["selected"] == first
     assert len(store.requests) == 2
+
+
+def check_partial_version_fence(instance, client, store, port):
+    order = 71002
+    page = f"marketplace/orders/{order}/revisions"
+
+    def sample(marker, *, item_marker=None, available=True, amended=False):
+        header, items = order_documents(order, "amended" if amended else "baseline")
+        header["meta"]["simulator_revision"] = marker
+        items["meta"]["simulator_revision"] = marker if item_marker is None else item_marker
+        store.set_documents(order, header, items if available else None)
+        return collect(instance, port, order_id=order)
+
+    check_interrupted_read(instance, client, None, order=order, version=3)
+    assert sample(2)["status"] == "stale" and client.call(page)["selected"] is None
+    unknown = sample(4, available=False)
+    assert unknown["status"] == "review"
+    assert (unknown["headerSimulatorRevision"], unknown["itemsSimulatorRevision"]) == (4, None)
+    assert sample(2)["status"] == "stale"
+    view = client.call(page)
+    assert view["selected"] is None and view["openReview"] == unknown
+    assert sample(4)["status"] == "accepted"
+    accepted = client.call(page)["selected"]
+    assert accepted["revision"] == 1 and accepted["simulatorRevision"] == 4
+
+    partial = sample(6, item_marker=8, amended=True)
+    assert partial["status"] == "review"
+    assert (partial["headerSimulatorRevision"], partial["itemsSimulatorRevision"]) == (6, 8)
+    stop(instance)
+    start(instance)
+    assert sample(7, amended=True)["status"] == "stale"
+    view = client.call(page)
+    assert view["selected"] == accepted and view["openReview"] == partial
+    assert sample(8, amended=True)["status"] == "accepted"
+    view = client.call(page)
+    assert view["previous"] == accepted and view["selected"]["revision"] == 2 and view["openReview"] is None
 
 
 def qualify_order_revisions(instance, client, run_tests):
@@ -130,6 +172,10 @@ def qualify_order_revisions(instance, client, run_tests):
             return attempt
 
         header, items = order_documents(ORDER, "amended")
+        malformed = deepcopy(items)
+        malformed["data"][0][0]["description"] = chr(0xD800)
+        invalid = expect_review(header, malformed)
+        assert (invalid["stage"], invalid["reason"]) == ("items", "invalid-response")
         wrong_header = deepcopy(header)
         wrong_header["data"]["order_id"] += 1
         expect_review(wrong_header, items)
@@ -154,6 +200,7 @@ def qualify_order_revisions(instance, client, run_tests):
         assert (conflict["stage"], conflict["reason"]) == ("coherence", "ambiguous-lot")
         expect_review(*order_documents(ORDER, "review"))
         run_tests(instance, "order-revisions")
+        check_partial_version_fence(instance, client, store, port)
 
         # A higher source version can confirm the same contents. It still fences later stale changes.
         for doc in (header, items):

@@ -421,7 +421,7 @@ class Instance:
                 END IF;
                 IF (SELECT max(version) FROM brickvault.schema_version) >= 21 THEN
                     GRANT SELECT, INSERT ON brickvault.sim_order_read_requests,
-                        brickvault.sim_order_read_attempts, brickvault.sim_order_revisions TO bv_worker;
+                        brickvault.sim_order_read_headers, brickvault.sim_order_read_attempts, brickvault.sim_order_revisions TO bv_worker;
                 END IF;
             END $grants$;
             COMMIT;

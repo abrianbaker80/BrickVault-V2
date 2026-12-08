@@ -36,6 +36,8 @@ test('reviews current, historical, and unresolved order evidence from discovery'
   const review = page.getByRole('region', { name: 'Open review' })
   await expect(review.getByText('The returned item batches were incomplete.')).toBeVisible()
   await expect(field(review, 'Review stage')).toHaveText('Item batches')
+  await expect(field(review, 'Header version observed')).toHaveText('2')
+  await expect(field(review, 'Item version observed')).toHaveText('2')
   await expect(review.getByText('Current accepted evidence remains revision 2.')).toBeVisible()
   const reviewDate = Date.parse((await review.locator('time').getAttribute('datetime'))!)
   expect(Number.isFinite(reviewDate)).toBe(true)

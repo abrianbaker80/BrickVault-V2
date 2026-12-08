@@ -109,7 +109,8 @@ const removed = computed(() => {
         <p class="review-message">{{ reasonText(review.reason) }}</p>
         <dl class="review-details">
           <div v-if="review.stage"><dt>Review stage</dt><dd>{{ stages[review.stage] }}</dd></div>
-          <div v-if="review.simulatorRevision !== null"><dt>Simulator revision read</dt><dd>{{ review.simulatorRevision }}</dd></div>
+          <div><dt>Header version observed</dt><dd>{{ review.headerSimulatorRevision ?? 'Unknown' }}</dd></div>
+          <div><dt>Item version observed</dt><dd>{{ review.itemsSimulatorRevision ?? 'Unknown' }}</dd></div>
           <div><dt>Read attempt reference</dt><dd>{{ review.id }}</dd></div>
         </dl>
         <p class="review-message" v-if="latest !== undefined">Current accepted evidence remains revision {{ latest }}.</p>
