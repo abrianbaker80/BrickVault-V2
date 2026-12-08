@@ -87,15 +87,17 @@ JOIN brickvault.commands c ON c.command_id=o.command_id AND c.kind='offer' AND c
 JOIN brickvault.audit a ON a.command_id=c.command_id
 WHERE NOT EXISTS (SELECT 1 FROM brickvault.sim_lot_bindings b WHERE b.offer_id=o.id);
 
--- Physical moves can relocate offer backing. Draft-only reductions require separate authority.
+-- The deferred completion records prior backing after reconciling the required total.
+-- Its row checks validate each reduction against that position before checking draft authority.
 CREATE FUNCTION brickvault.require_draft_reduction() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-    IF NOT EXISTS (SELECT 1 FROM brickvault.internal_draft_offers WHERE id=NEW.offer_id) THEN
+    IF NEW.prior_backed_quantity IS NOT NULL AND
+        NOT EXISTS (SELECT 1 FROM brickvault.internal_draft_offers WHERE id=NEW.offer_id) THEN
         RAISE check_violation USING CONSTRAINT='offer_reduction_requires_draft';
     END IF;
-    RETURN NEW;
+    RETURN NULL;
 END;
 $$;
-CREATE TRIGGER require_draft_reduction BEFORE INSERT ON brickvault.stock_loss_offer_reductions
+CREATE TRIGGER require_draft_reduction AFTER UPDATE OF prior_backed_quantity ON brickvault.stock_loss_offer_reductions
     FOR EACH ROW EXECUTE FUNCTION brickvault.require_draft_reduction();
 REVOKE ALL ON FUNCTION brickvault.require_draft_reduction() FROM PUBLIC;

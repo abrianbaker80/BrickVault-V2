@@ -131,7 +131,8 @@ public sealed class StockLossTests
         })));
         foreach (var rejected in new TransferBacking[][]
         {
-            [], [new(offerA.EntityId, 3)], [new(foreignOffer.EntityId, 2)], [new(Guid.NewGuid(), 2)]
+            [], [new(offerA.EntityId, 3)], [new(foreignOffer.EntityId, 2)], [new(Guid.NewGuid(), 2)],
+            [new(offerA.EntityId, 1), new(foreignOffer.EntityId, 1)]
         })
             Assert.Equal("stock_loss_offer_reduction_mismatch", await Reject(() => Save(command with { OfferReductions = rejected })));
 
