@@ -6,6 +6,10 @@ Each scan requests the unfiled and filed lists of received orders on the local s
 
 ## Run a scan
 
+Under **Discovered order IDs**, use **Order contents** to find orders awaiting their first accepted contents or orders that need review. A failed read before the first accepted revision can put an order in both views. A later incomplete read can leave an earlier accepted revision available. Follow the order ID for the accepted contents and the evidence behind the review. A stale read leaves an open review in place until a qualifying read resolves it.
+
+Filtering covers all known orders before pagination. Opening or filtering the queue reads existing Workbench records. The most recent filing sighting still comes from order discovery. [Order intake view](https://github.com/abrianbaker80/BrickVault-V2/issues/77)
+
 Start the fictional store on the machine that runs the V2 development instance.
 
 ```sh

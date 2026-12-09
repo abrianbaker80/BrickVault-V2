@@ -1,12 +1,15 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
-import { api, type OrderDiscoveryPage, type OrderDiscoverySweepSummary } from './api'
+import { api, type OrderContentsFilter, type OrderDiscoveryPage, type OrderDiscoverySweepSummary } from './api'
 import { label, time } from './presentation'
 
 const props = defineProps<{ workspaceId: string; refreshKey: number }>()
 const emit = defineEmits<{ failure: [unknown] }>()
 const result = ref<OrderDiscoveryPage>()
 const cursors = ref<string[]>([])
+const contentsFilter = ref<OrderContentsFilter>('all')
+const displayedFilter = ref<OrderContentsFilter>()
+const currentList = computed(() => displayedFilter.value === contentsFilter.value)
 const loading = ref(false)
 const error = ref('')
 const ordersHeading = ref<HTMLElement>()
@@ -23,9 +26,10 @@ async function load(target: string[], paging = false) {
   loading.value = true
   error.value = ''
   try {
-    const page = await api.orderDiscovery(props.workspaceId, target.at(-1))
+    const page = await api.orderDiscovery(props.workspaceId, target.at(-1), contentsFilter.value)
     if (current !== generation) return
     result.value = page
+    displayedFilter.value = contentsFilter.value
     cursors.value = target
     if (paging) {
       await nextTick()
@@ -49,7 +53,7 @@ function next() {
   if (!loading.value && before) void load([...cursors.value, before], true)
 }
 
-watch(() => props.refreshKey, () => { void load([]) }, { immediate: true })
+watch([() => props.refreshKey, contentsFilter], () => { void load([]) }, { immediate: true })
 onBeforeUnmount(() => { ++generation })
 
 const unknownCoverage = {
@@ -70,7 +74,7 @@ function coverage(scope: OrderDiscoverySweepSummary['scopes'][number]) {
 <template>
   <div class="order-discovery">
     <p v-if="loading" class="message" role="status">Loading order discovery…</p>
-    <p v-if="error" class="warning" role="alert">{{ error }} <span v-if="result">Showing the last verified page.</span></p>
+    <p v-if="error" class="warning" role="alert">{{ error }} <span v-if="result && currentList">Showing the last verified page.</span></p>
     <template v-if="result">
       <div class="sweeps">
         <section v-for="sweep in sweeps" :key="sweep.title" class="panel" :aria-label="sweep.title">
@@ -97,21 +101,34 @@ function coverage(scope: OrderDiscoverySweepSummary['scopes'][number]) {
       </div>
       <section class="panel" :aria-label="ordersTitle">
         <header class="panel-head"><h2 ref="ordersHeading" tabindex="-1">{{ ordersTitle }}</h2></header>
+        <label class="contents-filter">Order contents
+          <select v-model="contentsFilter">
+            <option value="all">All discovered orders</option>
+            <option value="awaiting">Awaiting first accepted contents</option>
+            <option value="review">Needs review</option>
+          </select>
+        </label>
         <p class="order-note">Filing reflects the last sighting of each order ID.</p>
-        <div v-if="result.orders.length" class="table-wrap">
+        <div v-if="currentList && result.orders.length" class="table-wrap">
           <table :aria-label="ordersTitle">
-            <thead><tr><th scope="col">Order ID</th><th scope="col">Last seen</th><th scope="col">Filing at last sighting</th></tr></thead>
+            <thead><tr><th scope="col">Order ID</th><th scope="col">Last seen</th><th scope="col">Filing at last sighting</th><th scope="col">Order contents</th></tr></thead>
             <tbody>
               <tr v-for="order in result.orders" :key="order.orderId">
                 <th scope="row"><a :href="'#order-discovery/' + order.orderId">{{ order.orderId }}</a></th>
                 <td><time :datetime="order.lastSeenAt">{{ time(order.lastSeenAt) }}</time></td>
                 <td>{{ order.filed ? 'Filed' : 'Unfiled' }}</td>
+                <td v-if="order.contents">
+                  {{ order.contents.acceptedRevision === null ? 'Awaiting first accepted contents' : 'Accepted revision ' + order.contents.acceptedRevision }}
+                  <strong v-if="order.contents.openReview" class="review-state">Needs review</strong>
+                </td>
               </tr>
             </tbody>
           </table>
         </div>
-        <p v-else class="empty">{{ cursors.length ? 'No order IDs on this page.' : 'No order IDs have been recorded.' }}</p>
-        <div v-if="cursors.length || result.nextBefore" class="paging">
+        <p v-else-if="currentList" class="empty">{{ cursors.length ? 'No order IDs on this page.' :
+          contentsFilter === 'review' ? 'No orders need contents review.' : contentsFilter === 'awaiting' ?
+          'No orders are awaiting first accepted contents.' : 'No order IDs have been recorded.' }}</p>
+        <div v-if="currentList && (cursors.length || result.nextBefore)" class="paging">
           <button v-if="cursors.length" :aria-disabled="loading" @click="previous">Previous page</button>
           <button v-if="result.nextBefore" :aria-disabled="loading" @click="next">Next page</button>
         </div>
@@ -122,6 +139,9 @@ function coverage(scope: OrderDiscoverySweepSummary['scopes'][number]) {
 
 <style scoped>
 .order-discovery { overflow-wrap: anywhere }
+.contents-filter { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 17px }
+.contents-filter select { max-width: 100% }
+.review-state { display: block; color: #81420d }
 .sweeps { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-bottom: 16px }
 .sweep-times, .paging { display: flex; flex-wrap: wrap; gap: 6px 14px; border-top: 1px solid var(--line); padding: 12px 17px }
 .sweep-times, .order-note, .muted { color: var(--muted); font-size: 13px }

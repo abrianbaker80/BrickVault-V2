@@ -1,6 +1,7 @@
 using System.Data;
 using System.Globalization;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Npgsql;
 using NpgsqlTypes;
 using static BrickVault.Api.Database;
@@ -10,7 +11,9 @@ namespace BrickVault.Api;
 internal sealed record OrderDiscoveryScope(bool Filed, string Status, DateTime? ObservedAt, int? OrderCount, string? Reason);
 internal sealed record OrderDiscoverySweepSummary(Guid Id, DateTime StartedAt, DateTime? FinishedAt, string Status,
     IReadOnlyList<OrderDiscoveryScope> Scopes);
-internal sealed record DiscoveredOrder(string OrderId, DateTime LastSeenAt, bool Filed);
+internal sealed record OrderIntake(int? AcceptedRevision, bool OpenReview);
+internal sealed record DiscoveredOrder(string OrderId, DateTime LastSeenAt, bool Filed,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] OrderIntake? Contents);
 internal sealed record OrderDiscoveryPage(string Source, OrderDiscoverySweepSummary? LatestComplete,
     OrderDiscoverySweepSummary? LatestAttempt, IReadOnlyList<DiscoveredOrder> Orders, string? NextBefore);
 
@@ -19,9 +22,11 @@ internal sealed class OrderDiscovery(NpgsqlDataSource db)
     private const string Source = "bricklink-simulator";
     private const string One = "SELECT id, started_at FROM brickvault.sim_order_scans WHERE id=$1";
 
-    internal async Task<OrderDiscoveryPage> Page(string? before, int limit, CancellationToken token)
+    internal async Task<OrderDiscoveryPage> Page(string? before, int limit, string? contents, CancellationToken token)
     {
         if (limit is < 1 or > 100) throw new Fault(400, "invalid_page", "Choose a limit from 1 to 100.");
+        if (contents is not (null or "all" or "awaiting" or "review"))
+            throw new Fault(400, "invalid_contents_filter", "Choose all, awaiting or review for order contents.");
         long? cursor = null;
         if (before is not null)
         {
@@ -43,15 +48,34 @@ internal sealed class OrderDiscovery(NpgsqlDataSource db)
             JOIN brickvault.sim_order_scan_scopes filed ON filed.scan_id=s.id AND filed.filed AND filed.status='read'
             ORDER BY s.sequence_no DESC LIMIT 1
             """, token);
-        var orders = await Rows(connection, tx, """
-            SELECT DISTINCT ON (seen.order_id::bigint) seen.order_id, r.recorded_at, r.filed
-            FROM brickvault.sim_order_scans s
-            JOIN brickvault.sim_order_scan_scopes r ON r.scan_id=s.id AND r.status='read'
-            CROSS JOIN LATERAL jsonb_array_elements_text(r.order_ids) seen(order_id)
-            WHERE $1::bigint IS NULL OR seen.order_id::bigint < $1
-            ORDER BY seen.order_id::bigint DESC, s.sequence_no DESC, r.filed DESC LIMIT $2
-            """, r => new DiscoveredOrder(r.GetString(0), r.GetDateTime(1), r.GetBoolean(2)),
-            token, Nullable(NpgsqlDbType.Bigint, cursor), limit + 1);
+        var orders = await Rows(connection, tx, $"""
+            WITH sightings AS (
+                SELECT DISTINCT ON (seen.order_id::bigint) seen.order_id::bigint AS order_id, r.recorded_at, r.filed
+                FROM brickvault.sim_order_scans s
+                JOIN brickvault.sim_order_scan_scopes r ON r.scan_id=s.id AND r.status='read'
+                CROSS JOIN LATERAL jsonb_array_elements_text(r.order_ids) seen(order_id)
+                WHERE $1::bigint IS NULL OR seen.order_id::bigint < $1
+                ORDER BY seen.order_id::bigint DESC, s.sequence_no DESC, r.filed DESC
+            )
+            SELECT s.order_id::text, s.recorded_at, s.filed, accepted.revision, COALESCE(decision.open_review, false)
+            FROM sightings s
+            LEFT JOIN LATERAL (
+                SELECT v.revision FROM brickvault.sim_order_revisions v
+                WHERE v.order_id=s.order_id AND $3::text IS NOT NULL ORDER BY v.revision DESC LIMIT 1
+            ) accepted ON true
+            LEFT JOIN LATERAL (
+                SELECT a.status IN ('review','interrupted') AS open_review
+                FROM brickvault.sim_order_read_requests r
+                JOIN brickvault.sim_order_read_attempts a ON a.request_id=r.id
+                WHERE r.order_id=s.order_id AND $3::text IS NOT NULL AND a.status IN {OrderRevisions.ReviewDecisionStatuses}
+                ORDER BY r.sequence_no DESC LIMIT 1
+            ) decision ON true
+            WHERE $3::text IS NULL OR $3='all' OR ($3='awaiting' AND accepted.revision IS NULL)
+                OR ($3='review' AND decision.open_review)
+            ORDER BY s.order_id DESC LIMIT $2
+            """, r => new DiscoveredOrder(r.GetString(0), r.GetDateTime(1), r.GetBoolean(2),
+                contents is null ? null : new(r.IsDBNull(3) ? null : r.GetInt32(3), r.GetBoolean(4))),
+            token, Nullable(NpgsqlDbType.Bigint, cursor), limit + 1, Nullable(NpgsqlDbType.Text, contents));
         string? next = null;
         if (orders.Count > limit)
         {

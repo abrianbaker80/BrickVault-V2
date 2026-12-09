@@ -14,6 +14,7 @@ export type InventoryScopeRead = Schema['InventoryScopeRead']
 export type InventorySweepDetail = Schema['InventorySweepDetail']
 export type LotReadbackPage = Schema['LotReadbackPage']
 export type OrderDiscoveryPage = Schema['OrderDiscoveryPage']
+export type OrderContentsFilter = 'all' | 'awaiting' | 'review'
 export type OrderDiscoverySweepSummary = Schema['OrderDiscoverySweepSummary']
 export type OrderRevisionPage = Schema['OrderRevisionPage']
 export type OrderRevision = NonNullable<OrderRevisionPage['selected']>
@@ -385,8 +386,8 @@ export const api = {
     }
     return page
   },
-  async orderDiscovery(workspaceId: string, before = '') {
-    const params = new URLSearchParams({ limit: '25' })
+  async orderDiscovery(workspaceId: string, before = '', contents: OrderContentsFilter = 'all') {
+    const params = new URLSearchParams({ limit: '25', contents })
     if (before) params.set('before', before)
     const page = await read('marketplace/order-discovery?' + params,
       valid.OrderDiscoveryPage, { headers: { 'X-Workspace-Id': workspaceId } })
@@ -400,6 +401,8 @@ export const api = {
     for (const order of orders) {
       const id = BigInt(order.orderId)
       if (id > 9223372036854775807n || (previous !== undefined && id >= previous)) throw new ContractFailure()
+      if (!order.contents || (contents === 'review' && !order.contents.openReview) ||
+        (contents === 'awaiting' && order.contents.acceptedRevision !== null)) throw new ContractFailure()
       previous = id
     }
     return page

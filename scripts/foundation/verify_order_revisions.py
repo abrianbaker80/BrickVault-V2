@@ -94,6 +94,7 @@ def check_partial_version_fence(instance, client, store, port):
 
     check_interrupted_read(instance, client, None, order=order, version=3)
     assert sample(2)["status"] == "stale" and client.call(page)["selected"] is None
+    check_intake(client, order, revision=None, review=True)
     unknown = sample(4, available=False)
     assert unknown["status"] == "review"
     assert (unknown["headerSimulatorRevision"], unknown["itemsSimulatorRevision"]) == (4, None)
@@ -112,9 +113,24 @@ def check_partial_version_fence(instance, client, store, port):
     assert sample(7, amended=True)["status"] == "stale"
     view = client.call(page)
     assert view["selected"] == accepted and view["openReview"] == partial
+    check_intake(client, order, revision=1, review=True)
     assert sample(8, amended=True)["status"] == "accepted"
     view = client.call(page)
     assert view["previous"] == accepted and view["selected"]["revision"] == 2 and view["openReview"] is None
+    check_intake(client, order, revision=2, review=False)
+
+
+def check_intake(client, order, *, revision, review):
+    queue = "marketplace/order-discovery?contents="
+    rows = client.call(queue + "all")["orders"]
+    row = next(row for row in rows if row["orderId"] == str(order))
+    assert row["contents"] == {"acceptedRevision": revision, "openReview": review}
+    for view, matches in (("awaiting", revision is None), ("review", review)):
+        filtered = client.call(queue + view)["orders"]
+        assert (row in filtered) == matches
+        expected = [item for item in rows if (item["contents"]["acceptedRevision"] is None
+                    if view == "awaiting" else item["contents"]["openReview"])]
+        assert filtered == expected
 
 
 def qualify_order_revisions(instance, client, run_tests):
@@ -123,6 +139,9 @@ def qualify_order_revisions(instance, client, run_tests):
     type(client)(instance).call(PAGE, expected=401)
     client.call("marketplace/orders/79999/revisions", expected=404)
     assert client.call(PAGE)["selected"] is None
+    check_intake(client, ORDER, revision=None, review=False)
+    client.call("marketplace/order-discovery?contents=unrecognized", expected=400)
+    assert all("contents" not in row for row in client.call("marketplace/order-discovery")["orders"])
     store, key = SimulatedOrders(), str(uuid4())
     with running_simulator(store) as port:
         collect(instance, port, order_id=79999, success=False)
@@ -199,6 +218,12 @@ def qualify_order_revisions(instance, client, run_tests):
         conflict = expect_review(reused_header, reused_items)
         assert (conflict["stage"], conflict["reason"]) == ("coherence", "ambiguous-lot")
         expect_review(*order_documents(ORDER, "review"))
+        prior_requests = list(store.requests)
+        check_intake(client, ORDER, revision=2, review=True)
+        # Other higher-numbered orders were discovered first and have no open review.
+        review_page = client.call("marketplace/order-discovery?contents=review&limit=1")
+        assert [row["orderId"] for row in review_page["orders"]] == [str(ORDER)]
+        assert review_page["nextBefore"] is None and store.requests == prior_requests
         run_tests(instance, "order-revisions")
         check_partial_version_fence(instance, client, store, port)
 

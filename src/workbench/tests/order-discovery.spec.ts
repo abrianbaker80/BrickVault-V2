@@ -88,6 +88,8 @@ test('uses real decimal keyset cursors and moves focus after paging', async ({ p
   await expect(row).toHaveText('71002')
   await expect(heading).toBeFocused()
   await page.keyboard.press('Tab')
+  await expect(page.getByRole('combobox', { name: 'Order contents' })).toBeFocused()
+  await page.keyboard.press('Tab')
   await expect(row.getByRole('link', { name: '71002' })).toBeFocused()
   await page.keyboard.press('Tab')
   await expect(previous).toBeFocused()
