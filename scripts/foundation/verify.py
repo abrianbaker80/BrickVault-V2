@@ -37,6 +37,7 @@ from instance import (
     lan_endpoint,
     probe_listener,
 )
+from manage import FOCUSED_PROJECTS
 from recovery import backup, restore
 from runtime import (
     configure_lan,
@@ -48,7 +49,7 @@ from runtime import (
     start_gateway,
     stop,
 )
-from verify_focused import FOCUSED_PROJECTS, isolated_instance, run_project
+from verify_focused import isolated_instance, run_project
 
 
 def require(ok, reason):

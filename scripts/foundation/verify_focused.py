@@ -7,12 +7,6 @@ from instance import init
 from runtime import start, stop
 
 
-FOCUSED_PROJECTS = (
-    "set-stock", "market-observations", "order-discovery", "order-revisions", "lot-ownership",
-    "set-lot-readback", "customer-demand", "customer-demand-history",
-)
-
-
 @contextmanager
 def isolated_instance(lab, label, port):
     instance = init(lab / label, lab / (label + "-keys"), port)

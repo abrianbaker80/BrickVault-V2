@@ -9,7 +9,6 @@ from pathlib import Path
 import setup
 from instance import DOTNET, Instance, execute, init
 from recovery import activate, backup, restore
-from verify_focused import FOCUSED_PROJECTS
 from runtime import (
     build,
     configure_lan,
@@ -21,6 +20,12 @@ from runtime import (
     start,
     stop,
     supervise,
+)
+
+
+FOCUSED_PROJECTS = (
+    "set-stock", "market-observations", "order-discovery", "order-revisions", "lot-ownership",
+    "set-lot-readback", "customer-demand", "customer-demand-history",
 )
 
 
