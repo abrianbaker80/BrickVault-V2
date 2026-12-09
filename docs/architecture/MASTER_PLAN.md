@@ -132,6 +132,8 @@ A trusted simulated order can create a buyer obligation against a dated sale lot
 
 ## M4 inventory observation checkpoint
 
+Four separately backed offers for the same fictional used set can be compared with their simulator listings by inventory ID. Workbench shows the observed price and description beside the local evidence. An accepted sale reserves the selected box-only set. Description changes, combined quantities and missing IDs stay visible for review with the original bindings and purchases. Provider qualification and publication remain open. [Set listing comparison](../verification/m4-set-lot-readback.md)
+
 The first simulator workflow records available and stockroom A inventory separately. Signed-in Workbench identifies each lot by its store ID, shows the most recent complete sweep and preserves what was read during later incomplete attempts. Actual store reads, live offer-binding qualification and publication remain open. [Simulator workflow](../verification/m4-inventory-observations.md) · [Live lot comparison](https://github.com/abrianbaker80/BrickVault-V2/issues/56)
 
 ## M3 receiving checkpoint

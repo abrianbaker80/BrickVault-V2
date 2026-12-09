@@ -177,6 +177,7 @@ function retire() {
           <div><dt>Original inventory lot</dt><dd>{{ lot.inventoryId }}</dd></div>
           <div><dt>Store scope</dt><dd>{{ lot.scope === 'Y' ? 'Available' : 'Stockroom A' }}</dd></div>
           <div><dt>Observed quantity</dt><dd>{{ lot.quantity }}</dd></div>
+          <div><dt>Observed listing price</dt><dd>{{ lot.unitPrice ? 'USD ' + lot.unitPrice : 'Unknown' }}</dd></div>
           <div><dt>Color ID</dt><dd>{{ lot.colorId }}</dd></div>
           <div v-if="lot.completeness"><dt>Completeness</dt><dd>{{ lot.completeness }}</dd></div>
           <div class="wide"><dt>Source sweep ID</dt><dd>{{ sweepId }}</dd></div>
@@ -211,7 +212,7 @@ function retire() {
             <h3>Simulated lot {{ lotId }}</h3>
             <p class="description">{{ lot?.description || 'No buyer-visible description recorded.' }}</p>
             <p>Observed quantity {{ lot?.quantity }}</p>
-            <p>Observed listing price unknown</p>
+            <p>Observed listing price {{ lot?.unitPrice ? 'USD ' + lot.unitPrice : 'unknown' }}</p>
           </div>
           <div>
             <h3>Selected local offer</h3>

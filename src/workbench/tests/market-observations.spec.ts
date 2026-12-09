@@ -28,6 +28,7 @@ test('keeps the latest complete lot evidence separate from a newer partial attem
   for (const lot of [first, second]) await expect(lot).toContainText('LAB-TRAIN')
   await expect(first.getByText(boxed, { exact: true })).toBeVisible()
   await expect(first).toContainText('Quantity 3')
+  await expect(first).toContainText('Observed listing price USD 19.5000')
   await expect(first).toContainText('Available')
   await expect(second.getByText(unboxed, { exact: true })).toBeVisible()
   await expect(second).toContainText('Quantity 2')
@@ -108,6 +109,23 @@ test('rejects a detail with a missing observed lot and clears stale rows on sele
   await expect(page.getByText(/No lots were recorded|contained no lots/)).toHaveCount(0)
   await page.getByRole('region', { name: 'Sweep history' }).locator('a[href="#observations/' + complete.id + '"]').click()
   await expect(lots).toContainText(unboxed)
+})
+
+test('shows an unknown price for observations recorded before listing prices were stored', async ({ page }) => {
+  await page.route('**' + apiPath + '/*', async route => {
+    const response = await route.fetch()
+    try {
+      const detail = await response.json() as InventorySweepDetail
+      for (const lot of detail.lots) delete lot.unitPrice
+      await route.fulfill({ json: detail })
+    } finally { await response.dispose() }
+  })
+  await page.goto('/#observations')
+  await signIn(page)
+  const lots = page.getByRole('list', { name: 'Observed lots' }).getByRole('listitem')
+  await expect(lots).toHaveCount(2)
+  await expect(lots.first()).toContainText('Observed listing price unknown')
+  await expect(lots.last()).toContainText('Observed listing price unknown')
 })
 
 test('opens older history while preserving the latest complete sweep', async ({ page }) => {

@@ -77,6 +77,7 @@ SCHEMA_FACTS[22] = SCHEMA_FACTS[21] + (
 SCHEMA_FACTS[23] = SCHEMA_FACTS[22] + (
     "sim_customer_demand_events", "sim_customer_demand_allocations", "sim_customer_demand_frontiers",
 )
+SCHEMA_FACTS[24] = SCHEMA_FACTS[23]
 
 
 # Only the stopped-copy upgrade uses these column introductions to reconstruct
@@ -93,6 +94,7 @@ ADDED_COLUMNS = {
         "offers": ("set_contents",),
     },
     23: {"stock_loss_postings": ("protected_buyer_quantity",)},
+    24: {"sim_inventory_lots": ("unit_price",)},
 }
 
 

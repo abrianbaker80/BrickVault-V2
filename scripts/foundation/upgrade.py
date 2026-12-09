@@ -120,6 +120,9 @@ def stage_upgrade(source, output, release=RELEASE):
                     comparable = after.copy()
                     source_version = before["schema_version"]["rows"]
                     target_version = after["schema_version"]["rows"]
+                    if "sim_inventory_lots" in before and source_version < 24 <= target_version:
+                        if candidate.sql("SELECT EXISTS (SELECT FROM brickvault.sim_inventory_lots WHERE unit_price IS NOT NULL)") == "t":
+                            raise ValueError("An older inventory observation acquired a price that was never recorded.")
                     if "stock_loss_postings" in before and source_version < 23 <= target_version:
                         if candidate.sql("SELECT EXISTS (SELECT FROM brickvault.stock_loss_postings WHERE protected_buyer_quantity IS NOT NULL)") == "t":
                             raise ValueError("A historical loss acquired a buyer quantity that was never recorded.")

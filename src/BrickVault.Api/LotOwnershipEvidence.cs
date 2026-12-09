@@ -19,13 +19,14 @@ internal sealed partial class LotOwnership
         var observation = (await Rows(connection, tx, """
             WITH latest AS (SELECT id FROM brickvault.sim_inventory_sweeps ORDER BY sequence_no DESC LIMIT 1)
             SELECT w.id,s.recorded_at,l.inventory_id::text,l.scope,l.item_number,l.item_type,l.condition,l.completeness,
-                l.color_id,l.quantity,l.description,l.stock_room_id
+                l.color_id,l.quantity,l.description,l.stock_room_id,l.unit_price
             FROM latest w
             JOIN brickvault.sim_inventory_scopes available ON available.sweep_id=w.id AND available.scope='Y' AND available.status='read'
             JOIN brickvault.sim_inventory_scopes stockroom ON stockroom.sweep_id=w.id AND stockroom.scope='S' AND stockroom.status='read'
             LEFT JOIN brickvault.sim_inventory_lots l ON l.sweep_id=w.id AND l.inventory_id=$1
             LEFT JOIN brickvault.sim_inventory_scopes s ON s.sweep_id=w.id AND s.scope=l.scope
-            """, row => (SweepId: (Guid?)row.GetGuid(0), ObservedAt: Optional<DateTime>(row, 1), Lot: row.IsDBNull(2) ? null : Lot(row, 2)),
+            """, row => (SweepId: (Guid?)row.GetGuid(0), ObservedAt: Optional<DateTime>(row, 1),
+                Lot: row.IsDBNull(2) ? null : ObservedInventoryLot.Read(row, 2)),
             token, inventoryId)).SingleOrDefault();
         var history = await Bindings(connection, tx, [inventoryId], token);
         var selected = offerId is Guid id ? await Offer(connection, tx, id, token) : null;
@@ -43,7 +44,7 @@ internal sealed partial class LotOwnership
             if (!selected.ConfirmedOrigin || !selected.Eligible || !selected.Current ||
                 (observation.Lot is { } lot && !LotOwnershipRules.SameVariant(lot, offer))) reasons.Add("incompatible_offer");
             if (!offer.PriceScaleVerified) reasons.Add("price_unverified");
-            if (!selected.VerifiedBacking) reasons.Add("unverified_backing");
+            if (!selected.VerifiedBacking || offer.BackedQuantity <= 0) reasons.Add("unverified_backing");
         }
         var inventory = DecimalId(inventoryId);
         var selection = observation.SweepId.HasValue && observation.Lot is not null && offer is not null
@@ -51,22 +52,29 @@ internal sealed partial class LotOwnership
         return new(Source, inventory, observation.SweepId, observation.ObservedAt, observation.Lot, offer, selection, reasons, history);
     }
 
-    private static async Task<CandidateOffer?> Offer(NpgsqlConnection connection, NpgsqlTransaction tx, Guid id, CancellationToken token)
+    private static async Task<CandidateOffer?> Offer(NpgsqlConnection connection, NpgsqlTransaction tx, Guid id, CancellationToken token) =>
+        (await Offers(connection, tx, [id], token)).SingleOrDefault();
+
+    private static async Task<List<CandidateOffer>> Offers(NpgsqlConnection connection, NpgsqlTransaction tx, Guid[] ids, CancellationToken token)
     {
-        var positions = await CurrentBacking(connection, tx, [id], token);
-        var evidence = positions.Select(position => position.Backing).ToArray();
-        return (await Rows(connection, tx, """
+        var backing = (await CurrentBacking(connection, tx, ids, token)).ToLookup(position => position.OfferId);
+        return await Rows(connection, tx, """
             SELECT o.id,o.purchase_id,o.catalog_id,o.catalog_revision,c.item_number,c.item_type,c.condition,c.color_state,
                 c.color_id,c.completeness,o.currency,o.unit_price_minor,o.set_contents,c.integration_eligible,c.revision=o.catalog_revision,
                 EXISTS (SELECT 1 FROM brickvault.commands cmd JOIN brickvault.audit a ON a.command_id=cmd.command_id
                     WHERE cmd.command_id=o.command_id AND cmd.entity_id=o.id AND cmd.kind='offer'),c.variant,o.price_scale_verified
-            FROM brickvault.offers o JOIN brickvault.catalog c ON c.id=o.catalog_id WHERE o.id=$1
-            """, row => new CandidateOffer(new LotOwnershipOffer(row.GetGuid(0), row.GetGuid(1), row.GetGuid(2), row.GetInt32(3),
-                row.GetString(4), row.GetString(5), row.GetString(6), row.GetString(7), Optional<int>(row, 8), row.GetString(9), OptionalText(row, 16),
-                row.GetString(10), row.GetInt32(11), OfferPriceScale.CanInterpret(row.GetString(10), row.GetBoolean(17)),
-                SetContents.Read(row, 12), evidence.Sum(position => position.Quantity), evidence),
-                row.GetBoolean(13) && (row.GetString(5) != "set" || !row.IsDBNull(12)), row.GetBoolean(14), row.GetBoolean(15),
-                positions.Count > 0 && positions.All(position => position.Verified)), token, id)).SingleOrDefault();
+            FROM brickvault.offers o JOIN brickvault.catalog c ON c.id=o.catalog_id WHERE o.id=ANY($1::uuid[])
+            """, row =>
+            {
+                var positions = backing[row.GetGuid(0)];
+                var evidence = positions.Select(position => position.Backing).ToArray();
+                return new CandidateOffer(new LotOwnershipOffer(row.GetGuid(0), row.GetGuid(1), row.GetGuid(2), row.GetInt32(3),
+                    row.GetString(4), row.GetString(5), row.GetString(6), row.GetString(7), Optional<int>(row, 8), row.GetString(9),
+                    OptionalText(row, 16), row.GetString(10), row.GetInt32(11), OfferPriceScale.CanInterpret(row.GetString(10), row.GetBoolean(17)),
+                    SetContents.Read(row, 12), evidence.Sum(position => position.Quantity), evidence),
+                    row.GetBoolean(13) && (row.GetString(5) != "set" || !row.IsDBNull(12)), row.GetBoolean(14), row.GetBoolean(15),
+                    positions.All(position => position.Verified));
+            }, token, ids);
     }
 
     private static Task<List<BackingEvidence>> CurrentBacking(NpgsqlConnection connection, NpgsqlTransaction tx,
@@ -103,7 +111,7 @@ internal sealed partial class LotOwnership
         long[] inventoryIds, CancellationToken token) => Rows(connection, tx, """
         SELECT b.id,b.command_id,b.offer_id,b.inventory_id::text,b.sweep_id,s.recorded_at,b.effective_at,r.retired_at,
             r.command_id,r.reason,b.reason,b.set_contents,b.offer_evidence,
-            l.inventory_id::text,l.scope,l.item_number,l.item_type,l.condition,l.completeness,l.color_id,l.quantity,l.description,l.stock_room_id
+            l.inventory_id::text,l.scope,l.item_number,l.item_type,l.condition,l.completeness,l.color_id,l.quantity,l.description,l.stock_room_id,l.unit_price
         FROM brickvault.sim_lot_bindings b
         JOIN brickvault.sim_inventory_lots l ON l.sweep_id=b.sweep_id AND l.inventory_id=b.inventory_id
         JOIN brickvault.sim_inventory_scopes s ON s.sweep_id=b.sweep_id AND s.scope=l.scope
@@ -111,11 +119,8 @@ internal sealed partial class LotOwnership
         WHERE b.inventory_id=ANY($1::bigint[]) ORDER BY b.effective_at DESC,b.id
         """, row => new LotOwnershipBinding(row.GetGuid(0), row.GetGuid(1), row.GetGuid(2), row.GetString(3), row.GetGuid(4),
             row.GetDateTime(5), row.GetDateTime(6), Optional<DateTime>(row, 7), Optional<Guid>(row, 8), OptionalText(row, 9),
-            row.GetString(10), SetContents.Read(row, 11), Lot(row, 13), ReadEvidence<LotOwnershipOffer>(row, 12)), token, inventoryIds);
-
-    private static ObservedInventoryLot Lot(NpgsqlDataReader row, int start) => new(row.GetString(start), row.GetString(start + 1),
-        row.GetString(start + 2), row.GetString(start + 3), row.GetString(start + 4), OptionalText(row, start + 5), row.GetInt32(start + 6),
-        row.GetInt32(start + 7), row.GetString(start + 8), row.GetString(start + 1) == "S", OptionalText(row, start + 9));
+            row.GetString(10), SetContents.Read(row, 11), ObservedInventoryLot.Read(row, 13), ReadEvidence<LotOwnershipOffer>(row, 12)),
+        token, inventoryIds);
 
     private static async Task<OrderRevision> AcceptedOrder(NpgsqlConnection connection, NpgsqlTransaction tx,
         long orderId, int revision, CancellationToken token) => await OrderRevisions.Revision(connection, tx, orderId, revision, token) ??

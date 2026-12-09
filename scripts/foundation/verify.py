@@ -369,6 +369,12 @@ def migration_test(s):
             and s.sql("SELECT to_regclass('brickvault.sim_customer_demand_events') IS NULL", db) == "t"
             and s.sql(inspect, db) == expected, "A failed demand migration changed the previous schema.")
     s.sql("DROP TABLE brickvault.sim_customer_demand_allocations", db, "bv_migrator")
+    s.migrate(db, to=23)
+    s.sql("ALTER TABLE brickvault.sim_inventory_lots ADD COLUMN unit_price boolean", db, "bv_migrator")
+    expected_failure(lambda: s.migrate(db))
+    require(s.sql("SELECT max(version) FROM brickvault.schema_version", db) == "23"
+            and s.sql(inspect, db) == expected, "A failed price observation migration changed the prior database.")
+    s.sql("ALTER TABLE brickvault.sim_inventory_lots DROP COLUMN unit_price", db, "bv_migrator")
     s.migrate(db)
     s.grants(db)
     require(
@@ -382,11 +388,11 @@ def migration_test(s):
     )
     expected_failure(lambda: s.migrate(db))
     require(
-        s.sql("SELECT count(*) FROM brickvault.schema_version", db) == "23",
+        s.sql("SELECT count(*) FROM brickvault.schema_version", db) == "24",
         "Version ledger changed unexpectedly.",
     )
     print(
-        "Migrations through v23, interrupted upgrade rollback, checksum rejection: passed.",
+        "Migrations through v24, interrupted upgrade rollback, checksum rejection: passed.",
         flush=True,
     )
 
@@ -478,6 +484,16 @@ def qualify_staged_upgrade(lab, port, source_version):
             from verify_customer_demand import seed_prior_custody, seed_prior_loss
             seed_prior_custody(original)
             prior_loss = seed_prior_loss(original, records[0])
+        if source_version == 23:
+            previous_sweep = new_id()
+            prior_lot = dict(inventoryId="41563", scope="Y", itemNumber="LAB-READBACK-56", itemType="SET",
+                             condition="U", completeness="C", colorId=0, quantity=4, description="Original box only",
+                             isStockRoom=False, stockRoomId=None)
+            original.sql(f"""
+                INSERT INTO brickvault.sim_inventory_sweeps(id,sequence_no) VALUES ('{previous_sweep}',1);
+                SELECT brickvault.record_sim_inventory_scope('{previous_sweep}','Y','read',NULL,'{json.dumps([prior_lot])}'::jsonb);
+                SELECT brickvault.record_sim_inventory_scope('{previous_sweep}','S','read',NULL,'[]'::jsonb);
+            """, role="bv_worker")
         expected_failure(lambda: stage_upgrade(original, output))
         require(not output.exists(), "Running source created a staged directory.")
     finally:
@@ -487,7 +503,7 @@ def qualify_staged_upgrade(lab, port, source_version):
         qualify_windows_pg_stop(original)
     stage_upgrade(original, output)
     candidate = Instance(output / "instance")
-    for inst, schema in ((candidate, "23"), (original, str(source_version))):
+    for inst, schema in ((candidate, "24"), (original, str(source_version))):
         inst.pg_start()
         try:
             require(
@@ -503,6 +519,11 @@ def qualify_staged_upgrade(lab, port, source_version):
                 check = " AND protected_buyer_quantity IS NULL" if inst is candidate else ""
                 require(inst.sql(f"SELECT lost_quantity=1{check} FROM brickvault.stock_loss_postings WHERE id='{prior_loss}'",
                                  role="bv_api") == "t", "Historical loss receipt changed during upgrade.")
+            if source_version == 23:
+                price_check = " AND unit_price IS NULL" if inst is candidate else ""
+                require(inst.sql(f"""SELECT quantity=4 AND description='Original box only'{price_check}
+                    FROM brickvault.sim_inventory_lots WHERE sweep_id='{previous_sweep}' AND inventory_id=41563""",
+                    role="bv_api") == "t", "Historical lot terms or its unobserved price changed during upgrade.")
             if inst is candidate and source_version >= 3:
                 offer_currency = "IQD" if source_version >= 16 else basis
                 was_verified = "true" if source_version >= 16 else "false"
@@ -961,12 +982,14 @@ def verify(port):
     qualify_listener_probe()
     with keep_verifier_awake(), tempfile.TemporaryDirectory(prefix="bv-m2-qualification-") as tmp:
         lab = Path(tmp)
-        for source_version in range(2, 23):
+        for source_version in range(2, 24):
             qualify_staged_upgrade(lab, port, source_version)
         from verify_pooled_offers import qualify_set_workspace
         qualify_set_workspace(lab, port, init, Browser, run_workbench_tests, poll)
         from verify_lot_ownership import qualify_lot_workspace
         qualify_lot_workspace(lab, port, init, Browser, run_workbench_tests)
+        from verify_set_lot_readback import qualify_set_lot_readback
+        qualify_set_lot_readback(lab, port, init, Browser, run_workbench_tests)
         from verify_customer_demand import qualify_customer_demand
         qualify_customer_demand(lab, port, init, Browser, run_workbench_tests)
         from verify_withdrawals import verify_legacy_allocation

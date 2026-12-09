@@ -2,6 +2,8 @@
 
 ## M4 BrickLink observations
 
+- Workbench compares each bound simulator listing with its local offer. Operators can review the exact price and buyer-visible description, a missing lot, and quantity changes after a sale. [Set listing comparison](docs/verification/m4-set-lot-readback.md)
+
 - Accepted simulated orders reserve eligible receipt stock. Workbench shows buyer shortfalls separately from count discrepancies and lets an operator choose a named build hold and exact release quantity. [Customer reservations](docs/verification/m4-customer-demand.md)
 
 - Operators can confirm which local offer owns a simulated marketplace lot, retire the link, and trace a dated order line to its receipt positions. Saved order evidence survives later transfers. [Lot ownership](docs/verification/m4-lot-ownership.md)

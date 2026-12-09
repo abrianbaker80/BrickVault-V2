@@ -1,13 +1,25 @@
 using System.Globalization;
 using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
+using Npgsql;
 
 namespace BrickVault.Api;
 
 internal sealed record ObservedInventoryLot(string InventoryId, string Scope, string ItemNumber, string ItemType,
-    string Condition, string? Completeness, int ColorId, int Quantity, string Description, bool IsStockRoom, string? StockRoomId);
+    string Condition, string? Completeness, int ColorId, int Quantity, string Description, bool IsStockRoom, string? StockRoomId,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? UnitPrice = null)
+{
+    internal static ObservedInventoryLot Read(NpgsqlDataReader row, int start) => new(row.GetString(start), row.GetString(start + 1),
+        row.GetString(start + 2), row.GetString(start + 3), row.GetString(start + 4), NullableText(row, start + 5),
+        row.GetInt32(start + 6), row.GetInt32(start + 7), row.GetString(start + 8), row.GetString(start + 1) == "S",
+        NullableText(row, start + 9), NullableText(row, start + 10));
+
+    private static string? NullableText(NpgsqlDataReader row, int column) => row.IsDBNull(column) ? null : row.GetString(column);
+}
 internal sealed record ScopeObservation(List<ObservedInventoryLot> Lots, string? Failure);
 
-internal sealed class SimulatedInventoryClient(int port) : IDisposable
+internal sealed partial class SimulatedInventoryClient(int port) : IDisposable
 {
     private readonly SimulatedStoreClient client = new(port);
 
@@ -47,9 +59,11 @@ internal sealed class SimulatedInventoryClient(int port) : IDisposable
                 if (room != (scope == "S" ? "A" : null)) throw new InvalidDataException();
                 var condition = Text(Field(row, "new_or_used"), 1);
                 if (condition is not ("N" or "U")) throw new InvalidDataException();
+                var price = OptionalText(row, "unit_price", 64);
+                if (price is not null && !UnitPricePattern().IsMatch(price)) throw new InvalidDataException();
                 lots.Add(new(id, scope, Text(Field(item, "no"), 128), Text(Field(item, "type"), 32), condition,
                     OptionalText(row, "completeness", 32), Integer(row, "color_id"), Integer(row, "quantity"),
-                    Text(Field(row, "description"), 4096, description: true), stock.GetBoolean(), room));
+                    Text(Field(row, "description"), 4096, description: true), stock.GetBoolean(), room, price));
             }
             return new(lots, null);
         }
@@ -79,4 +93,7 @@ internal sealed class SimulatedInventoryClient(int port) : IDisposable
 
     private static string? OptionalText(JsonElement obj, string key, int max) =>
         !obj.TryGetProperty(key, out var value) || value.ValueKind == JsonValueKind.Null ? null : Text(value, max);
+
+    [GeneratedRegex("\\A(0|[1-9][0-9]*)(\\.[0-9]+)?\\z")]
+    private static partial Regex UnitPricePattern();
 }

@@ -2,12 +2,14 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import { api, ApiFailure, ContractFailure, type InventoryObservationPage, type InventoryScopeRead, type InventorySweepDetail, type Workspace } from './api'
 import { label, time } from './presentation'
+import LotReadback from './LotReadback.vue'
 
 const props = defineProps<{ workspace: Workspace; workspaceId: string; sweepId: string; connected: boolean }>()
 const emit = defineEmits<{ failure: [unknown] }>()
 const first = ref<InventoryObservationPage>()
 const indexError = ref('')
 const latest = computed(() => first.value?.attempts[0])
+const comparisonSweep = computed(() => props.sweepId || latest.value?.id)
 const target = computed(() => props.sweepId || first.value?.latestComplete?.id || latest.value?.id || '')
 const detail = ref<InventorySweepDetail>()
 const detailError = ref('')
@@ -110,6 +112,9 @@ function reasonText(reason: InventoryScopeRead['reason']) {
       <a :href="'#observations/' + latest.id">View latest attempt</a>
     </aside>
     <p v-if="first && !first.latestComplete && latest" class="message" role="status">A complete sweep has yet to be recorded.</p>
+    <LotReadback v-if="first && comparisonSweep" :key="comparisonSweep"
+      :workspace-id="workspaceId" :sweep-id="comparisonSweep" :refresh-key="first" :selected="!!sweepId"
+      :connected="connected" @failure="emit('failure', $event)" />
     <section v-if="first && !latest && !sweepId" class="panel" :aria-label="historyTitle">
       <div class="empty"><strong>No sweeps recorded.</strong><p>Lot observations will appear after the simulator inventory is read.</p></div>
     </section>
@@ -143,7 +148,7 @@ function reasonText(reason: InventoryScopeRead['reason']) {
               </div>
               <div class="location-qty"><strong>Quantity {{ lot.quantity }}</strong><span>{{ scopeName(lot.scope) }}</span></div>
               <p class="description">{{ lot.description || 'No buyer-visible description recorded.' }}</p>
-              <p class="lot-attributes">Color ID {{ lot.colorId }}<template v-if="lot.completeness"> · Completeness {{ lot.completeness }}</template></p>
+              <p class="lot-attributes">Observed listing price {{ lot.unitPrice ? 'USD ' + lot.unitPrice : 'unknown' }} · Color ID {{ lot.colorId }}<template v-if="lot.completeness"> · Completeness {{ lot.completeness }}</template></p>
               <a v-if="detail.attempt.status === 'complete' && !detailError"
                 :href="'#observations/' + detail.attempt.id + '/lots/' + lot.inventoryId">{{ detail.attempt.id === first?.latestComplete?.id
                   ? 'Compare lot ' + lot.inventoryId + ' with local offers' : 'Review lot ' + lot.inventoryId + ' ownership' }}</a>
