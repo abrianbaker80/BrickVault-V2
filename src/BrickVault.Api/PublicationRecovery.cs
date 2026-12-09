@@ -8,9 +8,10 @@ internal sealed partial class Publication
     private static string? RestoreGeneration => Environment.GetEnvironmentVariable("BV_PUBLICATION_GENERATION");
     private sealed record StoreCheckpoint(Guid StoreId, long ReceivedWrites);
 
-    private static async Task<StoreCheckpoint> ReadStoreCheckpoint(SimulatedStoreClient simulator, CancellationToken token)
+    private static async Task<StoreCheckpoint> ReadStoreCheckpoint(SimulatedStoreClient simulator, CancellationToken token,
+        Guid? requiredStore = null)
     {
-        var (bytes, failure) = await simulator.Read("simulator/checkpoint", MarketplaceCallKind.Confirmation, token);
+        var (bytes, failure) = await simulator.Read("simulator/checkpoint", MarketplaceCallKind.Confirmation, token, requiredStore);
         if (failure is not null || bytes is null) throw new StartupFault("simulator_checkpoint_unavailable");
         using var document = JsonDocument.Parse(bytes, new JsonDocumentOptions { AllowDuplicateProperties = false });
         var data = document.RootElement.GetProperty("data");
@@ -50,9 +51,9 @@ internal sealed partial class Publication
             throw new StartupFault("restored_simulator_identity_mismatch");
         using var orders = new SimulatedOrderClient(port, admission, MarketplaceCallKind.Confirmation, before.StoreId);
         var scan = await new OrderDiscovery(db).Discover(Guid.NewGuid(), orders, token);
-        var snapshot = await new PublicationWire(store).Read(token);
+        var snapshot = await new PublicationWire(store).Read(token, expectedStore: before.StoreId);
         if (scan.Status != "complete" || snapshot.Failure is not null || snapshot.StoreId != before.StoreId ||
-            await OpenOrders(connection, tx, scan.Id, token) || await ReadStoreCheckpoint(store, token) != before)
+            await OpenOrders(connection, tx, scan.Id, token) || await ReadStoreCheckpoint(store, token, before.StoreId) != before)
             throw new StartupFault("restore_marketplace_evidence_incomplete");
 
         await LockLocal(connection, tx, token);
