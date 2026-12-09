@@ -37,7 +37,7 @@ Capture runs daily at 02:15 America/Chicago, or 03:15 on the spring clock-change
 
 The nightly schedule handles offsite protection during routine development. For an application-only release that keeps the database and schema in place, retain the previous application for rollback and verify the affected workflow on the running service. Deployment proceeds independently of the backup timer and cloud synchronization.
 
-Before a database migration or bulk data change, run the following as the controller operator. It captures a fresh encrypted point containing the data and matching release, verifies its byte count and SHA-256 against the controller receipt, and durably retains both files. Use the printed point as the recovery reference. If another capture holds the lock, let it finish and rerun the command.
+Before a database migration or bulk data change, run the following as the operator on an already commissioned controller. It captures a fresh encrypted point containing the data and matching release, verifies its byte count and SHA-256 against the controller receipt, and durably retains both files. Use the printed point as the recovery reference. If another capture holds the lock, let it finish and rerun the command.
 
 ```sh
 python3 /opt/brickvault-v2-backup/scripts/foundation/nightly.py capture-before-change \

@@ -467,6 +467,19 @@ def download(settings, directory, output, point):
     print("Verified fresh provider download " + point)
 
 
+def commissioned_controller(path):
+    if path.is_symlink() or path.is_junction() or not path.is_dir():
+        raise RecoveryError("Expected an existing managed V2 controller directory.")
+    directory = outside_checkout(path)
+    marker = directory / ".brickvault-v2-offhost"
+    if marker.is_symlink() or not marker.is_file():
+        raise RecoveryError("Expected an existing managed V2 controller directory.")
+    with marker.open("rb") as receipt:
+        if receipt.read(len(b"nightly-controller") + 1) != b"nightly-controller":
+            raise RecoveryError("Expected an existing managed V2 controller directory.")
+    return directory
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -492,11 +505,9 @@ def main():
             stream(args.state)
             return
         settings = json.loads(outside_checkout(args.config).read_text(encoding="utf-8"))
-        directory = outside_checkout(settings["controllerState"])
-        if args.command in ("run", "capture-before-change"):
-            directory = managed_dir(directory, "nightly-controller")
-        elif (directory / ".brickvault-v2-offhost").read_text() != "nightly-controller":
-            raise RecoveryError("Expected a managed V2 controller directory.")
+        configured_directory = Path(settings["controllerState"])
+        directory = (managed_dir(configured_directory, "nightly-controller") if args.command == "run"
+                     else commissioned_controller(configured_directory))
         if args.command == "run":
             run(settings, directory, before_change=args.before_change)
         elif args.command == "capture-before-change":
