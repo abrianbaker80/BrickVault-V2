@@ -12,6 +12,7 @@ export type InventoryObservationPage = Schema['InventoryObservationPage']
 export type InventorySweepSummary = Schema['InventorySweepSummary']
 export type InventoryScopeRead = Schema['InventoryScopeRead']
 export type InventorySweepDetail = Schema['InventorySweepDetail']
+export type LotReadbackPage = Schema['LotReadbackPage']
 export type OrderDiscoveryPage = Schema['OrderDiscoveryPage']
 export type OrderDiscoverySweepSummary = Schema['OrderDiscoverySweepSummary']
 export type OrderRevisionPage = Schema['OrderRevisionPage']
@@ -419,6 +420,23 @@ export const api = {
       { headers: { 'X-Workspace-Id': workspaceId } })
     if (detail.attempt.id !== id || !validSweep(detail.attempt) || !validSweepLots(detail)) throw new ContractFailure()
     return detail
+  },
+  async lotReadback(workspaceId: string, sweepId: string, after = '') {
+    const params = new URLSearchParams({ sweepId })
+    if (after) params.set('after', after)
+    const page = await read('marketplace/lot-readback?' + params, valid.LotReadbackPage,
+      { headers: { 'X-Workspace-Id': workspaceId } })
+    if (!page.attempt || page.attempt.id !== sweepId || !validSweep(page.attempt) ||
+        (page.nextAfter !== null && page.nextAfter !== page.rows.at(-1)?.inventoryId)) throw new ContractFailure()
+    let previous = BigInt(after || '0')
+    for (const row of page.rows) {
+      const id = BigInt(row.inventoryId)
+      if (id <= previous || (row.lot && row.lot.inventoryId !== row.inventoryId) ||
+          (row.state === 'matched' && (!row.lot || row.issues.length || page.attempt.status !== 'complete')))
+        throw new ContractFailure()
+      previous = id
+    }
+    return page
   },
   async offerTargetPreview(workspaceId: string, offerId: string, destination: OfferTargetPreview['destination'], quantity: number) {
     const params = new URLSearchParams({ destination, quantity: String(quantity) })

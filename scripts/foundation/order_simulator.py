@@ -6,11 +6,13 @@ from datetime import datetime, timezone
 import re
 from threading import Lock
 
-from inventory_simulator import BOXED, DEMAND_LOT, DEMAND_SET, LOOSE, server_for
+from inventory_simulator import (BOXED, DEMAND_LOT, DEMAND_SET, LOOSE, READBACK_LOTS, READBACK_SET,
+                                 READBACK_SOLD_LOT, server_for)
 
 
 ORDERS = "/api/store/v1/orders"
 LIST_PATHS = {filed: f"{ORDERS}?direction=in&filed={str(filed).lower()}" for filed in (False, True)}
+READBACK_ORDER = 71056
 
 
 def order_documents(order_id, scenario="baseline"):
@@ -84,6 +86,24 @@ def demand_sale(ordered_at, *, quantity=3, revision=1, status="PAID"):
     return header, items
 
 
+def set_lot_sale(ordered_at):
+    """Buy one box-only set from its specific inventory lot."""
+    if ordered_at.utcoffset() is None:
+        raise ValueError("Set-lot sale requires an order time with a UTC offset.")
+    header, items = order_documents(READBACK_ORDER)
+    lot = next(lot for lot in READBACK_LOTS if lot.inventory_id == READBACK_SOLD_LOT)
+    line = items["data"][0][0]
+    line["item"]["no"] = READBACK_SET
+    line.update(inventory_id=lot.inventory_id, quantity=1, description=lot.description, unit_price=lot.unit_price)
+    items["data"] = [[line]]
+    header["data"].update(date_ordered=ordered_at.astimezone(timezone.utc).isoformat(),
+                          unique_count=1, total_count=1)
+    header["data"]["cost"]["subtotal"] = lot.unit_price
+    for document in (header, items):
+        document["meta"]["simulator_batch_count"] = 1
+    return header, items
+
+
 class SimulatedOrders:
     def __init__(self):
         self.filed = {71001: False, 71002: True}
@@ -152,11 +172,15 @@ def main():
                         help="Also list fictional orders 71011 and 71012 with this offset-aware order time.")
     parser.add_argument("--demand-sale-at", type=datetime.fromisoformat,
                         help="Also list fictional customer order 71049 at this offset-aware time.")
+    parser.add_argument("--set-lot-sale-at", type=datetime.fromisoformat,
+                        help="Also list fictional order 71056 for one unit from set lot 41563.")
     args = parser.parse_args()
     if args.demand_sale_at is not None and args.demand_sale_at.utcoffset() is None:
         parser.error("Choose a customer sale time with a UTC offset.")
     if args.sale_at is not None and args.sale_at.utcoffset() is None:
         parser.error("--sale-at requires a timestamp with a UTC offset")
+    if args.set_lot_sale_at is not None and args.set_lot_sale_at.utcoffset() is None:
+        parser.error("--set-lot-sale-at requires a timestamp with a UTC offset")
     if not 1024 <= args.port <= 65535:
         parser.error("Choose an unprivileged port.")
     store = SimulatedOrders()
@@ -168,6 +192,9 @@ def main():
     if args.demand_sale_at is not None:
         store.record(71049, filed=False)
         store.set_documents(71049, *demand_sale(args.demand_sale_at))
+    if args.set_lot_sale_at is not None:
+        store.record(READBACK_ORDER, filed=False)
+        store.set_documents(READBACK_ORDER, *set_lot_sale(args.set_lot_sale_at))
     if args.scenario != "baseline":
         store.record(71001, filed=True)
         store.record(71003, filed=False)

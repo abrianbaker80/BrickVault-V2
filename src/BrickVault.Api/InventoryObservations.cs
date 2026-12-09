@@ -58,16 +58,23 @@ internal sealed class InventoryObservations(NpgsqlDataSource db)
         var attempt = (await Summaries(connection, tx, One, token, id)).SingleOrDefault() ?? throw Missing();
         var lots = await Rows(connection, tx, """
             SELECT inventory_id::text,scope,item_number,item_type,condition,completeness,color_id,quantity,
-                   description,stock_room_id
+                   description,stock_room_id,unit_price
             FROM brickvault.sim_inventory_lots l WHERE sweep_id=$1 ORDER BY (scope='Y') DESC,l.inventory_id
-            """, r => new ObservedInventoryLot(r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4),
-                r.IsDBNull(5) ? null : r.GetString(5), r.GetInt32(6), r.GetInt32(7), r.GetString(8), r.GetString(1) == "S",
-                r.IsDBNull(9) ? null : r.GetString(9)), token, id);
+            """, r => ObservedInventoryLot.Read(r, 0), token, id);
         await tx.CommitAsync(token);
         return new(Source, attempt, lots);
     }
 
     private static Fault Missing() => new(404, "unknown_inventory_sweep", "The selected inventory sweep could not be found.");
+
+    internal static async Task<InventorySweepSummary?> SelectAttempt(NpgsqlConnection connection, NpgsqlTransaction tx,
+        Guid? id, CancellationToken token)
+    {
+        if (id is Guid selected)
+            return (await Summaries(connection, tx, One, token, selected)).SingleOrDefault() ?? throw Missing();
+        return (await Summaries(connection, tx,
+            "SELECT * FROM brickvault.sim_inventory_sweeps ORDER BY sequence_no DESC LIMIT 1", token)).SingleOrDefault();
+    }
 
     private static async Task<List<InventorySweepSummary>> Summaries(NpgsqlConnection connection, NpgsqlTransaction? tx,
         string selection, CancellationToken token, params object[] args)

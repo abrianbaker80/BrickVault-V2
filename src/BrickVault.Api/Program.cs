@@ -195,6 +195,8 @@ try
         orderRevisions.Get(orderId, revision, ct));
     api.MapGet("/marketplace/lot-ownership", (string inventoryId, Guid? offerId, CancellationToken ct) =>
         lotOwnership.Get(inventoryId, offerId, ct));
+    api.MapGet("/marketplace/lot-readback", (Guid? sweepId, string? after, int? limit, CancellationToken ct) =>
+        lotOwnership.Readback(sweepId, after, limit ?? 25, ct));
     api.MapGet("/marketplace/orders/{orderId}/revisions/{revision:int}/lot-ownership", (string orderId, int revision, CancellationToken ct) =>
         lotOwnership.GetOrder(orderId, revision, ct));
     api.MapPost("/marketplace/lot-ownership/bind", (HttpContext c, CancellationToken ct) => Save<BindSimLotCommand>(c, lotOwnership.Bind, ct));
