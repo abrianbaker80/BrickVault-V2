@@ -1,9 +1,9 @@
-import { expect } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
 import { randomUUID } from 'node:crypto'
 import { audit, fixture } from './bin-fixture'
 import { test } from './trusted'
 
-test('queues one listing from its offer, then follows its confirmed wire receipt', async ({ page }, testInfo) => {
+async function prepareListing(page: Page) {
   const f = await fixture(page)
   const catalogId = await f.write('catalog', 0, {itemType:'set',itemNumber:'TRAIN-' + f.a.code,variant:null,
     name:'Fictional train',colorState:'not-applicable',colorId:null,condition:'used',completeness:'complete',
@@ -15,7 +15,7 @@ test('queues one listing from its offer, then follows its confirmed wire receipt
     reference:'Inspected trains',setContents})
   const placementId = await f.write('receiving/putaway',2,{purchaseId,catalogId,deliveryId,locationId:f.a.id,
     confirmedLocationCode:f.a.code,quantity:2,setContents})
-  await f.write('receiving/offers',3,{purchaseId,catalogId,currency:'USD',unitPriceMinor:1950,setContents,
+  const offer = await f.write('receiving/offers',3,{purchaseId,catalogId,currency:'USD',unitPriceMinor:1950,setContents,
     backing:[{placementId,quantity:2}]})
   await page.goto('/#receiving/' + purchaseId)
   await page.getByRole('link', {name:'Manage simulator listing'}).first().click()
@@ -27,6 +27,11 @@ test('queues one listing from its offer, then follows its confirmed wire receipt
   await editor.getByLabel('Reason', {exact:true}).fill('List one inspected training set')
   await editor.getByRole('button', {name:'Review listing request'}).click()
   await expect(editor.getByRole('button', {name:'Confirm listing request'})).toBeEnabled()
+  return { editor, offer }
+}
+
+test('queues one listing from its offer, then follows its confirmed wire receipt', async ({ page }, testInfo) => {
+  const { editor, offer } = await prepareListing(page)
   const attempts: { command: string; workspace: string }[] = []
   const opaqueFailures = [400, 403, 404, 409, 422]
   await page.route(url => url.pathname === '/api/v1/marketplace/publication/intents', async route => {
@@ -92,4 +97,51 @@ test('queues one listing from its offer, then follows its confirmed wire receipt
   await expect(selected.locator('article')).toHaveCount(1)
   await selected.locator('summary').click()
   await expect(selected).toContainText('Store attempt')
+  const scopedPaths = ['/api/v1/marketplace/publication', '/api/v1/marketplace/publication/preview?offerId=' + offer,
+    '/api/v1/marketplace/publication/' + attempts[0].command]
+  for (const path of scopedPaths) {
+    const legacy = await page.request.get(path)
+    expect(legacy.status()).toBe(200)
+    const matching = await page.request.get(path, { headers: { 'X-Workspace-Id': attempts[0].workspace } })
+    expect(matching.status()).toBe(200)
+    const wrong = await page.request.get(path, { headers: { 'X-Workspace-Id': randomUUID() } })
+    expect(wrong.status()).toBe(409)
+    expect((await wrong.json()).code).toBe('workspace_mismatch')
+  }
+})
+
+test('retains an earlier ambiguous command when its authority is stale and the journal lacks its receipt', async ({ page }) => {
+  const { editor } = await prepareListing(page)
+  const posted: string[] = []
+  await page.route(url => url.pathname === '/api/v1/marketplace/publication/intents', async route => {
+    const input = route.request().postDataJSON()
+    posted.push(input.commandId)
+    if (posted.length === 1) { await route.abort(); return }
+    // Exercise the actual API rejection and scoped receipt query for an authority from an earlier generation.
+    const rejected = await route.fetch({ postData: { ...input, token: 'obsolete-publication-authority' } })
+    try {
+      expect(rejected.status()).toBe(409)
+      expect((await rejected.json()).code).toBe('publication_stale')
+      await route.fulfill({ response: rejected })
+    } finally { await rejected.dispose() }
+  })
+  await editor.getByRole('button', { name: 'Confirm listing request' }).click()
+  const retry = page.getByRole('button', { name: 'Retry the saved request' })
+  await expect(retry).toBeEnabled()
+  await retry.click()
+  const guidance = page.getByText('The current journal has no receipt for this saved request.', { exact: false })
+  await expect(guidance).toBeVisible()
+  await page.getByText('Saved request details', { exact: true }).click()
+  await expect(page.getByText('Original box and printed instructions included', { exact: true })).toBeVisible()
+  expect(posted).toEqual([posted[0], posted[0]])
+  await expect(page.getByRole('link', { name: 'Open simulator inventory reconciliation' })).toHaveAttribute('href', '#observations/reconciliation')
+  await expect(retry).toHaveCount(0)
+  await page.reload()
+  await expect(guidance).toBeVisible()
+  await expect(page.getByText('Confirmation is pending for command ' + posted[0] + '.')).toBeVisible()
+  await page.getByRole('button', { name: 'Check the journal again' }).click()
+  await expect(retry).toHaveCount(0)
+  await editor.getByLabel('Listing action').selectOption('create')
+  await expect(editor.getByRole('button', { name: 'Review listing request' })).toBeDisabled()
+  expect(posted).toHaveLength(2)
 })

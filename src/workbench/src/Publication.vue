@@ -9,7 +9,7 @@ import PublicationListingEvidence from './PublicationListingEvidence.vue'
 
 const props = defineProps<{ workspaceId: string; csrf: string; enabled: boolean; offerId?: string; intentId?: string; refreshKey: number }>()
 const emit = defineEmits<{ failure: [unknown] }>()
-type Saved = { body: PublicationIntent | PublicationResolution; intentId?: string }
+type Saved = { body: PublicationIntent | PublicationResolution; intentId?: string; needsReconciliation?: boolean }
 const page = shallowRef<PublicationPage>()
 const preview = shallowRef<PublicationPreview>()
 const selected = shallowRef<PublicationRow>()
@@ -42,7 +42,8 @@ function restore() {
     const content = sessionStorage.getItem(key.value)
     if (!content) return
     const item = JSON.parse(content)
-    if (!item || !(item.intentId ? typeof item.intentId === 'string' && valid.PublicationResolutionCommand(item.body) :
+    if (!item || (item.needsReconciliation !== undefined && typeof item.needsReconciliation !== 'boolean') ||
+      !(item.intentId ? typeof item.intentId === 'string' && valid.PublicationResolutionCommand(item.body) :
       valid.PublicationIntentCommand(item.body) && item.body.offerId === props.offerId)) throw new Error()
     saved.value = item
   } catch {
@@ -110,7 +111,8 @@ watch(() => [props.workspaceId, props.offerId, props.intentId, props.refreshKey,
 
 async function send(item: Saved) {
   if (busy.value || !props.enabled || unavailable.value) return
-  if (saved.value && saved.value.body.commandId !== item.body.commandId) return
+  if (saved.value && (saved.value.body.commandId !== item.body.commandId || saved.value.needsReconciliation)) return
+  const replay = saved.value !== undefined
   busy.value = true
   actionError.value = feedback.value = ''
   try {
@@ -123,10 +125,15 @@ async function send(item: Saved) {
   } catch (cause) {
     if (definitiveFailure(cause)) {
       const result = await receipt(item)
-      if (result === 'recorded' || result === 'absent') {
+      if (result === 'recorded' || (result === 'absent' && !replay)) {
         clearSaved(item)
         if (result === 'recorded') feedback.value = 'The saved command appears in the publication journal.'
         revision.value++
+      } else if (result === 'absent' && saved.value?.body.commandId === item.body.commandId) {
+        const retained = { ...item, needsReconciliation: true }
+        saved.value = retained
+        try { sessionStorage.setItem(key.value, JSON.stringify(retained)) }
+        catch { unavailable.value = true }
       }
     }
     actionError.value = explain(cause)
@@ -153,7 +160,31 @@ function decide(row: PublicationRow) {
     <p v-if="feedback" class="success" role="status">{{ feedback }}</p>
     <div v-if="saved" class="warning">
       <p>Confirmation is pending for command {{ saved.body.commandId }}.</p>
-      <button type="button" :disabled="busy || !props.enabled || unavailable" @click="send(saved)">Retry the saved request</button>
+      <template v-if="saved.needsReconciliation">
+        <p role="status">The current journal has no receipt for this saved request. A restored workspace may be missing an earlier attempt.</p>
+        <p>Compare the saved request with the simulator inventory before approving another listing change.
+          <a href="#observations/reconciliation">Open simulator inventory reconciliation</a></p>
+        <details>
+          <summary>Saved request details</summary>
+          <dl>
+            <template v-if="'offerId' in saved.body">
+              <div><dt>Offer</dt><dd>{{ saved.body.offerId }}</dd></div>
+              <div><dt>Listing action</dt><dd>{{ human(saved.body.operation) }}</dd></div>
+              <div v-if="saved.body.targetQuantity != null"><dt>Requested quantity</dt><dd>{{ saved.body.targetQuantity }}</dd></div>
+              <div v-if="saved.body.quantityDelta != null"><dt>Requested quantity change</dt><dd>{{ saved.body.quantityDelta }}</dd></div>
+              <div v-if="saved.body.terms?.description"><dt>Buyer-visible description</dt><dd>{{ saved.body.terms.description }}</dd></div>
+              <div v-if="saved.body.terms?.unitPriceMinor != null"><dt>Requested price</dt><dd>USD {{ (saved.body.terms.unitPriceMinor / 100).toFixed(2) }}</dd></div>
+            </template>
+            <template v-else>
+              <div><dt>Listing request</dt><dd>{{ saved.intentId }}</dd></div>
+              <div><dt>Review action</dt><dd>{{ actionName[saved.body.resolution] }}</dd></div>
+            </template>
+            <div><dt>Operator reason</dt><dd>{{ saved.body.reason }}</dd></div>
+          </dl>
+        </details>
+        <button type="button" :disabled="busy || unavailable" @click="revision++">Check the journal again</button>
+      </template>
+      <button v-else type="button" :disabled="busy || !props.enabled || unavailable" @click="send(saved)">Retry the saved request</button>
     </div>
     <p v-if="!page && !error" role="status">Reading listing requests…</p>
     <aside v-if="page?.activeFence" class="warning" aria-label="Simulator writes blocked">

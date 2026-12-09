@@ -59,6 +59,16 @@
               "maximum": 100,
               "default": 100
             }
+          },
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": false,
+            "description": "When supplied, this header must identify the signed-in workspace.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
           }
         ]
       }
@@ -93,6 +103,16 @@
             "name": "offerId",
             "in": "query",
             "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": false,
+            "description": "When supplied, this header must identify the signed-in workspace.",
             "schema": {
               "type": "string",
               "format": "uuid"
@@ -187,6 +207,16 @@
             "name": "intentId",
             "in": "path",
             "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": false,
+            "description": "When supplied, this header must identify the signed-in workspace.",
             "schema": {
               "type": "string",
               "format": "uuid"

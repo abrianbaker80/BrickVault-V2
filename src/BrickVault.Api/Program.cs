@@ -279,10 +279,18 @@ try
         lotOwnership.Get(inventoryId, offerId, ct));
     api.MapGet("/marketplace/lot-readback", (Guid? sweepId, string? after, int? limit, CancellationToken ct) =>
         lotOwnership.Readback(sweepId, after, limit ?? 25, ct));
-    api.MapGet("/marketplace/publication", (Guid? offerId, Guid? before, int? limit, CancellationToken ct) =>
+    var publicationReads = api.MapGroup("/marketplace/publication");
+    publicationReads.AddEndpointFilter(async (context, next) =>
+    {
+        var request = context.HttpContext;
+        if (request.Request.Headers.ContainsKey("X-Workspace-Id"))
+            ((Session)request.Items[typeof(Session)]!).RequireWorkspace(request.Request.Headers);
+        return await next(context);
+    });
+    publicationReads.MapGet("", (Guid? offerId, Guid? before, int? limit, CancellationToken ct) =>
         publication.Page(offerId, before, limit ?? 100, ct));
-    api.MapGet("/marketplace/publication/preview", (Guid offerId, CancellationToken ct) => publication.Preview(offerId, ct));
-    api.MapGet("/marketplace/publication/{intentId:guid}", (Guid intentId, CancellationToken ct) => publication.Get(intentId, ct));
+    publicationReads.MapGet("/preview", (Guid offerId, CancellationToken ct) => publication.Preview(offerId, ct));
+    publicationReads.MapGet("/{intentId:guid}", (Guid intentId, CancellationToken ct) => publication.Get(intentId, ct));
     api.MapGet("/marketplace/publication/commands/{commandId:guid}", (Guid commandId, HttpContext c, CancellationToken ct) =>
     {
         ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
