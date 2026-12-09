@@ -10,6 +10,11 @@ const cursors = ref<string[]>([])
 const contentsFilter = ref<OrderContentsFilter>('all')
 const displayedFilter = ref<OrderContentsFilter>()
 const currentList = computed(() => displayedFilter.value === contentsFilter.value)
+const emptyContents = {
+  all: 'No order IDs have been recorded.',
+  awaiting: 'No orders are awaiting first accepted contents.',
+  review: 'No orders need contents review.'
+}
 const loading = ref(false)
 const error = ref('')
 const ordersHeading = ref<HTMLElement>()
@@ -125,9 +130,7 @@ function coverage(scope: OrderDiscoverySweepSummary['scopes'][number]) {
             </tbody>
           </table>
         </div>
-        <p v-else-if="currentList" class="empty">{{ cursors.length ? 'No order IDs on this page.' :
-          contentsFilter === 'review' ? 'No orders need contents review.' : contentsFilter === 'awaiting' ?
-          'No orders are awaiting first accepted contents.' : 'No order IDs have been recorded.' }}</p>
+        <p v-else-if="currentList" class="empty">{{ cursors.length ? 'No order IDs on this page.' : emptyContents[contentsFilter] }}</p>
         <div v-if="currentList && (cursors.length || result.nextBefore)" class="paging">
           <button v-if="cursors.length" :aria-disabled="loading" @click="previous">Previous page</button>
           <button v-if="result.nextBefore" :aria-disabled="loading" @click="next">Next page</button>

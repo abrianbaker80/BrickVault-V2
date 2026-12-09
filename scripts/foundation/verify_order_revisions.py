@@ -1,6 +1,7 @@
 """Qualify durable order contents using the installed worker, signed-in API and Workbench."""
 
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from copy import deepcopy
 import json
 import subprocess
@@ -42,8 +43,8 @@ def assert_lines(revision, expected):
     assert actual == expected, actual
 
 
-def check_interrupted_read(instance, client, first, order=ORDER, version=1):
-    page = f"marketplace/orders/{order}/revisions"
+@contextmanager
+def paused_items(instance, order, header, items):
     waiting, resume = Event(), Event()
 
     class PausedItems(SimulatedOrders):
@@ -51,13 +52,10 @@ def check_interrupted_read(instance, client, first, order=ORDER, version=1):
             if path == f"{ORDERS}/{order}/items":
                 waiting.set()
                 if not resume.wait(20):
-                    raise TimeoutError("Timed out waiting for the interrupted collector.")
+                    raise TimeoutError("Timed out waiting to resume the open items request.")
             return super().read(method, path, peer)
 
     store, key = PausedItems(), str(uuid4())
-    header, items = order_documents(order)
-    for doc in (header, items):
-        doc["meta"]["simulator_revision"] = version
     store.set_documents(order, header, items)
     with running_simulator(store) as port:
         directory = instance.path / "release"
@@ -68,17 +66,30 @@ def check_interrupted_read(instance, client, first, order=ORDER, version=1):
         ) as process:
             try:
                 assert waiting.wait(15)
-                pending = client.call(page)
-                assert pending["latestAttempt"]["status"] == "pending" and pending["selected"] == first
+                yield process, resume, port, key
             finally:
-                process.kill()
+                if process.poll() is None:
+                    process.kill()
                 process.wait(timeout=10)
                 resume.set()
+    assert len(store.requests) == 2
+
+
+def check_interrupted_read(instance, client, first, order=ORDER, version=1):
+    page = f"marketplace/orders/{order}/revisions"
+    header, items = order_documents(order)
+    for doc in (header, items):
+        doc["meta"]["simulator_revision"] = version
+    with paused_items(instance, order, header, items) as (process, resume, port, key):
+        pending = client.call(page)
+        assert pending["latestAttempt"]["status"] == "pending" and pending["selected"] == first
+        process.kill()
+        process.wait(timeout=10)
+        resume.set()
         receipt = collect(instance, port, key, order_id=order)
         assert (receipt["headerSimulatorRevision"], receipt["itemsSimulatorRevision"]) == (version, None)
         assert receipt["status"] == "interrupted" and client.call(page)["openReview"] == receipt
         assert collect(instance, port, key, order_id=order) == receipt and client.call(page)["selected"] == first
-    assert len(store.requests) == 2
 
 
 def check_partial_version_fence(instance, client, store, port):
@@ -114,10 +125,37 @@ def check_partial_version_fence(instance, client, store, port):
     view = client.call(page)
     assert view["selected"] == accepted and view["openReview"] == partial
     check_intake(client, order, revision=1, review=True)
-    assert sample(8, amended=True)["status"] == "accepted"
+
+    queue = "marketplace/order-discovery?contents=review&limit=1"
+    first_page = client.call(queue)
+    first_row, = first_page["orders"]
+    assert first_row["orderId"] == str(order) and first_row["contents"] == {"acceptedRevision": 1, "openReview": True}
+    cursor = first_page["nextBefore"]
+    assert cursor == first_row["orderId"]
+    second_page = client.call(queue + "&before=" + cursor)
+    second_row, = second_page["orders"]
+    assert second_row["orderId"] == str(ORDER) and second_row["contents"] == {"acceptedRevision": 2, "openReview": True}
+    assert second_page["nextBefore"] is None
+
+    header, items = order_documents(order, "amended")
+    for document in (header, items):
+        document["meta"]["simulator_revision"] = 8
+    with paused_items(instance, order, header, items) as (process, resume, paused_port, key):
+        pending = client.call(page)
+        attempt = pending["latestAttempt"]
+        assert (attempt["id"], attempt["status"]) == (key, "pending")
+        assert pending["selected"] == accepted and pending["openReview"] == partial
+        check_intake(client, order, revision=pending["selected"]["revision"], review=pending["openReview"] is not None)
+        assert client.call(queue) == first_page
+        resume.set()
+        assert process.wait(timeout=20) == 0
+        resolved = collect(instance, paused_port, key, order_id=order)
+        assert resolved["status"] == "accepted"
     view = client.call(page)
+    assert view["latestAttempt"] == resolved
     assert view["previous"] == accepted and view["selected"]["revision"] == 2 and view["openReview"] is None
     check_intake(client, order, revision=2, review=False)
+    assert client.call(queue)["orders"] == [second_row]
 
 
 def check_intake(client, order, *, revision, review):
