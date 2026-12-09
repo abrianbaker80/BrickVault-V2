@@ -79,6 +79,8 @@ test('reserves current buyer demand and releases only the chosen project hold', 
       await tab.getByLabel('Quantity to release').fill('4')
       await tab.getByLabel('Reason for release').fill('Release two bridge pieces against the latest witnessed count.')
       await expect(confirm(tab)).toBeDisabled()
+      await tab.getByLabel('Quantity to release').fill('1')
+      await expect(confirm(tab)).toBeDisabled()
       await tab.getByLabel('Quantity to release').fill('2')
       await expect(confirm(tab)).toBeEnabled()
     }

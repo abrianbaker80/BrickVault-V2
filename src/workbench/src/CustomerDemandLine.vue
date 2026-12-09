@@ -11,7 +11,7 @@ const props = defineProps<{
 const emit = defineEmits<{ reassign: [DemandCommand] }>()
 type Position = CustomerDemandLine['positions'][number]
 type Hold = Position['projectHolds'][number]
-const selected = shallowRef<{ token: string; revision: number; position: Position; hold: Hold; maximum: number }>()
+const selected = shallowRef<{ token: string; revision: number; position: Position; hold: Hold; minimum: number }>()
 const quantity = ref<number | ''>('')
 const reason = ref('')
 const formHeading = ref<HTMLElement>()
@@ -27,7 +27,7 @@ const reviewReason = computed(() => {
 const stale = computed(() => !!selected.value && (selected.value.token !== props.line.selectionToken ||
   selected.value.revision !== props.revision))
 const valid = computed(() => props.enabled && !stale.value && selected.value && Number.isInteger(quantity.value) &&
-  Number(quantity.value) > 0 && Number(quantity.value) <= selected.value.maximum && reason.value.trim().length > 0)
+  Number(quantity.value) >= selected.value.minimum && Number(quantity.value) <= selected.value.hold.remainingQuantity && reason.value.trim().length > 0)
 const ownershipLink = computed(() => '#order-discovery/' + props.orderId + '/revisions/' + props.revision +
   '/lots/' + props.line.inventoryId)
 const releaseHoldName = computed(() => {
@@ -38,8 +38,8 @@ const releaseHoldName = computed(() => {
 
 async function choose(position: Position, hold: Hold) {
   const token = props.line.selectionToken
-  if (!props.enabled || !token || !hold.remainingQuantity) return
-  selected.value = { token, revision: props.revision, position, hold, maximum: hold.remainingQuantity }
+  if (!props.enabled || !token || hold.minimumReleaseQuantity === null) return
+  selected.value = { token, revision: props.revision, position, hold, minimum: hold.minimumReleaseQuantity }
   quantity.value = ''
   reason.value = ''
   await nextTick()
@@ -69,12 +69,15 @@ function submit() {
     <header class="panel-head"><h2 tabindex="-1">{{ lineTitle }}</h2></header>
     <dl class="quantities">
       <div><dt>Required by buyer</dt><dd>{{ line.quantity }}</dd></div>
+      <div v-if="line.protectedQuantity !== line.quantity"><dt>Protected obligation</dt><dd>{{ line.protectedQuantity }}</dd></div>
       <div><dt>Reserved for this line</dt><dd>{{ line.backedQuantity }}</dd></div>
       <div><dt>Buyer shortfall</dt><dd>{{ line.shortfallQuantity }}</dd></div>
     </dl>
     <div class="line-status">
       <p v-if="line.status === 'cancelled'">This buyer line has been canceled.</p>
       <p v-if="line.status === 'review' || reviewReason" class="warning">{{ reviewReason || 'This buyer line needs review.' }}</p>
+      <p v-if="line.protectedQuantity > line.quantity">The revised order requests {{ line.quantity }}.
+        The protected quantity is {{ line.protectedQuantity }} pending review.</p>
       <a v-if="line.status !== 'cancelled'" :href="ownershipLink">View accepted lot {{ line.inventoryId }} and ownership evidence</a>
       <p v-if="line.offerId">Local offer {{ line.offerId }}</p>
       <dl v-if="line.intakeEventId || line.eventId" class="facts">
@@ -103,7 +106,7 @@ function submit() {
       <ul v-if="position.projectHolds.length" class="holds">
         <li v-for="hold in position.projectHolds" :key="hold.id">
           <div><strong>{{ hold.purpose }}</strong><p>{{ hold.remainingQuantity }} held</p><small>Hold ID {{ hold.id }}</small></div>
-          <button v-if="line.selectionToken && line.shortfallQuantity > 0 && hold.remainingQuantity > 0"
+          <button v-if="line.selectionToken && line.shortfallQuantity > 0 && hold.minimumReleaseQuantity !== null"
             :disabled="!enabled || !!selected" :data-reassign="hold.id"
             :aria-label="'Release pieces from ' + hold.purpose + ' for buyer demand · Hold ID ' + hold.id"
             @click="choose(position, hold)">Release for buyer demand</button>
@@ -129,11 +132,12 @@ function submit() {
     <form v-if="selected" class="reassign" @submit.prevent="submit">
       <h3 ref="formHeading" tabindex="-1">Release pieces from {{ selected.hold.purpose }}</h3>
       <p>Order {{ orderId }}, lot {{ line.inventoryId }} needs {{ line.shortfallQuantity }} more.
-        Release up to {{ selected.maximum }} from this hold in {{ selected.position.locationCode }}.</p>
+        With the current stock evidence, releasing {{ selected.minimum }} or more from this hold in {{ selected.position.locationCode }} can contribute to the order.
+        The hold has {{ selected.hold.remainingQuantity }} units.</p>
       <small>Hold ID {{ selected.hold.id }} · Receipt position {{ selected.position.positionId }}</small>
       <p v-if="stale" class="warning" role="alert">The order or stock changed. Cancel and review the current quantities.</p>
       <fieldset :disabled="!enabled || stale">
-        <label>Quantity to release<input v-model="quantity" type="number" required min="1" step="1" :max="selected.maximum" /></label>
+        <label>Quantity to release<input v-model="quantity" type="number" required :min="selected.minimum" step="1" :max="selected.hold.remainingQuantity" /></label>
         <label>Reason for release<input v-model="reason" type="text" required maxlength="200" /></label>
       </fieldset>
       <div class="actions"><button type="button" @click="cancel">Cancel</button>

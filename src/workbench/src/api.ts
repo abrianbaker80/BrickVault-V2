@@ -314,7 +314,8 @@ export const api = {
     if (page.orderId !== orderId || new Set(page.lines.map(line => line.inventoryId)).size !== page.lines.length)
       throw new ContractFailure()
     for (const line of page.lines) {
-      if (line.backedQuantity + line.shortfallQuantity !== line.quantity ||
+      if (line.shortfallQuantity !== Math.max(0, line.quantity - line.backedQuantity) ||
+          line.protectedQuantity < line.backedQuantity || (line.status === 'active' && line.protectedQuantity !== line.quantity) ||
           (line.status === 'active' && line.positions.reduce((total, position) => total + position.buyerReservedQuantity, 0) !== line.backedQuantity) ||
           (line.selectionToken !== null && (line.status !== 'active' || !line.shortfallQuantity)) ||
           new Set(line.positions.map(position => position.positionId)).size !== line.positions.length ||
@@ -322,6 +323,8 @@ export const api = {
             position.totalBuyerReservedQuantity > position.physicalQuantity ||
             Boolean(position.shortageId) !== Boolean(position.observationId) ||
             Boolean(position.observationId) !== (position.observedQuantity !== null) ||
+            position.projectHolds.some(hold => hold.minimumReleaseQuantity !== null &&
+              (hold.minimumReleaseQuantity < 1 || hold.minimumReleaseQuantity > hold.remainingQuantity)) ||
             new Set(position.projectHolds.map(hold => hold.id)).size !== position.projectHolds.length) ||
           (line.lastHoldRelease && line.lastHoldRelease.allocatedQuantity > line.lastHoldRelease.quantity)) throw new ContractFailure()
     }

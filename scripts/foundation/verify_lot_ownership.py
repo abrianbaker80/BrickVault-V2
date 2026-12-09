@@ -1,6 +1,7 @@
 """Qualify dated simulator lot ownership through the installed collectors and signed-in Workbench."""
 
 from concurrent.futures import ThreadPoolExecutor
+from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
@@ -127,6 +128,28 @@ def accept_sale(instance, store, order, *, template=None, sale_time=None, change
         return collect(instance, port, order_id=order)
 
 
+def check_demand(client, order, lot, quantity, *, cancelled=False):
+    page = client.call(f"marketplace/orders/{order}/customer-demand")
+    line, = [line for line in page["lines"] if line["inventoryId"] == lot]
+    assert line["status"] == ("cancelled" if cancelled else "active"), line
+    assert (line["quantity"], line["backedQuantity"], line["shortfallQuantity"]) == (quantity, quantity, 0), line
+    assert sum(source["buyerReservedQuantity"] for source in line["positions"]) == quantity
+    return line
+
+
+def cancel_sale(instance, client, store, order, lot):
+    # Preserve original sale time, line terms and other lots on the accepted cancellation.
+    header, items = deepcopy(store.documents[order])
+    revision = header["meta"]["simulator_revision"] + 1
+    for doc in (header, items):
+        doc["meta"]["simulator_revision"] = revision
+    header["data"]["status"] = "CANCELLED"
+    store.set_documents(order, header, items)
+    with running_simulator(store) as port:
+        assert collect(instance, port, order_id=order)["status"] == "accepted"
+    return check_demand(client, order, lot, 0, cancelled=True)
+
+
 def exercise(instance, client, observer, run_tests):
     examples = record_examples(client, observer)
     _, full_receipt, _, loose = examples
@@ -149,6 +172,8 @@ def exercise(instance, client, observer, run_tests):
     new = order_lines(client, 71011)
     assert new["41001"]["state"] == "ready" and new["41003"]["state"] == "review"
     assert new["41001"]["binding"]["id"] == binding["id"]
+    active_boxed = check_demand(client, 71011, "41001", 2)
+    assert active_boxed["offerId"] == full and active_boxed["bindingId"] == binding["id"]
     assert accept_sale(instance, orders, 71013, template=71011, change_description=True)["status"] == "accepted"
     changed_terms = order_lines(client, 71013)["41001"]
     assert changed_terms["state"] == "review" and changed_terms["reason"] == "order_lot_mismatch"
@@ -161,7 +186,12 @@ def exercise(instance, client, observer, run_tests):
                            boxed_quantity=quantity)["status"] == "accepted"
     assert "41001" not in order_lines(client, 71015)
     assert order_lines(client, 71017)["41001"]["state"] == "ready"
+    check_demand(client, 71017, "41001", 1)
+    cancel_sale(instance, client, orders, 71017, "41001")
+    assert check_demand(client, 71011, "41001", 2)["eventId"] == active_boxed["eventId"]
+    before_ownership = stock_signatures(instance)
     run_tests(instance, "lot-ownership")
+    assert stock_signatures(instance) == before_ownership
     full_history, = selection(client, "41001", full)["bindings"]
     loose_history, = selection(client, "41002", loose)["bindings"]
     assert full_history["id"] == binding["id"] and full_history["retiredAt"] is not None
@@ -169,7 +199,8 @@ def exercise(instance, client, observer, run_tests):
 
     # A new or increased line after retirement cannot borrow the original order date.
     for order, quantity in ((71015, 1), (71017, 2)):
-        for revision, status in ((2, "PAID"), (3, "SHIPPED")):
+        first_change = 3 if order == 71017 else 2
+        for revision, status in ((first_change, "PAID"), (first_change + 1, "SHIPPED")):
             assert accept_sale(instance, orders, order, template=71011, sale_time=initial_sale_time,
                                boxed_quantity=quantity, revision=revision, status=status)["status"] == "accepted"
             changed = order_lines(client, order, revision)["41001"]
@@ -185,7 +216,6 @@ def exercise(instance, client, observer, run_tests):
     assert len({row["purchaseId"] for row in matched["resolution"]["backing"]}) == 2
     assert all(row["deliveryId"] and row["positionId"] for row in matched["resolution"]["backing"])
     assert saved["41003"]["state"] == "review" and saved["41003"]["resolution"]["state"] == "review"
-    check_draft_authority(client, full_history, first)
     wrong_history = selection(client, "41001", loose)
     assert "lot_has_other_owner" in wrong_history["reasons"]
 
@@ -194,10 +224,17 @@ def exercise(instance, client, observer, run_tests):
     twins = order_lines(client, 71012)
     assert twins["41001"]["state"] == "review" and twins["41002"]["state"] == "ready"
     assert twins["41002"]["binding"]["offerId"] == loose
+    active_loose = check_demand(client, 71012, "41002", 1)
+    assert active_loose["offerId"] == loose and [p["locationCode"] for p in active_loose["positions"]] == ["TRAIN-C"]
     resolved_body, resolved_receipt = resolve(client, 71012, twins["41002"])
     linked = order_lines(client, 71012)["41002"]["resolution"]
     assert [(share["locationCode"], share["quantity"]) for share in linked["backing"]] == [("TRAIN-C", 1)]
+    cancel_sale(instance, client, orders, 71012, "41002")
+    cancel_sale(instance, client, orders, 71011, "41001")
+    assert order_lines(client, 71011)["41001"]["resolution"] == matched["resolution"]
+    assert order_lines(client, 71012)["41002"]["resolution"] == linked
     assert stock_signatures(instance) == before
+    check_draft_authority(client, full_history, first)
 
     # Move real fixture backing afterwards. The saved resolution must retain its original bin positions.
     shares = {row["locationCode"]: row for row in binding["offer"]["backing"]}
@@ -242,6 +279,8 @@ def exercise(instance, client, observer, run_tests):
     # Updating the catalog invalidates fresh matches while frozen evidence remains readable.
     assert accept_sale(instance, orders, 71016, template=71012)["status"] == "accepted"
     assert order_lines(client, 71016)["41002"]["state"] == "ready"
+    check_demand(client, 71016, "41002", 1)
+    cancel_sale(instance, client, orders, 71016, "41002")
     catalog_id = examples[0]["catalogId"]
     current = next(row for row in client.call("workspace")["catalog"] if row["id"] == catalog_id)
     fields = {k: current[k] for k in ("id", "itemType", "itemNumber", "variant", "colorState", "colorId",
