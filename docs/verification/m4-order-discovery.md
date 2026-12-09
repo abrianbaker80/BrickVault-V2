@@ -27,10 +27,30 @@ python scripts/foundation/manage.py discover-orders --state "$instance_dir" --si
 
 In PowerShell, use `$scan_id = [guid]::NewGuid()` and pass the instance path in `$instance_dir`. Refresh **Order discovery** to see the results. Reusing a recorded UUID returns the saved receipt. After a collector interruption, the next attempt closes the missing scopes on the abandoned scan.
 
+## Schedule scans on a development instance
+
+Start the loopback simulator as above. Enable the schedule for that instance with a port and an interval in seconds. This example checks every five minutes.
+
+```sh
+python scripts/foundation/manage.py configure-order-discovery --state "$instance_dir" --simulator-port 49701 --interval-seconds 300
+```
+
+The schedule starts disabled. The server picks up changes while running and remembers them across restarts. It waits at least the configured interval (10 to 86400 seconds) after a recorded attempt. When overdue, it makes one fresh pass over both filing scopes, even if several intervals elapsed while the server was down. A manual scan also counts toward the interval. Closing the browser has no effect on the schedule.
+
+Run `python scripts/foundation/manage.py status --state "$instance_dir"` to see whether scheduling is enabled, disabled or paused because its configuration is invalid. An enabled schedule shows its port and interval.
+
+Refresh **Order discovery** to check the last complete scan and the latest attempt. If one scope failed, its count stays unknown and the earlier complete time stays visible. After the simulator recovers, the next due scan reads both scopes again.
+
+```sh
+python scripts/foundation/manage.py disable-order-discovery --state "$instance_dir"
+```
+
+An in-flight scan can finish as the server applies this change. The regular inventory worker and manual scans continue to operate. [Scheduled received-order discovery](https://github.com/abrianbaker80/BrickVault-V2/issues/80)
+
 ## Check a filing change and recovery
 
 1. Run a baseline scan. Order 71001 is unfiled and 71002 is filed.
 2. Restart the simulator with `--scenario interrupted` on the same port and run a new scan. Order 71003 appears in the unfiled list. The filed read fails. Workbench keeps the last sightings of 71001 and 71002 alongside the current result.
 3. Restart it with `--scenario catch-up` and run another new scan. Workbench now shows 71001 as filed and discovers 71004, which first appeared in the filed list during the outage. Its first scan receipt and the intervening partial receipt remain replayable.
 
-Discovery runs on demand with loopback GET requests. The simulator needs no store credentials. Select a discovered ID to inspect its [accepted order contents](m4-order-revisions.md). Automatic scheduling and customer reservations remain separate M4 steps. [Discovery checkpoint](https://github.com/abrianbaker80/BrickVault-V2/issues/66) Â· [Customer-order priority](https://github.com/abrianbaker80/BrickVault-V2/issues/49)
+Scheduled and on-demand discovery use loopback GET requests to the fictional store. Select a discovered ID to inspect its [accepted order contents](m4-order-revisions.md). Accepted contents feed the [customer reservation workflow](m4-customer-demand.md). [Discovery checkpoint](https://github.com/abrianbaker80/BrickVault-V2/issues/66) · [Customer-order priority](https://github.com/abrianbaker80/BrickVault-V2/issues/49)

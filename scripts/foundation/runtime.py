@@ -5,6 +5,7 @@ import hashlib
 import hmac
 import http.client
 import contextlib
+import json
 import os
 from pathlib import Path
 import secrets
@@ -231,6 +232,105 @@ def start_gateway(s):
     )
 
 
+ORDER_DISCOVERY_SCHEDULE = "order-discovery-schedule.json"
+
+
+def valid_order_discovery_schedule(port, seconds):
+    return type(port) is int and 1024 <= port <= 65535 and type(seconds) is int and 10 <= seconds <= 86400
+
+
+def order_discovery_status(s):
+    config = s.path / ORDER_DISCOVERY_SCHEDULE
+    try:
+        data = json.loads(config.read_text(encoding="utf-8"))
+        port, seconds = data["simulatorPort"], data["intervalSeconds"]
+        if not valid_order_discovery_schedule(port, seconds):
+            raise ValueError("Invalid schedule")
+    except FileNotFoundError:
+        return {"status": "disabled", "simulatorPort": None, "intervalSeconds": None}
+    except (OSError, ValueError, TypeError, KeyError):
+        return {"status": "invalid", "simulatorPort": None, "intervalSeconds": None}
+    return {"status": "enabled", "simulatorPort": port, "intervalSeconds": seconds}
+
+
+def configure_order_discovery(s, port=None, seconds=None):
+    with operation(s):
+        config = s.path / ORDER_DISCOVERY_SCHEDULE
+        if port is None:
+            config.unlink(missing_ok=True)
+        else:
+            write_private(config, json.dumps({"simulatorPort": port, "intervalSeconds": seconds}))
+
+
+class OrderDiscoveryScheduler:
+    """Supervise a separate due-check collector without blocking the application or worker."""
+
+    def __init__(self, instance, release, dll):
+        self.instance = instance
+        self.release = release
+        self.dll = dll
+        self.child = self.schedule = self.launched = None
+        self.next_reload = self.next_check = 0
+        self.invalid = False
+
+    def reload(self, now):
+        self.next_reload = now + 1
+        config = order_discovery_status(self.instance)
+        invalid = config["status"] == "invalid"
+        if invalid and not self.invalid:
+            print("Order discovery scheduling paused due to invalid configuration.", file=sys.stderr, flush=True)
+        self.invalid = invalid
+        schedule = (config["simulatorPort"], config["intervalSeconds"]) if config["status"] == "enabled" else None
+        if schedule != self.schedule:
+            self.schedule = schedule
+            self.next_check = now
+
+    def tick(self):
+        now = time.monotonic()
+        if now >= self.next_reload:
+            self.reload(now)
+        if self.child is not None:
+            if self.child.poll() is None:
+                return
+            output, _ = self.child.communicate()
+            exit_code = self.child.returncode
+            self.child = None
+            if self.launched == self.schedule:
+                _, seconds = self.schedule
+                try:
+                    if exit_code != 0:
+                        raise ValueError("Collector failed")
+                    retry = json.loads(output)["retryAfterSeconds"]
+                    if type(retry) is not int or not 1 <= retry <= seconds:
+                        raise ValueError("Invalid retry interval")
+                except (ValueError, TypeError, KeyError):
+                    print("Order discovery due check failed. Retrying at the configured interval.", file=sys.stderr, flush=True)
+                    retry = seconds
+                self.next_check = now + retry
+        if self.schedule is None or now < self.next_check:
+            return
+        self.reload(now)
+        if self.schedule is None:
+            return
+        port, seconds = self.schedule
+        try:
+            self.child = subprocess.Popen(
+                [DOTNET, self.dll, "discover-orders-if-due", "--port", str(port), "--interval-seconds", str(seconds)],
+                cwd=self.release, env=self.instance.app_env("bv_worker"), stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE, creationflags=NO_WINDOW, close_fds=True,
+            )
+        except OSError:
+            print("Order discovery collector could not start. Retrying at the configured interval.", file=sys.stderr, flush=True)
+            self.next_check = now + seconds
+        else:
+            self.launched = self.schedule
+
+    def stop(self):
+        if self.child is not None:
+            end(self.child)
+            self.child.communicate()
+
+
 def supervise(s):
     with exclusive(s.path / "supervisor.lock"):
         stopfile = s.path / "stop.request"
@@ -241,7 +341,7 @@ def supervise(s):
 
         signal.signal(signal.SIGTERM, request_stop)
         signal.signal(signal.SIGINT, request_stop)
-        api = worker = gateway = None
+        api = worker = gateway = scheduler = None
         try:
             s.pg_start()
             release = s.path / "release"
@@ -260,6 +360,7 @@ def supervise(s):
 
             worker = start_worker()
             gateway = start_gateway(s)
+            scheduler = OrderDiscoveryScheduler(s, release, dll)
             while not stopfile.exists():
                 if api.poll() is not None or gateway.poll() is not None:
                     raise RuntimeError(
@@ -270,8 +371,11 @@ def supervise(s):
                     worker = None
                 elif not worker or worker.poll() is not None:
                     worker = start_worker()
+                scheduler.tick()
                 time.sleep(0.15)
         finally:
+            if scheduler is not None:
+                scheduler.stop()
             end(gateway)
             end(api)
             end(worker)

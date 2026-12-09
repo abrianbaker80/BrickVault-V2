@@ -16,6 +16,7 @@ internal sealed record DiscoveredOrder(string OrderId, DateTime LastSeenAt, bool
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] OrderIntake? Contents);
 internal sealed record OrderDiscoveryPage(string Source, OrderDiscoverySweepSummary? LatestComplete,
     OrderDiscoverySweepSummary? LatestAttempt, IReadOnlyList<DiscoveredOrder> Orders, string? NextBefore);
+internal sealed record ScheduledOrderDiscoveryResult(OrderDiscoverySweepSummary? Attempt, int RetryAfterSeconds);
 
 internal sealed class OrderDiscovery(NpgsqlDataSource db)
 {
@@ -86,29 +87,62 @@ internal sealed class OrderDiscovery(NpgsqlDataSource db)
         return new(Source, latestComplete, latestAttempt, orders, next);
     }
 
-    internal async Task<OrderDiscoverySweepSummary> Discover(Guid id, SimulatedOrderClient simulator, CancellationToken token)
+    internal async Task<OrderDiscoverySweepSummary> Discover(Guid id, SimulatedOrderClient simulator, CancellationToken token) =>
+        (await Scan(id, simulator, null, token)).Attempt!;
+
+    internal Task<ScheduledOrderDiscoveryResult> DiscoverIfDue(SimulatedOrderClient simulator, int seconds, CancellationToken token) =>
+        Scan(Guid.NewGuid(), simulator, seconds, token);
+
+    private async Task<ScheduledOrderDiscoveryResult> Scan(Guid id, SimulatedOrderClient simulator, int? seconds, CancellationToken token)
     {
         await using var connection = await db.OpenConnectionAsync(token);
         // The session lock serializes the two reads without keeping a database transaction open during HTTP.
-        await using var gate = Query(connection, null, "SELECT pg_advisory_lock(471139, 64)");
-        await gate.ExecuteNonQueryAsync(token);
+        await using var gate = Query(connection, null, seconds.HasValue
+            ? "SELECT pg_try_advisory_lock(471139, 64)" : "SELECT pg_advisory_lock(471139, 64)");
+        if (seconds.HasValue)
+        {
+            if (await gate.ExecuteScalarAsync(token) is not true) return new(null, 5);
+        }
+        else await gate.ExecuteNonQueryAsync(token);
         try
         {
+            if (seconds is int interval)
+            {
+                var remaining = await UntilDue(connection, interval, token);
+                if (remaining > 0) return new(null, remaining);
+            }
             var replay = await Start(connection, id, token);
-            if (replay is not null) return replay;
+            if (replay is not null) return new(replay, 0);
 
             foreach (var filed in new[] { false, true })
             {
                 var observation = await simulator.Read(filed, token);
                 await Record(connection, id, filed, observation, token);
             }
-            return (await Summary(connection, null, One, token, id))!;
+            return new((await Summary(connection, null, One, token, id))!, seconds ?? 0);
         }
         finally
         {
             await using var release = Query(connection, null, "SELECT pg_advisory_unlock(471139, 64)");
             await release.ExecuteNonQueryAsync(CancellationToken.None);
         }
+    }
+
+    private static async Task<int> UntilDue(NpgsqlConnection connection, int interval, CancellationToken token)
+    {
+        // Use the database clock and the latest actual work, including failures. Interruption receipts only
+        // close abandoned scans, so recovering one does not make the next collector wait for a new interval.
+        await using var query = Query(connection, null, """
+            SELECT COALESCE((
+                SELECT LEAST($1, GREATEST(0, ceil(extract(epoch FROM (
+                    GREATEST(s.started_at, (SELECT max(r.recorded_at) FROM brickvault.sim_order_scan_scopes r
+                        WHERE r.scan_id=s.id AND r.status IN ('read','failed')))
+                    + make_interval(secs => $1) - clock_timestamp()
+                )))))::integer
+                FROM brickvault.sim_order_scans s ORDER BY s.sequence_no DESC LIMIT 1
+            ), 0)
+            """, interval);
+        return (int)(await query.ExecuteScalarAsync(token))!;
     }
 
     private static async Task<OrderDiscoverySweepSummary?> Start(NpgsqlConnection connection, Guid id, CancellationToken token)

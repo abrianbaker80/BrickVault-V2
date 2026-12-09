@@ -73,6 +73,8 @@ def qualify_scheduled_orders(lab, port, browser):
     store = ScheduledOrders()
     with running_simulator(store) as simulator_port, isolated_instance(lab, "scheduled-orders", port) as instance:
         client = signed_in(browser, instance)
+        disabled = {"status": "disabled", "simulatorPort": None, "intervalSeconds": None}
+        assert json.loads(operator(instance, "status"))["orderDiscovery"] == disabled
         store.expect_quiet([], 1.5)
         initial = client.call(DISCOVERY)
         assert initial["latestAttempt"] is None and initial["latestComplete"] is None and not initial["orders"]
@@ -93,6 +95,8 @@ def qualify_scheduled_orders(lab, port, browser):
         assert sightings(original) == [("71002", True), ("71001", False)]
         assert store.requests == requests(False, True)
 
+        enabled = {"status": "enabled", "simulatorPort": simulator_port, "intervalSeconds": INTERVAL}
+        assert json.loads(operator(instance, "status"))["orderDiscovery"] == enabled
         store.record(71003, filed=False)
         store.set_available(filed=True, available=False)
         partial, incomplete = wait_attempt(client, complete["id"])
@@ -105,7 +109,7 @@ def qualify_scheduled_orders(lab, port, browser):
         stop(instance)
         assert not running(instance)
         store.record(71003, filed=True)
-        store.record(71004, filed=False)
+        store.record(71004, filed=True)
         store.set_available(filed=True, available=True)
         # Two real periods pass while offline. A restart should run one immediate catch-up, never a burst.
         store.expect_quiet(requests(False, True, False, True), through_intervals(incomplete, 2, 0.25))
@@ -113,11 +117,12 @@ def qualify_scheduled_orders(lab, port, browser):
         client = signed_in(browser, instance)
         caught_up, recovered = wait_attempt(client, incomplete["id"])
         assert recovered["status"] == "complete" and caught_up["latestComplete"] == recovered
-        assert sightings(caught_up) == [("71004", False), ("71003", True), ("71002", True), ("71001", False)]
+        assert sightings(caught_up) == [("71004", True), ("71003", True), ("71002", True), ("71001", False)]
         assert store.requests == requests(False, True, False, True, False, True)
 
         operator(instance, "disable-order-discovery")
-        assert running(instance), "Disabling scheduled discovery stopped the service."
+        status = json.loads(operator(instance, "status"))
+        assert status["orderDiscovery"] == disabled and status["running"] and status["ready"], status
         assert scan(instance, simulator_port, recovered["id"]) == recovered
         store.expect_quiet(requests(False, True, False, True, False, True), through_intervals(recovered, 1, 2))
         assert client.call(DISCOVERY) == caught_up
