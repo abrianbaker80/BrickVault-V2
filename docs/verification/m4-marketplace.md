@@ -50,6 +50,8 @@ python scripts/foundation/manage.py configure-marketplace-admission --state STAT
 
 Confirming policy leaves the full 24-hour hold in effect. Once the hold expires and the policy is confirmed, reads can resume. Listing changes also require a successful fresh store read. A newly activated portable recovery requires its own confirmation.
 
+If Workbench saved a command whose receipt is missing after restore, open **Publication journal** and inspect its original terms. After qualifying the restored simulator, request a fresh full inventory reconciliation. Review the observed lots, enter your reason, and close the saved command. The receipt preserves the original command, the dated inventory evidence and the unknown store outcome. Any subsequent listing change needs a new authorization.
+
 ## Provider qualification
 
 The separate real-store shadow used the registered connection and a read-only V1 inventory snapshot. Its receipt and differences stay in private custody. V1 remains the sole real publisher. Buyer-visible set configuration evidence remains tracked separately. [Provider comparison](m4-provider-shadow.md) · [M4 integration](https://github.com/abrianbaker80/BrickVault-V2/issues/83) · [Set variants](https://github.com/abrianbaker80/BrickVault-V2/issues/56)
