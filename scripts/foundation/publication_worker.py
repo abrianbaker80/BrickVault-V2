@@ -42,14 +42,14 @@ def configure_publication(instance, port=None):
             recovery = current.config.get("publicationRecovery")
             identity = str(uuid.UUID(execute([DOTNET, current.path / "release/BrickVault.Api.dll", "identify-publication-simulator",
                                               "--port", str(port)], env=current.app_env("bv_worker"), cwd=current.path / "release")))
+            if current.config.get("publicationStoreId", identity) != identity:
+                raise ValueError("The simulator does not match the store previously commissioned for this instance.")
             target = {"simulatorPort": port, "storeId": identity}
             if recovery is not None:
                 proof = recovery.get("proof")
                 if not proof or proof["simulatorPort"] != port or proof["storeId"] != identity:
                     raise ValueError("Qualify the restored publisher for this simulator before enabling it.")
                 target["generation"] = recovery["generation"]
-            elif current.config.get("publicationStoreId", identity) != identity:
-                raise ValueError("The simulator does not match the store previously commissioned for this instance.")
             current.config["publicationStoreId"] = identity
             current.save()
             write_private(settings, json.dumps(target))
@@ -63,6 +63,9 @@ def qualify_restored_publisher(instance, port, reason):
         recovery = current.config.get("publicationRecovery")
         if not recovery or (current.path / SETTINGS).exists():
             raise ValueError("Choose a restored instance with simulator publication disabled.")
+        store = current.config.get("publicationStoreId")
+        if store is None and recovery.get("commissioningAllowed") is not True:
+            raise ValueError("Historical simulator identity is unavailable. Restore a point with commissioning evidence or use the retained matching instance.")
         env = current.app_env("bv_worker")
         env["BV_PUBLICATION_RECOVERY_REASON"] = reason
         result = execute([DOTNET, current.path / "release/BrickVault.Api.dll", "qualify-restored-publisher",
@@ -70,7 +73,12 @@ def qualify_restored_publisher(instance, port, reason):
         proof = json.loads(result)
         if proof.get("generation") != recovery["generation"]:
             raise ValueError("Recovery proof does not identify this restore.")
+        identity = str(uuid.UUID(proof["storeId"]))
+        if store is not None and store != identity:
+            raise ValueError("Recovery proof does not match the commissioned simulator.")
         recovery["proof"] = {**proof, "simulatorPort": port, "reason": reason}
+        recovery["commissioningAllowed"] = False
+        current.config["publicationStoreId"] = identity
         current.save()
 
 

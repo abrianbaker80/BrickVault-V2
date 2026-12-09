@@ -240,6 +240,8 @@ def backup(s, destination):
                 ),
                 "sourceInstanceId": str(uuid.UUID(s.config["id"])),
                 "marketplaceRecoveryUntil": s.config.get("marketplaceRecoveryUntil"),
+                "publicationStoreId": publication_store(s.config.get("publicationStoreId")),
+                "publicationCommissioningAllowed": may_first_commission(s.config),
                 "created": datetime.now(timezone.utc).isoformat(),
                 "dumpSha256": digest(dump),
                 "release": release_files(s),
@@ -315,6 +317,7 @@ def restore(s, source, identity, target):
             )
         lineage = str(uuid.UUID(m["workspaceId"]))
         origin = str(uuid.UUID(m["sourceInstanceId"])) if "sourceInstanceId" in m else None
+        store = publication_store(m.get("publicationStoreId"))
         s.create_db(target)
         execute(
             [
@@ -341,10 +344,40 @@ def restore(s, source, identity, target):
             receipts / (target + ".json"),
             json.dumps(
                 {"facts": m["facts"], "release": m["release"], "workspaceId": lineage,
-                 "sourceInstanceId": origin, "marketplaceRecoveryUntil": m.get("marketplaceRecoveryUntil")}
+                 "sourceInstanceId": origin, "marketplaceRecoveryUntil": m.get("marketplaceRecoveryUntil"),
+                 "publicationStoreId": store,
+                 "publicationCommissioningAllowed": m.get("publicationCommissioningAllowed") is True and store is None}
             ),
         )
         return m
+
+
+def publication_store(value):
+    if value is None:
+        return None
+    identity = uuid.UUID(value)
+    if identity.int == 0:
+        raise ValueError("Invalid commissioned publication simulator identity.")
+    return str(identity)
+
+
+def may_first_commission(config):
+    prior = config.get("publicationRecovery")
+    return config.get("publicationStoreId") is None and (prior is None or prior.get("commissioningAllowed") is True)
+
+
+def restore_publication_identity(s, proof):
+    active_store = publication_store(s.config.get("publicationStoreId"))
+    archived_store = publication_store(proof.get("publicationStoreId"))
+    if active_store is not None and archived_store is not None and active_store != archived_store:
+        raise ValueError("The recovery point names a different commissioned publication simulator.")
+    same_workspace = str(uuid.UUID(s.config.get("workspaceId", s.config["id"]))) == proof["workspaceId"]
+    store = archived_store or (active_store if same_workspace else None)
+    first = (store is None and same_workspace and proof.get("sourceInstanceId") == str(uuid.UUID(s.config["id"]))
+             and proof.get("publicationCommissioningAllowed") is True and may_first_commission(s.config)
+             and s.sql("SELECT to_regclass('brickvault.sim_publication_events') IS NOT NULL;") == "t"
+             and s.sql("SELECT NOT EXISTS (SELECT 1 FROM brickvault.sim_publication_events WHERE attempt_id IS NOT NULL);") == "t")
+    return store, first
 
 
 def activate(s, target):
@@ -366,6 +399,7 @@ def activate(s, target):
         try:
             if release_files(s) != proof["release"]:
                 raise ValueError("Restore release changed after verification.")
+            store, first = restore_publication_identity(s, proof)
             actual = signatures(s, target)
             path = receipt.with_suffix(".activation.json")
             hold = transfer(s, target, actual, proof, path)
@@ -378,7 +412,10 @@ def activate(s, target):
                 s.config["marketplaceRecoveryUntil"] = hold
             # A snapshot may predate an effect that the external store already applied.
             (s.path / "publication-simulator.json").unlink(missing_ok=True)
-            s.config["publicationRecovery"] = {"generation": str(uuid.uuid4()), "target": target}
+            s.config["publicationRecovery"] = {"generation": str(uuid.uuid4()), "target": target, "commissioningAllowed": first}
+            s.config.pop("publicationStoreId", None)
+            if store is not None:
+                s.config["publicationStoreId"] = store
             s.config["workspaceId"] = proof["workspaceId"]
             s.config["database"] = target
             s.save()

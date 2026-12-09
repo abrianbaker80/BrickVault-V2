@@ -237,8 +237,13 @@ class Instance:
         }
         if "marketplaceRecoveryUntil" in self.config:
             environment["BV_MARKETPLACE_RECOVERY_UNTIL"] = self.config["marketplaceRecoveryUntil"]
+        if "publicationStoreId" in self.config:
+            environment["BV_PUBLICATION_STORE_ID"] = str(uuid.UUID(self.config["publicationStoreId"]))
         if "publicationRecovery" in self.config:
-            environment["BV_PUBLICATION_GENERATION"] = str(uuid.UUID(self.config["publicationRecovery"]["generation"]))
+            recovery = self.config["publicationRecovery"]
+            environment["BV_PUBLICATION_GENERATION"] = str(uuid.UUID(recovery["generation"]))
+            if recovery.get("commissioningAllowed") is True:
+                environment["BV_PUBLICATION_ALLOW_FIRST_COMMISSION"] = "true"
         if role == "bv_api":
             from inventory_reconciliation_worker import SETTINGS
 

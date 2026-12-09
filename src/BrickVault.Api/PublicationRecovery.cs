@@ -32,6 +32,12 @@ internal sealed partial class Publication
         var reason = Environment.GetEnvironmentVariable("BV_PUBLICATION_RECOVERY_REASON");
         if (!Guid.TryParseExact(RestoreGeneration, "D", out var generation) || !PublicationRules.ValidReason(reason))
             throw new StartupFault("restore_generation_and_reason_required");
+        var stored = Environment.GetEnvironmentVariable("BV_PUBLICATION_STORE_ID");
+        var commissioning = stored is null && Environment.GetEnvironmentVariable("BV_PUBLICATION_ALLOW_FIRST_COMMISSION") == "true";
+        var expectedStore = Guid.Empty;
+        if (!commissioning && (!Guid.TryParseExact(stored, "D", out expectedStore) || expectedStore == Guid.Empty))
+            throw new StartupFault("restored_simulator_identity_unknown");
+
         await using var connection = await db.OpenConnectionAsync(token);
         await using var tx = await connection.BeginTransactionAsync(token);
         await using var lease = Query(connection, tx, "SELECT pg_try_advisory_xact_lock(471139,69)");
@@ -40,7 +46,9 @@ internal sealed partial class Publication
         var admission = new MarketplaceAdmission(db);
         using var store = new SimulatedStoreClient(port, admission);
         var before = await ReadStoreCheckpoint(store, token);
-        using var orders = new SimulatedOrderClient(port, admission, MarketplaceCallKind.Confirmation);
+        if (commissioning ? before.ReceivedWrites != 0 : before.StoreId != expectedStore)
+            throw new StartupFault("restored_simulator_identity_mismatch");
+        using var orders = new SimulatedOrderClient(port, admission, MarketplaceCallKind.Confirmation, before.StoreId);
         var scan = await new OrderDiscovery(db).Discover(Guid.NewGuid(), orders, token);
         var snapshot = await new PublicationWire(store).Read(token);
         if (scan.Status != "complete" || snapshot.Failure is not null || snapshot.StoreId != before.StoreId ||
