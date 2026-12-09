@@ -40,9 +40,12 @@ def configure_publication(instance, port=None):
                 raise ValueError("Choose an unprivileged simulator port.")
             current = Instance(instance.path)
             recovery = current.config.get("publicationRecovery")
+            commissioned = current.config.get("publicationStoreId")
+            if recovery is not None and commissioned is None:
+                raise ValueError("Qualify the restored publisher to record its commissioned simulator before enabling it.")
             identity = str(uuid.UUID(execute([DOTNET, current.path / "release/BrickVault.Api.dll", "identify-publication-simulator",
                                               "--port", str(port)], env=current.app_env("bv_worker"), cwd=current.path / "release")))
-            if current.config.get("publicationStoreId", identity) != identity:
+            if commissioned is not None and commissioned != identity:
                 raise ValueError("The simulator does not match the store previously commissioned for this instance.")
             target = {"simulatorPort": port, "storeId": identity}
             if recovery is not None:

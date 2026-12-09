@@ -129,6 +129,13 @@ def qualify_first_commission(lab, port, browser):
             virgin = PublicationStore()
             args = ("--prior-publisher-stopped", "--reason", "Verified first commissioning after recovery")
             with simulator(used) as used_port:
+                unqualified = Instance(recovered.path)
+                unqualified.config["publicationRecovery"]["proof"] = {"storeId": used.store_id, "simulatorPort": used_port}
+                unqualified.save()
+                denied(recovered, "configure-publication", "--simulator-port", str(used_port))
+                assert not used.requests
+                del unqualified.config["publicationRecovery"]["proof"]
+                unqualified.save()
                 denied(recovered, "qualify-restored-publisher", "--simulator-port", str(used_port), *args)
                 assert current.call(f"{PAGE}/{intent}")["state"] == "queued"
             with simulator(virgin) as fresh_port:

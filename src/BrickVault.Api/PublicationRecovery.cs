@@ -12,10 +12,14 @@ internal sealed partial class Publication
         Guid? requiredStore = null)
     {
         var (bytes, failure) = await simulator.Read("simulator/checkpoint", MarketplaceCallKind.Confirmation, token, requiredStore);
+        if (failure == "simulator_identity_unverified")
+            throw new StartupFault("restored_simulator_identity_mismatch");
         if (failure is not null || bytes is null) throw new StartupFault("simulator_checkpoint_unavailable");
         using var document = JsonDocument.Parse(bytes, new JsonDocumentOptions { AllowDuplicateProperties = false });
-        var data = document.RootElement.GetProperty("data");
+        var root = document.RootElement;
+        var data = root.GetProperty("data");
         if (!data.GetProperty("storeId").TryGetGuid(out var id) || id == Guid.Empty ||
+            !root.GetProperty("meta").GetProperty("simulator_id").TryGetGuid(out var stampedId) || stampedId != id ||
             !data.GetProperty("receivedWrites").TryGetInt64(out var writes) || writes < 0 ||
             !data.GetProperty("pendingWrites").TryGetInt32(out var pending) || pending != 0)
             throw new StartupFault("simulator_quiescence_unverified");
@@ -46,7 +50,7 @@ internal sealed partial class Publication
 
         var admission = new MarketplaceAdmission(db);
         using var store = new SimulatedStoreClient(port, admission);
-        var before = await ReadStoreCheckpoint(store, token);
+        var before = await ReadStoreCheckpoint(store, token, commissioning ? null : expectedStore);
         if (commissioning ? before.ReceivedWrites != 0 : before.StoreId != expectedStore)
             throw new StartupFault("restored_simulator_identity_mismatch");
         using var orders = new SimulatedOrderClient(port, admission, MarketplaceCallKind.Confirmation, before.StoreId);
