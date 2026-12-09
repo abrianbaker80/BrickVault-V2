@@ -71,7 +71,9 @@ internal sealed record StockHoldPositionSnapshot(string Scope, DateTime AsOf, bo
     int CatalogRevision, CatalogRow CurrentCatalog, int LedgerQuantity, int OfferBackedQuantity,
     int ReservedQuantity, int FreeQuantity, int AvailableToHoldQuantity, Guid? ShortageId, Guid? LatestObservationId,
     IReadOnlyList<StockHoldRow> Holds, Guid? NextAfter,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? QuarantinedQuantity = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? QuarantinedQuantity = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? BuyerReservedQuantity = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? CustomerDemandPriority = null);
 internal sealed record StockHoldReleaseRow(Guid Id, Guid CommandId, Guid CorrelationId, int Quantity, string Reason,
     Guid? ShortageId, Guid? ExpectedObservationId, DateTime ReleasedAt, Guid PurchaseId, int ExpectedPurchaseRevision);
 internal sealed record StockHoldReleasePage(string Scope, DateTime AsOf, bool Complete, Guid HoldId,

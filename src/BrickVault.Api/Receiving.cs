@@ -214,7 +214,8 @@ internal sealed class Receiving(NpgsqlDataSource db)
                 COALESCE((SELECT sum(b.quantity) FROM brickvault.current_offer_backing b WHERE b.placement_id=p.id),0)::integer,
                 c.integration_eligible AND c.revision=p.catalog_revision AND (c.item_type<>'set' OR contents.set_contents IS NOT NULL)
                     AND NOT EXISTS (SELECT 1 FROM brickvault.stock_shortage_cases sc WHERE sc.position_id=p.id AND sc.resolved_by_command_id IS NULL),
-                COALESCE((SELECT sum(h.remaining_quantity) FROM brickvault.current_build_holds h WHERE h.position_id=p.id),0)::integer,
+                (COALESCE((SELECT sum(h.remaining_quantity) FROM brickvault.current_build_holds h WHERE h.position_id=p.id),0)
+                    + COALESCE((SELECT b.quantity FROM brickvault.current_buyer_reservation_totals b WHERE b.position_id=p.id),0))::integer,
                 COALESCE((SELECT q.quantity FROM brickvault.current_position_quarantine q WHERE q.position_id=p.id),0),contents.set_contents
             FROM brickvault.current_placement_stock p JOIN brickvault.catalog c ON c.id=p.catalog_id
             LEFT JOIN brickvault.position_set_contents contents ON contents.position_id=p.id

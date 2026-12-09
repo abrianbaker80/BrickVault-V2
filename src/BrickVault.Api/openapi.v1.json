@@ -1662,6 +1662,12 @@
               "type": "boolean"
             },
             "description": "Include quarantine quantities or recorded quarantine events for this scope."
+          },
+          {
+            "name": "buyerDemand",
+            "in": "query",
+            "schema": {"type":"boolean"},
+            "description": "Set to true to read buyer reservations and demand priority alongside named project holds. A retained client receives 426 for affected positions."
           }
         ],
         "description": "Read a selected position's reservations, shortage frontier and paged hold history as of one consistent snapshot.",
@@ -2685,6 +2691,12 @@
           },
           {
             "$ref": "#/components/parameters/SetContents"
+          },
+          {
+            "name": "buyerDemand",
+            "in": "query",
+            "schema": {"type":"boolean"},
+            "description": "Include buyer reservations separately from named project holds. Use true to read a receipt lot with buyer reservations."
           }
         ],
         "responses": {
@@ -5870,6 +5882,101 @@
           }
         }
       }
+    },
+    "/api/v1/marketplace/orders/{orderId}/customer-demand": {
+      "get": {
+        "operationId": "customerDemand",
+        "description": "Read the current buyer obligations, reservations, shortfalls and named hold choices for one simulated order.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "orderId",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/DiscoveredOrderId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomerDemandPage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/marketplace/customer-demand/release-hold": {
+      "post": {
+        "operationId": "releaseCustomerDemandHold",
+        "description": "Release the exact selected project quantity and atomically reserve safely available units to the reviewed buyer line.",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Workspace-Id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-CSRF-Token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReleaseCustomerDemandHoldCommand"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StockHoldReceipt"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -8839,7 +8946,16 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 1000000,
-            "description": "Physical quantity less active build holds and quarantined pieces. Includes existing offer backing. Reading an affected position requires quarantine=true."
+            "description": "Physical quantity less active build holds, buyer reservations and quarantined pieces. Includes existing offer backing."
+          },
+          "buyerReservedQuantity": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Reserved for buyers, separate from reservedQuantity for named project holds. Returned when buyerDemand=true."
+          },
+          "customerDemandPriority": {
+            "type": "boolean",
+            "description": "Whether buyer demand currently fences new project holds at this position. Returned when buyerDemand=true."
           },
           "availableToHoldQuantity": {
             "type": "integer",
@@ -11045,6 +11161,11 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 1000000
+          },
+          "buyerReservedQuantity": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Quantity reserved for buyers. Returned when buyerDemand=true."
           },
           "freeToBackQuantity": {
             "type": "integer",
@@ -16606,6 +16727,377 @@
           "source",
           "orderId",
           "revision",
+          "lines"
+        ],
+        "additionalProperties": false
+      },
+      "ReleaseCustomerDemandHoldCommand": {
+        "type": "object",
+        "properties": {
+          "commandId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "orderId": {
+            "$ref": "#/components/schemas/DiscoveredOrderId"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "inventoryId": {
+            "$ref": "#/components/schemas/DiscoveredOrderId"
+          },
+          "selectionToken": {
+            "type": "string",
+            "pattern": "^[0-9A-F]{64}$"
+          },
+          "holdId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "quantity": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000000
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "commandId",
+          "orderId",
+          "revision",
+          "inventoryId",
+          "selectionToken",
+          "holdId",
+          "quantity",
+          "reason"
+        ],
+        "additionalProperties": false
+      },
+      "CustomerDemandHold": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "purpose": {
+            "type": "string"
+          },
+          "remainingQuantity": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "id",
+          "purpose",
+          "remainingQuantity"
+        ],
+        "additionalProperties": false
+      },
+      "CustomerDemandPosition": {
+        "type": "object",
+        "properties": {
+          "positionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "purchaseId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "deliveryId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "locationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "locationCode": {
+            "type": "string"
+          },
+          "physicalQuantity": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "observedQuantity": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "offerBackedQuantity": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "buyerReservedQuantity": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "totalBuyerReservedQuantity": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "shortageId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "observationId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "projectHolds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CustomerDemandHold"
+            }
+          }
+        },
+        "required": [
+          "positionId",
+          "purchaseId",
+          "deliveryId",
+          "locationId",
+          "locationCode",
+          "physicalQuantity",
+          "observedQuantity",
+          "offerBackedQuantity",
+          "buyerReservedQuantity",
+          "totalBuyerReservedQuantity",
+          "shortageId",
+          "observationId",
+          "projectHolds"
+        ],
+        "additionalProperties": false
+      },
+      "CustomerDemandHoldRelease": {
+        "type": "object",
+        "properties": {
+          "commandId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "holdId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "releaseId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "eventId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "quantity": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "allocatedQuantity": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "positionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "recordedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "commandId",
+          "holdId",
+          "releaseId",
+          "eventId",
+          "quantity",
+          "allocatedQuantity",
+          "positionId",
+          "recordedAt"
+        ],
+        "additionalProperties": false
+      },
+      "CustomerDemandLine": {
+        "type": "object",
+        "properties": {
+          "inventoryId": {
+            "$ref": "#/components/schemas/DiscoveredOrderId"
+          },
+          "quantity": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "review",
+              "cancelled"
+            ]
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "bindingId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "offerId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "backedQuantity": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "shortfallQuantity": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "positions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CustomerDemandPosition"
+            }
+          },
+          "selectionToken": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9A-F]{64}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "lastHoldRelease": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CustomerDemandHoldRelease"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "eventId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "intakeEventId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "inventoryId",
+          "quantity",
+          "status",
+          "reason",
+          "bindingId",
+          "offerId",
+          "backedQuantity",
+          "shortfallQuantity",
+          "positions",
+          "selectionToken",
+          "lastHoldRelease",
+          "eventId",
+          "intakeEventId"
+        ],
+        "additionalProperties": false
+      },
+      "CustomerDemandPage": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "const": "bricklink-simulator",
+            "type": "string"
+          },
+          "orderId": {
+            "$ref": "#/components/schemas/DiscoveredOrderId"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "providerStatus": {
+            "type": "string"
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CustomerDemandLine"
+            }
+          }
+        },
+        "required": [
+          "source",
+          "orderId",
+          "revision",
+          "providerStatus",
           "lines"
         ],
         "additionalProperties": false

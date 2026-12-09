@@ -44,6 +44,7 @@ internal static class Worker
                     lastMaintenance = DateTimeOffset.UtcNow;
                 }
                 var didWork = await ProcessOne(connection, tx, token);
+                if (!didWork) didWork = await CustomerDemand.ProcessPending(connection, tx, token);
                 await tx.CommitAsync(token);
                 if (!didWork) await Task.Delay(1000, token);
             }

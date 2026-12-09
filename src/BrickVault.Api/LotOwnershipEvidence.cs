@@ -76,6 +76,7 @@ internal sealed partial class LotOwnership
             sc.set_contents IS NOT DISTINCT FROM o.set_contents AND
             p.quantity >= (SELECT sum(other.quantity) FROM brickvault.current_offer_backing other WHERE other.placement_id=p.id)
                 + COALESCE((SELECT sum(remaining_quantity) FROM brickvault.current_build_holds WHERE position_id=p.id),0)
+                + COALESCE((SELECT quantity FROM brickvault.current_buyer_reservation_totals WHERE position_id=p.id),0)
                 + COALESCE((SELECT quantity FROM brickvault.current_position_quarantine WHERE position_id=p.id),0) AND
             NOT EXISTS (SELECT 1 FROM brickvault.stock_shortage_cases WHERE position_id=p.id AND resolved_by_command_id IS NULL)
         FROM brickvault.current_offer_backing b JOIN brickvault.current_placement_stock p ON p.id=b.placement_id
@@ -84,6 +85,19 @@ internal sealed partial class LotOwnership
         WHERE b.offer_id=ANY($1::uuid[]) ORDER BY b.offer_id,p.purchase_id,p.id
         """, row => new BackingEvidence(row.GetGuid(0), new(row.GetGuid(1), row.GetGuid(2), row.GetGuid(3), row.GetGuid(4),
             row.GetString(5), row.GetInt32(6)), row.GetBoolean(7)), token, offers);
+
+    private static Task<List<(string Lot, BackingEvidence Share)>> BuyerBacking(NpgsqlConnection connection, NpgsqlTransaction tx,
+        long orderId, Guid[] offers, CancellationToken token) => offers.Length == 0
+        ? Task.FromResult(new List<(string Lot, BackingEvidence Share)>()) : Rows(connection, tx, """
+            SELECT r.inventory_id::text,r.offer_id,p.purchase_id,p.delivery_id,p.id,p.location_id,l.code,r.quantity,
+                p.catalog_id=o.catalog_id AND p.catalog_revision=o.catalog_revision AND
+                sc.set_contents IS NOT DISTINCT FROM o.set_contents AND p.quantity>=r.quantity
+            FROM brickvault.current_buyer_reservations r JOIN brickvault.current_placement_stock p ON p.id=r.position_id
+            JOIN brickvault.offers o ON o.id=r.offer_id JOIN brickvault.locations l ON l.id=p.location_id
+            LEFT JOIN brickvault.position_set_contents sc ON sc.position_id=p.id
+            WHERE r.order_id=$1 AND r.offer_id=ANY($2::uuid[]) ORDER BY r.inventory_id,p.purchase_id,p.id
+            """, row => (row.GetString(0), new BackingEvidence(row.GetGuid(1), new(row.GetGuid(2), row.GetGuid(3), row.GetGuid(4),
+                row.GetGuid(5), row.GetString(6), row.GetInt32(7)), row.GetBoolean(8))), token, orderId, offers);
 
     private static Task<List<LotOwnershipBinding>> Bindings(NpgsqlConnection connection, NpgsqlTransaction tx,
         long[] inventoryIds, CancellationToken token) => Rows(connection, tx, """
@@ -129,8 +143,8 @@ internal sealed partial class LotOwnership
         """, row => (Id: row.GetGuid(0), Catalog: new CurrentCatalog(row.GetGuid(1), row.GetInt32(2), row.GetInt32(3), row.GetBoolean(4))),
         token, offers)).ToDictionary(row => row.Id, row => row.Catalog);
 
-    private static async Task<List<OrderLotOwnershipLine>> OrderLines(NpgsqlConnection connection, NpgsqlTransaction tx, long orderId,
-        OrderRevision order, IReadOnlyList<OrderRevisionLine> lines, CancellationToken token)
+    internal static async Task<List<OrderLotOwnershipLine>> OrderLines(NpgsqlConnection connection, NpgsqlTransaction tx, long orderId,
+        OrderRevision order, IReadOnlyList<OrderRevisionLine> lines, CancellationToken token, bool useSavedResolution = true)
     {
         if (lines.Count == 0) return [];
         var ids = lines.Select(line => long.Parse(line.InventoryId, System.Globalization.CultureInfo.InvariantCulture)).ToArray();
@@ -152,18 +166,21 @@ internal sealed partial class LotOwnership
             : original[line.InventoryId]);
         var offerIds = matched.Values.Where(bindings => bindings.Count == 1).Select(bindings => bindings[0].OfferId).Distinct().ToArray();
         var current = (await CurrentBacking(connection, tx, offerIds, token)).ToLookup(position => position.OfferId);
+        var buyer = (await BuyerBacking(connection, tx, orderId, offerIds, token)).ToLookup(share => share.Lot, share => share.Share);
         var catalogs = await ReadCatalogs(connection, tx, offerIds, token);
         return lines.Select(line =>
         {
             stored.TryGetValue(line.InventoryId, out var saved);
-            if (saved?.State == "resolved")
+            if (useSavedResolution && saved?.State == "resolved")
                 return new OrderLotOwnershipLine(line.InventoryId, line.Quantity, "resolved", null, null,
                     history[line.InventoryId].Single(binding => binding.Id == saved.BindingId), saved.Backing, saved);
 
             var eligible = matched[line.InventoryId];
             var binding = eligible.Count == 1 ? eligible[0] : null;
-            var positions = binding is null ? [] : current[binding.OfferId].ToArray();
-            var backing = positions.Select(position => position.Backing).ToArray();
+            var positions = binding is null ? [] : current[binding.OfferId].Concat(buyer[line.InventoryId].Where(share => share.OfferId == binding.OfferId)).ToArray();
+            var backing = positions.GroupBy(position => position.Backing.PositionId)
+                .Select(source => source.First().Backing with { Quantity = source.Sum(position => position.Backing.Quantity) })
+                .OrderBy(position => position.PurchaseId).ThenBy(position => position.PositionId).ToArray();
             var amendment = amendments.Change(line.InventoryId);
             var reason = timeReason ?? (eligible.Count > 1 ? "ambiguous_binding" : binding is null
                 ? amendment is null ? "no_historical_binding" : "amendment_time_unverified" :

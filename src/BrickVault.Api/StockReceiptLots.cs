@@ -20,13 +20,14 @@ internal sealed record StockReceiptLot(string Scope, DateTime AsOf, bool Complet
     string? NextPositionAfter, string? NextEventAfter,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? QuarantinedQuantity = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DeliveryRecoveryTotals? RecoveryTotals = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] LayerPartOut? PartOut = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] LayerPartOut? PartOut = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? BuyerReservedQuantity = null);
 
 internal sealed class StockReceiptLots(NpgsqlDataSource db)
 {
     public async Task<StockReceiptLot> Read(Guid deliveryId, string? positionAfter, string? eventAfter, int positionLimit,
         int eventLimit, CancellationToken token, bool withdrawals = false, bool quarantine = false, bool closures = false,
-        bool recoveries = false, bool partOuts = false)
+        bool recoveries = false, bool partOuts = false, bool buyerDemand = false)
     {
         if (positionLimit is < 1 or > 100 || eventLimit is < 1 or > 100)
             throw new Fault(400, "invalid_lot_page", "Choose page sizes from 1 to 100.");
@@ -100,15 +101,18 @@ internal sealed class StockReceiptLots(NpgsqlDataSource db)
                 COALESCE(sum(h.quantity),0)::integer,
                 COALESCE(sum(CASE WHEN c.integration_eligible AND c.revision=s.catalog_revision AND sc.id IS NULL
                     AND (c.item_type<>'set' OR contents.set_contents IS NOT NULL)
-                    THEN s.quantity-COALESCE(b.quantity,0)-COALESCE(h.quantity,0)-COALESCE(q.quantity,0) ELSE 0 END),0)::integer,
-                COALESCE(sum(q.quantity),0)::integer
+                    THEN s.quantity-COALESCE(b.quantity,0)-COALESCE(h.quantity,0)-COALESCE(q.quantity,0)-COALESCE(buyer.quantity,0) ELSE 0 END),0)::integer,
+                COALESCE(sum(q.quantity),0)::integer,COALESCE(sum(buyer.quantity),0)::integer
             FROM stock s JOIN brickvault.catalog c ON c.id=s.catalog_id
             LEFT JOIN brickvault.position_set_contents contents ON contents.position_id=s.id
             LEFT JOIN brickvault.stock_shortage_cases sc ON sc.position_id=s.id AND sc.resolved_by_command_id IS NULL
             LEFT JOIN backing b ON b.placement_id=s.id LEFT JOIN held h ON h.position_id=s.id
+            LEFT JOIN brickvault.current_buyer_reservation_totals buyer ON buyer.position_id=s.id
             LEFT JOIN brickvault.current_position_quarantine q ON q.position_id=s.id
             """, r => (Positions: r.GetInt32(0), Positioned: r.GetInt32(1), Backed: r.GetInt32(2),
-                Held: r.GetInt32(3), Free: r.GetInt32(4), Quarantined: r.GetInt32(5)), token, deliveryId)).Single();
+                Held: r.GetInt32(3), Free: r.GetInt32(4), Quarantined: r.GetInt32(5), BuyerReserved: r.GetInt32(6)), token, deliveryId)).Single();
+        if (!buyerDemand && totals.BuyerReserved > 0)
+            throw new Fault(426, "buyer_demand_client_upgrade_required", "Update Workbench to review buyer reservations against this receipt lot.");
         var positions = await Rows(connection, tx, "SELECT " + PositionRows.RegisterSelect + "\n" +
             PositionRows.RegisterFrom + "\nWHERE p.delivery_id=$1 AND ($2::uuid IS NULL OR p.id>$2) ORDER BY p.id LIMIT $3",
             r => PositionRows.ReadRegister(r, quarantine), token, deliveryId,
@@ -152,7 +156,7 @@ internal sealed class StockReceiptLots(NpgsqlDataSource db)
                 ? new StockReceiptLotEvent(row.PositionId, -row.Event.OfferBackedDelta,
                     row.Event with { PhysicalDelta = 0, OfferBackedDelta = 0 })
                 : new StockReceiptLotEvent(row.PositionId, 0, row.Event)).ToList(), nextPosition, nextEvent,
-            quarantine ? totals.Quarantined : null, evidence.Recovery, evidence.Transformed);
+            quarantine ? totals.Quarantined : null, evidence.Recovery, evidence.Transformed, buyerDemand ? totals.BuyerReserved : null);
     }
 
     private static string[]? ScopedCursor(string? cursor, Guid deliveryId, int revision, int size)
