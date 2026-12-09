@@ -108,7 +108,7 @@ class SimulatedStore:
             for scope, (lot_id, description) in SCOPES.items():
                 if path != f"{PATH}?status={scope}":
                     continue
-                if scope in self.unavailable or (scope == "Y" and self.readback_state == "incomplete"):
+                if scope in self.unavailable or (scope == "S" and self.readback_state == "incomplete"):
                     return 503, {"meta": {"code": 503, "message": "SERVICE_UNAVAILABLE"}}
                 if self.readback_state is not None:
                     lots = self.readback_lots() if scope == "Y" else []

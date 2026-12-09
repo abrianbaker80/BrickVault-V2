@@ -17,7 +17,7 @@ The four available listings for used, complete set `LAB-READBACK-56` start with 
 
 Order 71056 purchases one box-only copy. The order reserves one unit of lot 41563 against its receipt. The next simulator sweep reports three for that listing. The other three listings keep their opening quantities, prices, and purchase identities.
 
-On a complete sweep, a missing ID appears as **Missing from complete sweep**. In the consolidation example, lot 41563 gains the five units formerly listed under 41564. Workbench shows both discrepancies and retains both bindings. If the available inventory request fails, all four quantities are unknown for that attempt. Earlier observations remain individually available in history.
+On a complete sweep, a missing ID appears as **Missing from complete sweep**. In the consolidation example, lot 41563 gains the five units formerly listed under 41564. Workbench shows both discrepancies and retains both bindings. In the incomplete example, the simulator returns three available lots, then the stockroom request fails. Workbench keeps the three observed quantities. The fourth listing has an unknown quantity and price for that attempt. Earlier observations remain individually available in history.
 
 The expected quantity uses current backed stock when the bound lot originally accounted for all of its offer's backing. An offer with an uncertain quantity basis needs review. Listing prices are dated observations. Observations saved before schema 24 have an unknown unit price. The comparison issues no store writes.
 

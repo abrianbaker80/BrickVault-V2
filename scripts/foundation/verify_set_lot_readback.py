@@ -79,13 +79,16 @@ def comparison(client, sweep, bindings, *, sold=False, current=False):
     return rows
 
 
-def check_observed(rows, *, sold=False, drift=False, consolidation=False):
+def check_observed(rows, *, sold=False, drift=False, consolidation=False, incomplete=False):
     merged_quantity = next(lot.quantity for lot in READBACK_LOTS if str(lot.inventory_id) == MISSING)
     for lot in READBACK_LOTS:
         key = str(lot.inventory_id)
         row = rows[key]
+        issues = {"incomplete_sweep"} if incomplete else set()
         if consolidation and key == MISSING:
-            assert row["state"] == "missing" and row["issues"] == ["lot_not_observed"] and row["lot"] is None, row
+            assert row["state"] == ("unverified" if incomplete else "missing"), row
+            assert row["lot"] is None and row["observedAt"] is None, row
+            assert set(row["issues"]) == issues | {"lot_not_observed"}, row
             continue
         assert row["observedAt"] and row["lot"]["inventoryId"] == key
         assert (row["lot"]["itemNumber"], row["lot"]["itemType"], row["lot"]["scope"],
@@ -95,12 +98,12 @@ def check_observed(rows, *, sold=False, drift=False, consolidation=False):
             expected_quantity += merged_quantity
         assert row["lot"]["quantity"] == expected_quantity, row
         assert row["lot"]["description"] == (READBACK_DRIFT if drift and key == SOLD else lot.description), row
-        issues = set()
         if drift and key == SOLD:
             issues.add("description_mismatch")
         if expected_quantity != row["expected"]["quantity"]:
             issues.add("quantity_mismatch")
-        assert row["state"] == ("mismatch" if issues else "matched") and set(row["issues"]) == issues, row
+        state = "mismatch" if issues else "matched"
+        assert row["state"] == ("unverified" if incomplete else state) and set(row["issues"]) == issues, row
 
 
 def accept_set_sale(instance, client, binding):
@@ -161,9 +164,12 @@ def exercise(instance, client):
                        consolidation=True)
 
         incomplete, incomplete_attempt = sweep("incomplete", "incomplete")
-        assert [(s["scope"], s["status"]) for s in incomplete_attempt["scopes"]] == [("Y", "failed"), ("S", "unread")]
-        for row in comparison(client, incomplete, bindings, sold=True, current=True).values():
-            assert row["state"] == "unverified" and row["issues"] == ["incomplete_sweep"] and row["lot"] is None, row
+        assert [(s["scope"], s["status"], s["lotCount"]) for s in incomplete_attempt["scopes"]] == [
+            ("Y", "read", 3), ("S", "failed", None)]
+        partial = comparison(client, incomplete, bindings, sold=True, current=True)
+        check_observed(partial, sold=True, drift=True, consolidation=True, incomplete=True)
+        assert {key: row["observedAt"] for key, row in partial.items() if row["lot"] is not None} == {
+            key: incomplete_attempt["scopes"][0]["observedAt"] for key in bindings if key != MISSING}
         check_observed(comparison(client, baseline, bindings, sold=True))
         assert detail(client, baseline) == original_observation
         first = client.call(f"{READBACK}?sweepId={sale}&limit=2")
@@ -173,7 +179,7 @@ def exercise(instance, client):
         for inventory_id, binding in bindings.items():
             assert selection(client, inventory_id, binding["offerId"])["bindings"] == [binding]
         assert observe(instance, port, incomplete) == incomplete_attempt
-        assert store.requests == [("GET", f"{PATH}?status={scope}", "127.0.0.1") for scope in "YSYSYSYSY"]
+        assert store.requests == [("GET", f"{PATH}?status={scope}", "127.0.0.1") for _ in range(5) for scope in ("Y", "S")]
         assert row_signatures(instance, instance.database, stable_tables) == after_sale
 
 
