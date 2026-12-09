@@ -9338,6 +9338,10 @@
           },
           "quarantineBlocksLoss": {
             "type": "boolean"
+          },
+          "buyerReservedQuantity": {
+            "type": "integer",
+            "minimum": 1
           }
         },
         "required": [
@@ -11438,6 +11442,10 @@
               "null"
             ],
             "format": "uuid"
+          },
+          "buyerReservedQuantity": {
+            "type": "integer",
+            "minimum": 1
           }
         },
         "required": [
@@ -11821,6 +11829,10 @@
           "unavailableQuantity": {
             "type": "integer",
             "minimum": 0
+          },
+          "buyerReservedQuantity": {
+            "type": "integer",
+            "minimum": 1
           }
         },
         "required": [
@@ -11987,6 +11999,10 @@
           "unavailableQuantity": {
             "type": "integer",
             "minimum": 0
+          },
+          "buyerReservedQuantity": {
+            "type": "integer",
+            "minimum": 1
           }
         },
         "required": [
@@ -13368,6 +13384,10 @@
               "null"
             ],
             "format": "uuid"
+          },
+          "buyerReservedQuantity": {
+            "type": "integer",
+            "minimum": 1
           }
         },
         "required": [

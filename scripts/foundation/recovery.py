@@ -74,6 +74,10 @@ SCHEMA_FACTS[21] = SCHEMA_FACTS[20] + (
 SCHEMA_FACTS[22] = SCHEMA_FACTS[21] + (
     "sim_lot_bindings", "sim_lot_binding_retirements", "sim_order_lot_resolutions",
 )
+SCHEMA_FACTS[23] = SCHEMA_FACTS[22] + (
+    "sim_customer_demand_events", "sim_customer_demand_allocations", "sim_customer_demand_frontiers",
+)
+
 
 # Only the stopped-copy upgrade uses these column introductions to reconstruct
 # the historical row shape. Backups and restores sign every current column.

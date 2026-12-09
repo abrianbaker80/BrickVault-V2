@@ -26,7 +26,7 @@ internal sealed class StockAdjustmentReviews(NpgsqlDataSource db)
                     WHERE h.position_id=p.id),0)::integer,
                 offers.backed,offers.entries,
                 COALESCE((SELECT q.quantity FROM brickvault.current_position_quarantine q WHERE q.position_id=p.id),0),
-                offers.has_protected_backing
+                offers.has_protected_backing, COALESCE((SELECT quantity FROM brickvault.current_buyer_reservation_totals WHERE position_id=p.id),0)
             FROM brickvault.current_placement_stock p
             JOIN brickvault.locations l ON l.id=p.location_id
             JOIN brickvault.purchases buy ON buy.id=p.purchase_id
@@ -45,7 +45,7 @@ internal sealed class StockAdjustmentReviews(NpgsqlDataSource db)
                 Receipt: new AdjustmentReceiptEvidence(r.GetGuid(8), r.GetString(9), r.GetInt32(10), Optional<int>(r, 11),
                     r.GetString(12), r.GetGuid(13), r.GetGuid(14), r.GetInt32(15)),
                 Case: Optional<Guid>(r, 16), Protected: r.GetInt32(17), Backed: r.GetInt32(18), OfferCount: r.GetInt32(19),
-                Quarantined: r.GetInt32(20), HasProtectedBacking: r.GetBoolean(21)),
+                Quarantined: r.GetInt32(20), HasProtectedBacking: r.GetBoolean(21), Buyer: r.GetInt32(22)),
             token, positionId, locationId, caseId);
         if (rows.Count == 0)
             throw new Fault(404, "unknown_adjustment_position", "No receipt position with that identifier belongs to this bin.");
@@ -86,13 +86,13 @@ internal sealed class StockAdjustmentReviews(NpgsqlDataSource db)
         var hasQuarantine = position.Quarantined > 0;
         // An aggregate shortage cannot show how many quarantined units would remain after posting.
         int? capacity = hasQuarantine && loss > 0 ? null :
-            Math.Max(0, afterLoss - position.Protected - position.Quarantined);
+            Math.Max(0, afterLoss - position.Protected - position.Buyer - position.Quarantined);
         int? minimumReduction = capacity is int knownCapacity ? Math.Max(0, position.Backed - knownCapacity) : null;
         return new StockAdjustmentReview("stock-adjustment-review", position.AsOf, true, position.Location,
             positionId, caseId, position.Purchase, position.Revision, position.Receipt, latest, position.Ledger,
             loss, afterLoss, position.Protected, Math.Max(0, position.Protected - afterLoss), position.Backed,
             position.OfferCount, capacity, minimumReduction, offers, next,
-            quarantine ? position.Quarantined : null, quarantine ? hasQuarantine : null);
+            quarantine ? position.Quarantined : null, quarantine ? hasQuarantine : null, BuyerStockProjection.Positive(position.Buyer));
     }
 
     private static async Task<Guid?> CheckCursor(NpgsqlConnection connection, NpgsqlTransaction tx,

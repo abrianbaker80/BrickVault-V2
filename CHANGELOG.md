@@ -2,6 +2,8 @@
 
 ## M4 BrickLink observations
 
+- Accepted simulated orders reserve eligible receipt stock. Workbench shows buyer shortfalls separately from count discrepancies and lets an operator choose a named build hold and exact release quantity. [Customer reservations](docs/verification/m4-customer-demand.md)
+
 - Operators can confirm which local offer owns a simulated marketplace lot, retire the link, and trace a dated order line to its receipt positions. Saved order evidence survives later transfers. [Lot ownership](docs/verification/m4-lot-ownership.md)
 
 - Select a discovered order to see its accepted header, item batches, lot quantities and original prices. Workbench keeps each amendment and shows the last accepted contents when a read needs review. [Order contents](docs/verification/m4-order-revisions.md)

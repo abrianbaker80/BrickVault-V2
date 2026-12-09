@@ -212,7 +212,7 @@ try
     api.MapPost("/receiving/holds/release", (HttpContext c, CancellationToken ct) => Save<StockHoldReleaseCommand>(c, holds.Save, ct));
     api.MapGet("/receiving/bins/{locationId:guid}/positions/{positionId:guid}/shortages/{caseId:guid}/adjustment-review",
         (Guid locationId, Guid positionId, Guid caseId, string? after, int? limit, bool? quarantine, bool? draftEligibility, CancellationToken ct) =>
-            adjustmentReviews.Read(locationId, positionId, caseId, after, limit ?? 25, ct, quarantine == true, draftEligibility == true)).WithOfferPrices();
+            adjustmentReviews.Read(locationId, positionId, caseId, after, limit ?? 25, ct, quarantine == true, draftEligibility == true)).WithOfferPrices().WithBuyerStock();
     api.MapGet("/receiving/bins/{locationId:guid}/counts",
         (Guid locationId, Guid? positionId, Guid? after, int? limit, Guid? observationId, Guid? commandId, bool? closures,
             CancellationToken ct) => counts.Snapshot(locationId, ct, positionId, after, limit ?? 25, observationId, commandId, closures == true));
@@ -233,7 +233,7 @@ try
         Save<StockPartOutCommand>(c, stockPartOuts.Save, ct, TransferCommand.MaxRequestBodyBytes));
     api.MapGet("/inventory/positions/{positionId:guid}/part-out-review",
         (Guid positionId, int? quantity, Guid? after, int? limit, CancellationToken ct) =>
-            stockPartOuts.Review(positionId, quantity ?? 1, after, limit ?? 25, ct)).WithSetDetails();
+            stockPartOuts.Review(positionId, quantity ?? 1, after, limit ?? 25, ct)).WithSetDetails().WithBuyerStock();
     api.MapGet("/inventory/positions/{positionId:guid}/part-out-receipt",
         (Guid positionId, Guid? partOutId, Guid? commandId, string? outputAfter, int? outputLimit, string? residualAfter,
             int? residualLimit, CancellationToken ct) =>
@@ -261,7 +261,7 @@ try
                 withdrawals == true, quarantine == true, closures == true, recoveries == true, partOuts == true)).WithSetDetails();
     api.MapGet("/inventory/positions/{positionId:guid}/quarantine",
         (Guid positionId, Guid? after, int? limit, bool? lossAttribution, bool? recoveries, bool? partOuts, CancellationToken ct) =>
-            quarantines.Snapshot(positionId, after, limit ?? 25, ct, lossAttribution == true, recoveries == true, partOuts == true)).WithSetDetails();
+            quarantines.Snapshot(positionId, after, limit ?? 25, ct, lossAttribution == true, recoveries == true, partOuts == true)).WithSetDetails().WithBuyerStock();
     api.MapGet("/inventory/positions/{positionId:guid}/quarantine/receipts",
         (Guid positionId, Guid? receiptId, Guid? commandId, bool? recoveries, bool? partOuts, CancellationToken ct) =>
             quarantines.Evidence(positionId, receiptId, commandId, ct, recoveries == true, partOuts == true));
@@ -270,10 +270,10 @@ try
     api.MapGet("/receiving/bins/{locationId:guid}", (Guid locationId, bool? quarantine, CancellationToken ct) =>
         bins.Snapshot(locationId, ct, quarantine == true)).WithSetDetails();
     api.MapGet("/inventory/positions/{positionId:guid}/draft-backing", (HttpContext c, Guid positionId, string? after, int? limit, bool? quarantine, CancellationToken ct) =>
-        draftBacking.Snapshot(positionId, after, limit ?? 25, ct, quarantine == true, PooledOffers.Supported(c.Request))).WithSetDetails().WithPoolProof().WithOfferPrices();
+        draftBacking.Snapshot(positionId, after, limit ?? 25, ct, quarantine == true, PooledOffers.Supported(c.Request))).WithSetDetails().WithPoolProof().WithOfferPrices().WithBuyerStock();
     api.MapGet("/inventory/positions/{positionId:guid}/draft-backing/{offerId:guid}/history",
         (HttpContext c, Guid positionId, Guid offerId, string? after, int? limit, bool? quarantine, CancellationToken ct) =>
-            draftBacking.History(positionId, offerId, after, limit ?? 25, ct, quarantine == true, PooledOffers.Supported(c.Request))).WithSetDetails().WithPoolProof().WithOfferPrices();
+            draftBacking.History(positionId, offerId, after, limit ?? 25, ct, quarantine == true, PooledOffers.Supported(c.Request))).WithSetDetails().WithPoolProof().WithOfferPrices().WithBuyerStock();
     api.MapGet("/inventory/positions/{positionId:guid}/draft-backing/receipts",
         (HttpContext c, Guid positionId, Guid? receiptId, Guid? commandId, CancellationToken ct) =>
             draftBacking.Evidence(positionId, receiptId, commandId, ct, PooledOffers.Supported(c.Request))).WithSetDetails().WithPoolProof().WithOfferPrices();

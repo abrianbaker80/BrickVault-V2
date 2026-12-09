@@ -16,4 +16,5 @@ internal sealed record StockAdjustmentReview(string Scope, DateTime AsOf, bool C
     int? OfferCapacityAfterLoss, int? MinimumOfferBackingReduction, IReadOnlyList<AdjustmentOfferBacking> Offers,
     string? NextAfter,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? QuarantinedQuantity = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? QuarantineBlocksLoss = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? QuarantineBlocksLoss = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? BuyerReservedQuantity = null) : IBuyerStockProjection;
