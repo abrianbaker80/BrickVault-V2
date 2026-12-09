@@ -1,6 +1,6 @@
 import { expect, type Page } from '@playwright/test'
 import { randomUUID } from 'node:crypto'
-import { audit, fixture } from './bin-fixture'
+import { audit, fixture, signIn } from './bin-fixture'
 import { test } from './trusted'
 
 async function prepareListing(page: Page) {
@@ -249,4 +249,41 @@ test('settles an absent issuer command after reviewing fresh inventory and recov
   await expect(recorded).toContainText('Reviewed available and reserved simulator inventory after restore')
   await expect(recorded.getByRole('link', { name: 'View the reviewed inventory evidence' }))
     .toHaveAttribute('href', '#observations/reconciliation/' + reconciliationId)
+})
+
+test('opens issuer closure when a restored offer or review target itself is absent', async ({ page }) => {
+  await page.goto('/#catalog')
+  await signIn(page)
+  const { workspaceId } = await (await page.request.get('/api/v1/session')).json()
+  const missingOffer = randomUUID()
+  const missingIntent = randomUUID()
+  const cases = [
+    {
+      scope: missingOffer, target: missingOffer, route: '/intents', code: 'unknown_publication_offer',
+      body: { commandId: randomUUID(), offerId: missingOffer, token: 'a'.repeat(64), operation: 'create',
+        targetQuantity: 1, terms: { description: 'Previously requested set' }, reason: 'List this set before the restore' }
+    },
+    {
+      scope: 'request.' + missingIntent, target: 'requests/' + missingIntent, route: '/' + missingIntent + '/resolve',
+      code: 'unknown_publication', intentId: missingIntent,
+      body: { commandId: randomUUID(), reviewToken: 'a'.repeat(64), resolution: 'refresh',
+        reason: 'Review this earlier request after reading simulator inventory' }
+    }
+  ]
+  for (const entry of cases) {
+    const key = 'brickvault.v2.publication.pending.' + workspaceId + '.' + entry.body.commandId
+    const record = { body: entry.body, scope: entry.scope, intentId: entry.intentId }
+    await page.evaluate(({ key, record }) => localStorage.setItem(key, JSON.stringify(record)), { key, record })
+    await page.goto('/#observations/publication/' + entry.target)
+    const request = page.waitForResponse(response => response.request().method() === 'POST' &&
+      new URL(response.url()).pathname === '/api/v1/marketplace/publication' + entry.route)
+    await page.getByRole('button', { name: 'Retry the saved request' }).click()
+    const denied = await request
+    expect(denied.status()).toBe(404)
+    expect((await denied.json()).code).toBe(entry.code)
+    await expect(page.getByText('The current journal has no receipt for this saved request.', { exact: false })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Retry the saved request' })).toHaveCount(0)
+    await expect(page.getByRole('link', { name: 'Review the qualifying inventory evidence' })).toBeVisible()
+    expect(await page.evaluate(key => localStorage.getItem(key) !== null, key)).toBeTruthy()
+  }
 })

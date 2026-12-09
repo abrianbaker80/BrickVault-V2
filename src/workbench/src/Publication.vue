@@ -122,11 +122,12 @@ async function closeIssuer(entry: SavedPublication) {
     emit('failure', cause)
   } finally { busy.value = false }
 }
-function definitiveFailure(cause: unknown) {
+function definitiveFailure(cause: unknown, replay: boolean) {
   if (!(cause instanceof ApiFailure)) return false
   const code = cause.detail?.code
   return (cause.status === 400 && (code === 'invalid_publication' || code === 'invalid_publication_resolution')) ||
-    (cause.status === 409 && (code === 'publication_stale' || code === 'publication_precondition'))
+    (cause.status === 409 && (code === 'publication_stale' || code === 'publication_precondition')) ||
+    (replay && cause.status === 404 && (code === 'unknown_publication_offer' || code === 'unknown_publication'))
 }
 restore()
 watch(before, async () => {
@@ -195,7 +196,7 @@ async function send(item: SavedPublication) {
     revision.value++
   } catch (cause) {
     if (cause instanceof ApiFailure && cause.status === 409 && cause.detail?.code === 'publication_issuer_closed') revision.value++
-    if (definitiveFailure(cause)) {
+    if (definitiveFailure(cause, replay)) {
       const result = await receipt(item)
       if (result === 'recorded' || (result === 'absent' && !replay)) {
         clearSaved(item)
