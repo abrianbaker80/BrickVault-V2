@@ -120,6 +120,7 @@ def qualify_amendments(instance, client):
                 receipt_view["currentOnHandQuantity"]) == (2, 1, 3)
         kept, = reader.call("marketplace/orders/71051/customer-demand")["lines"]
         assert (kept["status"], kept["quantity"], kept["protectedQuantity"], kept["backedQuantity"]) == ("review", 0, 2, 2)
+        assert kept["sourceLineRevision"] == 4  # Last line with pieces, before cancellation omitted it.
 
     readback(client)
     with running_simulator(orders) as port:
