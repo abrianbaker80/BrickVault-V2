@@ -154,4 +154,4 @@ def check_restored_discovery(instance, client, before):
     page, holds = before
     assert client.call(DISCOVERY) == page
     assert row_signatures(instance, instance.database, holds) == holds
-    print("Restored the original discovery receipts, scope coverage and last sightings.", flush=True)
+    print("Persisted discovery retained the original receipts, scope coverage and last sightings.", flush=True)

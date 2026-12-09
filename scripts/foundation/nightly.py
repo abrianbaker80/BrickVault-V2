@@ -213,7 +213,16 @@ def receive(stream_input, folder, settings, context):
     return point
 
 
-def capture(points, settings, context):
+def sync_directory(directory):
+    # The Linux controller must persist names as well as file contents before releasing a migration gate.
+    descriptor = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
+def capture(points, settings, context, *, retain_local=False):
     with tempfile.TemporaryDirectory(dir=points) as tmp:
         # Promote the inner directory; TemporaryDirectory owns and removes only the outer scratch.
         stage = Path(tmp) / "capture"
@@ -231,7 +240,23 @@ def capture(points, settings, context):
             finally:
                 if proc.poll() is None:
                     proc.kill()
+        if retain_local:
+            # Keep a locally trusted receipt usable by offhost recover even after publication consumes pending.json.
+            pending = stage / "pending.json"
+            receipt = read_receipt(pending, point)
+            local = stage / "local"
+            local.mkdir(mode=0o700)
+            local_receipt = local / (point + ".json")
+            write_private(local_receipt, json.dumps(receipt, sort_keys=True))
+            for path in (pending, local_receipt):
+                with path.open("r+b") as data:
+                    os.fsync(data.fileno())
+            sync_directory(local)
+            sync_directory(stage)
         stage.rename(points / point)
+        if retain_local:
+            sync_directory(points)
+            sync_directory(points.parent)
     return point
 
 
@@ -257,6 +282,16 @@ def same_day(point):
         and captured_day(point)
         == utcnow().astimezone(ZoneInfo("America/Chicago")).date()
     )
+
+
+def capture_before_change(settings, directory):
+    points = directory / "points"
+    points.mkdir(mode=0o700, exist_ok=True)
+    with exclusive(directory / "capture.lock"), tempfile.TemporaryDirectory(dir=directory) as scratch:
+        # This only fingerprints the local transport files. The scheduled run owns provider I/O and status.
+        route = capture_transport(Path(settings["transport"]), Path(scratch))
+        point = capture(points, settings, binding(settings, route), retain_local=True)
+    print("Locally verified encrypted pre-change backup " + point)
 
 
 def publish_point(points, point, route, context, settings):
@@ -347,13 +382,15 @@ def run(settings, directory, *, before_change=False):
                     ):
                         continue  # Retain earlier ciphertext without publishing it to a changed destination.
                     receipt = publish_point(points, point, route, context, settings)
-                    update_status(
-                        directory,
-                        status,
-                        lastPoint=point,
-                        verifiedAt=receipt["verifiedAt"],
-                        verifiedContext=context,
-                    )
+                    # A queued migration capture gets normal provider checks without satisfying today's capture.
+                    if not (pending.parent / "local" / (point + ".json")).is_file():
+                        update_status(
+                            directory,
+                            status,
+                            lastPoint=point,
+                            verifiedAt=receipt["verifiedAt"],
+                            verifiedContext=context,
+                        )
                     (points / point / "pending.json").unlink()
                 if (
                     before_change
@@ -430,19 +467,34 @@ def download(settings, directory, output, point):
     print("Verified fresh provider download " + point)
 
 
+def commissioned_controller(path):
+    if path.is_symlink() or path.is_junction() or not path.is_dir():
+        raise RecoveryError("Expected an existing managed V2 controller directory.")
+    directory = outside_checkout(path)
+    marker = directory / ".brickvault-v2-offhost"
+    if marker.is_symlink() or not marker.is_file():
+        raise RecoveryError("Expected an existing managed V2 controller directory.")
+    with marker.open("rb") as receipt:
+        if receipt.read(len(b"nightly-controller") + 1) != b"nightly-controller":
+            raise RecoveryError("Expected an existing managed V2 controller directory.")
+    return directory
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
     guest = sub.add_parser("stream")
     guest.add_argument("--state", type=Path, required=True)
-    for name in ("run", "status", "download"):
-        command = sub.add_parser(name)
+    for name in ("run", "capture-before-change", "status", "download"):
+        command = sub.add_parser(name, help={
+            "capture-before-change": "Retain a local encrypted point for a migration and queue normal publication.",
+        }.get(name))
         command.add_argument("--config", required=True, type=Path)
         if name == "run":
             command.add_argument(
                 "--before-change",
                 action="store_true",
-                help="Immediately capture a new verified point, even if today already has one.",
+                help="Immediately capture and verify provider publication, even if today already has a point.",
             )
         if name == "download":
             command.add_argument("--output", required=True, type=Path)
@@ -453,13 +505,13 @@ def main():
             stream(args.state)
             return
         settings = json.loads(outside_checkout(args.config).read_text(encoding="utf-8"))
-        directory = outside_checkout(settings["controllerState"])
-        if args.command == "run":
-            directory = managed_dir(directory, "nightly-controller")
-        elif (directory / ".brickvault-v2-offhost").read_text() != "nightly-controller":
-            raise RecoveryError("Expected a managed V2 controller directory.")
+        configured_directory = Path(settings["controllerState"])
+        directory = (managed_dir(configured_directory, "nightly-controller") if args.command == "run"
+                     else commissioned_controller(configured_directory))
         if args.command == "run":
             run(settings, directory, before_change=args.before_change)
+        elif args.command == "capture-before-change":
+            capture_before_change(settings, directory)
         elif args.command == "status":
             health(directory, settings.get("freshnessHours", 30))
         else:

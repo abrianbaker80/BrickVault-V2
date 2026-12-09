@@ -12,7 +12,7 @@ from runtime import start, stop
 from verify_market_observations import observe
 from verify_order_discovery import scan
 from verify_order_revisions import collect
-from verify_pooled_offers import CAPABILITIES, FULL_SET, LOOSE_SET, checked_purchases, record_examples
+from verify_pooled_offers import CAPABILITIES, FULL_SET, checked_purchases, record_examples
 
 
 LOTS = "marketplace/lot-ownership"
@@ -300,7 +300,7 @@ def exercise(instance, client, observer, run_tests):
     return verify_readback, final_stock
 
 
-def qualify_lot_workspace(lab, port, init, browser, run_tests):
+def qualify_lot_workspace(lab, port, init, browser, run_tests, *, include_recovery=False):
     source = init(lab / "lot-ownership", lab / "ownership-keys", port)
     archive = lab / "ownership-keys" / "lot-ownership.age"
     try:
@@ -309,6 +309,10 @@ def qualify_lot_workspace(lab, port, init, browser, run_tests):
         stop(source)
         start(source)
         verify_readback(signed_in(browser, source))
+        assert stock_signatures(source) == original
+        if not include_recovery:
+            print("Dated lot ownership, receipt backing, draft eligibility and exact replay after restart passed.", flush=True)
+            return
         proof = backup(source, archive)
     finally:
         stop(source)

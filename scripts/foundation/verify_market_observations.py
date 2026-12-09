@@ -182,4 +182,4 @@ def verify_restored_market_observations(instance, client, before):
     check_sealed_scope(instance, client, page["latestComplete"]["id"])
     for original in details:
         assert detail(client, original["attempt"]["id"]) == original
-    print("Restored complete and incomplete simulated inventory sweeps, exact lot identities and source descriptions.", flush=True)
+    print("Persisted complete and incomplete simulated inventory sweeps retained exact lot identities and source descriptions.", flush=True)
