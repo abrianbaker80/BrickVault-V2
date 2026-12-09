@@ -1,0 +1,83 @@
+"""Isolated Workbench startup and selected browser-project qualification."""
+
+from contextlib import contextmanager
+from uuid import uuid4
+
+from instance import init
+from runtime import start, stop
+
+
+@contextmanager
+def isolated_instance(lab, label, port):
+    instance = init(lab / label, lab / (label + "-keys"), port)
+    try:
+        start(instance)
+        yield instance
+    finally:
+        stop(instance)
+
+
+def seed_order_collection_hold(client):
+    from verify_customer_demand import seed_catalog, write
+    from verify_pooled_offers import FULL_SET
+
+    catalog = seed_catalog(client)
+    location = write(client, "locations", 0, code="COLLECTION-BIN", name="Order collection fixture shelf")["entityId"]
+    purchase = write(client, "receiving/purchases", 0, reference="COLLECTION-RECEIPT", source="Fictional supplier",
+                     currency="USD", orderedQuantity=1, pendingChargeMinor=None)["entityId"]
+    receipt = write(client, "receiving/deliveries", 1, purchaseId=purchase, catalogId=catalog, quantity=1,
+                    reference="Inspected train", itemCostMinor=1250, setContents=FULL_SET)["entityId"]
+    position = write(client, "receiving/putaway", 2, purchaseId=purchase, deliveryId=receipt, catalogId=catalog,
+                     locationId=location, confirmedLocationCode="COLLECTION-BIN", quantity=1,
+                     setContents=FULL_SET)["entityId"]
+    write(client, "receiving/holds", 3, purchaseId=purchase, positionId=position, locationId=location,
+          confirmedLocationCode="COLLECTION-BIN", quantity=1, purpose="Training display", reason="Keep one held train")
+
+
+def run_project(lab, project, port, browser, run_tests):
+    from verify_lot_ownership import qualify_lot_workspace, signed_in
+
+    if project == "lot-ownership":
+        qualify_lot_workspace(lab, port, init, browser, run_tests)
+        return
+    if project == "set-lot-readback":
+        from verify_set_lot_readback import qualify_set_lot_readback
+
+        qualify_set_lot_readback(lab, port, init, browser, run_tests)
+        return
+
+    with isolated_instance(lab, project, port) as instance:
+        if project == "set-stock":
+            run_tests(instance, project)
+            return
+        client = signed_in(browser, instance)
+        if project == "market-observations":
+            from verify_market_observations import qualify_market_observations
+
+            qualify_market_observations(instance, client, run_tests)
+        elif project in ("order-discovery", "order-revisions"):
+            from verify_order_discovery import qualify_order_discovery
+
+            seed_order_collection_hold(client)
+            if project == "order-discovery":
+                qualify_order_discovery(instance, client, run_tests)
+            else:
+                from inventory_simulator import running_simulator
+                from order_simulator import SimulatedOrders
+                from verify_order_discovery import scan
+                from verify_order_revisions import qualify_order_revisions
+
+                with running_simulator(SimulatedOrders()) as simulator_port:
+                    assert scan(instance, simulator_port, str(uuid4()))["status"] == "complete"
+                qualify_order_revisions(instance, client, run_tests)
+        elif project == "customer-demand":
+            from verify_customer_demand import exercise
+
+            exercise(instance, client, run_tests)
+        elif project == "customer-demand-history":
+            from verify_customer_demand import seed_catalog
+            from verify_demand_amendments import qualify_amendments
+
+            seed_catalog(client)
+            qualify_amendments(instance, client)(client)
+            run_tests(instance, project)

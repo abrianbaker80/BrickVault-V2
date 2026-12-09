@@ -20,6 +20,7 @@ const lotOwnershipTests = /lot-ownership\.spec\.ts$/
 const setLotReadbackTests = /set-lot-readback\.spec\.ts$/
 const customerDemandHistoryTests = /customer-demand-history\.spec\.ts$/
 const customerDemandTests = /customer-demand\.spec\.ts$/
+const smokeTests = /workbench-smoke\.spec\.ts$/
 
 export default defineConfig({
   testDir: './tests',
@@ -29,8 +30,8 @@ export default defineConfig({
   retries: 0,
   timeout: 45_000,
   reporter: 'list',
-  projects: [
-    { name: 'workbench', testIgnore: [setStockTests, observationTests, orderDiscoveryTests, orderRevisionTests, lotOwnershipTests, setLotReadbackTests, customerDemandTests, customerDemandHistoryTests] },
+  projects: process.env.BV_WORKBENCH_SMOKE === '1' ? [{ name: 'smoke', testMatch: smokeTests }] : [
+    { name: 'workbench', testIgnore: [setStockTests, observationTests, orderDiscoveryTests, orderRevisionTests, lotOwnershipTests, setLotReadbackTests, customerDemandTests, customerDemandHistoryTests, smokeTests] },
     { name: 'set-stock', testMatch: setStockTests, dependencies: ['workbench'] },
     { name: 'market-observations', testMatch: observationTests },
     { name: 'order-discovery', testMatch: orderDiscoveryTests },

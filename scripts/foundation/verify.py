@@ -26,6 +26,7 @@ from instance import (
     BIN,
     DOTNET,
     EXT,
+    NO_WINDOW,
     ROOT,
     UI,
     WIN,
@@ -36,6 +37,7 @@ from instance import (
     lan_endpoint,
     probe_listener,
 )
+from manage import FOCUSED_PROJECTS
 from recovery import backup, restore
 from runtime import (
     configure_lan,
@@ -47,6 +49,7 @@ from runtime import (
     start_gateway,
     stop,
 )
+from verify_focused import isolated_instance, run_project
 
 
 def require(ok, reason):
@@ -985,16 +988,73 @@ def keep_verifier_awake():
 def run_workbench_tests(instance, project):
     password = (instance.path / "owner-login.txt").read_text().splitlines()[1]
     npm = shutil.which("npm.cmd" if os.name == "nt" else "npm")
+    if not npm:
+        raise RuntimeError("Install Node.js and npm, then build Workbench and install Playwright Firefox.")
     subprocess.run(
         [npm, "test", "--", "--project=" + project, "--no-deps"], cwd=UI, check=True,
         env={**os.environ, "BV_OWNER_PASSWORD": password, "BV_LAB_CA": str(instance.ca),
-             "NODE_EXTRA_CA_CERTS": str(instance.ca), "BV_PUBLIC_ORIGIN": instance.origin},
+             "NODE_EXTRA_CA_CERTS": str(instance.ca), "BV_PUBLIC_ORIGIN": instance.origin,
+             "BV_WORKBENCH_SMOKE": "1" if project == "smoke" else "0"},
+        stdout=sys.stdout, stderr=sys.stderr, creationflags=NO_WINDOW,
     )
 
 
-def verify(port, *, profile="routine"):
-    if profile not in ("routine", "major-milestone"):
-        raise ValueError("Choose the routine or major-milestone qualification profile.")
+def run_api_tests(instance):
+    # A transformed layer permanently changes what a legacy workspace-wide reader can represent.
+    # Keep compatibility tests on their own workspace regardless of xUnit execution order.
+    testdb = "bv_m2_test_contract"
+    part_out_db = "bv_m2_test_part_out"
+    pool_db = "bv_m2_test_pooled_offers"
+    invoice_db = "bv_m2_test_invoice_components"
+    for database in (testdb, part_out_db, pool_db, invoice_db):
+        instance.create_db(database)
+        instance.migrate(database)
+        instance.grants(database)
+    testenv = instance.app_env("bv_api", testdb)
+    testenv["BV_TEST_DB"] = testenv["BV_DB"]
+    testenv["BV_TEST_PART_OUT_DB"] = instance.app_env("bv_api", part_out_db)["BV_DB"]
+    testenv["BV_TEST_POOL_DB"] = instance.app_env("bv_api", pool_db)["BV_DB"]
+    testenv["BV_TEST_INVOICE_DB"] = instance.app_env("bv_api", invoice_db)["BV_DB"]
+    project = ROOT / "tests/BrickVault.Api.Tests"
+    subprocess.run(
+        [DOTNET, "restore", project, "--locked-mode"],
+        env=testenv,
+        cwd=ROOT,
+        check=True,
+    )
+    subprocess.run(
+        [DOTNET, "test", "--project", project, "--no-restore", "-c", "Release"],
+        env=testenv,
+        cwd=ROOT,
+        check=True,
+    )
+
+
+def verify(port, *, profile="routine", projects=()):
+    if profile not in ("smoke", "focused", "routine", "major-milestone"):
+        raise ValueError("Choose the smoke, focused, routine or major-milestone qualification profile.")
+    projects = tuple(dict.fromkeys(projects))
+    if profile == "focused":
+        if not projects or any(project not in FOCUSED_PROJECTS for project in projects):
+            raise ValueError("Select at least one supported Playwright project for focused qualification.")
+    elif projects:
+        raise ValueError("Playwright project selection requires focused qualification.")
+    if profile in ("smoke", "focused"):
+        if not 1024 <= port <= 65533:
+            raise ValueError("Qualification needs three consecutive unprivileged ports.")
+        print(f"Foundation qualification profile: {profile}", flush=True)
+        with keep_verifier_awake(), tempfile.TemporaryDirectory(prefix=f"bv-{profile}-qualification-") as tmp:
+            lab = Path(tmp)
+            if profile == "smoke":
+                with isolated_instance(lab, "workbench", port) as instance:
+                    run_workbench_tests(instance, "smoke")
+            else:
+                with isolated_instance(lab, "api", port) as instance:
+                    run_api_tests(instance)
+                for project in projects:
+                    run_project(lab, project, port, Browser, run_workbench_tests)
+        print(json.dumps({"qualification": "passed", "profile": profile, "redacted": True}), flush=True)
+        return
     include_recovery = profile == "major-milestone"
     if not 1024 <= port <= 65527:
         raise ValueError("Qualification needs nine consecutive unprivileged ports.")
@@ -1234,34 +1294,7 @@ def verify(port, *, profile="routine"):
                 flush=True,
             )
             migration_test(s)
-            # A transformed layer permanently changes what a legacy workspace-wide reader can represent.
-            # Keep compatibility tests on their own workspace regardless of xUnit execution order.
-            testdb = "bv_m2_test_contract"
-            part_out_db = "bv_m2_test_part_out"
-            pool_db = "bv_m2_test_pooled_offers"
-            invoice_db = "bv_m2_test_invoice_components"
-            for database in (testdb, part_out_db, pool_db, invoice_db):
-                s.create_db(database)
-                s.migrate(database)
-                s.grants(database)
-            testenv = s.app_env("bv_api", testdb)
-            testenv["BV_TEST_DB"] = testenv["BV_DB"]
-            testenv["BV_TEST_PART_OUT_DB"] = s.app_env("bv_api", part_out_db)["BV_DB"]
-            testenv["BV_TEST_POOL_DB"] = s.app_env("bv_api", pool_db)["BV_DB"]
-            testenv["BV_TEST_INVOICE_DB"] = s.app_env("bv_api", invoice_db)["BV_DB"]
-            project = ROOT / "tests/BrickVault.Api.Tests"
-            subprocess.run(
-                [DOTNET, "restore", project, "--locked-mode"],
-                env=testenv,
-                cwd=ROOT,
-                check=True,
-            )
-            subprocess.run(
-                [DOTNET, "test", "--project", project, "--no-restore", "-c", "Release"],
-                env=testenv,
-                cwd=ROOT,
-                check=True,
-            )
+            run_api_tests(s)
             run_workbench_tests(s, "workbench")
             with ThreadPoolExecutor(max_workers=2) as pool:
                 list(pool.map(lambda _: rotate(Instance(s.path)), range(2)))
