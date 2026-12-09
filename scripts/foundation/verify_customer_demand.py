@@ -26,11 +26,15 @@ def write(client, path, revision, **fields):
                        headers=CAPABILITIES, expected=(200, 201))
 
 
+def seed_catalog(client):
+    return write(client, "catalog", 0, itemType="set", itemNumber=DEMAND_SET, variant=None,
+                 name="Fictional reservation train", colorState="not-applicable", colorId=None, condition="used",
+                 completeness="complete", source="Customer demand qualification", license="operator-owned",
+                 mapping="confirmed")["entityId"]
+
+
 def seed_source(instance, client):
-    catalog = write(client, "catalog", 0, itemType="set", itemNumber=DEMAND_SET, variant=None,
-                    name="Fictional reservation train", colorState="not-applicable", colorId=None, condition="used",
-                    completeness="complete", source="Customer demand qualification", license="operator-owned",
-                    mapping="confirmed")["entityId"]
+    catalog = seed_catalog(client)
     location = write(client, "locations", 0, code=BIN, name="Customer reservation shelf")["entityId"]
     purchase = write(client, "receiving/purchases", 0, reference="DEMAND-49-RECEIPT", source="Fictional supplier",
                      currency="USD", orderedQuantity=6, pendingChargeMinor=None)["entityId"]

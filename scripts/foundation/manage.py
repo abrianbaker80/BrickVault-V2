@@ -9,6 +9,7 @@ from pathlib import Path
 import setup
 from instance import DOTNET, Instance, execute, init
 from recovery import activate, backup, restore
+from verify_focused import FOCUSED_PROJECTS
 from runtime import (
     build,
     configure_lan,
@@ -59,8 +60,10 @@ def main():
         "--recipient", help="External public X25519 age backup recipient."
     )
     p.add_argument("--port", type=int, default=49420)
-    p.add_argument("--profile", choices=("routine", "major-milestone"),
-                   help="Qualification profile for verify (default: routine).")
+    p.add_argument("--profile", choices=("smoke", "focused", "routine", "major-milestone"),
+                   help="Qualification profile for verify (default: routine). Build the release and install Playwright Firefox first.")
+    p.add_argument("--project", action="append", choices=FOCUSED_PROJECTS, default=[],
+                   help="Playwright project for focused qualification; repeat to select multiple projects.")
     p.add_argument(
         "--lan-origin",
         help="Canonical HTTPS origin for the guest's private LAN gateway.",
@@ -100,6 +103,10 @@ def main():
         p.error("--lan-origin applies to init or configure-lan")
     if args.profile is not None and args.action != "verify":
         p.error("--profile applies to verify")
+    if args.project and (args.action != "verify" or args.profile != "focused"):
+        p.error("--project requires verify --profile focused")
+    if args.profile == "focused" and not args.project:
+        p.error("verify --profile focused requires at least one --project")
     if args.action == "setup":
         setup.install()
     elif args.action == "build":
@@ -123,7 +130,7 @@ def main():
     elif args.action == "verify":
         from verify import verify
 
-        verify(args.port, profile=args.profile or "routine")
+        verify(args.port, profile=args.profile or "routine", projects=args.project)
     else:
         s = Instance(args.state)
         if args.action == "configure-lan":
