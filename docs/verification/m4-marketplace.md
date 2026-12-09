@@ -42,7 +42,13 @@ python scripts/foundation/manage.py configure-publication --state STATE --simula
 
 The recovery receipt identifies the restore generation, simulator, write counter, order sweep and inventory digest. Requests queued in the snapshot are permanently superseded. Possibly sent attempts retain their fence. The milestone drill backs up a queued request, lets it take effect, restores the older database, and verifies that only a new authorization can send again. [Recovery cadence](m2-hosted-backups.md)
 
-Activation carries forward the original instance’s current call policy, recent calls and cooldown. If the predecessor’s recent call history is unavailable, Workbench shows a 24-hour hold. A successful store read after the hold expires releases listing writes.
+Activation carries forward the original instance's current call policy, recent calls and cooldown when the retained database establishes continuity. If recent call history is unavailable, Workbench shows a 24-hour hold and requires the operator to confirm the current limit and order reserve. Verify the intended store allowance before entering its values.
+
+```text
+python scripts/foundation/manage.py configure-marketplace-admission --state STATE --daily-limit LIMIT --order-reserve RESERVE --confirm-restored-policy
+```
+
+Confirming policy leaves the full 24-hour hold in effect. Once the hold expires and the policy is confirmed, reads can resume. Listing changes also require a successful fresh store read. A newly activated portable recovery requires its own confirmation.
 
 ## Provider qualification
 

@@ -16995,6 +16995,7 @@
           "otherRemaining": {"type": "integer", "minimum": 0},
           "cooldownUntil": {"type": ["string", "null"], "format": "date-time"},
           "recoveryReadRequired": {"type": "boolean"},
+          "policyConfirmationRequired": {"type": "boolean"},
           "nextOrderEligibleAt": {"type": ["string", "null"], "format": "date-time"},
           "nextOtherEligibleAt": {"type": ["string", "null"], "format": "date-time"},
           "awaitingContents": {"type": "integer", "minimum": 0},
@@ -17003,7 +17004,7 @@
           "lastCompleteAt": {"type": ["string", "null"], "format": "date-time"}
         },
         "required": ["source", "asOf", "dailyLimit", "orderReserve", "dailyUsed", "rollingUsed", "orderRemaining", "otherRemaining",
-          "cooldownUntil", "recoveryReadRequired", "nextOrderEligibleAt", "nextOtherEligibleAt", "awaitingContents", "oldestAwaitingAt", "openReview", "lastCompleteAt"]
+          "cooldownUntil", "recoveryReadRequired", "policyConfirmationRequired", "nextOrderEligibleAt", "nextOtherEligibleAt", "awaitingContents", "oldestAwaitingAt", "openReview", "lastCompleteAt"]
       },
       "InventoryScopeRead": {
         "type": "object",
@@ -17051,6 +17052,7 @@
               "invalid-response",
               "unavailable",
               "admission-budget",
+              "admission-policy-review",
               "admission-cooldown",
               "admission-busy",
               "throttled",
@@ -17120,7 +17122,7 @@
           },
           "reason": {
             "type": ["string", "null"],
-            "enum": ["http-error", "invalid-response", "unavailable", "admission-budget", "admission-cooldown",
+            "enum": ["http-error", "invalid-response", "unavailable", "admission-budget", "admission-policy-review", "admission-cooldown",
               "admission-busy", "throttled", "maintenance", "simulator_identity_unverified", "interrupted", null]
           }
         },
@@ -17244,6 +17246,7 @@
               "revision-conflict",
               "older-revision",
               "admission-budget",
+              "admission-policy-review",
               "admission-cooldown",
               "admission-busy",
               "throttled",

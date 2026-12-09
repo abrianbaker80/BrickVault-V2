@@ -2,7 +2,7 @@
 
 from datetime import datetime, timedelta, timezone
 import json
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from instance import write_private
 
@@ -50,6 +50,13 @@ def retained_state(instance):
     """)
 
 
+def latest_instant(*values):
+    stamps = [datetime.fromisoformat(value) for value in values if value is not None]
+    if any(value.utcoffset() != timedelta() for value in stamps):
+        raise ValueError("A marketplace recovery boundary must be an explicit UTC instant.")
+    return max(stamps).isoformat() if stamps else None
+
+
 def transfer(instance, target, actual, proof, plan_path):
     """Stage a crash-retryable merge of local admission facts, outside signed stock facts."""
     prior = json.loads(plan_path.read_bytes()) if plan_path.is_file() else None
@@ -61,24 +68,22 @@ def transfer(instance, target, actual, proof, plan_path):
     same_origin = (archive_workspace == local_workspace and
                    proof.get("sourceInstanceId") == str(UUID(instance.config["id"])))
     source = retained_state(instance) if same_origin and all(table in actual for table in LEDGER) else None
-    hold = instance.config.get("marketplaceRecoveryUntil") if archive_workspace == local_workspace else None
-    archived_hold = proof.get("marketplaceRecoveryUntil")
-    if archived_hold is not None:
-        value = datetime.fromisoformat(archived_hold)
-        if value.utcoffset() != timedelta():
-            raise ValueError("A recovery cutoff must be an explicit UTC instant.")
-        hold = max(filter(None, (hold, value.isoformat())))
+    local = instance.config if archive_workspace == local_workspace else {}
+    hold = latest_instant(local.get("marketplaceRecoveryUntil"), proof.get("marketplaceRecoveryUntil"))
+    saved_generation = local.get("marketplacePolicyGeneration") or proof.get("marketplacePolicyGeneration")
+    generation = str(UUID(saved_generation)) if saved_generation is not None else None
     if source is None:
-        # The old publisher could have resumed before a retry. Start the unknown-history hold at cutover.
-        cutoff = (datetime.now(timezone.utc) + timedelta(hours=24)).isoformat()
-        hold = max(filter(None, (hold, cutoff)))
-        write_private(plan_path, json.dumps({"before": actual, "after": actual, "hold": hold}), durable=True)
-        return hold
+        # A predecessor may resume after an interrupted activation. Start both fences at cutover.
+        cutover = datetime.now(timezone.utc)
+        hold = latest_instant(hold, (cutover + timedelta(hours=24)).isoformat())
+        generation = str(uuid4())
+        write_private(plan_path, json.dumps({"before": actual, "after": actual}), durable=True)
+        return hold, generation
 
     unsettled = json.loads(source)["latestUnsettled"]
     if unsettled is not None:
-        until = (datetime.fromisoformat(unsettled) + timedelta(hours=24)).isoformat()
-        hold = max(filter(None, (hold, until)))
+        until = datetime.fromisoformat(unsettled) + timedelta(hours=24)
+        hold = latest_instant(hold, until.isoformat())
 
     # Typed JSON becomes SQL rows in the target; the source is itself a verified local database.
     # Use a hex literal so the JSON and any future columns never become SQL syntax.
@@ -121,6 +126,6 @@ def transfer(instance, target, actual, proof, plan_path):
         target, role="bv_migrator"
     )
     merged = {**actual, **json.loads(projected)}
-    write_private(plan_path, json.dumps({"before": actual, "after": merged, "hold": hold}), durable=True)
+    write_private(plan_path, json.dumps({"before": actual, "after": merged}), durable=True)
     instance.sql("BEGIN; " + setup + "COMMIT;", target, role="bv_migrator")
-    return hold
+    return hold, generation

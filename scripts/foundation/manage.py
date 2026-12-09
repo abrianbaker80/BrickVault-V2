@@ -114,6 +114,8 @@ def main():
     p.add_argument("--collect-contents", action="store_true", help="Also collect and revalidate known simulated order contents.")
     p.add_argument("--daily-limit", type=int, help="Maximum simulated store calls in a UTC or rolling 24-hour day.")
     p.add_argument("--order-reserve", type=int, help="Daily headroom reserved for simulated orders.")
+    p.add_argument("--confirm-restored-policy", action="store_true",
+                   help="Confirm the current store policy for a restored instance with unknown admission history.")
     p.add_argument("--sweep-id", type=uuid.UUID, help="Stable ID for this sweep or its replay.")
     p.add_argument("--order-id", type=int, help="Discovered received order to read.")
     p.add_argument("--request-id", type=uuid.UUID, help="Stable ID for this order read or its replay.")
@@ -146,8 +148,8 @@ def main():
     if args.action == "configure-marketplace-admission":
         if args.daily_limit is None or args.order_reserve is None or not 2 <= args.daily_limit <= 100000 or not 0 <= args.order_reserve < args.daily_limit:
             p.error("Set --daily-limit (2-100000) and --order-reserve (zero or more, below the daily limit)")
-    elif args.daily_limit is not None or args.order_reserve is not None:
-        p.error("--daily-limit and --order-reserve apply to configure-marketplace-admission")
+    elif args.daily_limit is not None or args.order_reserve is not None or args.confirm_restored_policy:
+        p.error("Budget and restore confirmation options apply to configure-marketplace-admission")
     if scan and (not args.sweep_id or not args.sweep_id.int):
         p.error(f"{args.action} requires a nonempty --sweep-id")
     if not scan and args.sweep_id is not None:
@@ -235,8 +237,11 @@ def main():
             options = ["--intent-id", str(args.intent_id)] if args.intent_id else []
             print(marketplace_command(s, args.action, ["--port", str(args.simulator_port), *options], publication=True))
         elif args.action == "configure-marketplace-admission":
-            marketplace_command(s, args.action, ["--daily-limit", str(args.daily_limit), "--order-reserve", str(args.order_reserve)])
-            print("Simulator admission policy saved.")
+            options = ["--daily-limit", str(args.daily_limit), "--order-reserve", str(args.order_reserve)]
+            if args.confirm_restored_policy:
+                options.append("--confirm-restored-policy")
+            marketplace_command(s, args.action, options)
+            print("Restored store policy confirmed." if args.confirm_restored_policy else "Simulator admission policy saved.")
         elif args.action == "hint-simulated-order":
             print(execute([DOTNET, s.path / "release/BrickVault.Api.dll", args.action, "--order-id", str(args.order_id),
                            "--hint-id", str(args.hint_id)], env=s.app_env("bv_worker"), cwd=s.path / "release"))

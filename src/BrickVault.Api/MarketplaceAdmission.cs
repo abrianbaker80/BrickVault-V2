@@ -14,7 +14,7 @@ internal sealed record MarketplaceHttpResult(bool Sent, int? StatusCode, byte[]?
 }
 
 internal sealed record MarketplaceUsage(string Source, DateTime AsOf, int DailyLimit, int OrderReserve, int DailyUsed,
-    int RollingUsed, int OrderRemaining, int OtherRemaining, DateTime? CooldownUntil, bool RecoveryReadRequired, DateTime? NextOrderEligibleAt,
+    int RollingUsed, int OrderRemaining, int OtherRemaining, DateTime? CooldownUntil, bool RecoveryReadRequired, bool PolicyConfirmationRequired, DateTime? NextOrderEligibleAt,
     DateTime? NextOtherEligibleAt, int AwaitingContents, DateTime? OldestAwaitingAt, int OpenReview, DateTime? LastCompleteAt);
 
 internal sealed class MarketplaceAdmission(NpgsqlDataSource db)
@@ -23,17 +23,26 @@ internal sealed class MarketplaceAdmission(NpgsqlDataSource db)
     private const int DefaultReserve = 480;
     private const int Lock = 70;
 
-    private static DateTime? RecoveryUntil()
+    private static DateTime? RecoveryBoundary(string name)
     {
-        var setting = Environment.GetEnvironmentVariable("BV_MARKETPLACE_RECOVERY_UNTIL");
+        var setting = Environment.GetEnvironmentVariable(name);
         if (setting is null) return null;
         if (!DateTimeOffset.TryParseExact(setting, "yyyy-MM-dd'T'HH:mm:ss.FFFFFFFzzz",
                 CultureInfo.InvariantCulture, DateTimeStyles.None, out var time) || time.Offset != TimeSpan.Zero)
-            throw new StartupFault("invalid_marketplace_recovery_hold");
+            throw new StartupFault("invalid_marketplace_recovery_boundary");
         return time.UtcDateTime;
     }
 
-    internal static bool Deferred(string? reason) => reason is "admission-budget" or "admission-cooldown" or "admission-busy" or "throttled" or "maintenance";
+    private static Guid? PolicyGeneration()
+    {
+        var setting = Environment.GetEnvironmentVariable("BV_MARKETPLACE_POLICY_GENERATION");
+        if (setting is null) return null;
+        if (!Guid.TryParseExact(setting, "D", out var generation) || generation == Guid.Empty)
+            throw new StartupFault("invalid_marketplace_policy_generation");
+        return generation;
+    }
+
+    internal static bool Deferred(string? reason) => reason is "admission-budget" or "admission-policy-review" or "admission-cooldown" or "admission-busy" or "throttled" or "maintenance";
 
     internal async Task<MarketplaceHttpResult> Call(MarketplaceCallKind kind, bool read, Func<CancellationToken, Task<MarketplaceHttpResult>> send,
         CancellationToken token)
@@ -49,6 +58,8 @@ internal sealed class MarketplaceAdmission(NpgsqlDataSource db)
             {
                 await Migration.CheckWithin(connection, tx, token);
                 var state = await Budget(connection, tx, token);
+                if (state.PolicyConfirmationRequired)
+                    return new(false, null, null, state.Cooldown is null ? "admission-policy-review" : "admission-cooldown", state.Cooldown);
                 var budget = kind == MarketplaceCallKind.Order ? state.NextOrder : state.NextOther;
                 var next = Later(state.Cooldown, budget);
                 if (next is not null)
@@ -87,28 +98,34 @@ internal sealed class MarketplaceAdmission(NpgsqlDataSource db)
         }
     }
 
-    internal async Task Configure(int limit, int reserve, CancellationToken token)
+    internal async Task Configure(int limit, int reserve, bool confirmRestoredPolicy, CancellationToken token)
     {
         await using var connection = await db.OpenConnectionAsync(token);
         await using var tx = await connection.BeginTransactionAsync(token);
         await Migration.CheckWithin(connection, tx, token);
         await using var gate = Query(connection, tx, "SELECT pg_advisory_xact_lock(471139,$1)", Lock);
         await gate.ExecuteNonQueryAsync(token);
+        var confirmed = confirmRestoredPolicy ? PolicyGeneration() ??
+            throw new StartupFault("restored_marketplace_policy_not_required") : (Guid?)null;
         await using var update = Query(connection, tx, """
-            INSERT INTO brickvault.sim_marketplace_policy(daily_limit,order_reserve) VALUES ($1,$2)
-            ON CONFLICT (singleton) DO UPDATE SET daily_limit=EXCLUDED.daily_limit,order_reserve=EXCLUDED.order_reserve
-            """, limit, reserve);
+            INSERT INTO brickvault.sim_marketplace_policy(daily_limit,order_reserve,recovery_policy_generation)
+            VALUES ($1,$2,$3)
+            ON CONFLICT (singleton) DO UPDATE SET
+                daily_limit=EXCLUDED.daily_limit,order_reserve=EXCLUDED.order_reserve,
+                recovery_policy_generation=COALESCE(EXCLUDED.recovery_policy_generation,sim_marketplace_policy.recovery_policy_generation)
+            """, limit, reserve, Nullable(NpgsqlDbType.Uuid, confirmed));
         await update.ExecuteNonQueryAsync(token);
         await tx.CommitAsync(token);
     }
 
     private sealed record BudgetState(DateTime At, int Limit, int Reserve, int Daily, int Rolling,
-        DateTime? Cooldown, DateTime? NextOrder, DateTime? NextOther, bool RecoveryReadRequired, bool UnknownHistoryHold);
+        DateTime? Cooldown, DateTime? NextOrder, DateTime? NextOther, bool RecoveryReadRequired, bool UnknownHistoryHold, bool PolicyConfirmationRequired);
 
     private static async Task<BudgetState> Budget(NpgsqlConnection connection, NpgsqlTransaction tx, CancellationToken token) =>
         (await Rows(connection, tx, """
             WITH clock AS (SELECT statement_timestamp() AS now), policy AS (
-                SELECT COALESCE(p.daily_limit,$1) AS daily_limit, COALESCE(p.order_reserve,$2) AS order_reserve, clock.now
+                SELECT COALESCE(p.daily_limit,$1) AS daily_limit, COALESCE(p.order_reserve,$2) AS order_reserve, clock.now,
+                    $4 IS NOT NULL AND p.recovery_policy_generation IS DISTINCT FROM $4 AS confirm_required
                 FROM clock LEFT JOIN brickvault.sim_marketplace_policy p ON p.singleton
             ), volume AS (
                 SELECT count(*)::int AS rolling, count(*) FILTER (
@@ -128,11 +145,13 @@ internal sealed class MarketplaceAdmission(NpgsqlDataSource db)
                 x.ended IS NOT NULL AND NOT EXISTS (
                     SELECT 1 FROM brickvault.sim_marketplace_call_outcomes o JOIN brickvault.sim_marketplace_calls c ON c.id=o.call_id
                     WHERE c.is_read AND o.outcome='response' AND o.http_status=200 AND o.finished_at>=x.ended),
-                COALESCE($3>p.now,false)
+                COALESCE($3>p.now,false),p.confirm_required
             FROM policy p CROSS JOIN volume v CROSS JOIN recent_cooldown x
             """, r => new BudgetState(r.GetDateTime(0), r.GetInt32(1), r.GetInt32(2), r.GetInt32(3), r.GetInt32(4),
-                Optional<DateTime>(r, 5), Optional<DateTime>(r, 6), Optional<DateTime>(r, 7), r.GetBoolean(8), r.GetBoolean(9)), token, DefaultLimit, DefaultReserve,
-                Nullable(NpgsqlDbType.TimestampTz, RecoveryUntil()))).Single();
+                Optional<DateTime>(r, 5), Optional<DateTime>(r, 6), Optional<DateTime>(r, 7), r.GetBoolean(8), r.GetBoolean(9), r.GetBoolean(10)),
+                token, DefaultLimit, DefaultReserve,
+                Nullable(NpgsqlDbType.TimestampTz, RecoveryBoundary("BV_MARKETPLACE_RECOVERY_UNTIL")),
+                Nullable(NpgsqlDbType.Uuid, PolicyGeneration()))).Single();
 
     private static DateTime? Later(DateTime? first, DateTime? second) =>
         first is null || second > first ? second : first;
@@ -142,6 +161,7 @@ internal sealed class MarketplaceAdmission(NpgsqlDataSource db)
         await using var tx = await connection.BeginTransactionAsync(token);
         await Migration.CheckWithin(connection, tx, token);
         var state = await Budget(connection, tx, token);
+        if (state.PolicyConfirmationRequired) return maximum;
         var next = Later(state.Cooldown, state.NextOrder);
         return next is DateTime time ? (int)Math.Clamp(Math.Ceiling((time - state.At).TotalSeconds), 1, maximum) : 0;
     }
@@ -198,8 +218,10 @@ internal sealed class MarketplaceAdmission(NpgsqlDataSource db)
                  WHERE y.filed AND y.status='read') FROM intake
             """, r => (Awaiting: r.GetInt32(0), Oldest: Optional<DateTime>(r, 1), Review: r.GetInt32(2), Complete: Optional<DateTime>(r, 3)), token)).Single();
         return new("bricklink-simulator", state.At, state.Limit, state.Reserve, state.Daily, state.Rolling,
-            state.UnknownHistoryHold ? 0 : Math.Max(0, state.Limit - state.Rolling),
-            state.UnknownHistoryHold ? 0 : Math.Max(0, state.Limit - state.Reserve - state.Rolling), state.Cooldown,
-            state.RecoveryReadRequired, Later(state.Cooldown, state.NextOrder), Later(state.Cooldown, state.NextOther), counts.Awaiting, counts.Oldest, counts.Review, counts.Complete);
+            state.UnknownHistoryHold || state.PolicyConfirmationRequired ? 0 : Math.Max(0, state.Limit - state.Rolling),
+            state.UnknownHistoryHold || state.PolicyConfirmationRequired ? 0 : Math.Max(0, state.Limit - state.Reserve - state.Rolling),
+            state.Cooldown, state.RecoveryReadRequired, state.PolicyConfirmationRequired,
+            state.PolicyConfirmationRequired ? null : Later(state.Cooldown, state.NextOrder),
+            state.PolicyConfirmationRequired ? null : Later(state.Cooldown, state.NextOther), counts.Awaiting, counts.Oldest, counts.Review, counts.Complete);
     }
 }

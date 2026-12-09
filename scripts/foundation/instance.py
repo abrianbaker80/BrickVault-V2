@@ -237,6 +237,8 @@ class Instance:
         }
         if "marketplaceRecoveryUntil" in self.config:
             environment["BV_MARKETPLACE_RECOVERY_UNTIL"] = self.config["marketplaceRecoveryUntil"]
+        if "marketplacePolicyGeneration" in self.config:
+            environment["BV_MARKETPLACE_POLICY_GENERATION"] = str(uuid.UUID(self.config["marketplacePolicyGeneration"]))
         if "publicationStoreId" in self.config:
             environment["BV_PUBLICATION_STORE_ID"] = str(uuid.UUID(self.config["publicationStoreId"]))
         if "publicationRecovery" in self.config:
@@ -481,7 +483,7 @@ class Instance:
                 IF (SELECT max(version) FROM brickvault.schema_version) >= 25 THEN
                     GRANT SELECT, INSERT ON brickvault.sim_marketplace_calls, brickvault.sim_marketplace_call_outcomes TO bv_worker;
                     GRANT SELECT, INSERT ON brickvault.sim_order_collection_hints TO bv_worker;
-                    GRANT SELECT, INSERT, UPDATE (daily_limit,order_reserve) ON brickvault.sim_marketplace_policy TO bv_worker;
+                    GRANT SELECT, INSERT, UPDATE (daily_limit,order_reserve,recovery_policy_generation) ON brickvault.sim_marketplace_policy TO bv_worker;
                 END IF;
                 IF (SELECT max(version) FROM brickvault.schema_version) >= 26 THEN
                     GRANT SELECT ON brickvault.sim_publication_intents,brickvault.sim_publication_events,

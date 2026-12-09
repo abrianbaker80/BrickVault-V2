@@ -2,7 +2,8 @@
 CREATE TABLE brickvault.sim_marketplace_policy (
     singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
     daily_limit integer NOT NULL CHECK (daily_limit BETWEEN 2 AND 100000),
-    order_reserve integer NOT NULL CHECK (order_reserve >= 0 AND order_reserve < daily_limit)
+    order_reserve integer NOT NULL CHECK (order_reserve >= 0 AND order_reserve < daily_limit),
+    recovery_policy_generation uuid
 );
 
 CREATE TABLE brickvault.sim_marketplace_calls (
@@ -40,14 +41,14 @@ CREATE INDEX sim_order_collection_hints_order ON brickvault.sim_order_collection
 ALTER TABLE brickvault.sim_inventory_scopes DROP CONSTRAINT sim_inventory_scopes_check;
 ALTER TABLE brickvault.sim_inventory_scopes ADD CONSTRAINT sim_inventory_scopes_reason CHECK (CASE status
     WHEN 'failed' THEN reason IS NOT NULL AND reason IN ('http-error','invalid-response','unavailable',
-        'admission-budget','admission-cooldown','admission-busy','throttled','maintenance')
+        'admission-budget','admission-policy-review','admission-cooldown','admission-busy','throttled','maintenance')
     WHEN 'interrupted' THEN reason IS NOT DISTINCT FROM 'interrupted'
     ELSE reason IS NULL END);
 
 ALTER TABLE brickvault.sim_order_scan_scopes DROP CONSTRAINT sim_order_scan_scopes_check;
 ALTER TABLE brickvault.sim_order_scan_scopes ADD CONSTRAINT sim_order_scan_scopes_reason CHECK (CASE status
     WHEN 'failed' THEN reason IS NOT NULL AND reason IN ('http-error','invalid-response','unavailable','simulator_identity_unverified',
-        'admission-budget','admission-cooldown','admission-busy','throttled','maintenance')
+        'admission-budget','admission-policy-review','admission-cooldown','admission-busy','throttled','maintenance')
     WHEN 'interrupted' THEN reason IS NOT DISTINCT FROM 'interrupted'
     ELSE reason IS NULL END);
 
@@ -68,6 +69,6 @@ ALTER TABLE brickvault.sim_order_read_attempts ADD CONSTRAINT sim_order_read_att
     WHEN 'stale' THEN reason IS NOT DISTINCT FROM 'older-revision' AND stage IS NOT DISTINCT FROM 'coherence'
     WHEN 'interrupted' THEN reason IS NOT DISTINCT FROM 'interrupted' AND stage IS NULL AND items_simulator_revision IS NULL
     WHEN 'deferred' THEN stage IN ('header','items') AND reason IS NOT NULL AND reason IN
-        ('admission-budget','admission-cooldown','admission-busy','throttled','maintenance') AND items_simulator_revision IS NULL
+        ('admission-budget','admission-policy-review','admission-cooldown','admission-busy','throttled','maintenance') AND items_simulator_revision IS NULL
     ELSE stage IS NOT NULL AND reason IS NOT NULL AND reason IN ('http-error','unavailable','invalid-response','mismatched-order',
         'incoherent-revision','incomplete-batches','count-mismatch','ambiguous-lot','revision-conflict') END);

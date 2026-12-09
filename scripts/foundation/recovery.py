@@ -240,6 +240,7 @@ def backup(s, destination):
                 ),
                 "sourceInstanceId": str(uuid.UUID(s.config["id"])),
                 "marketplaceRecoveryUntil": s.config.get("marketplaceRecoveryUntil"),
+                "marketplacePolicyGeneration": s.config.get("marketplacePolicyGeneration"),
                 "publicationStoreId": publication_store(s.config.get("publicationStoreId")),
                 "publicationCommissioningAllowed": may_first_commission(s.config),
                 "created": datetime.now(timezone.utc).isoformat(),
@@ -345,6 +346,7 @@ def restore(s, source, identity, target):
             json.dumps(
                 {"facts": m["facts"], "release": m["release"], "workspaceId": lineage,
                  "sourceInstanceId": origin, "marketplaceRecoveryUntil": m.get("marketplaceRecoveryUntil"),
+                 "marketplacePolicyGeneration": m.get("marketplacePolicyGeneration"),
                  "publicationStoreId": store,
                  "publicationCommissioningAllowed": m.get("publicationCommissioningAllowed") is True and store is None}
             ),
@@ -402,7 +404,7 @@ def activate(s, target):
             store, first = restore_publication_identity(s, proof)
             actual = signatures(s, target)
             path = receipt.with_suffix(".activation.json")
-            hold = transfer(s, target, actual, proof, path)
+            hold, generation = transfer(s, target, actual, proof, path)
             merged = json.loads(path.read_bytes())["after"]
             if signatures(s, target) != merged:
                 raise ValueError("Restore admission transfer did not preserve its expected facts.")
@@ -410,6 +412,9 @@ def activate(s, target):
             s.config.pop("marketplaceRecoveryUntil", None)
             if hold is not None:
                 s.config["marketplaceRecoveryUntil"] = hold
+            s.config.pop("marketplacePolicyGeneration", None)
+            if generation is not None:
+                s.config["marketplacePolicyGeneration"] = generation
             # A snapshot may predate an effect that the external store already applied.
             (s.path / "publication-simulator.json").unlink(missing_ok=True)
             s.config["publicationRecovery"] = {"generation": str(uuid.uuid4()), "target": target, "commissioningAllowed": first}

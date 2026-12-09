@@ -56,11 +56,12 @@ try
         Console.WriteLine(JsonSerializer.Serialize(result, Wire.Json));
         return 0;
     }
-    if (args is ["configure-marketplace-admission", "--daily-limit", var dailyLimit, "--order-reserve", var orderReserve])
+    if (args is ["configure-marketplace-admission", "--daily-limit", var dailyLimit, "--order-reserve", var orderReserve, .. var confirmation]
+        && (confirmation.Length == 0 || confirmation is ["--confirm-restored-policy"]))
     {
         if (!PositiveNumber(dailyLimit, 2, 100000, out var limit) || !PositiveNumber(orderReserve, 0, limit - 1, out var reserve))
             throw new StartupFault("invalid_simulator_admission_policy");
-        await admission.Configure(limit, reserve, token);
+        await admission.Configure(limit, reserve, confirmation.Length == 1, token);
         return 0;
     }
     if (args is ["hint-simulated-order", "--order-id", var hintedOrder, "--hint-id", var hintIdentifier])

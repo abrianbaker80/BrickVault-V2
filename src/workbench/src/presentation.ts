@@ -5,6 +5,7 @@ export function label(value: string) {
 
 export const requestReasons = {
   'admission-budget': 'Waiting for the shared request allowance.',
+  'admission-policy-review': 'The operator needs to confirm the store limit and order reserve after restore.',
   'admission-cooldown': 'Waiting for the store cooldown to expire.',
   'admission-busy': 'Another store request is in progress.',
   throttled: 'The store limited this request.',
