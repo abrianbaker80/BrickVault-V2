@@ -2158,6 +2158,18 @@
         "description": "Read retained immutable facts for one receipt position, including a depleted position. The page is ordered by committed purchase revision descending, then kind and stable ID and includes physical, witness, reservation and offer backing evidence. Each cursor belongs to the exact selected position and event.",
         "parameters": [
           {
+            "name": "buyerAfter",
+            "in": "query",
+            "description": "Continue buyer reservation history independently of the purchase revision history.",
+            "schema": {"type":"string","maxLength":131}
+          },
+          {
+            "name": "X-BrickVault-Buyer-Demand",
+            "in": "header",
+            "description": "Set to 1 to read buyer reservation changes on affected histories.",
+            "schema": {"type":"string","enum":["1"]}
+          },
+          {
             "name": "positionId",
             "in": "path",
             "required": true,
@@ -3182,6 +3194,18 @@
         "operationId": "getDraftBackingHistory",
         "description": "Read signed backing changes for the selected offer and position.",
         "parameters": [
+          {
+            "name": "buyerAfter",
+            "in": "query",
+            "description": "Continue buyer reservation history independently of the purchase revision history.",
+            "schema": {"type":"string","maxLength":131}
+          },
+          {
+            "name": "X-BrickVault-Buyer-Demand",
+            "in": "header",
+            "description": "Set to 1 to read buyer reservation changes on affected histories.",
+            "schema": {"type":"string","enum":["1"]}
+          },
           {
             "name": "positionId",
             "in": "path",
@@ -10381,6 +10405,7 @@
       "StockPositionTimeline": {
         "type": "object",
         "properties": {
+          "buyerHistory": {"$ref":"#/components/schemas/BuyerReservationHistory"},
           "scope": {
             "type": "string",
             "const": "position-timeline"
@@ -11989,6 +12014,84 @@
         ],
         "additionalProperties": false
       },
+      "BuyerReservationChange": {
+        "type": "object",
+        "properties": {
+          "eventId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "recordedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "orderId": {
+            "$ref": "#/components/schemas/DiscoveredOrderId"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "inventoryId": {
+            "$ref": "#/components/schemas/DiscoveredOrderId"
+          },
+          "offerId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "reservedDelta": {
+            "type": "integer"
+          },
+          "sourceLineRevision": {"type":["integer","null"],"minimum":1},
+          "offerBackingDelta": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "eventId",
+          "recordedAt",
+          "orderId",
+          "revision",
+          "inventoryId",
+          "offerId",
+          "reservedDelta",
+          "sourceLineRevision",
+          "offerBackingDelta"
+        ],
+        "additionalProperties": false
+      },
+      "BuyerReservationHistory": {
+        "type": "object",
+        "properties": {
+          "reservedQuantity": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "convertedOfferQuantity": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "changes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BuyerReservationChange"
+            }
+          },
+          "nextAfter": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "reservedQuantity",
+          "convertedOfferQuantity",
+          "changes",
+          "nextAfter"
+        ],
+        "additionalProperties": false
+      },
       "DraftBackingContribution": {
         "type": "object",
         "properties": {
@@ -12063,6 +12166,7 @@
       "DraftBackingHistory": {
         "type": "object",
         "properties": {
+          "buyerHistory": {"$ref":"#/components/schemas/BuyerReservationHistory"},
           "scope": {
             "type": "string",
             "const": "position-draft-backing-history"

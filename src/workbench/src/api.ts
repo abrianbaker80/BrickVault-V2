@@ -40,6 +40,7 @@ export type RecountQueuePage = Schema['RecountQueuePage']
 export type RecountBatchList = Schema['RecountBatchList']
 export type StockPage = Schema['StockRegisterPage']
 export type PositionMovementPage = Schema['PositionMovementPage']
+export type BuyerHistory = Schema['BuyerReservationHistory']
 export type PositionTimelinePage = Schema['StockPositionTimeline']
 export type TimelineEvent = Schema['StockPositionTimelineEvent']
 export type ReceiptLot = Schema['StockReceiptLot']
@@ -573,9 +574,10 @@ export const api = {
     }
     return lot
   },
-  async positionTimeline(id: string, after: string, previous?: StockPosition) {
+  async positionTimeline(id: string, after: string, previous?: StockPosition, buyerAfter?: string) {
     const query = new URLSearchParams({ limit: '25', quarantine: 'true', withdrawals: 'true', closures:'true', recoveries:'true', partOuts:'true' })
     if (after) query.set('after', after)
+    if (buyerAfter) query.set('buyerAfter', buyerAfter)
     const response = await request('inventory/positions/' + encodeURIComponent(id) + '/timeline?' + query)
     const page = await validatedBody(response, valid.StockPositionTimeline)
     const supportsContents = capability(response,'X-BrickVault-Set-Contents')
@@ -653,8 +655,8 @@ export const api = {
         receipt.quantity > receipt.priorPhysicalQuantity) throw new ContractFailure()
     return receipt
   },
-  async draftOfferHistory(bin: string, position: string, offer: string, after: string) {
-    const { value: result, supported, setContentsSupported } = await readWithOfferSources(draftPath(position) + '/' + encodeURIComponent(offer) + '/history' + recountCursor(after) + '&quarantine=true', valid.DraftBackingHistory)
+  async draftOfferHistory(bin: string, position: string, offer: string, after: string, buyerAfter?: string) {
+    const { value: result, supported, setContentsSupported } = await readWithOfferSources(draftPath(position) + '/' + encodeURIComponent(offer) + '/history' + recountCursor(after) + '&quarantine=true' + (buyerAfter ? '&buyerAfter=' + encodeURIComponent(buyerAfter) : ''), valid.DraftBackingHistory)
     verifyPositionContents(result.position.layer, setContentsSupported)
     if (result.offer.setContents && !setContentsSupported) throw new ContractFailure()
     verifyDraftBalance(result,bin,position)

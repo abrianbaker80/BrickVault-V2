@@ -28,7 +28,7 @@ const stale = computed(() => !!selected.value && (selected.value.token !== props
   selected.value.revision !== props.revision))
 const valid = computed(() => props.enabled && !stale.value && selected.value && Number.isInteger(quantity.value) &&
   Number(quantity.value) >= selected.value.minimum && Number(quantity.value) <= selected.value.hold.remainingQuantity && reason.value.trim().length > 0)
-const ownershipLink = computed(() => '#order-discovery/' + props.orderId + '/revisions/' + props.revision +
+const ownershipLink = computed(() => '#order-discovery/' + props.orderId + '/revisions/' + props.line.sourceLineRevision +
   '/lots/' + props.line.inventoryId)
 const releaseHoldName = computed(() => {
   const release = props.line.lastHoldRelease
@@ -78,7 +78,7 @@ function submit() {
       <p v-if="line.status === 'review' || reviewReason" class="warning">{{ reviewReason || 'This buyer line needs review.' }}</p>
       <p v-if="line.protectedQuantity > line.quantity">The revised order requests {{ line.quantity }}.
         The protected quantity is {{ line.protectedQuantity }} pending review.</p>
-      <a v-if="line.status !== 'cancelled'" :href="ownershipLink">View accepted lot {{ line.inventoryId }} and ownership evidence</a>
+      <a v-if="line.sourceLineRevision !== null" :href="ownershipLink">View accepted lot {{ line.inventoryId }} and ownership evidence</a>
       <p v-if="line.offerId">Local offer {{ line.offerId }}</p>
       <dl v-if="line.intakeEventId || line.eventId" class="facts">
         <div v-if="line.intakeEventId"><dt>Original intake event ID</dt><dd>{{ line.intakeEventId }}</dd></div>

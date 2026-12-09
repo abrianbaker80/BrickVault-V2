@@ -4,6 +4,7 @@ import { computed, nextTick, onMounted, ref, shallowRef } from 'vue'
 import { api, ApiFailure, ContractFailure } from './api'
 import type { DraftBackingPage, DraftOfferHistory, Location, TransferControls, WithdrawalEvidence } from './api'
 import { draftBackingLink, quarantineLink } from './countLinks'
+import BuyerReservationActivity from './BuyerReservationActivity.vue'
 import { itemLabel, recordedOfferPrice } from './receiving'
 import { time } from './presentation'
 import { contentKey, contentLabel, positionContents } from './setContents'
@@ -182,6 +183,10 @@ async function save() {
                 <small>{{ c.recordedAt ? time(c.recordedAt) : 'Time not recorded' }}</small><p v-if="c.reason">{{ c.reason }}</p>
                 <a v-if="c.kind==='offer-withdrawal'" :href="link('receipts',c.id)">Withdrawal receipt</a>
                 <a v-if="c.relatedPositionId" :href="'#inventory/'+c.relatedPositionId">Inspect related position</a></li></ol>
+            <BuyerReservationActivity v-if="history.buyerHistory" :key="position + history.offer.offerId + history.asOf"
+              :first="history.buyerHistory" :as-of="history.asOf" :state="readState.state" :seller-backing="history.offer.backedQuantity"
+              :read="async after => (await api.draftOfferHistory(bin.id,position,history!.offer.offerId,'',after)).buyerHistory"
+              @failure="emit('failure',$event)" />
             <a :href="link()">All offers at this position</a>
           </template>
         </template>

@@ -66,7 +66,8 @@ internal sealed record DraftBackingHistory(string Scope, DateTime AsOf, bool Com
     int OfferBackedQuantity, int WithheldQuantity, int FreeToBackQuantity, DraftBackingOfferRow Offer,
     IReadOnlyList<DraftBackingContribution> Contributions, string? NextAfter,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? UnavailableQuantity = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? BuyerReservedQuantity = null) : IBuyerStockProjection;
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? BuyerReservedQuantity = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BuyerReservationHistory? BuyerHistory = null) : IBuyerStockProjection;
 
 internal sealed record DraftBackingWithdrawalEvidence(string Scope, DateTime AsOf, bool Complete, Guid Id, Guid CommandId,
     Guid CorrelationId, int Revision, Guid PurchaseId, Guid PositionId, Guid OfferId, LocationRow Location,
@@ -215,7 +216,8 @@ internal sealed class DraftBackingWithdrawals(NpgsqlDataSource db)
             p.Layer.Quantity, p.Held - p.BuyerReserved, p.Sellable, p.Layer.BackedQuantity, p.Withheld, p.Layer.FreeToBackQuantity, rows, next, quarantine ? p.Unavailable : null, BuyerStockProjection.Positive(p.BuyerReserved));
     }
 
-    public async Task<DraftBackingHistory> History(Guid positionId, Guid offerId, string? after, int limit, CancellationToken token, bool quarantine = false, bool pooledOffers = false)
+    public async Task<DraftBackingHistory> History(Guid positionId, Guid offerId, string? after, int limit, CancellationToken token, bool quarantine = false, bool pooledOffers = false,
+        bool buyerHistory = false, string? buyerAfter = null)
     {
         CheckLimit(limit);
         await using var connection = await db.OpenConnectionAsync(token);
@@ -261,7 +263,8 @@ internal sealed class DraftBackingWithdrawals(NpgsqlDataSource db)
             next = FormattableString.Invariant($"{positionId:N}.{p.Revision}.{offerId:N}.{rows[^1].Id:N}.{rows[^1].Kind}");
         }
         return new DraftBackingHistory("position-draft-backing-history", p.AsOf, true, p.Position, p.Revision, p.Open,
-            p.Layer.Quantity, p.Held - p.BuyerReserved, p.Sellable, p.Layer.BackedQuantity, p.Withheld, p.Layer.FreeToBackQuantity, offer, rows, next, quarantine ? p.Unavailable : null, BuyerStockProjection.Positive(p.BuyerReserved));
+            p.Layer.Quantity, p.Held - p.BuyerReserved, p.Sellable, p.Layer.BackedQuantity, p.Withheld, p.Layer.FreeToBackQuantity, offer, rows, next, quarantine ? p.Unavailable : null, BuyerStockProjection.Positive(p.BuyerReserved),
+            await BuyerReservationHistory.Read(connection, tx, positionId, offerId, buyerAfter, limit, buyerHistory, token));
     }
 
     private static string[] ScopeCursor(string after, Guid positionId, int revision, int size)
