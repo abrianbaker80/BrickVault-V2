@@ -35,7 +35,7 @@ Start the loopback simulator as above. Enable the schedule for that instance wit
 python scripts/foundation/manage.py configure-order-discovery --state "$instance_dir" --simulator-port 49701 --interval-seconds 300
 ```
 
-The schedule starts disabled. The server picks up changes while running and remembers them across restarts. It waits at least the configured interval (10 to 86400 seconds) after a recorded attempt. When overdue, it makes one fresh pass over both filing scopes, even if several intervals elapsed while the server was down. A manual scan also counts toward the interval. Closing the browser has no effect on the schedule.
+The schedule starts disabled. The server picks up changes while running and remembers them across restarts. It waits at least the configured interval (10 to 86400 seconds) after a recorded attempt. When overdue, it makes one fresh pass over both filing scopes, even if several intervals elapsed while the server was down. A manual scan also counts toward the interval. A staged upgrade of the stopped instance carries its schedule forward. Closing the browser has no effect on the schedule.
 
 Run `python scripts/foundation/manage.py status --state "$instance_dir"` to see whether scheduling is enabled, disabled or paused because its configuration is invalid. An enabled schedule shows its port and interval.
 

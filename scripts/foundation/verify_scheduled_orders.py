@@ -6,6 +6,7 @@ import json
 import subprocess
 import sys
 from threading import Event
+from uuid import uuid4
 import time
 
 from instance import NO_WINDOW
@@ -79,7 +80,7 @@ def qualify_scheduled_orders(lab, port, browser):
         initial = client.call(DISCOVERY)
         assert initial["latestAttempt"] is None and initial["latestComplete"] is None and not initial["orders"]
         operator(instance, "configure-order-discovery", "--simulator-port", str(simulator_port),
-                 "--interval-seconds", str(INTERVAL))
+                 "--interval-seconds", "3600")
         try:
             assert store.activity.wait(15), "Running service did not notice the configured schedule."
             assert store.requests == requests(False)
@@ -95,10 +96,13 @@ def qualify_scheduled_orders(lab, port, browser):
         assert sightings(original) == [("71002", True), ("71001", False)]
         assert store.requests == requests(False, True)
 
-        enabled = {"status": "enabled", "simulatorPort": simulator_port, "intervalSeconds": INTERVAL}
-        assert json.loads(operator(instance, "status"))["orderDiscovery"] == enabled
+        # Shortening a running schedule takes effect without restarting the instance.
         store.record(71003, filed=False)
         store.set_available(filed=True, available=False)
+        operator(instance, "configure-order-discovery", "--simulator-port", str(simulator_port),
+                 "--interval-seconds", str(INTERVAL))
+        enabled = {"status": "enabled", "simulatorPort": simulator_port, "intervalSeconds": INTERVAL}
+        assert json.loads(operator(instance, "status"))["orderDiscovery"] == enabled
         partial, incomplete = wait_attempt(client, complete["id"])
         assert incomplete["status"] == "incomplete" and partial["latestComplete"] == complete
         assert [(scope["filed"], scope["status"], scope["orderCount"]) for scope in incomplete["scopes"]] == [
@@ -126,5 +130,18 @@ def qualify_scheduled_orders(lab, port, browser):
         assert scan(instance, simulator_port, recovered["id"]) == recovered
         store.expect_quiet(requests(False, True, False, True, False, True), through_intervals(recovered, 1, 2))
         assert client.call(DISCOVERY) == caught_up
+
+        # A scheduled competitor must also defer when an operator already holds the scan lock.
+        store.release_first.clear()
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            manual = pool.submit(scan, instance, simulator_port, str(uuid4()))
+            try:
+                assert store.activity.wait(15)
+                check_due(instance, simulator_port)
+                assert store.requests == requests(False, True, False, True, False, True, False)
+            finally:
+                store.release_first.set()
+            assert manual.result()["status"] == "complete"
+        assert store.requests == requests(False, True, False, True, False, True, False, True)
     print("Scheduled discovery opt-in, concurrent due checks, partial evidence, restart catch-up and disable passed.",
           flush=True)

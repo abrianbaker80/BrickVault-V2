@@ -40,8 +40,11 @@ from instance import (
 from manage import FOCUSED_PROJECTS
 from recovery import backup, restore
 from runtime import (
+    ORDER_DISCOVERY_SCHEDULE,
     configure_lan,
+    configure_order_discovery,
     end,
+    order_discovery_status,
     ready,
     readiness_token,
     rotate,
@@ -412,6 +415,9 @@ def qualify_staged_upgrade(lab, port, source_version):
     fixture = new_id()
     query = f"SELECT code FROM brickvault.locations WHERE id='{fixture}'"
     output = lab / f"upgrade-from-{source_version}"
+    if source_version == 23:
+        configure_order_discovery(original, port + 3, 10)
+        schedule = (original.path / ORDER_DISCOVERY_SCHEDULE).read_bytes()
     original.pg_start()
     try:
         from verify_transfer import seed_location
@@ -507,6 +513,13 @@ def qualify_staged_upgrade(lab, port, source_version):
     stage_upgrade(original, output)
     candidate = Instance(output / "instance")
     for inst, schema in ((candidate, "24"), (original, str(source_version))):
+        if source_version == 23:
+            require((inst.path / ORDER_DISCOVERY_SCHEDULE).read_bytes() == schedule and order_discovery_status(inst) == {
+                "status": "enabled", "simulatorPort": port + 3, "intervalSeconds": 10,
+            }, "Staged upgrade or rollback did not retain the original discovery schedule.")
+        if source_version == 19:
+            require(not (inst.path / ORDER_DISCOVERY_SCHEDULE).exists() and order_discovery_status(inst)["status"] == "disabled",
+                    "Staged upgrade or rollback introduced an order discovery schedule.")
         inst.pg_start()
         try:
             require(
@@ -523,6 +536,8 @@ def qualify_staged_upgrade(lab, port, source_version):
                 require(inst.sql(f"SELECT lost_quantity=1{check} FROM brickvault.stock_loss_postings WHERE id='{prior_loss}'",
                                  role="bv_api") == "t", "Historical loss receipt changed during upgrade.")
             if source_version == 23:
+                require(inst.sql("SELECT count(*) FROM brickvault.sim_order_scans") == "0",
+                        "Staging ran order discovery.")
                 price_check = " AND unit_price IS NULL" if inst is candidate else ""
                 require(inst.sql(f"""SELECT quantity=4 AND description='Original box only'{price_check}
                     FROM brickvault.sim_inventory_lots WHERE sweep_id='{previous_sweep}' AND inventory_id=41563""",
