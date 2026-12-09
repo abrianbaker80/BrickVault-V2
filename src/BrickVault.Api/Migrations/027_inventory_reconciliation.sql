@@ -14,12 +14,16 @@ CREATE TABLE brickvault.sim_inventory_reconciliation_starts (
 CREATE TABLE brickvault.sim_inventory_reconciliation_outcomes (
     request_id uuid PRIMARY KEY REFERENCES brickvault.sim_inventory_reconciliation_starts(request_id),
     finished_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    store_id uuid,
+    restore_generation uuid,
     status text NOT NULL CHECK (status IN ('complete','partial','interrupted')),
     target_status text CHECK (target_status IN ('observed','missing','unknown')),
     reason text,
     next_eligible_at timestamptz,
     lots jsonb NOT NULL CHECK (jsonb_typeof(lots)='array' AND jsonb_array_length(lots)<=10000),
     CHECK ((status='complete') = (reason IS NULL)),
+    CHECK ((store_id IS NULL) = (restore_generation IS NULL)),
+    CHECK (store_id IS NULL OR (status='complete' AND target_status IS NULL)),
     CHECK (status='complete' OR target_status IS NULL OR target_status='unknown'),
     CHECK (status<>'interrupted' OR lots='[]'::jsonb)
 );

@@ -4,7 +4,7 @@ import json
 import subprocess
 import time
 
-from instance import DOTNET, NO_WINDOW, write_private
+from instance import DOTNET, NO_WINDOW, Instance, write_private
 
 
 SETTINGS = "inventory-reconciliation-simulator.json"
@@ -75,7 +75,7 @@ class InventoryReconciliationWorker:
         try:
             self.child = subprocess.Popen(
                 [DOTNET, self.release / "BrickVault.Api.dll", "collect-inventory-reconciliation", "--port", str(self.port)],
-                cwd=self.release, env=self.instance.app_env("bv_worker"), stdin=subprocess.DEVNULL,
+                cwd=self.release, env=Instance(self.instance.path).app_env("bv_worker"), stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE, creationflags=NO_WINDOW, close_fds=True,
             )
             self.launched_port = self.port

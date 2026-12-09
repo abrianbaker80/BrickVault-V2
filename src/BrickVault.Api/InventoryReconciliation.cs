@@ -107,6 +107,24 @@ internal sealed class InventoryReconciliation(NpgsqlDataSource db, MarketplaceAd
         return new(Source, CollectorStatus(), complete, attempts, next);
     }
 
+    internal static async Task<(Guid Id, DateTime FinishedAt)?> IssuerEvidence(NpgsqlConnection connection, NpgsqlTransaction tx,
+        Guid generation, Guid storeId, CancellationToken token)
+    {
+        // A newer incomplete full sweep cannot be replaced by favorable evidence from an older sweep.
+        await using var query = Query(connection, tx, """
+            WITH latest AS (SELECT id FROM brickvault.sim_inventory_reconciliation_requests
+                            WHERE inventory_id IS NULL ORDER BY sequence_no DESC LIMIT 1)
+            SELECT o.request_id,o.finished_at FROM latest r
+            JOIN brickvault.sim_inventory_reconciliation_starts s ON s.request_id=r.id
+            JOIN brickvault.sim_inventory_reconciliation_outcomes o ON o.request_id=r.id
+            WHERE o.status='complete' AND o.restore_generation=$1 AND o.store_id=$2
+              AND s.started_at>=statement_timestamp()-interval '5 minutes'
+              AND o.finished_at BETWEEN s.started_at AND statement_timestamp()
+            """, generation, storeId);
+        await using var reader = await query.ExecuteReaderAsync(token);
+        return await reader.ReadAsync(token) ? (reader.GetGuid(0), reader.GetDateTime(1)) : null;
+    }
+
     private static string CollectorStatus()
     {
         var path = Environment.GetEnvironmentVariable("BV_INVENTORY_RECONCILIATION_SETTINGS");
@@ -167,8 +185,10 @@ internal sealed class InventoryReconciliation(NpgsqlDataSource db, MarketplaceAd
             var request = await Start(connection, token);
             if (request is null) return new(null, "idle", 4);
             using var client = new SimulatedStoreClient(port, admission);
+            var pinned = Environment.GetEnvironmentVariable("BV_PUBLICATION_STORE_ID");
+            var commissioned = pinned is null ? (Guid?)null : Guid.ParseExact(pinned, "D");
             var reading = request.InventoryId is null
-                ? await ReadCoverage(client, token) : await ReadTarget(client, request.InventoryId, token);
+                ? await ReadCoverage(client, commissioned, token) : await ReadTarget(client, request.InventoryId, commissioned, token);
             await Finish(connection, request.Id, reading, token);
             return new(request.Id, reading.Failure is null ? "complete" : "partial", 2);
         }
@@ -200,17 +220,21 @@ internal sealed class InventoryReconciliation(NpgsqlDataSource db, MarketplaceAd
         return request;
     }
 
-    private sealed record Reading(IReadOnlyList<PublicationListing> Listings, string? TargetStatus, string? Failure, DateTime? Next);
+    private sealed record Reading(IReadOnlyList<PublicationListing> Listings, string? TargetStatus, string? Failure, DateTime? Next,
+        Guid? StoreId = null, Guid? RestoreGeneration = null);
 
-    private static async Task<Reading> ReadCoverage(SimulatedStoreClient client, CancellationToken token)
+    private static async Task<Reading> ReadCoverage(SimulatedStoreClient client, Guid? commissioned, CancellationToken token)
     {
-        var result = await new PublicationWire(client).Read(token, MarketplaceCallKind.Background);
+        var result = await new PublicationWire(client).Read(token, MarketplaceCallKind.Background, commissioned);
+        if (result.Failure is null && commissioned is Guid store && result.StoreId == store &&
+            Guid.TryParseExact(Environment.GetEnvironmentVariable("BV_PUBLICATION_GENERATION"), "D", out var generation))
+            return new(result.Listings, null, null, null, store, generation);
         return new(result.Listings, null, result.Failure, result.NextEligibleAt);
     }
 
-    private static async Task<Reading> ReadTarget(SimulatedStoreClient client, string inventoryId, CancellationToken token)
+    private static async Task<Reading> ReadTarget(SimulatedStoreClient client, string inventoryId, Guid? commissioned, CancellationToken token)
     {
-        var response = await client.Send(HttpMethod.Get, "inventories/" + inventoryId, null, MarketplaceCallKind.Background, token);
+        var response = await client.Send(HttpMethod.Get, "inventories/" + inventoryId, null, MarketplaceCallKind.Background, token, commissioned);
         if (response.Failure is not null || response.Bytes is null || response.StatusCode is not (200 or 404))
             return new([], "unknown", response.Failure ?? "target_unavailable", response.NextEligibleAt);
         try
@@ -220,6 +244,8 @@ internal sealed class InventoryReconciliation(NpgsqlDataSource db, MarketplaceAd
             var meta = root.GetProperty("meta");
             var data = root.GetProperty("data");
             if (meta.GetProperty("code").GetInt32() != response.StatusCode) throw new InvalidDataException();
+            if (commissioned.HasValue && (!meta.TryGetProperty("simulator_id", out var stamp) || stamp.ValueKind != JsonValueKind.String ||
+                !stamp.TryGetGuid(out var identity) || identity != commissioned)) return new([], "unknown", "simulator_identity_unverified", null);
             if (meta.GetProperty("inventory_id").GetInt64().ToString(CultureInfo.InvariantCulture) != inventoryId)
                 return new([], "unknown", "target_identity_mismatch", null);
             if (response.StatusCode == 404 && data.ValueKind == JsonValueKind.Null) return new([], "missing", null, null);
@@ -253,11 +279,12 @@ internal sealed class InventoryReconciliation(NpgsqlDataSource db, MarketplaceAd
                 lot.Terms.UnitPriceMinor!.Value, lot.SetContents, binding.Binding, binding.Offer);
         }).ToArray();
         await using var insert = Query(connection, tx, """
-            INSERT INTO brickvault.sim_inventory_reconciliation_outcomes(request_id,status,target_status,reason,next_eligible_at,lots)
-            VALUES ($1,$2,$3,$4,$5,$6)
+            INSERT INTO brickvault.sim_inventory_reconciliation_outcomes(request_id,status,target_status,reason,next_eligible_at,lots,store_id,restore_generation)
+            VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
             """, id, reading.Failure is null ? "complete" : "partial", Nullable(NpgsqlDbType.Text, reading.TargetStatus),
             Nullable(NpgsqlDbType.Text, reading.Failure), Nullable(NpgsqlDbType.TimestampTz, reading.Next),
-            Nullable(NpgsqlDbType.Jsonb, JsonSerializer.Serialize(evidence, Wire.Json)));
+            Nullable(NpgsqlDbType.Jsonb, JsonSerializer.Serialize(evidence, Wire.Json)),
+            Nullable(NpgsqlDbType.Uuid, reading.StoreId), Nullable(NpgsqlDbType.Uuid, reading.RestoreGeneration));
         await insert.ExecuteNonQueryAsync(token);
         await tx.CommitAsync(token);
     }
