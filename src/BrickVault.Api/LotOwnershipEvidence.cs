@@ -59,11 +59,9 @@ internal sealed partial class LotOwnership
     {
         var backing = (await CurrentBacking(connection, tx, ids, token)).ToLookup(position => position.OfferId);
         return await Rows(connection, tx, """
-            SELECT o.id,o.purchase_id,o.catalog_id,o.catalog_revision,c.item_number,c.item_type,c.condition,c.color_state,
-                c.color_id,c.completeness,o.currency,o.unit_price_minor,o.set_contents,c.integration_eligible,c.revision=o.catalog_revision,
-                EXISTS (SELECT 1 FROM brickvault.commands cmd JOIN brickvault.audit a ON a.command_id=cmd.command_id
-                    WHERE cmd.command_id=o.command_id AND cmd.entity_id=o.id AND cmd.kind='offer'),c.variant,o.price_scale_verified
-            FROM brickvault.offers o JOIN brickvault.catalog c ON c.id=o.catalog_id WHERE o.id=ANY($1::uuid[])
+            SELECT id,purchase_id,catalog_id,catalog_revision,item_number,item_type,condition,color_state,
+                color_id,completeness,currency,unit_price_minor,set_contents,integration_eligible,current_revision,
+                confirmed_origin,variant,price_scale_verified FROM brickvault.read_offer_evidence($1::uuid[])
             """, row =>
             {
                 var positions = backing[row.GetGuid(0)];

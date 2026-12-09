@@ -54,6 +54,26 @@ CREATE TABLE brickvault.sim_publication_reads (
 );
 CREATE INDEX sim_publication_recent_reads ON brickvault.sim_publication_reads (observed_at DESC,id);
 
+-- The worker may inspect listing terms only while it is processing an operator-authorized offer.
+CREATE FUNCTION brickvault.read_offer_evidence(p_offers uuid[])
+RETURNS TABLE(id uuid,purchase_id uuid,catalog_id uuid,catalog_revision integer,item_number text,item_type text,
+    condition text,color_state text,color_id integer,completeness text,currency text,unit_price_minor integer,
+    set_contents smallint,integration_eligible boolean,current_revision boolean,confirmed_origin boolean,
+    variant text,price_scale_verified boolean)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $$
+    SELECT o.id,o.purchase_id,o.catalog_id,o.catalog_revision,c.item_number::text,c.item_type::text,c.condition::text,
+        c.color_state::text,c.color_id,c.completeness::text,o.currency::text,o.unit_price_minor,o.set_contents,
+        c.integration_eligible,c.revision=o.catalog_revision,
+        EXISTS (SELECT FROM brickvault.commands cmd JOIN brickvault.audit a ON a.command_id=cmd.command_id
+                WHERE cmd.command_id=o.command_id AND cmd.entity_id=o.id AND cmd.kind='offer'),
+        c.variant::text,o.price_scale_verified
+    FROM brickvault.offers o JOIN brickvault.catalog c ON c.id=o.catalog_id
+    WHERE o.id=ANY(p_offers) AND (session_user='bv_api' OR
+        (session_user='bv_worker' AND EXISTS (SELECT FROM brickvault.sim_publication_intents i WHERE i.offer_id=o.id
+            AND (i.state IN ('queued','dispatching') OR i.fenced OR i.refresh_requested))))
+$$;
+REVOKE ALL ON FUNCTION brickvault.read_offer_evidence(uuid[]) FROM PUBLIC;
+
 CREATE FUNCTION brickvault.lock_publication_offer(p_offer uuid) RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
 BEGIN

@@ -109,6 +109,9 @@ def checkpoint(port):
 
 def exercise(instance, client, store, port):
     offers = seed(client)
+    prices = f"SELECT count(*) FROM brickvault.read_offer_evidence(ARRAY['{offers[0]}'::uuid]);"
+    assert instance.sql(prices, role="bv_api") == "1" and instance.sql(prices, role="bv_worker") == "0"
+    assert instance.sql("SELECT NOT has_column_privilege('bv_worker','brickvault.offers','currency','SELECT');") == "t"
     stable = row_signatures(instance, instance.database, STOCK)
     store.index_scopes = ["Y", "S"]
     incomplete, authorized = submit(client, offers[0], "create", targetQuantity=1, terms={"description": "Original box and instructions"})

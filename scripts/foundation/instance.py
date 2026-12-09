@@ -488,10 +488,12 @@ class Instance:
                 IF (SELECT max(version) FROM brickvault.schema_version) >= 26 THEN
                     GRANT SELECT ON brickvault.sim_publication_intents,brickvault.sim_publication_events,
                         brickvault.sim_publication_reads,brickvault.current_sim_lot_bindings TO bv_worker;
-                    GRANT SELECT (purchase_id,currency,unit_price_minor,price_scale_verified,command_id) ON brickvault.offers TO bv_worker;
-                    GRANT SELECT (item_number,item_type,condition,color_state,color_id,completeness,variant) ON brickvault.catalog TO bv_worker;
-                    GRANT SELECT (command_id,entity_id,kind) ON brickvault.commands TO bv_worker;
-                    GRANT SELECT (command_id) ON brickvault.audit TO bv_worker;
+                    REVOKE SELECT (purchase_id,currency,unit_price_minor,price_scale_verified,command_id) ON brickvault.offers FROM bv_worker;
+                    REVOKE SELECT (item_number,item_type,condition,color_state,color_id,completeness,variant) ON brickvault.catalog FROM bv_worker;
+                    REVOKE SELECT (command_id,entity_id,kind) ON brickvault.commands FROM bv_worker;
+                    REVOKE SELECT (command_id) ON brickvault.audit FROM bv_worker;
+                    REVOKE ALL ON FUNCTION brickvault.read_offer_evidence(uuid[]) FROM PUBLIC;
+                    GRANT EXECUTE ON FUNCTION brickvault.read_offer_evidence(uuid[]) TO bv_api,bv_worker;
                     GRANT INSERT ON brickvault.sim_publication_intents TO bv_api;
                     GRANT UPDATE (desired,observed,before_image,affected,attempt_id,outcome,state,reason,revision,
                         fenced,refresh_requested,updated_at,next_eligible_at) ON brickvault.sim_publication_intents TO bv_api,bv_worker;
