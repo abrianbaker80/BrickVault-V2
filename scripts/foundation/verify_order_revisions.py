@@ -7,6 +7,7 @@ import json
 import subprocess
 import sys
 from threading import Event
+from time import monotonic
 from uuid import uuid4
 
 from instance import DOTNET, NO_WINDOW
@@ -141,16 +142,24 @@ def check_partial_version_fence(instance, client, store, port):
     for document in (header, items):
         document["meta"]["simulator_revision"] = 8
     with paused_items(instance, order, header, items) as (process, resume, paused_port, key):
+        # Only the two reads that witness the in-flight state belong inside the collector's HTTP deadline.
+        paused_at = monotonic()
         pending = client.call(page)
+        pending_queue = client.call(queue)
+        resume.set()
+        paused_seconds = monotonic() - paused_at
         attempt = pending["latestAttempt"]
         assert (attempt["id"], attempt["status"]) == (key, "pending")
         assert pending["selected"] == accepted and pending["openReview"] == partial
-        check_intake(client, order, revision=pending["selected"]["revision"], review=pending["openReview"] is not None)
-        assert client.call(queue) == first_page
-        resume.set()
-        assert process.wait(timeout=20) == 0
+        assert pending_queue == first_page
+        assert first_row["contents"] == {"acceptedRevision": pending["selected"]["revision"],
+                                         "openReview": pending["openReview"] is not None}
+        exit_code = process.wait(timeout=20)
+        assert exit_code == 0, f"Resolving collector exited {exit_code} after {paused_seconds:.3f}s paused."
         resolved = collect(instance, paused_port, key, order_id=order)
-        assert resolved["status"] == "accepted"
+        evidence = {field: resolved[field] for field in ("status", "reason", "stage", "simulatorRevision",
+                    "headerSimulatorRevision", "itemsSimulatorRevision", "revision")}
+        assert resolved["status"] == "accepted", f"Resolution after {paused_seconds:.3f}s paused: {evidence}"
     view = client.call(page)
     assert view["latestAttempt"] == resolved
     assert view["previous"] == accepted and view["selected"]["revision"] == 2 and view["openReview"] is None
