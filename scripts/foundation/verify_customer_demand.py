@@ -179,8 +179,8 @@ def verify_prior_custody(candidate, browser, poll):
     start(candidate)
     try:
         reader = signed_in(browser, candidate)
-        poll(lambda: candidate.sql("SELECT count(*) FROM brickvault.sim_customer_demand_frontiers WHERE order_id=71048") == "1",
-             "The migrated accepted order was never assessed.")
+        poll(lambda: candidate.sql("SELECT count(*) FROM brickvault.sim_customer_demand_frontiers WHERE order_id=71048"),
+             lambda count: count == "1")
         page = reader.call("marketplace/orders/71048/customer-demand")
         line, = page["lines"]
         assert (page["revision"], page["providerStatus"], line["quantity"], line["protectedQuantity"],
@@ -213,7 +213,10 @@ def qualify_customer_demand(lab, port, init, browser, run_tests):
     activate(restored, target)
     try:
         start(restored)
-        readback(signed_in(browser, restored))
+        reader = signed_in(browser, restored)
+        readback(reader)
+        from verify_demand_amendments import qualify_amendments
+        qualify_amendments(restored, reader)
     finally:
         stop(restored)
     print("Customer reservations, named hold release, current count, restart and restored replay passed.", flush=True)
