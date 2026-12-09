@@ -2,6 +2,8 @@
 
 ## M4 BrickLink observations
 
+- Order discovery shows which orders still need their first accepted contents and which have an open review. Each order links to the retained revision and read evidence. [Order intake](docs/verification/m4-order-discovery.md)
+
 - Workbench compares each bound simulator listing with its local offer. Operators can review the exact price and buyer-visible description, a missing lot, and quantity changes after a sale. [Set listing comparison](docs/verification/m4-set-lot-readback.md)
 
 - Accepted simulated orders reserve eligible receipt stock. Workbench shows buyer shortfalls separately from count discrepancies and lets an operator choose a named build hold and exact release quantity. [Customer reservations](docs/verification/m4-customer-demand.md)

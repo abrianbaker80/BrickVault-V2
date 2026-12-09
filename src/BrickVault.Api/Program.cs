@@ -189,8 +189,8 @@ try
         observations.Page(before, limit ?? 20, ct));
     api.MapGet("/marketplace/observations/{sweepId:guid}", (Guid sweepId, CancellationToken ct) =>
         observations.Detail(sweepId, ct));
-    api.MapGet("/marketplace/order-discovery", (string? before, int? limit, CancellationToken ct) =>
-        orderDiscovery.Page(before, limit ?? 20, ct));
+    api.MapGet("/marketplace/order-discovery", (string? before, int? limit, string? contents, CancellationToken ct) =>
+        orderDiscovery.Page(before, limit ?? 20, contents, ct));
     api.MapGet("/marketplace/orders/{orderId}/revisions", (string orderId, int? revision, CancellationToken ct) =>
         orderRevisions.Get(orderId, revision, ct));
     api.MapGet("/marketplace/lot-ownership", (string inventoryId, Guid? offerId, CancellationToken ct) =>

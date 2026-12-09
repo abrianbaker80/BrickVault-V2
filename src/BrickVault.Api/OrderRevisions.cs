@@ -10,6 +10,8 @@ namespace BrickVault.Api;
 internal sealed class OrderRevisions(NpgsqlDataSource db)
 {
     private const string Source = "bricklink-simulator";
+    // Stale and in-flight reads leave the last decision in effect in both the queue and detail view.
+    internal const string ReviewDecisionStatuses = "('accepted','unchanged','review','interrupted')";
     private const string AttemptColumns = """
         SELECT r.id,r.order_id::text,r.started_at,a.finished_at,COALESCE(a.status,'pending'),a.reason,a.stage,
             COALESCE(a.simulator_revision,h.simulator_revision),a.revision,h.simulator_revision,a.items_simulator_revision
@@ -38,9 +40,9 @@ internal sealed class OrderRevisions(NpgsqlDataSource db)
 
             WHERE r.order_id=$1 ORDER BY r.sequence_no DESC LIMIT 50
             """, Attempt, token, id);
-        var review = (await Rows(connection, tx, AttemptColumns + """
+        var review = (await Rows(connection, tx, AttemptColumns + $"""
 
-            WHERE r.order_id=$1 AND a.status IN ('accepted','unchanged','review','interrupted') ORDER BY r.sequence_no DESC LIMIT 1
+            WHERE r.order_id=$1 AND a.status IN {ReviewDecisionStatuses} ORDER BY r.sequence_no DESC LIMIT 1
             """, Attempt, token, id)).SingleOrDefault();
         var summaries = await Rows(connection, tx, RevisionColumns + """
 

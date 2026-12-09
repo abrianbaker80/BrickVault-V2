@@ -124,6 +124,8 @@ Phase 0 recorded the architecture review. The owner accepted M0 and M1. M2 is in
 
 ## M4 received-order discovery checkpoint
 
+The order list identifies the latest accepted contents and any open review. Operators can filter the whole list before opening an individual order, including orders first seen during an outage. [Order intake](../verification/m4-order-discovery.md)
+
 Signed-in Workbench shows the last sighting of distinct simulated received-order IDs, including orders filed while the collector was offline. Each on-demand scan records both filing scopes independently. Selecting a discovered ID opens its [accepted order contents](../verification/m4-order-revisions.md), including dated amendments and the last accepted revision during an incomplete read. A [dated lot binding](../verification/m4-lot-ownership.md) links an accepted order line to the local offer and its receipt positions. Order scheduling and live provider revalidation remain open. [Order discovery](../verification/m4-order-discovery.md) · [Buyer demand and named holds](https://github.com/abrianbaker80/BrickVault-V2/issues/49)
 
 ## M4 customer reservation checkpoint

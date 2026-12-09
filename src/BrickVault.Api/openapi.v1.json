@@ -5581,6 +5581,12 @@
         "parameters": [
           {
             "in": "query",
+            "name": "contents",
+            "description": "Include the latest accepted revision and open contents-review state. Awaiting includes every order without an accepted revision. Review includes every open review, including orders with previously accepted contents.",
+            "schema": {"type": "string", "enum": ["all", "awaiting", "review"]}
+          },
+          {
+            "in": "query",
             "name": "before",
             "required": false,
             "description": "Return order IDs smaller than this cursor. Use nextBefore from the previous page.",
@@ -15797,6 +15803,15 @@
           },
           "filed": {
             "type": "boolean"
+          },
+          "contents": {
+            "type": "object",
+            "properties": {
+              "acceptedRevision": {"type": ["integer", "null"], "minimum": 1},
+              "openReview": {"type": "boolean"}
+            },
+            "required": ["acceptedRevision", "openReview"],
+            "additionalProperties": false
           }
         },
         "required": ["orderId", "lastSeenAt", "filed"],
