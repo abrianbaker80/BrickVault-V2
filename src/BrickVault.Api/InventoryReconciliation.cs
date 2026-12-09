@@ -227,7 +227,7 @@ internal sealed class InventoryReconciliation(NpgsqlDataSource db, MarketplaceAd
     {
         var result = await new PublicationWire(client).Read(token, MarketplaceCallKind.Background, commissioned);
         if (result.Failure is null && commissioned is Guid store && result.StoreId == store &&
-            Guid.TryParseExact(Environment.GetEnvironmentVariable("BV_PUBLICATION_GENERATION"), "D", out var generation))
+            Guid.TryParseExact(Environment.GetEnvironmentVariable("BV_PUBLICATION_QUALIFIED_GENERATION"), "D", out var generation))
             return new(result.Listings, null, null, null, store, generation);
         return new(result.Listings, null, result.Failure, result.NextEligibleAt);
     }

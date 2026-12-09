@@ -242,6 +242,10 @@ class Instance:
         if "publicationRecovery" in self.config:
             recovery = self.config["publicationRecovery"]
             environment["BV_PUBLICATION_GENERATION"] = str(uuid.UUID(recovery["generation"]))
+            qualified = recovery.get("proof") or {}
+            if (qualified.get("generation") == recovery["generation"] and qualified.get("storeId") is not None
+                    and qualified["storeId"] == self.config.get("publicationStoreId")):
+                environment["BV_PUBLICATION_QUALIFIED_GENERATION"] = environment["BV_PUBLICATION_GENERATION"]
             if recovery.get("commissioningAllowed") is True:
                 environment["BV_PUBLICATION_ALLOW_FIRST_COMMISSION"] = "true"
         if role == "bv_api":
