@@ -1066,6 +1066,8 @@ def verify(port, *, profile="routine", projects=()):
             qualify_staged_upgrade(lab, port, source_version)
         from verify_pooled_offers import qualify_set_workspace
         qualify_set_workspace(lab, port, init, Browser, run_workbench_tests, poll, include_recovery=include_recovery)
+        from verify_scheduled_orders import qualify_scheduled_orders
+        qualify_scheduled_orders(lab, port, Browser)
         from verify_lot_ownership import qualify_lot_workspace
         qualify_lot_workspace(lab, port, init, Browser, run_workbench_tests, include_recovery=include_recovery)
         from verify_set_lot_readback import qualify_set_lot_readback

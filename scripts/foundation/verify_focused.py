@@ -81,3 +81,8 @@ def run_project(lab, project, port, browser, run_tests):
             seed_catalog(client)
             qualify_amendments(instance, client)(client)
             run_tests(instance, project)
+
+    if project == "order-discovery":
+        from verify_scheduled_orders import qualify_scheduled_orders
+
+        qualify_scheduled_orders(lab, port, browser)

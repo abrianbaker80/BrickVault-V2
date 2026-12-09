@@ -1,0 +1,125 @@
+"""Qualify the supervised simulator order reader on a fresh installed instance."""
+
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
+import json
+import subprocess
+import sys
+from threading import Event
+import time
+
+from instance import NO_WINDOW
+from inventory_simulator import running_simulator
+from order_simulator import LIST_PATHS, SimulatedOrders
+from runtime import running, start, stop
+from verify_focused import isolated_instance
+from verify_lot_ownership import signed_in
+from verify_market_observations import MANAGE
+from verify_order_discovery import DISCOVERY, requests, scan, sightings
+
+
+INTERVAL = 10
+
+
+class ScheduledOrders(SimulatedOrders):
+    def __init__(self):
+        super().__init__()
+        self.activity = Event()
+        self.release_first = Event()
+
+    def read(self, method, path, peer):
+        reply = super().read(method, path, peer)
+        self.activity.set()
+        if path == LIST_PATHS[False] and not self.release_first.is_set():
+            self.release_first.wait(8)
+        return reply
+
+    def expect_quiet(self, expected, seconds):
+        with self.lock:
+            assert self.requests == expected, self.requests
+            self.activity.clear()
+        assert not self.activity.wait(seconds), self.requests
+
+
+def operator(instance, action, *args, timeout=30):
+    return subprocess.run([sys.executable, str(MANAGE), action, "--state", str(instance.path), *args],
+                          capture_output=True, text=True, check=True, timeout=timeout, creationflags=NO_WINDOW).stdout
+
+
+def check_due(instance, port):
+    reply = json.loads(operator(instance, "discover-orders-if-due", "--simulator-port", str(port),
+                                "--interval-seconds", str(INTERVAL), timeout=7))
+    assert reply["attempt"] is None and type(reply["retryAfterSeconds"]) is int, reply
+
+
+def wait_attempt(client, previous=None):
+    deadline = time.monotonic() + 25
+    while True:
+        page = client.call(DISCOVERY)
+        if (attempt := page["latestAttempt"]) and attempt["id"] != previous and attempt["finishedAt"]:
+            return page, attempt
+        if time.monotonic() >= deadline:
+            raise AssertionError(f"Scheduled read did not finish a new attempt: {page['latestAttempt']}")
+        time.sleep(0.2)
+
+
+def through_intervals(attempt, count, margin):
+    finished = datetime.fromisoformat(attempt["finishedAt"])
+    deadline = finished + timedelta(seconds=count * INTERVAL + margin)
+    return max(0, (deadline - datetime.now(timezone.utc)).total_seconds())
+
+
+def qualify_scheduled_orders(lab, port, browser):
+    store = ScheduledOrders()
+    with running_simulator(store) as simulator_port, isolated_instance(lab, "scheduled-orders", port) as instance:
+        client = signed_in(browser, instance)
+        store.expect_quiet([], 1.5)
+        initial = client.call(DISCOVERY)
+        assert initial["latestAttempt"] is None and initial["latestComplete"] is None and not initial["orders"]
+        operator(instance, "configure-order-discovery", "--simulator-port", str(simulator_port),
+                 "--interval-seconds", str(INTERVAL))
+        try:
+            assert store.activity.wait(15), "Running service did not notice the configured schedule."
+            assert store.requests == requests(False)
+            # Start competing claims while the supervised reader still holds its in-flight unfiled request.
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                list(pool.map(lambda _: check_due(instance, simulator_port), range(2)))
+            assert store.requests == requests(False), "Competing due checks reached the simulator."
+        finally:
+            store.release_first.set()
+
+        original, complete = wait_attempt(client)
+        assert original["latestComplete"] == complete and complete["status"] == "complete"
+        assert sightings(original) == [("71002", True), ("71001", False)]
+        assert store.requests == requests(False, True)
+
+        store.record(71003, filed=False)
+        store.set_available(filed=True, available=False)
+        partial, incomplete = wait_attempt(client, complete["id"])
+        assert incomplete["status"] == "incomplete" and partial["latestComplete"] == complete
+        assert [(scope["filed"], scope["status"], scope["orderCount"]) for scope in incomplete["scopes"]] == [
+            (False, "read", 2), (True, "failed", None)]
+        assert sightings(partial) == [("71003", False), *sightings(original)]
+        assert partial["orders"][1] == original["orders"][0]
+
+        stop(instance)
+        assert not running(instance)
+        store.record(71003, filed=True)
+        store.record(71004, filed=False)
+        store.set_available(filed=True, available=True)
+        # Two real periods pass while offline. A restart should run one immediate catch-up, never a burst.
+        store.expect_quiet(requests(False, True, False, True), through_intervals(incomplete, 2, 0.25))
+        start(instance)
+        client = signed_in(browser, instance)
+        caught_up, recovered = wait_attempt(client, incomplete["id"])
+        assert recovered["status"] == "complete" and caught_up["latestComplete"] == recovered
+        assert sightings(caught_up) == [("71004", False), ("71003", True), ("71002", True), ("71001", False)]
+        assert store.requests == requests(False, True, False, True, False, True)
+
+        operator(instance, "disable-order-discovery")
+        assert running(instance), "Disabling scheduled discovery stopped the service."
+        assert scan(instance, simulator_port, recovered["id"]) == recovered
+        store.expect_quiet(requests(False, True, False, True, False, True), through_intervals(recovered, 1, 2))
+        assert client.call(DISCOVERY) == caught_up
+    print("Scheduled discovery opt-in, concurrent due checks, partial evidence, restart catch-up and disable passed.",
+          flush=True)
