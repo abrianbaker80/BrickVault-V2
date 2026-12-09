@@ -199,3 +199,91 @@ CREATE CONSTRAINT TRIGGER guard_buyer_capacity AFTER INSERT ON brickvault.set_po
 CREATE CONSTRAINT TRIGGER guard_buyer_capacity AFTER INSERT ON brickvault.sim_customer_demand_allocations
     DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION brickvault.guard_buyer_capacity();
 REVOKE ALL ON FUNCTION brickvault.guard_buyer_capacity() FROM PUBLIC;
+
+-- Existing receipts predate buyer reservations. New postings capture their buyer
+-- protection under the purchase lock already acquired by capture_stock_loss.
+ALTER TABLE brickvault.stock_loss_postings ADD COLUMN protected_buyer_quantity integer
+    CHECK (protected_buyer_quantity BETWEEN 0 AND ledger_quantity_before);
+
+CREATE FUNCTION brickvault.capture_stock_loss_buyer_protection() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+BEGIN
+    NEW.protected_buyer_quantity := COALESCE((SELECT quantity FROM brickvault.current_buyer_reservation_totals
+        WHERE position_id=NEW.position_id),0);
+    RETURN NEW;
+END;
+$$;
+CREATE TRIGGER capture_stock_loss_buyer_protection BEFORE INSERT ON brickvault.stock_loss_postings
+    FOR EACH ROW EXECUTE FUNCTION brickvault.capture_stock_loss_buyer_protection();
+REVOKE ALL ON FUNCTION brickvault.capture_stock_loss_buyer_protection() FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION brickvault.require_stock_loss_completion() RETURNS trigger LANGUAGE plpgsql
+    SECURITY DEFINER SET search_path=pg_catalog AS $$
+DECLARE
+    required_reduction integer;
+    actual_reduction bigint;
+    prior_quarantine integer;
+    attributed_loss bigint;
+    remaining_quarantine integer;
+    saleable_capacity integer;
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM brickvault.commands c JOIN brickvault.audit a USING (command_id)
+        WHERE c.command_id=NEW.command_id AND c.kind='stock-loss' AND c.entity_id=NEW.id
+          AND c.revision-1=NEW.expected_purchase_revision
+    ) THEN
+        RAISE check_violation USING CONSTRAINT='stock_loss_receipt_required';
+    END IF;
+
+    SELECT quarantined_quantity_before INTO prior_quarantine
+    FROM brickvault.stock_loss_quarantine_reviews WHERE loss_id=NEW.id;
+    IF NOT FOUND THEN
+        IF EXISTS (SELECT 1 FROM brickvault.current_position_quarantine WHERE position_id=NEW.position_id) THEN
+            RAISE check_violation USING CONSTRAINT='stock_loss_quarantine_unresolved';
+        END IF;
+        prior_quarantine := 0;
+    END IF;
+
+    SELECT COALESCE(sum(quantity),0) INTO attributed_loss
+    FROM brickvault.stock_loss_quarantine_attributions WHERE loss_id=NEW.id;
+    IF attributed_loss>NEW.lost_quantity OR attributed_loss>prior_quarantine
+        OR NEW.lost_quantity-attributed_loss>NEW.ledger_quantity_before-prior_quarantine THEN
+        RAISE check_violation USING CONSTRAINT='stock_loss_quarantine_attribution_mismatch';
+    END IF;
+    remaining_quarantine := prior_quarantine-attributed_loss;
+    saleable_capacity := NEW.ledger_quantity_before-NEW.lost_quantity-NEW.protected_project_quantity-remaining_quarantine;
+    IF saleable_capacity<0 THEN
+        RAISE check_violation USING CONSTRAINT='stock_loss_protected_shortfall';
+    END IF;
+
+    saleable_capacity := saleable_capacity-NEW.protected_buyer_quantity;
+    IF saleable_capacity<0 THEN
+        RAISE check_violation USING CONSTRAINT='buyer_reserved_stock_unavailable';
+    END IF;
+    required_reduction := GREATEST(0,NEW.offer_backed_quantity_before-saleable_capacity);
+    SELECT COALESCE(sum(quantity),0) INTO actual_reduction
+    FROM brickvault.stock_loss_offer_reductions WHERE loss_id=NEW.id;
+    IF actual_reduction<>required_reduction THEN
+        RAISE check_violation USING CONSTRAINT='stock_loss_offer_reduction_mismatch';
+    END IF;
+
+    -- Read only the preceding purchase history. Later events in the same transaction cannot change the receipt.
+    UPDATE brickvault.stock_loss_offer_reductions r SET prior_backed_quantity=s.prior
+    FROM (
+        SELECT chosen.offer_id,
+            COALESCE(sum(b.backing_delta) FILTER (WHERE COALESCE(origin.purchase_revision,c.revision)<=NEW.expected_purchase_revision),0)::integer AS prior
+        FROM brickvault.stock_loss_offer_reductions chosen
+        LEFT JOIN brickvault.offer_backing_ledger b
+            ON b.offer_id=chosen.offer_id AND b.placement_id=NEW.position_id
+        LEFT JOIN brickvault.offer_backing origin ON b.kind='offer-backing' AND origin.offer_id=b.offer_id AND origin.placement_id=b.placement_id
+        LEFT JOIN brickvault.commands c ON c.command_id=b.command_id
+        WHERE chosen.loss_id=NEW.id
+        GROUP BY chosen.offer_id
+    ) s WHERE r.loss_id=NEW.id AND r.offer_id=s.offer_id;
+
+    UPDATE brickvault.stock_shortage_cases SET resolved_by_command_id=NEW.command_id
+    WHERE id=NEW.case_id AND position_id=NEW.position_id AND resolved_by_command_id IS NULL;
+    IF NOT FOUND THEN RAISE check_violation USING CONSTRAINT='stock_loss_case_conflict'; END IF;
+    RETURN NULL;
+END;
+$$;

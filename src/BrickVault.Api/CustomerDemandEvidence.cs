@@ -94,7 +94,7 @@ internal sealed partial class CustomerDemand
     }
 
     private static async Task<CustomerDemandLine> ReadLine(NpgsqlConnection connection, NpgsqlTransaction tx, long orderId,
-        OrderRevision order, Demand demand, bool trusted, CancellationToken token)
+        OrderRevision order, Demand demand, int? sourceLineRevision, bool trusted, CancellationToken token)
     {
         var allocations = await Allocations(connection, tx, demand.Id, token);
         var backed = allocations.Sum(line => line.Quantity);
@@ -117,7 +117,7 @@ internal sealed partial class CustomerDemand
               AND command_id IS NULL ORDER BY sequence_no LIMIT 1
             """, orderId, demand.InventoryId);
         var intakeId = await intake.ExecuteScalarAsync(token) as Guid?;
-        return new(id, demand.Quantity, demand.State, demand.Reason, demand.BindingId, offerId, demand.ProtectedQuantity, backed, shortfall,
+        return new(id, sourceLineRevision, demand.Quantity, demand.State, demand.Reason, demand.BindingId, offerId, demand.ProtectedQuantity, backed, shortfall,
             positions, selection, await LastHoldRelease(connection, tx, orderId, demand.InventoryId, token),
             demand.Id, intakeId);
     }
@@ -162,6 +162,15 @@ internal sealed partial class CustomerDemand
         WHERE r.order_id=$1 AND r.revision>=$3 AND r.revision<$2 AND r.status<>'CANCELLED'
         ORDER BY (item->>'inventoryId')::bigint,r.revision DESC
         """, row => (Lot: row.GetInt64(0), Quantity: row.GetInt32(1)), token, orderId, revision, start)).ToDictionary(row => row.Lot, row => row.Quantity);
+
+    private static async Task<Dictionary<string, int>> LatestLineRevisions(NpgsqlConnection connection, NpgsqlTransaction tx,
+        long orderId, int revision, string[] inventoryIds, CancellationToken token) => (await Rows(connection, tx, """
+        SELECT item->>'inventoryId',max(r.revision)
+        FROM brickvault.sim_order_revisions r CROSS JOIN LATERAL jsonb_array_elements(r.evidence->'lines') AS lines(item)
+        WHERE r.order_id=$1 AND r.revision<$2 AND item->>'inventoryId'=ANY($3::text[])
+        GROUP BY item->>'inventoryId'
+        """, row => (Lot: row.GetString(0), Revision: row.GetInt32(1)), token, orderId, revision, inventoryIds))
+        .ToDictionary(row => row.Lot, row => row.Revision);
 
     internal static async Task<bool> NeedsRevalidation(NpgsqlConnection connection, NpgsqlTransaction tx, long orderId, int revision,
         CancellationToken token)

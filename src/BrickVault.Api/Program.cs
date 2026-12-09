@@ -235,7 +235,7 @@ try
         (Guid locationId, Guid positionId, Guid? caseId, Guid? observationId, Guid? postingId, Guid? commandId,
             string? after, int? limit, bool? quarantine, string? quarantineAfter, int? quarantineLimit, bool? recoveries, bool? partOuts, CancellationToken ct) =>
             stockLosses.Read(locationId, positionId, caseId, observationId, postingId, commandId, after, limit ?? 25, ct,
-                quarantine == true, quarantineAfter, quarantineLimit ?? 25, recoveries == true, partOuts == true)).WithOfferPrices();
+                quarantine == true, quarantineAfter, quarantineLimit ?? 25, recoveries == true, partOuts == true)).WithOfferPrices().WithBuyerStock();
     api.MapPost("/receiving/part-outs", (HttpContext c, CancellationToken ct) =>
         Save<StockPartOutCommand>(c, stockPartOuts.Save, ct, TransferCommand.MaxRequestBodyBytes));
     api.MapGet("/inventory/positions/{positionId:guid}/part-out-review",

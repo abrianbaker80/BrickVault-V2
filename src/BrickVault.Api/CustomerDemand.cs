@@ -147,12 +147,21 @@ internal sealed partial class CustomerDemand(NpgsqlDataSource db)
             throw new Fault(404, "unknown_order_revision", "No accepted order revision exists for this order.");
         var demands = await Demands(connection, tx, id, token);
         var trusted = OpenStatus(order.Status) && await Trusted(connection, tx, id, token);
+        var currentInventory = order.Lines.Select(line => line.InventoryId).ToHashSet();
+        var missing = demands.Select(demand => DecimalId(demand.InventoryId)).Where(lot => !currentInventory.Contains(lot)).ToArray();
+        Dictionary<string, int> historicRevisions = missing.Length == 0
+            ? [] : await LatestLineRevisions(connection, tx, id, order.Revision, missing, token);
         var lines = new List<CustomerDemandLine>();
         foreach (var demand in demands)
-            lines.Add(await ReadLine(connection, tx, id, order, demand, trusted, token));
+        {
+            var lot = DecimalId(demand.InventoryId);
+            int? sourceLineRevision = currentInventory.Contains(lot) ? order.Revision
+                : historicRevisions.TryGetValue(lot, out var historic) ? historic : null;
+            lines.Add(await ReadLine(connection, tx, id, order, demand, sourceLineRevision, trusted, token));
+        }
         var seen = demands.Select(demand => DecimalId(demand.InventoryId)).ToHashSet();
         lines.AddRange(order.Lines.Where(line => !seen.Contains(line.InventoryId)).Select(line =>
-            new CustomerDemandLine(line.InventoryId, line.Quantity, "review", "demand_intake_pending", null, null,
+            new CustomerDemandLine(line.InventoryId, order.Revision, line.Quantity, "review", "demand_intake_pending", null, null,
                 0, 0, line.Quantity, [], null, null, null, null)));
         return new(Source, orderId, order.Revision, order.Status, lines);
     }
@@ -177,7 +186,7 @@ internal sealed partial class CustomerDemand(NpgsqlDataSource db)
         var orderLine = order.Lines.Single(line => line.InventoryId == command.InventoryId);
         var identity = (await LotOwnership.OrderLines(connection, tx, orderId, order, [orderLine], token, useSavedResolution: false)).Single();
         if (identity.Binding?.Id != bindingId || identity.Reason is not (null or "unverified_backing" or "insufficient_backing")) throw Stale();
-        var view = await ReadLine(connection, tx, orderId, order, demand, true, token);
+        var view = await ReadLine(connection, tx, orderId, order, demand, order.Revision, true, token);
         if (view.SelectionToken != command.SelectionToken) throw Stale();
 
         var sources = await Supplies(connection, tx, orderId, inventoryId, bindingId, token);

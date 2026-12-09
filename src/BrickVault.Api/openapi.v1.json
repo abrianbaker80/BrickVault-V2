@@ -2096,6 +2096,15 @@
             "description": "Include part-out-derived material and transformation history where relevant to the selected scope."
           },
           {
+            "name": "X-BrickVault-Buyer-Demand",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "const": "1"
+            },
+            "description": "Supports receipts that show the buyer quantity protected at the time of posting."
+          },
+          {
             "$ref": "#/components/parameters/OfferPriceScale"
           }
         ],
@@ -2131,7 +2140,7 @@
             }
           },
           "426": {
-            "description": "The retained client contract cannot represent this quarantine-affected posting. A selling price may also require a minor-unit-aware client.",
+            "description": "The receipt includes evidence or a selling price that requires a newer client.",
             "content": {
               "application/json": {
                 "schema": {
@@ -9716,6 +9725,12 @@
             "minimum": 0,
             "maximum": 1000000
           },
+          "protectedBuyerQuantity": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000000,
+            "description": "Buyer units protected when the loss was posted, retained after later order amendments."
+          },
           "offerBackedQuantityBefore": {
             "type": "integer",
             "minimum": 0,
@@ -16956,6 +16971,18 @@
           "inventoryId": {
             "$ref": "#/components/schemas/DiscoveredOrderId"
           },
+          "sourceLineRevision": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Latest accepted order revision containing this inventory line, if retained."
+          },
           "quantity": {
             "type": "integer",
             "minimum": 0,
@@ -17066,6 +17093,7 @@
         },
         "required": [
           "inventoryId",
+          "sourceLineRevision",
           "quantity",
           "protectedQuantity",
           "status",

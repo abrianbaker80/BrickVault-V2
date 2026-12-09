@@ -18,7 +18,7 @@ internal sealed record CustomerDemandPosition(Guid PositionId, Guid PurchaseId, 
     Guid? ShortageId, Guid? ObservationId, IReadOnlyList<CustomerDemandHold> ProjectHolds);
 internal sealed record CustomerDemandHoldRelease(Guid CommandId, Guid HoldId, Guid ReleaseId, Guid EventId, int Quantity, int AllocatedQuantity, Guid PositionId,
     DateTime RecordedAt);
-internal sealed record CustomerDemandLine(string InventoryId, int Quantity, string Status, string? Reason, Guid? BindingId, Guid? OfferId,
+internal sealed record CustomerDemandLine(string InventoryId, int? SourceLineRevision, int Quantity, string Status, string? Reason, Guid? BindingId, Guid? OfferId,
     int ProtectedQuantity, int BackedQuantity, int ShortfallQuantity, IReadOnlyList<CustomerDemandPosition> Positions, string? SelectionToken,
     CustomerDemandHoldRelease? LastHoldRelease, Guid? EventId, Guid? IntakeEventId);
 internal sealed record CustomerDemandPage(string Source, string OrderId, int Revision, string ProviderStatus,
