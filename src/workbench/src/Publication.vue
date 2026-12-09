@@ -1,15 +1,15 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, shallowRef, watch } from 'vue'
-import { api, ApiFailure, explain, type PublicationIntent, type PublicationPage, type PublicationPreview,
+import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
+import { api, ApiFailure, explain, type PublicationPage, type PublicationPreview,
   type PublicationResolution, type PublicationRow } from './api'
-import * as valid from './validators.cjs'
+import { forgetPublication, markPublicationReconciliation, publicationJournalChanged,
+  readPublicationJournal, rememberPublication, type SavedPublication } from './publicationJournal'
 import { label, time } from './presentation'
 import PublicationEditor from './PublicationEditor.vue'
 import PublicationListingEvidence from './PublicationListingEvidence.vue'
 
 const props = defineProps<{ workspaceId: string; csrf: string; enabled: boolean; offerId?: string; intentId?: string; refreshKey: number }>()
 const emit = defineEmits<{ failure: [unknown] }>()
-type Saved = { body: PublicationIntent | PublicationResolution; intentId?: string; needsReconciliation?: boolean }
 const page = shallowRef<PublicationPage>()
 const preview = shallowRef<PublicationPreview>()
 const selected = shallowRef<PublicationRow>()
@@ -18,7 +18,7 @@ const cursors = ref<string[]>([])
 const before = computed(() => cursors.value.at(-1) || '')
 const journalHeading = ref<HTMLElement>()
 const requestLink = (id: string) => '#observations/publication/requests/' + id
-const saved = shallowRef<Saved>()
+const saved = shallowRef<SavedPublication[]>([])
 const busy = ref(false)
 const error = ref('')
 const actionError = ref('')
@@ -29,40 +29,40 @@ const reviewId = ref('')
 const resolution = ref('')
 const reason = ref('')
 const journalTitle = computed(() => props.intentId ? 'Selected listing request' : 'Publication journal')
-const key = computed(() => 'brickvault.v2.publication.' + props.workspaceId + '.' +
-  (props.offerId || (props.intentId ? 'request.' + props.intentId : 'journal')))
-const enabled = computed(() => props.enabled && !busy.value && !unavailable.value && !saved.value && !!page.value)
+const scope = computed(() => props.offerId || (props.intentId ? 'request.' + props.intentId : 'journal'))
+const enabled = computed(() => props.enabled && !busy.value && !unavailable.value && !saved.value.length && !!page.value)
 const human = (text: string) => label(text.replaceAll('_',' '))
 const actionName: Record<string,string> = { refresh:'Read the listing again', cancel:'Cancel this request',
   acknowledge:'Acknowledge the observed result', 'inspect-settlement':'Check whether the simulated store finished processing',
   'close-settlement':'Close without attributing the write and require fresh approval for queued changes' }
 
+const storageError = 'The saved requests could not be read. Review the journal before submitting another change.'
 function restore() {
   try {
-    const content = sessionStorage.getItem(key.value)
-    if (!content) return
-    const item = JSON.parse(content)
-    if (!item || (item.needsReconciliation !== undefined && typeof item.needsReconciliation !== 'boolean') ||
-      !(item.intentId ? typeof item.intentId === 'string' && valid.PublicationResolutionCommand(item.body) :
-      valid.PublicationIntentCommand(item.body) && item.body.offerId === props.offerId)) throw new Error()
-    saved.value = item
+    saved.value = readPublicationJournal(props.workspaceId, scope.value)
+    unavailable.value = false
+    if (error.value === storageError) error.value = ''
   } catch {
     unavailable.value = true
-    error.value = 'The saved request could not be read. Review the journal before submitting another change.'
+    error.value = storageError
   }
 }
-function exactReceipt(row: PublicationRow, item: Saved) {
+function storageChanged(event: StorageEvent) {
+  if (publicationJournalChanged(event, props.workspaceId)) restore()
+}
+onMounted(() => window.addEventListener('storage', storageChanged))
+onUnmounted(() => window.removeEventListener('storage', storageChanged))
+function exactReceipt(row: PublicationRow, item: SavedPublication) {
   if (!row.events.some(event => event.commandId === item.body.commandId && event.operatorReason === item.body.reason)) return false
   if (item.intentId) return row.id === item.intentId
   return 'offerId' in item.body && row.id === item.body.commandId && row.offerId === item.body.offerId &&
     row.operation === item.body.operation
 }
-function clearSaved(item: Saved) {
-  if (saved.value?.body.commandId !== item.body.commandId) return
-  sessionStorage.removeItem(key.value)
-  saved.value = undefined
+function clearSaved(item: SavedPublication) {
+  forgetPublication(props.workspaceId, item.body.commandId)
+  restore()
 }
-async function receipt(item: Saved) {
+async function receipt(item: SavedPublication) {
   try {
     return exactReceipt(await api.publicationReceipt(props.workspaceId, item.body.commandId), item) ? 'recorded' : 'unverified'
   } catch (cause) {
@@ -99,25 +99,33 @@ watch(() => [props.workspaceId, props.offerId, props.intentId, props.refreshKey,
     if (intent.status === 'fulfilled') selected.value = intent.value
     const failure = [history, target, intent].find(result => result.status === 'rejected')
     if (failure?.status === 'rejected') { error.value = explain(failure.reason); emit('failure', failure.reason) }
-    const pending = saved.value
-    if (pending && await receipt(pending) === 'recorded' && current) {
-      clearSaved(pending)
-      feedback.value = 'The saved command appears in the publication journal.'
+    for (const pending of saved.value) {
+      const result = await receipt(pending)
+      if (!current) return
+      if (result === 'recorded') {
+        clearSaved(pending)
+        feedback.value = 'The saved command appears in the publication journal.'
+      }
     }
   } catch (cause) {
     if (current) { error.value = explain(cause); emit('failure', cause) }
   }
 }, { immediate: true })
 
-async function send(item: Saved) {
-  if (busy.value || !props.enabled || unavailable.value) return
-  if (saved.value && (saved.value.body.commandId !== item.body.commandId || saved.value.needsReconciliation)) return
-  const replay = saved.value !== undefined
+async function send(item: SavedPublication) {
+  if (busy.value || !props.enabled) return
+  restore()
+  if (unavailable.value) return
+  const earlier = saved.value.find(record => record.body.commandId === item.body.commandId)
+  if (earlier?.needsReconciliation || (!earlier && saved.value.length)) return
+  const replay = earlier !== undefined
+  if (earlier) item = earlier
   busy.value = true
   actionError.value = feedback.value = ''
   try {
-    sessionStorage.setItem(key.value, JSON.stringify(item))
-    saved.value = item
+    rememberPublication(props.workspaceId, scope.value, item)
+    restore()
+    if (unavailable.value) return
     await api.publicationCommand(props.workspaceId, props.csrf, item.body, item.intentId)
     clearSaved(item)
     feedback.value = 'Request recorded in the publication journal.'
@@ -129,11 +137,11 @@ async function send(item: Saved) {
         clearSaved(item)
         if (result === 'recorded') feedback.value = 'The saved command appears in the publication journal.'
         revision.value++
-      } else if (result === 'absent' && saved.value?.body.commandId === item.body.commandId) {
-        const retained = { ...item, needsReconciliation: true }
-        saved.value = retained
-        try { sessionStorage.setItem(key.value, JSON.stringify(retained)) }
-        catch { unavailable.value = true }
+      } else if (result === 'absent') {
+        saved.value = saved.value.map(record => record.body.commandId === item.body.commandId
+          ? { ...record, needsReconciliation: true } : record)
+        try { markPublicationReconciliation(props.workspaceId, item.body.commandId) }
+        catch { unavailable.value = true; error.value = storageError }
       }
     }
     actionError.value = explain(cause)
@@ -158,33 +166,33 @@ function decide(row: PublicationRow) {
     <p v-if="error" class="warning" role="alert">{{ error }}</p>
     <p v-if="actionError" class="warning" role="alert">{{ actionError }}</p>
     <p v-if="feedback" class="success" role="status">{{ feedback }}</p>
-    <div v-if="saved" class="warning">
-      <p>Confirmation is pending for command {{ saved.body.commandId }}.</p>
-      <template v-if="saved.needsReconciliation">
+    <div v-for="entry in saved" :key="entry.body.commandId" class="warning">
+      <p>Confirmation is pending for command {{ entry.body.commandId }}.</p>
+      <template v-if="entry.needsReconciliation">
         <p role="status">The current journal has no receipt for this saved request. A restored workspace may be missing an earlier attempt.</p>
         <p>Compare the saved request with the simulator inventory before approving another listing change.
           <a href="#observations/reconciliation">Open simulator inventory reconciliation</a></p>
         <details>
           <summary>Saved request details</summary>
           <dl>
-            <template v-if="'offerId' in saved.body">
-              <div><dt>Offer</dt><dd>{{ saved.body.offerId }}</dd></div>
-              <div><dt>Listing action</dt><dd>{{ human(saved.body.operation) }}</dd></div>
-              <div v-if="saved.body.targetQuantity != null"><dt>Requested quantity</dt><dd>{{ saved.body.targetQuantity }}</dd></div>
-              <div v-if="saved.body.quantityDelta != null"><dt>Requested quantity change</dt><dd>{{ saved.body.quantityDelta }}</dd></div>
-              <div v-if="saved.body.terms?.description"><dt>Buyer-visible description</dt><dd>{{ saved.body.terms.description }}</dd></div>
-              <div v-if="saved.body.terms?.unitPriceMinor != null"><dt>Requested price</dt><dd>USD {{ (saved.body.terms.unitPriceMinor / 100).toFixed(2) }}</dd></div>
+            <template v-if="'offerId' in entry.body">
+              <div><dt>Offer</dt><dd>{{ entry.body.offerId }}</dd></div>
+              <div><dt>Listing action</dt><dd>{{ human(entry.body.operation) }}</dd></div>
+              <div v-if="entry.body.targetQuantity != null"><dt>Requested quantity</dt><dd>{{ entry.body.targetQuantity }}</dd></div>
+              <div v-if="entry.body.quantityDelta != null"><dt>Requested quantity change</dt><dd>{{ entry.body.quantityDelta }}</dd></div>
+              <div v-if="entry.body.terms?.description"><dt>Buyer-visible description</dt><dd>{{ entry.body.terms.description }}</dd></div>
+              <div v-if="entry.body.terms?.unitPriceMinor != null"><dt>Requested price</dt><dd>USD {{ (entry.body.terms.unitPriceMinor / 100).toFixed(2) }}</dd></div>
             </template>
             <template v-else>
-              <div><dt>Listing request</dt><dd>{{ saved.intentId }}</dd></div>
-              <div><dt>Review action</dt><dd>{{ actionName[saved.body.resolution] }}</dd></div>
+              <div><dt>Listing request</dt><dd>{{ entry.intentId }}</dd></div>
+              <div><dt>Review action</dt><dd>{{ actionName[entry.body.resolution] }}</dd></div>
             </template>
-            <div><dt>Operator reason</dt><dd>{{ saved.body.reason }}</dd></div>
+            <div><dt>Operator reason</dt><dd>{{ entry.body.reason }}</dd></div>
           </dl>
         </details>
         <button type="button" :disabled="busy || unavailable" @click="revision++">Check the journal again</button>
       </template>
-      <button v-else type="button" :disabled="busy || !props.enabled || unavailable" @click="send(saved)">Retry the saved request</button>
+      <button v-else type="button" :disabled="busy || !props.enabled || unavailable" @click="send(entry)">Retry the saved request</button>
     </div>
     <p v-if="!page && !error" role="status">Reading listing requests…</p>
     <aside v-if="page?.activeFence" class="warning" aria-label="Simulator writes blocked">

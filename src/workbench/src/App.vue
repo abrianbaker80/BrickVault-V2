@@ -16,6 +16,7 @@ import { provideBinRegistry } from './useBinRegistry'
 import type { CatalogInput, LocationInput } from './api'
 import { commandLabel } from './api'
 import { readCountLink } from './countLinks'
+import { migratePublicationJournal } from './publicationJournal'
 import { time } from './presentation'
 
 const Receiving = defineAsyncComponent(() => import('./Receiving.vue'))
@@ -97,8 +98,12 @@ function refreshPage() {
   ownershipRefresh.value++
   void refresh()
 }
-watch(() => session.value?.workspaceId, async () => {
+watch(() => session.value?.workspaceId, async workspaceId => {
   dialogKind.value = null
+  if (workspaceId) {
+    try { migratePublicationJournal(workspaceId) }
+    catch { /* The publication journal reports an unreadable legacy record and pauses its commands. */ }
+  }
   await nextTick()
   heading.value?.focus()
 })

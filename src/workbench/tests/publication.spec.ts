@@ -144,4 +144,37 @@ test('retains an earlier ambiguous command when its authority is stale and the j
   await editor.getByLabel('Listing action').selectOption('create')
   await expect(editor.getByRole('button', { name: 'Review listing request' })).toBeDisabled()
   expect(posted).toHaveLength(2)
+
+  const pendingText = (command: string) => 'Confirmation is pending for command ' + command + '.'
+  const url = page.url()
+  const context = page.context()
+  const legacyTab = await context.newPage()
+  await legacyTab.goto('/#catalog')
+  const { workspaceId } = await (await legacyTab.request.get('/api/v1/session')).json()
+  const profileKey = 'brickvault.v2.publication.pending.' + workspaceId + '.' + posted[0]
+  const oldCommand = randomUUID()
+  const savedScope = await legacyTab.evaluate(({ profileKey, oldCommand, workspaceId }) => {
+    const retained = JSON.parse(localStorage.getItem(profileKey)!)
+    const scope = retained.scope
+    sessionStorage.setItem('brickvault.v2.publication.' + workspaceId + '.' + scope,
+      JSON.stringify({ body: { ...retained.body, commandId: oldCommand, reason: 'Independent legacy tab request' } }))
+    return scope as string
+  }, { profileKey, oldCommand, workspaceId })
+  // Reload outside Publication to prove the tab record migrates at authenticated startup.
+  await legacyTab.reload()
+  const inheritedKey = 'brickvault.v2.publication.pending.' + workspaceId + '.' + oldCommand
+  await expect.poll(() => legacyTab.evaluate(key => localStorage.getItem(key) !== null, inheritedKey)).toBeTruthy()
+  expect(await legacyTab.evaluate(key => sessionStorage.getItem(key),
+    'brickvault.v2.publication.' + workspaceId + '.' + savedScope)).toBeNull()
+  await expect(page.getByText(pendingText(oldCommand))).toBeVisible()
+
+  const freshTab = await context.newPage()
+  await page.close()
+  await legacyTab.close()
+  await freshTab.goto(url)
+  await expect(freshTab.getByText(pendingText(posted[0]))).toBeVisible()
+  await expect(freshTab.getByText(pendingText(oldCommand))).toBeVisible()
+  await expect(freshTab.getByText('The current journal has no receipt for this saved request.', { exact: false })).toBeVisible()
+  await expect(freshTab.getByRole('button', { name: 'Retry the saved request' })).toHaveCount(1)
+  expect(await freshTab.evaluate(() => Object.keys(sessionStorage).filter(key => key.startsWith('brickvault.v2.publication.')))).toEqual([])
 })
