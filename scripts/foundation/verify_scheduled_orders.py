@@ -12,7 +12,7 @@ import time
 from instance import NO_WINDOW
 from inventory_simulator import running_simulator
 from order_simulator import LIST_PATHS, SimulatedOrders
-from runtime import running, start, stop
+from runtime import operator_lease, running, start, stop
 from verify_focused import isolated_instance
 from verify_lot_ownership import signed_in
 from verify_market_observations import MANAGE
@@ -50,7 +50,8 @@ def operator(instance, action, *args, timeout=30):
 def check_due(instance, port):
     reply = json.loads(operator(instance, "discover-orders-if-due", "--simulator-port", str(port),
                                 "--interval-seconds", str(INTERVAL), timeout=7))
-    assert reply["attempt"] is None and type(reply["retryAfterSeconds"]) is int, reply
+    # The native nonblocking scan lease reports a five-second retry when another scan holds it.
+    assert reply == {"attempt": None, "retryAfterSeconds": 5}, reply
 
 
 def wait_attempt(client, previous=None):
@@ -138,6 +139,11 @@ def qualify_scheduled_orders(lab, port, browser):
             try:
                 assert store.activity.wait(15)
                 check_due(instance, simulator_port)
+                try:
+                    with operator_lease(instance.path / "operator.lock"):
+                        raise AssertionError("A lifecycle transition could start before manual transport drained.")
+                except BlockingIOError:
+                    pass
                 assert store.requests == requests(False, True, False, True, False, True, False)
             finally:
                 store.release_first.set()

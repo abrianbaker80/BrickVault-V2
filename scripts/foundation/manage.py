@@ -34,8 +34,9 @@ FOCUSED_PROJECTS = (
 
 
 def marketplace_command(instance, action, options, *, publication=False):
-    # Hold the same operator lock as restore activation until transport drains.
-    with operation(instance):
+    # Lifecycle changes drain transports, while each native collector arbitrates with its peers.
+    transport = action != "configure-marketplace-admission"
+    with operation(instance, shared=transport, wait=not action.endswith("-if-due")):
         env = instance.app_env("bv_worker")
         if publication:
             from publication_worker import SETTINGS, publication_status

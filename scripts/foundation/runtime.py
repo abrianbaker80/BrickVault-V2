@@ -5,6 +5,7 @@ import hashlib
 import hmac
 import http.client
 import contextlib
+import errno
 import json
 import os
 from pathlib import Path
@@ -463,27 +464,64 @@ def _stop(s):
 
 
 @contextlib.contextmanager
-def operation(s):
-    """Serialize operator transitions and complete any committed login rotation."""
-    deadline = time.monotonic() + 120
+def operator_lease(path, *, shared=False):
+    """Keep manual transports on one instance selection while allowing native workers to compete."""
+    # Both platforms allow locking past EOF, so opening the lease never needs an initialization write.
+    with path.open("a+b") as lease:
+        if WIN:
+            import ctypes
+            from ctypes import wintypes
+            import msvcrt
+
+            class Overlapped(ctypes.Structure):
+                _fields_ = [("internal", ctypes.c_size_t), ("internal_high", ctypes.c_size_t),
+                            ("offset", wintypes.DWORD), ("offset_high", wintypes.DWORD), ("event", wintypes.HANDLE)]
+
+            lock = ctypes.WinDLL("kernel32", use_last_error=True).LockFileEx
+            lock.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.DWORD, wintypes.DWORD, wintypes.DWORD,
+                             ctypes.POINTER(Overlapped)]
+            lock.restype = wintypes.BOOL
+            fail_immediately, exclusive_lock, lock_violation = 1, 2, 33
+            flags = fail_immediately if shared else fail_immediately | exclusive_lock
+            if not lock(msvcrt.get_osfhandle(lease.fileno()), flags, 0, 1, 0, ctypes.byref(Overlapped())):
+                failure = ctypes.get_last_error()
+                if failure == lock_violation:
+                    raise BlockingIOError(errno.EAGAIN, "The operator lease is in use.")
+                raise ctypes.WinError(failure)
+        else:
+            import fcntl
+
+            mode = fcntl.LOCK_SH if shared else fcntl.LOCK_EX
+            fcntl.flock(lease, mode | fcntl.LOCK_NB)
+        yield
+
+
+def enter_operator_lease(stack, path, shared, deadline):
+    while True:
+        try:
+            stack.enter_context(operator_lease(path, shared=shared))
+            return
+        except BlockingIOError:
+            if time.monotonic() >= deadline:
+                raise RuntimeError("Another foundation operation is still in progress.") from None
+            time.sleep(0.1)
+
+
+@contextlib.contextmanager
+def operation(s, *, shared=False, wait=True):
+    """Serialize lifecycle transitions and fence manual transports against database selection."""
+    deadline = time.monotonic() + (120 if wait else 0)
     with contextlib.ExitStack() as stack:
-        while True:
-            try:
-                stack.enter_context(exclusive(s.path / "operator.lock"))
-                break
-            except (BlockingIOError, PermissionError):
-                if time.monotonic() >= deadline:
-                    raise RuntimeError(
-                        "Another foundation operation is still in progress."
-                    )
-                time.sleep(0.1)
+        # A lifecycle contender closes entry before draining existing readers. A transport
+        # only holds the entry lease until its shared operational lease has been acquired.
+        with contextlib.ExitStack() as entry:
+            enter_operator_lease(entry if shared else stack, s.path / "operator-entry.lock", shared, deadline)
+            enter_operator_lease(stack, s.path / "operator.lock", shared, deadline)
         current = Instance(s.path)
         s.config, s.database = current.config, current.database
         pending = s.path / "owner-login.next"
-        if pending.exists():
-            if hashlib.sha256(pending.read_bytes()).hexdigest() == s.config.get(
-                "loginDigest"
-            ):
+        if not shared and pending.exists():
+            if hashlib.sha256(pending.read_bytes()).hexdigest() == s.config.get("loginDigest"):
                 os.replace(pending, s.path / "owner-login.txt")
             else:
                 pending.unlink()
