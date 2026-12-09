@@ -1,14 +1,14 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, shallowRef, watch } from 'vue'
 import { api, ApiFailure, explain, type PublicationPage, type PublicationPreview,
-  type PublicationIssuerClosure, type PublicationIssuerEvidence, type PublicationResolution, type PublicationRow } from './api'
+  type PublicationIssuerClosure, type PublicationIssuerClosureSummary, type PublicationIssuerEvidence, type PublicationResolution, type PublicationRow } from './api'
 import { forgetPublication, markPublicationReconciliation, publicationJournalChanged,
   readPublicationJournal, rememberPublication, type SavedPublication } from './publicationJournal'
 import { label, time } from './presentation'
 import PublicationEditor from './PublicationEditor.vue'
 import PublicationListingEvidence from './PublicationListingEvidence.vue'
 
-const props = defineProps<{ workspaceId: string; csrf: string; enabled: boolean; offerId?: string; intentId?: string; refreshKey: number }>()
+const props = defineProps<{ workspaceId: string; csrf: string; enabled: boolean; offerId?: string; intentId?: string; issuerId?: string; refreshKey: number }>()
 const emit = defineEmits<{ failure: [unknown] }>()
 const page = shallowRef<PublicationPage>()
 const preview = shallowRef<PublicationPreview>()
@@ -18,6 +18,8 @@ const cursors = ref<string[]>([])
 const before = computed(() => cursors.value.at(-1) || '')
 const journalHeading = ref<HTMLElement>()
 const requestLink = (id: string) => '#observations/publication/requests/' + id
+const issuerLink = (id: string) => '#observations/publication/issuer-closures/' + id
+const recentClosures = shallowRef<PublicationIssuerClosureSummary[]>([])
 const saved = shallowRef<SavedPublication[]>([])
 const recoveryEvidence = reactive<Record<string, PublicationIssuerEvidence | undefined>>({})
 const closureReasons = reactive<Record<string, string>>({})
@@ -41,6 +43,7 @@ const actionName: Record<string,string> = { refresh:'Read the listing again', ca
 
 const storageError = 'The saved requests could not be read. Review the journal before submitting another change.'
 function restore() {
+  if (props.issuerId) return
   try {
     saved.value = readPublicationJournal(props.workspaceId, scope.value)
     unavailable.value = false
@@ -130,7 +133,7 @@ watch(before, async () => {
   await nextTick()
   journalHeading.value?.focus()
 })
-watch(() => [props.workspaceId, props.offerId, props.intentId, props.refreshKey, revision.value, before.value], async (_, __, onCleanup) => {
+watch(() => [props.workspaceId, props.offerId, props.intentId, props.issuerId, props.refreshKey, revision.value, before.value], async (_, __, onCleanup) => {
   let current = true
   onCleanup(() => { current = false })
   page.value = undefined
@@ -139,14 +142,23 @@ watch(() => [props.workspaceId, props.offerId, props.intentId, props.refreshKey,
   reviewId.value = ''
   if (!unavailable.value) error.value = ''
   try {
-    const [history, target, intent] = await Promise.allSettled([api.publication(props.workspaceId, props.offerId, before.value),
+    if (props.issuerId) {
+      const result = await api.publicationIssuerClosure(props.workspaceId, props.issuerId)
+      if (!current) return
+      closedIssuer.value = result.closure ?? undefined
+      if (!result.closure) error.value = 'No issuer closure has been recorded for this command.'
+      return
+    }
+    const [history, target, intent, closures] = await Promise.allSettled([api.publication(props.workspaceId, props.offerId, before.value),
       props.offerId ? api.publicationPreview(props.workspaceId, props.offerId) : undefined,
-      props.intentId ? api.publicationRequest(props.workspaceId, props.intentId) : undefined])
+      props.intentId ? api.publicationRequest(props.workspaceId, props.intentId) : undefined,
+      props.offerId || props.intentId ? undefined : api.recentPublicationIssuerClosures(props.workspaceId)])
     if (!current) return
     if (history.status === 'fulfilled') page.value = history.value
     if (target.status === 'fulfilled') preview.value = target.value
     if (intent.status === 'fulfilled') selected.value = intent.value
-    const failure = [history, target, intent].find(result => result.status === 'rejected')
+    if (closures.status === 'fulfilled') recentClosures.value = closures.value?.closures ?? []
+    const failure = [history, target, intent, closures].find(result => result.status === 'rejected')
     if (failure?.status === 'rejected') { error.value = explain(failure.reason); emit('failure', failure.reason) }
     for (const pending of saved.value) {
       const result = await receipt(pending)
@@ -214,15 +226,34 @@ function decide(row: PublicationRow) {
 <template>
   <div class="publication">
     <nav aria-label="Listing navigation"><a href="#observations">BrickLink inventory</a>
-      <a v-if="offerId || intentId" href="#observations/publication">All listing requests</a></nav>
+      <a v-if="offerId || intentId || issuerId" href="#observations/publication">All listing requests</a></nav>
     <p v-if="error" class="warning" role="alert">{{ error }}</p>
     <p v-if="actionError" class="warning" role="alert">{{ actionError }}</p>
     <p v-if="feedback" class="success" role="status">{{ feedback }}</p>
-    <div v-if="closedIssuer" class="success" role="status">
-      <p>Issuer command {{ closedIssuer.commandId }} was closed. Its store outcome remains unknown.</p>
-      <p>Recorded reason: {{ closedIssuer.reason }}</p>
-      <a :href="'#observations/reconciliation/' + closedIssuer.reconciliationId">View the reviewed inventory evidence</a>
-    </div>
+    <section v-if="closedIssuer" class="panel" aria-label="Issuer closure receipt">
+      <header class="panel-head"><h2>Issuer closure receipt</h2></header>
+      <article>
+        <p role="status">Issuer command {{ closedIssuer.commandId }} was closed. Its store outcome remains unknown.</p>
+        <p>Recorded <time :datetime="closedIssuer.recordedAt">{{ time(closedIssuer.recordedAt) }}</time></p>
+        <p>Recorded reason: {{ closedIssuer.reason }}</p>
+        <dl v-if="issuerId">
+          <template v-if="closedIssuer.originalIntent">
+            <div><dt>Original offer</dt><dd>{{ closedIssuer.originalIntent.offerId }}</dd></div>
+            <div><dt>Original action</dt><dd>{{ human(closedIssuer.originalIntent.operation) }}</dd></div>
+            <div><dt>Original reason</dt><dd>{{ closedIssuer.originalIntent.reason }}</dd></div>
+            <div v-if="closedIssuer.originalIntent.targetQuantity != null"><dt>Requested quantity</dt><dd>{{ closedIssuer.originalIntent.targetQuantity }}</dd></div>
+            <div v-if="closedIssuer.originalIntent.quantityDelta != null"><dt>Requested quantity change</dt><dd>{{ closedIssuer.originalIntent.quantityDelta }}</dd></div>
+          </template>
+          <template v-else-if="closedIssuer.originalResolution">
+            <div><dt>Original target request</dt><dd>{{ closedIssuer.intentId }}</dd></div>
+            <div><dt>Original review action</dt><dd>{{ actionName[closedIssuer.originalResolution.resolution] }}</dd></div>
+            <div><dt>Original review reason</dt><dd>{{ closedIssuer.originalResolution.reason }}</dd></div>
+          </template>
+        </dl>
+        <a v-if="!issuerId" :href="issuerLink(closedIssuer.commandId)">Open issuer closure receipt</a>
+        <a :href="'#observations/reconciliation/' + closedIssuer.reconciliationId">View the reviewed inventory evidence</a>
+      </article>
+    </section>
     <div v-for="entry in saved" :key="entry.body.commandId" class="warning">
       <p>Confirmation is pending for command {{ entry.body.commandId }}.</p>
       <template v-if="entry.needsReconciliation">
@@ -260,13 +291,13 @@ function decide(row: PublicationRow) {
       </template>
       <button v-else type="button" :disabled="busy || !props.enabled || unavailable" @click="send(entry)">Retry the saved request</button>
     </div>
-    <p v-if="!page && !error" role="status">Reading listing requests…</p>
+    <p v-if="!error && (issuerId ? !closedIssuer : !page)" role="status">{{ issuerId ? 'Reading issuer closure…' : 'Reading listing requests…' }}</p>
     <aside v-if="page?.activeFence" class="warning" aria-label="Simulator writes blocked">
       <p>Simulator writes are blocked while a request may still take effect.</p>
       <a v-if="page.activeFence.id !== intentId" :href="requestLink(page.activeFence.id)">Review blocking request</a>
     </aside>
     <PublicationEditor v-if="preview" :preview="preview" :enabled="enabled" @submit="send({body:$event})" />
-    <section class="panel" :aria-label="journalTitle">
+    <section v-if="!issuerId" class="panel" :aria-label="journalTitle">
       <header class="panel-head"><h2 ref="journalHeading" tabindex="-1">{{ journalTitle }}</h2></header>
       <p v-if="page && !rows.length" class="empty">No listing requests recorded{{ offerId ? ' for this offer' : '' }}.</p>
       <article v-for="row in rows" :key="row.id">
@@ -299,7 +330,15 @@ function decide(row: PublicationRow) {
         <button v-if="page?.nextBefore" type="button" @click="cursors.push(page.nextBefore)">Older requests</button>
       </div>
     </section>
-    <section v-if="page && !offerId && !intentId" class="panel" aria-label="Unbound store listings">
+    <section v-if="!offerId && !intentId && !issuerId && recentClosures.length" class="panel" aria-label="Recent issuer closures">
+      <header class="panel-head"><h2>Recent issuer closures</h2></header>
+      <article v-for="receipt in recentClosures" :key="receipt.commandId">
+        <a :href="issuerLink(receipt.commandId)">Open issuer closure {{ receipt.commandId }}</a>
+        <p>{{ receipt.reason }}</p>
+        <time :datetime="receipt.recordedAt">{{ time(receipt.recordedAt) }}</time>
+      </article>
+    </section>
+    <section v-if="page && !offerId && !intentId && !issuerId" class="panel" aria-label="Unbound store listings">
       <header class="panel-head"><h2>Unbound store listings</h2></header>
       <p v-if="!page.observedAt" class="empty">No store observation is available.</p>
       <template v-else><p class="empty">Observed {{ time(page.observedAt) }}</p>

@@ -14,9 +14,23 @@ internal sealed record PublicationIssuerClosure(Guid CommandId, Guid Reconciliat
 
 internal sealed record PublicationIssuerEvidence(Guid Id, DateTime FinishedAt);
 internal sealed record PublicationIssuerClosurePage(PublicationIssuerClosure? Closure, PublicationIssuerEvidence? Evidence);
+internal sealed record PublicationIssuerClosureSummary(Guid CommandId, DateTime RecordedAt, string Reason);
+internal sealed record PublicationIssuerClosureIndex(IReadOnlyList<PublicationIssuerClosureSummary> Closures);
 
 internal sealed partial class Publication
 {
+    internal async Task<PublicationIssuerClosureIndex> RecentIssuerClosures(Session session, CancellationToken token)
+    {
+        await using var connection = await db.OpenConnectionAsync(token);
+        await using var tx = await connection.BeginTransactionAsync(token);
+        var recent = await Rows(connection, tx, """
+            SELECT command_id,recorded_at,reason FROM brickvault.sim_publication_issuer_closures
+            WHERE workspace_id=$1 ORDER BY recorded_at DESC,command_id LIMIT 20
+            """, row => new PublicationIssuerClosureSummary(row.GetGuid(0), row.GetDateTime(1), row.GetString(2)),
+            token, session.WorkspaceId);
+        return new(recent);
+    }
+
     internal async Task<PublicationIssuerClosurePage> IssuerClosure(Guid id, Session session, CancellationToken token)
     {
         if (id == Guid.Empty) throw InvalidIssuerClosure();

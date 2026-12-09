@@ -23,6 +23,7 @@ export type PublicationPreview = Schema['PublicationPreview']
 export type PublicationPage = Schema['PublicationPage']
 export type PublicationRow = Schema['PublicationRow']
 export type PublicationIssuerClosure = Schema['PublicationIssuerClosure']
+export type PublicationIssuerClosureSummary = Schema['PublicationIssuerClosureSummary']
 export type PublicationIssuerClosureCommand = Schema['PublicationIssuerClosureCommand']
 export type PublicationIssuerEvidence = Schema['PublicationIssuerEvidence']
 export type PublicationIntent = Schema['PublicationIntentCommand']
@@ -447,6 +448,10 @@ export const api = {
       { headers: { 'X-Workspace-Id': workspaceId } })
     if (!row.events.some(event => event.commandId === commandId)) throw new ContractFailure()
     return row
+  },
+  async recentPublicationIssuerClosures(workspaceId: string) {
+    return read('marketplace/publication/issuer-closures', valid.PublicationIssuerClosureIndex,
+      { headers: { 'X-Workspace-Id': workspaceId } })
   },
   async publicationIssuerClosure(workspaceId: string, id: string) {
     const result = await read('marketplace/publication/issuer-closures/' + encodeURIComponent(id), valid.PublicationIssuerClosurePage,

@@ -45,3 +45,5 @@ CREATE TABLE brickvault.sim_publication_issuer_closures (
     CHECK ((original_intent IS NOT NULL AND original_resolution IS NULL AND intent_id IS NULL) OR
            (original_intent IS NULL AND original_resolution IS NOT NULL AND intent_id IS NOT NULL))
 );
+
+CREATE INDEX sim_publication_recent_issuer_closures ON brickvault.sim_publication_issuer_closures (workspace_id,recorded_at DESC,command_id);

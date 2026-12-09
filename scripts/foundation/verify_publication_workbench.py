@@ -59,6 +59,8 @@ def qualify_issuer_closure(instance, simulator_port):
     assert receipt["externalOutcome"] == "unknown" and receipt["originalIntent"]["offerId"] == original["offerId"]
     assert client.call(route, "POST", command) == receipt
     assert client.call(route)["closure"] == receipt
+    recent = client.call("marketplace/publication/issuer-closures")["closures"]
+    assert recent[0] == {"commandId": original_id, "recordedAt": receipt["recordedAt"], "reason": command["reason"]}
     assert client.call(route, "POST", {**command, "reason": "A different reason for the same command"},
                        expected=409)["code"] == "publication_issuer_closure_conflict"
     rejection = client.call("marketplace/publication/intents", "POST", original, expected=409)

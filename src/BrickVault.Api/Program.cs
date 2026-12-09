@@ -297,6 +297,12 @@ try
         ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
         return publication.CommandReceipt(commandId, ct);
     });
+    api.MapGet("/marketplace/publication/issuer-closures", (HttpContext c, CancellationToken ct) =>
+    {
+        var session = (Session)c.Items[typeof(Session)]!;
+        session.RequireWorkspace(c.Request.Headers);
+        return publication.RecentIssuerClosures(session, ct);
+    });
     api.MapGet("/marketplace/publication/issuer-closures/{id:guid}", (Guid id, HttpContext c, CancellationToken ct) =>
     {
         var session = (Session)c.Items[typeof(Session)]!;

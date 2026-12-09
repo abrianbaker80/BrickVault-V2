@@ -121,6 +121,44 @@
         ]
       }
     },
+    "/api/v1/marketplace/publication/issuer-closures": {
+      "get": {
+        "operationId": "listSimulatorPublicationIssuerClosures",
+        "parameters": [
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Recent scoped closures",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicationIssuerClosureIndex"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/marketplace/publication/issuer-closures/{id}": {
       "get": {
         "operationId": "readSimulatorPublicationIssuerClosure",
@@ -7266,6 +7304,44 @@
           "originalIntent",
           "originalResolution",
           "externalOutcome"
+        ],
+        "additionalProperties": false
+      },
+      "PublicationIssuerClosureSummary": {
+        "type": "object",
+        "properties": {
+          "commandId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "recordedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "commandId",
+          "recordedAt",
+          "reason"
+        ],
+        "additionalProperties": false
+      },
+      "PublicationIssuerClosureIndex": {
+        "type": "object",
+        "properties": {
+          "closures": {
+            "type": "array",
+            "maxItems": 20,
+            "items": {
+              "$ref": "#/components/schemas/PublicationIssuerClosureSummary"
+            }
+          }
+        },
+        "required": [
+          "closures"
         ],
         "additionalProperties": false
       },
