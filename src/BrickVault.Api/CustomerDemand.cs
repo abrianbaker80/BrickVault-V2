@@ -79,6 +79,9 @@ internal sealed partial class CustomerDemand(NpgsqlDataSource db)
         foreach (var plan in plans.OrderByDescending(plan => plan.ReleasesStock).ThenBy(plan => plan.Lot))
             await Change(connection, tx, orderId, order.Revision, plan, token);
 
+        var released = plans.Where(plan => plan.ReleasesStock).Select(plan => plan.Previous!.Id).ToArray();
+        if (released.Length > 0) await ReassignFreedStock(connection, tx, orderId, released, token);
+
         await using var frontier = Query(connection, tx, """
             INSERT INTO brickvault.sim_customer_demand_frontiers(order_id,revision) VALUES ($1,$2) ON CONFLICT DO NOTHING
             """, orderId, order.Revision);
@@ -101,7 +104,7 @@ internal sealed partial class CustomerDemand(NpgsqlDataSource db)
     }
 
     private static async Task Change(NpgsqlConnection connection, NpgsqlTransaction tx, long orderId, int revision, DemandPlan plan,
-        CancellationToken token)
+        CancellationToken token, HashSet<Guid>? freedPositions = null)
     {
         var existing = plan.Previous is null ? [] : await Allocations(connection, tx, plan.Previous.Id, token);
         if (plan.State != "active" || plan.BindingId is not Guid bindingId)
@@ -121,13 +124,15 @@ internal sealed partial class CustomerDemand(NpgsqlDataSource db)
         if (remaining > 0)
         {
             var supplies = (await Supplies(connection, tx, orderId, plan.Lot, bindingId, token))
-                .Where(supply => supply.Verified && supply.Available > 0).ToList();
+                .Where(supply => supply.Verified && supply.Available > 0 &&
+                    (freedPositions is null || freedPositions.Contains(supply.Position.PositionId))).ToList();
             foreach (var (index, added, converted) in AllocateAcrossSources(remaining,
                 supplies.Select(supply => (supply.Available, supply.Position.OfferBackedQuantity)).ToArray()))
             {
                 AddAllocation(allocations, supplies[index], added, converted);
             }
         }
+        if (freedPositions is not null && allocations.Values.Sum(a => a.Quantity) == plan.Previous!.Backed) return;
         await Append(connection, tx, orderId, revision, plan.Lot, bindingId, "active", null, plan.Quantity, plan.ProtectedQuantity,
             allocations.Values, token);
     }

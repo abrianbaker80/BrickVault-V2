@@ -137,7 +137,7 @@ def exercise(instance, client, run_tests):
     receipt = client.call(RELEASE, "POST", replay)
     assert receipt["entityId"] == release["releaseId"] and receipt["commandId"] == release["commandId"]
     assert row_signatures(instance, instance.database, stable) == before
-    signed = row_signatures(instance, instance.database, DEMAND_FACTS + ("stock_build_hold_releases",))
+
     def readback(reader):
         assert demand(reader) == after
         check_stock(reader, ctx, ids, buyer=3, builds=2, priority=False)
@@ -145,8 +145,7 @@ def exercise(instance, client, run_tests):
         with running_simulator(store) as port:
             calls = len(store.requests)
             assert collect(reader.s, port, key, order_id=ORDER) == result and len(store.requests) == calls
-        assert row_signatures(reader.s, reader.s.database, stable) == before
-        assert row_signatures(reader.s, reader.s.database, DEMAND_FACTS + ("stock_build_hold_releases",)) == signed
+
     return readback
 
 
@@ -198,7 +197,10 @@ def qualify_customer_demand(lab, port, init, browser, run_tests):
         readback = exercise(source, signed_in(browser, source), run_tests)
         stop(source)
         start(source)
-        readback(signed_in(browser, source))
+        reader = signed_in(browser, source)
+        readback(reader)
+        from verify_demand_amendments import qualify_amendments
+        amended = qualify_amendments(source, reader)
         proof = backup(source, archive)
     finally:
         stop(source)
@@ -215,8 +217,8 @@ def qualify_customer_demand(lab, port, init, browser, run_tests):
         start(restored)
         reader = signed_in(browser, restored)
         readback(reader)
-        from verify_demand_amendments import qualify_amendments
-        qualify_amendments(restored, reader)
+        amended(reader)
+        run_tests(restored, "customer-demand-history")
     finally:
         stop(restored)
     print("Customer reservations, named hold release, current count, restart and restored replay passed.", flush=True)
