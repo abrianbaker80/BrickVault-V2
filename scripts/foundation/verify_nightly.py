@@ -51,6 +51,45 @@ class NightlyChecks(unittest.TestCase):
         stream = io.BytesIO(header + b"\n" + (self.content if data is None else data))
         return nightly.receive(stream, folder, self.settings, "test-context")
 
+    def test_pre_change_capture_queues_publication_and_keeps_the_nightly_schedule(self):
+        source = io.BytesIO(json.dumps(self.receipt).encode("utf-8") + b"\n" + self.content)
+        capture_point = self.directory / "points" / self.point
+        local_receipt = capture_point / "local" / (self.point + ".json")
+        with (
+            patch.object(nightly, "capture_transport"),
+            patch.object(nightly, "binding", return_value="test-context"),
+            patch.object(nightly, "capture_command", return_value=["fixture-capture"]),
+            patch.object(nightly.subprocess, "Popen") as command,
+            patch.object(nightly, "publish_point", return_value={"verifiedAt": "fixture"}) as publish,
+            redirect_stdout(io.StringIO()),
+        ):
+            proc = command.return_value.__enter__.return_value
+            proc.stdout = source
+            proc.wait.return_value = 0
+            proc.poll.return_value = 0
+            nightly.capture_before_change(self.settings, self.directory)
+            publish.assert_not_called()
+            self.assertEqual(nightly.status_data(self.directory), {})
+            self.assertEqual((capture_point / (self.point + ".age")).read_bytes(), self.content)
+            self.assertEqual(read_receipt(local_receipt, self.point), read_receipt(capture_point / "pending.json", self.point))
+
+            queued = self.point
+            self.point = nightly.utcnow().strftime("%Y%m%dT%H%M%SZ-") + uuid.uuid4().hex
+            self.receipt["point"] = self.point
+
+            def scheduled_capture(points, settings, context):
+                folder = points / self.point
+                folder.mkdir()
+                return self.receive(folder)
+
+            with patch.object(nightly, "capture", side_effect=scheduled_capture) as scheduled:
+                nightly.run(self.settings, self.directory)
+            scheduled.assert_called_once()
+            self.assertEqual([call.args[1] for call in publish.call_args_list], [queued, self.point])
+            self.assertFalse((capture_point / "pending.json").exists())
+            self.assertEqual(read_receipt(local_receipt, queued)["point"], queued)
+            self.assertEqual(nightly.status_data(self.directory)["lastPoint"], self.point)
+
     def test_pending_is_bound_to_the_original_optional_mirror_and_group(self):
         settings = self.settings | {"hostKeyAlias": "guest"}
         route = SimpleNamespace(

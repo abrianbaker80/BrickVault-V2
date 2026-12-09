@@ -237,4 +237,4 @@ def check_restored_revisions(instance, client, before):
     with running_simulator(store) as port:
         assert collect(instance, port, key) == receipt and store.requests == []
     assert client.call(PAGE + "?revision=2")["selected"] == saved["previous"]
-    print("Restored order contents and exact no-fetch replay passed.", flush=True)
+    print("Persisted order contents and exact no-fetch replay passed.", flush=True)

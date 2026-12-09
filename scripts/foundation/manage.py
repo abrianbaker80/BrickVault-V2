@@ -59,6 +59,8 @@ def main():
         "--recipient", help="External public X25519 age backup recipient."
     )
     p.add_argument("--port", type=int, default=49420)
+    p.add_argument("--profile", choices=("routine", "major-milestone"),
+                   help="Qualification profile for verify (default: routine).")
     p.add_argument(
         "--lan-origin",
         help="Canonical HTTPS origin for the guest's private LAN gateway.",
@@ -96,6 +98,8 @@ def main():
         p.error("--recipient applies to init")
     if args.lan_origin is not None and args.action not in ("init", "configure-lan"):
         p.error("--lan-origin applies to init or configure-lan")
+    if args.profile is not None and args.action != "verify":
+        p.error("--profile applies to verify")
     if args.action == "setup":
         setup.install()
     elif args.action == "build":
@@ -119,7 +123,7 @@ def main():
     elif args.action == "verify":
         from verify import verify
 
-        verify(args.port)
+        verify(args.port, profile=args.profile or "routine")
     else:
         s = Instance(args.state)
         if args.action == "configure-lan":

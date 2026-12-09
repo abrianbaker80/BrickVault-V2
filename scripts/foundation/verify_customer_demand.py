@@ -219,7 +219,7 @@ def verify_prior_custody(candidate, browser, poll):
         stop(candidate)
 
 
-def qualify_customer_demand(lab, port, init, browser, run_tests):
+def qualify_customer_demand(lab, port, init, browser, run_tests, *, include_recovery=False):
     source = init(lab / "customer-demand", lab / "demand-keys", port)
     archive = lab / "demand-keys" / "customer-demand.age"
     try:
@@ -231,6 +231,11 @@ def qualify_customer_demand(lab, port, init, browser, run_tests):
         readback(reader)
         from verify_demand_amendments import qualify_amendments
         amended = qualify_amendments(source, reader)
+        if not include_recovery:
+            amended(reader)
+            run_tests(source, "customer-demand-history")
+            print("Customer reservations, named hold release, current count, restart and reservation history passed.", flush=True)
+            return
         proof = backup(source, archive)
     finally:
         stop(source)

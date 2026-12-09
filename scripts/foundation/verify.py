@@ -1,4 +1,4 @@
-"""Exercise the normal HTTPS service, worker, migrations and encrypted restore in an isolated lab."""
+"""Exercise product workflows and staged upgrades in a lab, with opt-in recovery drills."""
 
 import base64
 import errno
@@ -816,6 +816,21 @@ def qualify_guest(s, lab):
         stop(s)
 
 
+def qualify_workspace_isolation(peer, source_lineage, catalog):
+    try:
+        start(peer)
+        unrelated = Browser(peer)
+        unrelated.login((peer.path / "owner-login.txt").read_text().splitlines()[1])
+        require(unrelated.lineage != source_lineage, "Fresh instance inherited the source lineage.")
+        unrelated.call(
+            "catalog", "POST", catalog,
+            headers={"X-Workspace-Id": source_lineage}, expected=409,
+        )
+        require(unrelated.call("workspace")["catalog"] == [], "Command crossed workspace lineage.")
+    finally:
+        stop(peer)
+
+
 def qualify_listener_probe():
     with socket.socket() as listener:
         if not WIN:
@@ -911,7 +926,7 @@ def remove_session_policies(s, database=None):
     )
 
 
-def legacy_grants_test(s, archive):
+def legacy_grants_test(s, archive=None):
     refresh = [
         sys.executable,
         Path(__file__).with_name("manage.py"),
@@ -925,8 +940,9 @@ def legacy_grants_test(s, archive):
     try:
         remove_session_policies(s)
         sessions = session_lookups(s)
-        require(sessions, "Legacy backup test needs source session rows.")
-        backup(s, archive)
+        require(sessions, "Grant refresh test needs source session rows.")
+        if archive is not None:
+            backup(s, archive)
     finally:
         s.pg_stop()
     execute(refresh)
@@ -976,22 +992,26 @@ def run_workbench_tests(instance, project):
     )
 
 
-def verify(port):
+def verify(port, *, profile="routine"):
+    if profile not in ("routine", "major-milestone"):
+        raise ValueError("Choose the routine or major-milestone qualification profile.")
+    include_recovery = profile == "major-milestone"
     if not 1024 <= port <= 65527:
         raise ValueError("Qualification needs nine consecutive unprivileged ports.")
     qualify_listener_probe()
+    print(f"Foundation qualification profile: {profile}", flush=True)
     with keep_verifier_awake(), tempfile.TemporaryDirectory(prefix="bv-m2-qualification-") as tmp:
         lab = Path(tmp)
         for source_version in range(2, 24):
             qualify_staged_upgrade(lab, port, source_version)
         from verify_pooled_offers import qualify_set_workspace
-        qualify_set_workspace(lab, port, init, Browser, run_workbench_tests, poll)
+        qualify_set_workspace(lab, port, init, Browser, run_workbench_tests, poll, include_recovery=include_recovery)
         from verify_lot_ownership import qualify_lot_workspace
-        qualify_lot_workspace(lab, port, init, Browser, run_workbench_tests)
+        qualify_lot_workspace(lab, port, init, Browser, run_workbench_tests, include_recovery=include_recovery)
         from verify_set_lot_readback import qualify_set_lot_readback
         qualify_set_lot_readback(lab, port, init, Browser, run_workbench_tests)
         from verify_customer_demand import qualify_customer_demand
-        qualify_customer_demand(lab, port, init, Browser, run_workbench_tests)
+        qualify_customer_demand(lab, port, init, Browser, run_workbench_tests, include_recovery=include_recovery)
         from verify_withdrawals import verify_legacy_allocation
         legacy = init(lab / "legacy-withdrawal", lab / "legacy-keys", port)
         try:
@@ -1309,196 +1329,190 @@ def verify(port):
             qualify_offer_price_scale(first, rec["entityId"])
             poll(lambda: first.call("diagnostics"), lambda r: r["pendingJobs"] == 0)
             before = first.call("workspace")
-            archive = lab / "recovery" / "qualification.age"
-            proof = backup(s, archive)
-            require(
-                proof["facts"]["catalog"]["rows"] == len(before["catalog"]),
-                "Unicode changed the backup row count.",
-            )
-            key = lab / "recovery" / (s.config["id"] + ".agekey")
-            corrupt = lab / "recovery" / "damaged.age"
-            data = archive.read_bytes()
-            corrupt.write_bytes(data[:-32])
-            expected_failure(lambda: restore(s, corrupt, key, "bv_m2_broken"))
-            require(
-                s.sql(
-                    "SELECT count(*) FROM pg_database WHERE datname='bv_m2_broken';",
-                    "postgres",
-                )
-                == "0",
-                "Corrupt backup created a restore target.",
-            )
-            wrong = lab / "recovery" / "different.agekey"
-            execute([BIN / ("age-keygen" + EXT), "-o", wrong])
-            expected_failure(lambda: restore(s, archive, wrong, "bv_m2_broken"))
-            legacy_archive = lab / "recovery" / "prior-grants.age"
-            legacy_grants_test(s, legacy_archive)
-            require(
-                first.call("workspace")["audit"] == before["audit"],
-                "Grant refresh changed the authenticated session or its audit.",
-            )
-            from verify_offhost import verify_offhost
 
-            verify_offhost(s, lab, port + 3, before, Browser)
-            qualify_gateway_error(s)
-            from verify_gateway_logs import qualify_gateway_log_privacy
-
-            qualify_gateway_log_privacy(lab, port)
-            recipient = s.config["recipient"]
-            bad_recipient = recipient[:-1] + ("p" if recipient[-1] != "p" else "q")
-            expected_failure(
-                lambda: init(
-                    lab / "rejected-guest", None, port + 6, recipient=bad_recipient
-                )
-            )
-            require(
-                not (lab / "rejected-guest").exists(),
-                "An invalid recipient provisioned guest state.",
-            )
-            rescue = init(lab / "second-runtime", None, port + 6, recipient=recipient)
-            require(
-                rescue.config["recipient"] == recipient
-                and not any(rescue.path.rglob("*.agekey")),
-                "The instance did not retain exclusive external recovery key custody.",
-            )
-            target = "bv_m2_restore_qualified"
-            try:
-                start(rescue)
-                unrelated = Browser(rescue)
-                unrelated.login(
-                    (rescue.path / "owner-login.txt").read_text().splitlines()[1]
-                )
-                require(
-                    unrelated.lineage != first.lineage,
-                    "Fresh instance inherited the source lineage.",
-                )
-                unrelated.call(
-                    "catalog",
-                    "POST",
-                    catalog,
-                    headers={"X-Workspace-Id": first.lineage},
-                    expected=409,
-                )
-                require(
-                    unrelated.call("workspace")["catalog"] == [],
-                    "Command crossed workspace lineage.",
-                )
-                stop(rescue)
-                rescue.pg_start()
-                began = time.monotonic()
-                restore(rescue, archive, key, target)
-                elapsed = time.monotonic() - began
-                expected_failure(lambda: restore(rescue, archive, key, target))
-                require(
-                    rescue.sql("SELECT count(*) FROM brickvault.sessions;", target)
-                    == "0",
-                    "Restore revived an owner session.",
-                )
-                legacy_target = "bv_m2_restore_prior_grants"
-                restore(rescue, legacy_archive, key, legacy_target)
-                require(
-                    rescue.sql(
-                        "SELECT count(*) FROM brickvault.sessions;", legacy_target
-                    )
-                    == "0"
-                    and rescue.sql(
-                        "SELECT row_security_active('brickvault.sessions');",
-                        legacy_target,
-                        "bv_worker",
-                    )
-                    == "t",
-                    "Restore of prior grants revived sessions or omitted worker row security.",
-                )
-                # Simulate a target verified by the previous restore tooling before its activation.
-                # Its receipt and checked facts are still valid, but its session grants are older.
-                remove_session_policies(rescue, legacy_target)
-                require(
-                    rescue.database != legacy_target
-                    and rescue.sql(
-                        "SELECT row_security_active('brickvault.sessions');",
-                        legacy_target,
-                        "bv_worker",
-                    )
-                    == "f",
-                    "Activation fixture did not retain an inactive target with legacy grants.",
-                )
-                execute(
-                    [
-                        sys.executable,
-                        Path(__file__).with_name("manage.py"),
-                        "activate",
-                        "--state",
-                        rescue.path,
-                        "--target",
-                        legacy_target,
-                    ]
-                )
-                rescue = Instance(rescue.path)
-                start(rescue)
-                require(
-                    rescue.database == legacy_target
-                    and rescue.sql(
-                        "SELECT row_security_active('brickvault.sessions');",
-                        role="bv_worker",
-                    )
-                    == "t",
-                    "Activation did not harden the previously verified target.",
-                )
-                recovered = Browser(rescue)
-                recovered.call("workspace", expected=401)
-                recovered.login(
-                    (rescue.path / "owner-login.txt").read_text().splitlines()[1]
-                )
-                require(
-                    recovered.lineage == first.lineage,
-                    "Faithful restore lost workspace identity.",
-                )
-                require(
-                    len(session_lookups(rescue)) == 1
-                    and worker_delete_count(rescue) == "0",
-                    "Worker could delete the active session in the previously verified target.",
-                )
-                after = recovered.call("workspace")
-                verify_recovered_receiving(recovered, receiving)
-                verify_restored_transfers(recovered, transfer)
-                verify_register(recovered, transfer)
-                verify_restored_counts(recovered, counts)
-                verify_restored_holds(recovered, holds)
-                verify_restored_loss(recovered, loss)
-                require(verify_timeline(recovered, loss) == timeline,
-                        "Restored timeline differed from the original count, stock loss or offer and hold history.")
-                require(verify_receipt_lots(recovered, receiving, transfer, loss) == lots,
-                        "Restored receipt-lot history, costs or positions differed.")
-                verify_recovered_recounts(recovered, recounts)
-                verify_recovered_quarantine(recovered, quarantines)
-                verify_recovered_quarantine_losses(recovered, attributed_losses)
-                verify_recovered_closure(recovered, closure)
-                verify_recovered_withdrawals(recovered, withdrawals)
-                verify_recovered_inspections(recovered, found)
-                verify_repopulated_recount(recovered, repopulated)
-                verify_restored_part_outs(recovered, transformations)
-                verify_restored_registry(recovered, registered_bins)
-                verify_restored_capacity(recovered, bin_policies)
+            def verify_persisted_business(reader):
+                after = reader.call("workspace")
+                verify_recovered_receiving(reader, receiving)
+                verify_restored_transfers(reader, transfer)
+                verify_register(reader, transfer)
+                verify_restored_counts(reader, counts)
+                verify_restored_holds(reader, holds)
+                verify_restored_loss(reader, loss)
+                require(verify_timeline(reader, loss) == timeline,
+                        "Persisted timeline differed from the original count, stock loss or offer and hold history.")
+                require(verify_receipt_lots(reader, receiving, transfer, loss) == lots,
+                        "Persisted receipt-lot history, costs or positions differed.")
+                verify_recovered_recounts(reader, recounts)
+                verify_recovered_quarantine(reader, quarantines)
+                verify_recovered_quarantine_losses(reader, attributed_losses)
+                verify_recovered_closure(reader, closure)
+                verify_recovered_withdrawals(reader, withdrawals)
+                verify_recovered_inspections(reader, found)
+                verify_repopulated_recount(reader, repopulated)
+                verify_restored_part_outs(reader, transformations)
+                verify_restored_registry(reader, registered_bins)
+                verify_restored_capacity(reader, bin_policies)
                 require(
                     all(
                         after[k] == before[k] for k in ["locations", "catalog", "audit"]
                     ),
-                    "Restored API records differed from source.",
+                    "Persisted API records differed from source.",
                 )
                 require(
-                    recovered.call("catalog", "POST", catalog, expected=(200, 201))
+                    reader.call("catalog", "POST", catalog, expected=(200, 201))
                     == rec,
-                    "Restored command replay differed.",
-                )
-                print(
-                    "Current and prior archives excluded live sessions; activation of a previously verified target hardened worker deletion and preserved sign-in: passed.",
-                    flush=True,
+                    "Persisted command replay differed.",
                 )
 
-            finally:
-                stop(rescue)
+            archive = lab / "recovery" / "qualification.age"
+            legacy_archive = lab / "recovery" / "prior-grants.age"
+            if include_recovery:
+                proof = backup(s, archive)
+                require(
+                    proof["facts"]["catalog"]["rows"] == len(before["catalog"]),
+                    "Unicode changed the backup row count.",
+                )
+                key = lab / "recovery" / (s.config["id"] + ".agekey")
+                corrupt = lab / "recovery" / "damaged.age"
+                data = archive.read_bytes()
+                corrupt.write_bytes(data[:-32])
+                expected_failure(lambda: restore(s, corrupt, key, "bv_m2_broken"))
+                require(
+                    s.sql(
+                        "SELECT count(*) FROM pg_database WHERE datname='bv_m2_broken';",
+                        "postgres",
+                    )
+                    == "0",
+                    "Corrupt backup created a restore target.",
+                )
+                wrong = lab / "recovery" / "different.agekey"
+                execute([BIN / ("age-keygen" + EXT), "-o", wrong])
+                expected_failure(lambda: restore(s, archive, wrong, "bv_m2_broken"))
+            legacy_grants_test(s, legacy_archive if include_recovery else None)
+            require(
+                first.call("workspace")["audit"] == before["audit"],
+                "Grant refresh changed the authenticated session or its audit.",
+            )
+            if include_recovery:
+                from verify_offhost import verify_offhost
+
+                verify_offhost(s, lab, port + 3, before, Browser)
+            else:
+                verify_persisted_business(first)
+            stop(s)
+            qualify_gateway_error(s)
+            from verify_gateway_logs import qualify_gateway_log_privacy
+
+            qualify_gateway_log_privacy(lab, port)
+            if include_recovery:
+                recipient = s.config["recipient"]
+                bad_recipient = recipient[:-1] + ("p" if recipient[-1] != "p" else "q")
+                expected_failure(
+                    lambda: init(
+                        lab / "rejected-guest", None, port + 6, recipient=bad_recipient
+                    )
+                )
+                require(
+                    not (lab / "rejected-guest").exists(),
+                    "An invalid recipient provisioned guest state.",
+                )
+                rescue = init(lab / "second-runtime", None, port + 6, recipient=recipient)
+                require(
+                    rescue.config["recipient"] == recipient
+                    and not any(rescue.path.rglob("*.agekey")),
+                    "The instance did not retain exclusive external recovery key custody.",
+                )
+            else:
+                rescue = init(lab / "second-runtime", lab / "peer-keys", port + 6)
+            qualify_workspace_isolation(rescue, first.lineage, catalog)
+            if include_recovery:
+                target = "bv_m2_restore_qualified"
+                try:
+                    rescue.pg_start()
+                    began = time.monotonic()
+                    restore(rescue, archive, key, target)
+                    elapsed = time.monotonic() - began
+                    expected_failure(lambda: restore(rescue, archive, key, target))
+                    require(
+                        rescue.sql("SELECT count(*) FROM brickvault.sessions;", target)
+                        == "0",
+                        "Restore revived an owner session.",
+                    )
+                    legacy_target = "bv_m2_restore_prior_grants"
+                    restore(rescue, legacy_archive, key, legacy_target)
+                    require(
+                        rescue.sql(
+                            "SELECT count(*) FROM brickvault.sessions;", legacy_target
+                        )
+                        == "0"
+                        and rescue.sql(
+                            "SELECT row_security_active('brickvault.sessions');",
+                            legacy_target,
+                            "bv_worker",
+                        )
+                        == "t",
+                        "Restore of prior grants revived sessions or omitted worker row security.",
+                    )
+                    # Simulate a target verified by the previous restore tooling before its activation.
+                    # Its receipt and checked facts are still valid, but its session grants are older.
+                    remove_session_policies(rescue, legacy_target)
+                    require(
+                        rescue.database != legacy_target
+                        and rescue.sql(
+                            "SELECT row_security_active('brickvault.sessions');",
+                            legacy_target,
+                            "bv_worker",
+                        )
+                        == "f",
+                        "Activation fixture did not retain an inactive target with legacy grants.",
+                    )
+                    execute(
+                        [
+                            sys.executable,
+                            Path(__file__).with_name("manage.py"),
+                            "activate",
+                            "--state",
+                            rescue.path,
+                            "--target",
+                            legacy_target,
+                        ]
+                    )
+                    rescue = Instance(rescue.path)
+                    start(rescue)
+                    require(
+                        rescue.database == legacy_target
+                        and rescue.sql(
+                            "SELECT row_security_active('brickvault.sessions');",
+                            role="bv_worker",
+                        )
+                        == "t",
+                        "Activation did not harden the previously verified target.",
+                    )
+                    recovered = Browser(rescue)
+                    recovered.call("workspace", expected=401)
+                    recovered.login(
+                        (rescue.path / "owner-login.txt").read_text().splitlines()[1]
+                    )
+                    require(
+                        recovered.lineage == first.lineage,
+                        "Faithful restore lost workspace identity.",
+                    )
+                    require(
+                        len(session_lookups(rescue)) == 1
+                        and worker_delete_count(rescue) == "0",
+                        "Worker could delete the active session in the previously verified target.",
+                    )
+                    verify_persisted_business(recovered)
+                    print(
+                        "Current and prior archives excluded live sessions; activation of a previously verified target hardened worker deletion and preserved sign-in: passed.",
+                        flush=True,
+                    )
+
+                finally:
+                    stop(rescue)
             qualify_guest(rescue, lab)
-            for label, host in (("source", s), ("restored", rescue)):
+            peer_label = "restored" if include_recovery else "second instance"
+            for label, host in (("source", s), (peer_label, rescue)):
                 sensitive_values = {
                     **original_keys,
                     "gateway token": host.config["gateway"],
@@ -1520,21 +1534,25 @@ def verify(port):
                     for category, value in sensitive_values.items():
                         if value in log:
                             raise AssertionError(f"Private {category} found in {label} {name}.")
-            print(
-                json.dumps(
-                    {
-                        "qualification": "passed",
-                        "restoreSeconds": round(elapsed, 2),
-                        "restoredRows": {
-                            table: v["rows"] for table, v in proof["facts"].items()
-                        },
-                        "sourceStopped": True,
-                        "separateCluster": True,
-                        "signaturesMatched": True,
-                        "redacted": True,
-                    }
-                ),
-                flush=True,
-            )
+            if include_recovery:
+                print(
+                    json.dumps(
+                        {
+                            "qualification": "passed",
+                            "profile": profile,
+                            "restoreSeconds": round(elapsed, 2),
+                            "restoredRows": {
+                                table: v["rows"] for table, v in proof["facts"].items()
+                            },
+                            "sourceStopped": True,
+                            "separateCluster": True,
+                            "signaturesMatched": True,
+                            "redacted": True,
+                        }
+                    ),
+                    flush=True,
+                )
+            else:
+                print(json.dumps({"qualification": "passed", "profile": profile, "redacted": True}), flush=True)
         finally:
             stop(s)

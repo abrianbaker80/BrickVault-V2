@@ -24,7 +24,7 @@ Define the assignment's objective, writable paths, verification and stop conditi
 
 ## Issues, protection and checkpoints
 
-Routine application changes use the nightly offsite backup schedule. Reserve a fresh pre-change capture for migrations and bulk data changes. Verify changes to backup or restore through the affected path. [Backup and release cadence](docs/verification/m2-hosted-backups.md#routine-releases-and-changes-to-stored-data)
+Routine releases use the nightly offsite backup schedule and retain product, migration and staged rollback checks. Before a migration or bulk data change, record a fresh locally verified encrypted capture and retain the matching rollback state. Scheduled publication keeps its normal provider and integrity checks. Run dedicated backup tests, provider recovery checks and restore drills at major milestone checkpoints. [Backup and release cadence](docs/verification/m2-hosted-backups.md#routine-releases-and-changes-to-stored-data)
 
 Manage routine authorized GitHub and documentation work. Open or reuse the milestone and issue, then link requirements, branch, pull request, reviewed commit, independent review, local checks and hosted CI. Keep the plan, matrix, decision register and changelog accurate.
 

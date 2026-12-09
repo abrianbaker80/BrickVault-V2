@@ -1,0 +1,32 @@
+name: Major milestone recovery
+run-name: Recovery qualification for ${{ inputs.milestone }}
+on:
+  workflow_dispatch:
+    inputs:
+      milestone:
+        description: Major milestone identifier for the evidence record
+        type: string
+        required: true
+permissions:
+  contents: read
+jobs:
+  recovery:
+    name: Major milestone backup and restore checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: src/workbench/package-lock.json
+      - run: python3 scripts/foundation/manage.py setup
+      - run: python3 scripts/foundation/manage.py build
+      - run: npx playwright install --with-deps firefox
+        working-directory: src/workbench
+      - run: python3 scripts/foundation/verify_cloud_receipt.py
+      - run: sudo python3 scripts/foundation/verify_nightly.py
+      - run: python3 scripts/foundation/manage.py verify --profile major-milestone --port 25440

@@ -125,7 +125,7 @@ def checked_purchases(client, examples):
     return first, second, other
 
 
-def qualify_set_workspace(lab, port, init, browser, run_tests, poll):
+def qualify_set_workspace(lab, port, init, browser, run_tests, poll, *, include_recovery=False):
     source = init(lab / "set-stock", lab / "set-keys", port)
     archive = lab / "set-keys" / "set-contents.age"
     try:
@@ -151,11 +151,35 @@ def qualify_set_workspace(lab, port, init, browser, run_tests, poll):
         poll(lambda: client.call("diagnostics"), lambda status: status["pendingJobs"] == 0)
         facts = signatures(source, source.database)
         previews = checked_previews(client, examples)
+        assert signatures(source, source.database) == facts, "Previewing a target changed durable business records."
+        assert facts["purchase_invoice_components"]["rows"] >= 5
+        assert facts["set_position_inspections"]["rows"] >= 4
+        assert facts["position_set_contents"]["rows"] >= 4
+
+        def verify_evidence(instance):
+            reader = browser(instance)
+            reader.login((instance.path / "owner-login.txt").read_text().splitlines()[1])
+            assert reader.lineage == client.lineage
+            verify_restored_market_observations(instance, reader, observed)
+            check_restored_discovery(instance, reader, orders)
+            check_restored_revisions(instance, reader, revisions)
+            verify_restored_invoice(reader, CURRENT, CAPABILITIES, invoice)
+            assert checked_purchases(reader, examples) == before
+            assert checked_previews(reader, examples) == previews
+            command, receipt, _, _ = examples
+            assert reader.call("receiving/pooled-offers", "POST", command, headers=CAPABILITIES) == receipt
+            assert settle(reader, command, 200) == receipt
+            check_closed(reader, closed)
+            assert checked_purchases(reader, examples) == before
+
+        if not include_recovery:
+            stop(source)
+            start(source)
+            verify_evidence(source)
+            print("Restart preserved purchase layers, set contents, distinct draft offers and exact pooled receipt.", flush=True)
+            return
         proof = backup(source, archive)
-        assert proof["facts"] == facts, "Previewing a target changed durable business records."
-        assert proof["facts"]["purchase_invoice_components"]["rows"] >= 5
-        assert proof["facts"]["set_position_inspections"]["rows"] >= 4
-        assert proof["facts"]["position_set_contents"]["rows"] >= 4
+        assert proof["facts"] == facts, "The archive differs from the verified business records."
     finally:
         stop(source)
 
@@ -170,20 +194,7 @@ def qualify_set_workspace(lab, port, init, browser, run_tests, poll):
     activate(rescue, target)
     try:
         start(rescue)
-        restored_client = browser(rescue)
-        restored_client.login((rescue.path / "owner-login.txt").read_text().splitlines()[1])
-        assert restored_client.lineage == client.lineage
-        verify_restored_market_observations(rescue, restored_client, observed)
-        check_restored_discovery(rescue, restored_client, orders)
-        check_restored_revisions(rescue, restored_client, revisions)
-        verify_restored_invoice(restored_client, CURRENT, CAPABILITIES, invoice)
-        assert checked_purchases(restored_client, examples) == before
-        assert checked_previews(restored_client, examples) == previews
-        command, receipt, _, _ = examples
-        assert restored_client.call("receiving/pooled-offers", "POST", command, headers=CAPABILITIES) == receipt
-        assert settle(restored_client, command, 200) == receipt
-        check_closed(restored_client, closed)
-        assert checked_purchases(restored_client, examples) == before
+        verify_evidence(rescue)
     finally:
         stop(rescue)
     print("Restored signed-in purchase layers, set contents, distinct draft offers and exact pooled receipt: passed.", flush=True)

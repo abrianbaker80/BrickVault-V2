@@ -37,12 +37,16 @@ Capture runs daily at 02:15 America/Chicago, or 03:15 on the spring clock-change
 
 The nightly schedule handles offsite protection during routine development. For an application-only release that keeps the database and schema in place, retain the previous application for rollback and verify the affected workflow on the running service. Deployment proceeds independently of the backup timer and cloud synchronization.
 
-Before a database migration or bulk data change, run the following as the controller operator. It captures and verifies a separate recovery point even when today's timer has already completed. Use the printed point as the recovery reference. If another capture holds the lock, let it finish and rerun the command. When the change affects backup or restore itself, exercise the affected recovery path as part of its qualification.
+Before a database migration or bulk data change, run the following as the controller operator. It captures a fresh encrypted point containing the data and matching release, verifies its byte count and SHA-256 against the controller receipt, and durably retains both files. Use the printed point as the recovery reference. If another capture holds the lock, let it finish and rerun the command.
 
 ```sh
-python3 /opt/brickvault-v2-backup/scripts/foundation/nightly.py run --before-change \
+python3 /opt/brickvault-v2-backup/scripts/foundation/nightly.py capture-before-change \
   --config /etc/brickvault-v2-backup/controller.json
 ```
+
+The controller writes `points/<point>/<point>.age`, `points/<point>/local/<point>.json` and `points/<point>/pending.json` under `controllerState`. The first two files are a recovery pair in controller custody. Use them with `offhost.py recover --file … --receipt …` and the independently held source identity when a recovery is authorized. The pending receipt binds publication to the configured transport and source. The next scheduled run publishes queued points through the usual signed provider readback and takes its regular nightly capture. The local command leaves nightly freshness status untouched. The migration gate is the locally verified point and the retained stopped rollback instance with its matching release.
+
+Run dedicated backup tests and restore drills at major milestone checkpoints. Dispatch the [Major milestone recovery workflow](../../.github/workflows/major-milestone-recovery.yml) for the reviewed revision. For authorized provider recovery at the checkpoint, `nightly.py run --before-change` requests immediate capture and verified publication. Use the separate recovery procedure below to check the exact signed point at each authorized provider.
 
 ## Workstation catch-up
 
