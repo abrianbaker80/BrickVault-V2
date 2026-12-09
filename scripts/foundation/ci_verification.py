@@ -27,6 +27,11 @@ SCREENS = {
     "OrderRevisions.vue": ("order-revisions", "lot-ownership", "customer-demand-history"),
     "OrderRevisionLine.vue": ("order-revisions", "lot-ownership", "customer-demand-history"),
     "OfferTargetPreview.vue": ("set-stock",),
+    "MarketplaceAdmission.vue": ("order-discovery",),
+    "InventoryReconciliation.vue": ("inventory-reconciliation",),
+    "Publication.vue": ("publication",),
+    "PublicationEditor.vue": ("publication",),
+    "PublicationListingEvidence.vue": ("publication",),
 }
 ERRORS = (AttributeError, KeyError, TypeError, ValueError, IndexError, OSError, URLError, subprocess.SubprocessError)
 

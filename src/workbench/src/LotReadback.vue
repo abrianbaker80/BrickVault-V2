@@ -84,7 +84,7 @@ async function turnPage(after?: string) {
             <div><h4>Local offer</h4>
               <p>Expected quantity {{ row.expected.quantity ?? 'unknown' }} · {{ row.expected.backedQuantity ?? 'Unknown' }} currently backed</p>
               <p>Unit price {{ recordedOfferPrice(row.expected) }}</p>
-              <p>{{ scopeName(row.expected.scope) }} at confirmation · Quantity {{ row.expected.initialQuantity }}</p>
+              <p>Expected scope {{ scopeName(row.expected.scope) }} · Original confirmed quantity {{ row.expected.initialQuantity }}</p>
               <p class="description">{{ row.expected.description || 'No buyer-visible description at confirmation.' }}</p>
             </div>
             <div><h4>Simulator observation</h4>
@@ -97,6 +97,7 @@ async function turnPage(after?: string) {
             </div>
           </div>
           <p>Local offer {{ row.offerId }}</p>
+          <a :href="'#observations/publication/' + row.offerId">Manage listing for lot {{ row.inventoryId }}</a>
           <a :href="'#observations/' + row.bindingSweepId + '/lots/' + row.inventoryId">View binding and receipt sources for lot {{ row.inventoryId }}</a>
         </details>
       </article>

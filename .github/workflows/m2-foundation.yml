@@ -50,6 +50,7 @@ jobs:
         if: (steps.pr.outputs.profile || steps.other.outputs.profile) == 'routine'
         run: |
           python3 -m unittest discover -s scripts/foundation -p 'ci_*_test.py'
+          python3 -m unittest discover -s scripts/foundation -p 'bricklink_shadow_test.py'
           python3 scripts/foundation/verify_guest_account.py
           python3 scripts/foundation/manage.py verify --profile routine --port 25440
       - name: Focused qualification

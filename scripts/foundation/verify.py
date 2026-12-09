@@ -38,7 +38,7 @@ from instance import (
     probe_listener,
 )
 from manage import FOCUSED_PROJECTS
-from recovery import backup, restore
+from recovery import SCHEMA_FACTS, backup, restore
 from runtime import (
     ORDER_DISCOVERY_SCHEDULE,
     configure_lan,
@@ -53,6 +53,8 @@ from runtime import (
     stop,
 )
 from verify_focused import isolated_instance, run_project
+
+CURRENT_SCHEMA = max(SCHEMA_FACTS)
 
 
 def require(ok, reason):
@@ -381,8 +383,20 @@ def migration_test(s):
     require(s.sql("SELECT max(version) FROM brickvault.schema_version", db) == "23"
             and s.sql(inspect, db) == expected, "A failed price observation migration changed the prior database.")
     s.sql("ALTER TABLE brickvault.sim_inventory_lots DROP COLUMN unit_price", db, "bv_migrator")
+    s.migrate(db, to=24)
+    s.sql("CREATE TABLE brickvault.sim_marketplace_calls(test boolean)", db, "bv_migrator")
+    expected_failure(lambda: s.migrate(db))
+    require(s.sql("SELECT max(version) FROM brickvault.schema_version", db) == "24"
+            and s.sql("SELECT to_regclass('brickvault.sim_marketplace_policy') IS NULL", db) == "t"
+            and s.sql(inspect, db) == expected, "A failed admission migration changed the prior database.")
+    s.sql("DROP TABLE brickvault.sim_marketplace_calls", db, "bv_migrator")
     s.migrate(db)
     s.grants(db)
+    require(s.sql("""SELECT NOT EXISTS (SELECT FROM brickvault.sim_marketplace_calls)
+        AND NOT has_table_privilege('bv_api','brickvault.sim_marketplace_calls','INSERT,UPDATE,DELETE')
+        AND NOT has_table_privilege('bv_worker','brickvault.sim_marketplace_calls','UPDATE,DELETE')
+        AND NOT has_table_privilege('bv_worker','brickvault.sim_marketplace_call_outcomes','UPDATE,DELETE')""", db) == "t",
+        "Admission migration created calls or granted excessive ledger rights.")
     require(
         s.sql(inspect, db, "bv_api") == expected,
         "Retried upgrade lost the original record.",
@@ -394,11 +408,11 @@ def migration_test(s):
     )
     expected_failure(lambda: s.migrate(db))
     require(
-        s.sql("SELECT count(*) FROM brickvault.schema_version", db) == "24",
+        s.sql("SELECT count(*) FROM brickvault.schema_version", db) == str(CURRENT_SCHEMA),
         "Version ledger changed unexpectedly.",
     )
     print(
-        "Migrations through v24, interrupted upgrade rollback, checksum rejection: passed.",
+        f"Migrations through v{CURRENT_SCHEMA}, interrupted upgrade rollback, checksum rejection: passed.",
         flush=True,
     )
 
@@ -416,7 +430,7 @@ def qualify_staged_upgrade(lab, port, source_version):
     query = f"SELECT code FROM brickvault.locations WHERE id='{fixture}'"
     output = lab / f"upgrade-from-{source_version}"
     if source_version == 23:
-        configure_order_discovery(original, port + 3, 10)
+        configure_order_discovery(original, port + 3, 10, collect_contents=True)
         schedule = (original.path / ORDER_DISCOVERY_SCHEDULE).read_bytes()
     original.pg_start()
     try:
@@ -512,10 +526,10 @@ def qualify_staged_upgrade(lab, port, source_version):
         qualify_windows_pg_stop(original)
     stage_upgrade(original, output)
     candidate = Instance(output / "instance")
-    for inst, schema in ((candidate, "24"), (original, str(source_version))):
+    for inst, schema in ((candidate, str(CURRENT_SCHEMA)), (original, str(source_version))):
         if source_version == 23:
             require((inst.path / ORDER_DISCOVERY_SCHEDULE).read_bytes() == schedule and order_discovery_status(inst) == {
-                "status": "enabled", "simulatorPort": port + 3, "intervalSeconds": 10,
+                "status": "enabled", "simulatorPort": port + 3, "intervalSeconds": 10, "collectContents": True,
             }, "Staged upgrade or rollback did not retain the original discovery schedule.")
         if source_version == 19:
             require(not (inst.path / ORDER_DISCOVERY_SCHEDULE).exists() and order_discovery_status(inst)["status"] == "disabled",
@@ -1077,12 +1091,23 @@ def verify(port, *, profile="routine", projects=()):
     print(f"Foundation qualification profile: {profile}", flush=True)
     with keep_verifier_awake(), tempfile.TemporaryDirectory(prefix="bv-m2-qualification-") as tmp:
         lab = Path(tmp)
-        for source_version in range(2, 24):
+        for source_version in range(2, CURRENT_SCHEMA):
             qualify_staged_upgrade(lab, port, source_version)
         from verify_pooled_offers import qualify_set_workspace
         qualify_set_workspace(lab, port, init, Browser, run_workbench_tests, poll, include_recovery=include_recovery)
         from verify_scheduled_orders import qualify_scheduled_orders
         qualify_scheduled_orders(lab, port, Browser)
+        from verify_publication_workbench import qualify_publication_workbench
+        qualify_publication_workbench(lab, port, run_workbench_tests)
+        from verify_marketplace_admission import qualify_marketplace_admission
+        qualify_marketplace_admission(lab, port, Browser)
+        from verify_publication import qualify_publication
+        qualify_publication(lab, port, Browser)
+        if include_recovery:
+            from verify_publication_restore import qualify_publication_restore
+            qualify_publication_restore(lab, port, Browser)
+        from verify_inventory_reconciliation import qualify_inventory_reconciliation
+        qualify_inventory_reconciliation(lab, port, Browser, run_tests=run_workbench_tests)
         from verify_lot_ownership import qualify_lot_workspace
         qualify_lot_workspace(lab, port, init, Browser, run_workbench_tests, include_recovery=include_recovery)
         from verify_set_lot_readback import qualify_set_lot_readback

@@ -5,6 +5,241 @@
     "version": "1.0.0"
   },
   "paths": {
+    "/api/v1/marketplace/publication": {
+      "get": {
+        "operationId": "listSimulatorPublication",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicationPage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "offerId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/marketplace/publication/preview": {
+      "get": {
+        "operationId": "previewSimulatorPublication",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicationPreview"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "offerId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/marketplace/publication/intents": {
+      "post": {
+        "operationId": "submitSimulatorPublication",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicationRow"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublicationIntentCommand"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/marketplace/publication/{intentId}": {
+      "get": {
+        "operationId": "getSimulatorPublication",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicationRow"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "intentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/marketplace/publication/{intentId}/resolve": {
+      "post": {
+        "operationId": "resolveSimulatorPublication",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicationRow"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublicationResolutionCommand"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "intentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
     "/api/v1/session": {
       "get": {
         "operationId": "getSession",
@@ -5574,6 +5809,67 @@
         }
       }
     },
+    "/api/v1/marketplace/inventory-reconciliation": {
+      "get": {
+        "operationId": "listInventoryReconciliations",
+        "description": "List durable standalone simulated inventory requests and the latest complete six-scope sweep. No provider calls occur on this route.",
+        "parameters": [
+          {"name": "before", "in": "query", "schema": {"type": "string", "format": "uuid"}},
+          {"name": "limit", "in": "query", "schema": {"type": "integer", "minimum": 1, "maximum": 100}}
+        ],
+        "responses": {
+          "200": {"description": "Stored inventory reconciliation requests", "content": {"application/json": {
+            "schema": {"$ref": "#/components/schemas/InventoryReconciliationPage"}
+          }}},
+          "default": {"description": "Application error", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}
+        }
+      },
+      "post": {
+        "operationId": "requestInventoryReconciliation",
+        "description": "Queue a read of the fictional store. Specify inventoryId for a targeted read, or omit it for a complete inventory sweep.",
+        "parameters": [{"name": "X-Workspace-Id", "in": "header", "required": true, "schema": {"type": "string", "format": "uuid"}}],
+        "requestBody": {"required": true, "content": {"application/json": {
+          "schema": {"$ref": "#/components/schemas/InventoryReconciliationCommand"}
+        }}},
+        "responses": {
+          "200": {"description": "Queued or replayed request", "content": {"application/json": {
+            "schema": {"$ref": "#/components/schemas/InventoryReconciliationAttempt"}
+          }}},
+          "default": {"description": "Application error", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}
+        }
+      }
+    },
+    "/api/v1/marketplace/inventory-reconciliation/{id}": {
+      "get": {
+        "operationId": "getInventoryReconciliation",
+        "description": "Read stored evidence for one standalone simulated inventory request. Scope totals are known only for a complete six-scope sweep.",
+        "parameters": [
+          {"name": "id", "in": "path", "required": true, "schema": {"type": "string", "format": "uuid"}},
+          {"name": "after", "in": "query", "schema": {"type": "string", "pattern": "^[1-9][0-9]{0,18}$"}},
+          {"name": "limit", "in": "query", "schema": {"type": "integer", "minimum": 1, "maximum": 200}}
+        ],
+        "responses": {
+          "200": {"description": "Stored inventory evidence", "content": {"application/json": {
+            "schema": {"$ref": "#/components/schemas/InventoryReconciliationDetail"}
+          }}},
+          "default": {"description": "Application error", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}
+        }
+      }
+    },
+    "/api/v1/marketplace/admission": {
+      "get": {
+        "operationId": "marketplaceAdmissionStatus",
+        "description": "Read the fictional store call budget, restart-safe cooldown and known-order backlog without contacting the simulator.",
+        "responses": {
+          "200": {"description": "Current local admission and queue evidence", "content": {"application/json": {
+            "schema": {"$ref": "#/components/schemas/MarketplaceAdmissionStatus"}
+          }}},
+          "default": {"description": "Application error", "content": {"application/json": {
+            "schema": {"$ref": "#/components/schemas/Error"}
+          }}}
+        }
+      }
+    },
     "/api/v1/marketplace/order-discovery": {
       "get": {
         "operationId": "orderDiscovery",
@@ -6041,6 +6337,738 @@
   },
   "components": {
     "schemas": {
+      "PublicationTier": {
+        "type": "object",
+        "required": [
+          "minimumQuantity",
+          "unitPriceMinor"
+        ],
+        "properties": {
+          "minimumQuantity": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "unitPriceMinor": {
+            "type": "integer",
+            "format": "int32"
+          }
+        },
+        "additionalProperties": false
+      },
+      "PublicationTerms": {
+        "type": "object",
+        "required": [],
+        "properties": {
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "privateRemarks": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "unitPriceMinor": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "format": "int32"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "bulk": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "format": "int32"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "retain": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "stockRoomId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "A",
+                  "public"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tiers": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/PublicationTier"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "PublicationListing": {
+        "type": "object",
+        "required": [
+          "inventoryId",
+          "itemNumber",
+          "itemType",
+          "condition",
+          "completeness",
+          "colorId",
+          "setContents",
+          "quantity",
+          "terms",
+          "providerScope"
+        ],
+        "properties": {
+          "inventoryId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "itemNumber": {
+            "type": "string"
+          },
+          "itemType": {
+            "type": "string"
+          },
+          "condition": {
+            "type": "string"
+          },
+          "completeness": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "colorId": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "setContents": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SetContents"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "quantity": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "terms": {
+            "$ref": "#/components/schemas/PublicationTerms"
+          },
+          "providerScope": {
+            "type": "string",
+            "enum": ["Y", "S", "B", "C", "N", "R"]
+          }
+        },
+        "additionalProperties": false
+      },
+      "PublicationOffer": {
+        "type": "object",
+        "required": [
+          "id",
+          "itemNumber",
+          "itemType",
+          "condition",
+          "completeness",
+          "colorId",
+          "setContents",
+          "backedQuantity",
+          "currency",
+          "unitPriceMinor",
+          "eligible",
+          "evidenceToken"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "itemNumber": {
+            "type": "string"
+          },
+          "itemType": {
+            "type": "string"
+          },
+          "condition": {
+            "type": "string"
+          },
+          "completeness": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "colorId": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "setContents": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SetContents"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "backedQuantity": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "unitPriceMinor": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "eligible": {
+            "type": "boolean"
+          },
+          "evidenceToken": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "PublicationPreview": {
+        "type": "object",
+        "required": [
+          "offerId",
+          "token",
+          "offer",
+          "bindingId",
+          "observed",
+          "desired",
+          "openEffectIds",
+          "reasons",
+          "operations"
+        ],
+        "properties": {
+          "offerId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "token": {
+            "type": "string"
+          },
+          "offer": {
+            "$ref": "#/components/schemas/PublicationOffer"
+          },
+          "bindingId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "observed": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PublicationListing"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "desired": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PublicationListing"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "openEffectIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "reasons": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "operations": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "create",
+                "quantity",
+                "terms",
+                "withdraw",
+                "retain",
+                "delete"
+              ]
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "PublicationOutcome": {
+        "type": "object",
+        "required": [
+          "code",
+          "httpStatus",
+          "metaCode",
+          "sent",
+          "returnedInventoryId"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "httpStatus": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "format": "int32"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "metaCode": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "format": "int32"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sent": {
+            "type": "boolean"
+          },
+          "returnedInventoryId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "PublicationEvent": {
+        "type": "object",
+        "required": [
+          "revision",
+          "state",
+          "reason",
+          "recordedAt",
+          "commandId",
+          "attemptId",
+          "outcome",
+          "operatorReason"
+        ],
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "superseded",
+              "blocked",
+              "dispatching",
+              "uncertain",
+              "confirmed",
+              "rejected",
+              "observed-converged",
+              "cancelled"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          },
+          "recordedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "commandId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "attemptId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PublicationOutcome"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "operatorReason": {
+            "type": ["string", "null"]
+          }
+        },
+        "additionalProperties": false
+      },
+      "PublicationRow": {
+        "type": "object",
+        "required": [
+          "id",
+          "offerId",
+          "operation",
+          "state",
+          "reason",
+          "reviewToken",
+          "before",
+          "desired",
+          "observed",
+          "attemptId",
+          "outcome",
+          "affectedInventoryIds",
+          "createdAt",
+          "updatedAt",
+          "fenced",
+          "events",
+          "intentReason",
+          "resolutions"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "offerId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "operation": {
+            "type": "string",
+            "enum": [
+              "create",
+              "quantity",
+              "terms",
+              "withdraw",
+              "retain",
+              "delete"
+            ]
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "superseded",
+              "blocked",
+              "dispatching",
+              "uncertain",
+              "confirmed",
+              "rejected",
+              "observed-converged",
+              "cancelled"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          },
+          "reviewToken": {
+            "type": "string"
+          },
+          "before": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PublicationListing"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "desired": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PublicationListing"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "observed": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PublicationListing"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "attemptId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PublicationOutcome"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "affectedInventoryIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "fenced": {
+            "type": "boolean"
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PublicationEvent"
+            }
+          },
+          "intentReason": {
+            "type": "string"
+          },
+          "resolutions": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "refresh",
+                "acknowledge",
+                "inspect-settlement",
+                "close-settlement",
+                "cancel"
+              ]
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "PublicationPage": {
+        "type": "object",
+        "required": [
+          "source",
+          "rows",
+          "remoteOnly",
+          "observedAt"
+        ],
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "bricklink-simulator"
+            ]
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PublicationRow"
+            }
+          },
+          "remoteOnly": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PublicationListing"
+            }
+          },
+          "observedAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "PublicationIntentCommand": {
+        "type": "object",
+        "required": [
+          "commandId",
+          "offerId",
+          "token",
+          "operation",
+          "reason"
+        ],
+        "properties": {
+          "commandId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "offerId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "token": {
+            "type": "string"
+          },
+          "operation": {
+            "type": "string",
+            "enum": [
+              "create",
+              "quantity",
+              "terms",
+              "withdraw",
+              "retain",
+              "delete"
+            ]
+          },
+          "quantityDelta": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "format": "int32"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "targetQuantity": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "format": "int32"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "terms": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PublicationTerms"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "PublicationResolutionCommand": {
+        "type": "object",
+        "required": [
+          "commandId",
+          "reviewToken",
+          "resolution",
+          "reason"
+        ],
+        "properties": {
+          "commandId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "reviewToken": {
+            "type": "string"
+          },
+          "resolution": {
+            "type": "string",
+            "enum": [
+              "refresh",
+              "acknowledge",
+              "inspect-settlement",
+              "close-settlement",
+              "cancel"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
       "CatalogCommand": {
         "type": "object",
         "properties": {
@@ -15728,6 +16756,111 @@
         },
         "required": ["source", "attempt", "asOf", "rows", "nextAfter"]
       },
+      "InventoryReconciliationCommand": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "commandId": {"type": "string", "format": "uuid"},
+          "inventoryId": {"type": ["string", "null"], "pattern": "^[1-9][0-9]{0,18}$"}
+        },
+        "required": ["commandId"]
+      },
+      "InventoryReconciliationAttempt": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {"type": "string", "format": "uuid"},
+          "requestedAt": {"type": "string", "format": "date-time"},
+          "startedAt": {"type": ["string", "null"], "format": "date-time"},
+          "finishedAt": {"type": ["string", "null"], "format": "date-time"},
+          "status": {"type": "string", "enum": ["queued", "running", "complete", "partial", "interrupted"]},
+          "inventoryId": {"type": ["string", "null"], "pattern": "^[1-9][0-9]{0,18}$"},
+          "targetStatus": {"type": ["string", "null"], "enum": ["observed", "missing", "unknown", null]},
+          "reason": {"type": ["string", "null"]},
+          "nextEligibleAt": {"type": ["string", "null"], "format": "date-time"}
+        },
+        "required": ["id", "requestedAt", "startedAt", "finishedAt", "status", "inventoryId", "targetStatus", "reason", "nextEligibleAt"]
+      },
+      "InventoryReconciliationPage": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "source": {"type": "string", "const": "bricklink-simulator"},
+          "collectorStatus": {"type": "string", "enum": ["disabled", "invalid", "enabled"]},
+          "latestComplete": {"anyOf": [{"$ref": "#/components/schemas/InventoryReconciliationAttempt"}, {"type": "null"}]},
+          "attempts": {"type": "array", "items": {"$ref": "#/components/schemas/InventoryReconciliationAttempt"}},
+          "nextBefore": {"type": ["string", "null"], "format": "uuid"}
+        },
+        "required": ["source", "collectorStatus", "latestComplete", "attempts", "nextBefore"]
+      },
+      "InventoryReconciliationScope": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "scope": {"type": "string", "enum": ["Y", "S", "B", "C", "N", "R"]},
+          "quantity": {"type": ["integer", "null"], "minimum": 0},
+          "lotCount": {"type": ["integer", "null"], "minimum": 0}
+        },
+        "required": ["scope", "quantity", "lotCount"]
+      },
+      "InventoryReconciliationLot": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "inventoryId": {"type": "string", "pattern": "^[1-9][0-9]{0,18}$"},
+          "scope": {"type": "string", "enum": ["Y", "S", "B", "C", "N", "R"]},
+          "itemNumber": {"type": "string"},
+          "itemType": {"type": "string"},
+          "condition": {"type": "string", "enum": ["N", "U"]},
+          "completeness": {"type": ["string", "null"]},
+          "colorId": {"type": "integer", "minimum": 0},
+          "quantity": {"type": "integer", "minimum": 0},
+          "description": {"type": "string"},
+          "stockRoomId": {"type": ["string", "null"]},
+          "retained": {"type": "boolean"},
+          "unitPriceMinor": {"type": "integer", "minimum": 0},
+          "setContents": {"anyOf": [{"$ref": "#/components/schemas/SetContents"}, {"type": "null"}]},
+          "bindingId": {"type": ["string", "null"], "format": "uuid"},
+          "offerId": {"type": ["string", "null"], "format": "uuid"}
+        },
+        "required": ["inventoryId", "scope", "itemNumber", "itemType", "condition", "completeness", "colorId", "quantity",
+          "description", "stockRoomId", "retained", "unitPriceMinor", "setContents", "bindingId", "offerId"]
+      },
+      "InventoryReconciliationDetail": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "source": {"type": "string", "const": "bricklink-simulator"},
+          "attempt": {"$ref": "#/components/schemas/InventoryReconciliationAttempt"},
+          "scopes": {"type": "array", "minItems": 6, "maxItems": 6, "items": {"$ref": "#/components/schemas/InventoryReconciliationScope"}},
+          "lots": {"type": "array", "items": {"$ref": "#/components/schemas/InventoryReconciliationLot"}},
+          "nextAfter": {"type": ["string", "null"], "pattern": "^[1-9][0-9]{0,18}$"}
+        },
+        "required": ["source", "attempt", "scopes", "lots", "nextAfter"]
+      },
+      "MarketplaceAdmissionStatus": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "source": {"type": "string", "const": "bricklink-simulator"},
+          "asOf": {"type": "string", "format": "date-time"},
+          "dailyLimit": {"type": "integer", "minimum": 2},
+          "orderReserve": {"type": "integer", "minimum": 0},
+          "dailyUsed": {"type": "integer", "minimum": 0},
+          "rollingUsed": {"type": "integer", "minimum": 0},
+          "orderRemaining": {"type": "integer", "minimum": 0},
+          "otherRemaining": {"type": "integer", "minimum": 0},
+          "cooldownUntil": {"type": ["string", "null"], "format": "date-time"},
+          "nextOrderEligibleAt": {"type": ["string", "null"], "format": "date-time"},
+          "nextOtherEligibleAt": {"type": ["string", "null"], "format": "date-time"},
+          "awaitingContents": {"type": "integer", "minimum": 0},
+          "oldestAwaitingAt": {"type": ["string", "null"], "format": "date-time"},
+          "openReview": {"type": "integer", "minimum": 0},
+          "lastCompleteAt": {"type": ["string", "null"], "format": "date-time"}
+        },
+        "required": ["source", "asOf", "dailyLimit", "orderReserve", "dailyUsed", "rollingUsed", "orderRemaining", "otherRemaining",
+          "cooldownUntil", "nextOrderEligibleAt", "nextOtherEligibleAt", "awaitingContents", "oldestAwaitingAt", "openReview", "lastCompleteAt"]
+      },
       "InventoryScopeRead": {
         "type": "object",
         "additionalProperties": false,
@@ -15773,6 +16906,11 @@
               "http-error",
               "invalid-response",
               "unavailable",
+              "admission-budget",
+              "admission-cooldown",
+              "admission-busy",
+              "throttled",
+              "maintenance",
               "interrupted",
               null
             ]
@@ -15838,7 +16976,8 @@
           },
           "reason": {
             "type": ["string", "null"],
-            "enum": ["http-error", "invalid-response", "unavailable", "interrupted", null]
+            "enum": ["http-error", "invalid-response", "unavailable", "admission-budget", "admission-cooldown",
+              "admission-busy", "throttled", "maintenance", "interrupted", null]
           }
         },
         "required": ["filed", "status", "observedAt", "orderCount", "reason"],
@@ -15940,6 +17079,7 @@
               "unchanged",
               "stale",
               "review",
+              "deferred",
               "interrupted"
             ]
           },
@@ -15959,6 +17099,11 @@
               "ambiguous-lot",
               "revision-conflict",
               "older-revision",
+              "admission-budget",
+              "admission-cooldown",
+              "admission-busy",
+              "throttled",
+              "maintenance",
               "interrupted",
               null
             ]

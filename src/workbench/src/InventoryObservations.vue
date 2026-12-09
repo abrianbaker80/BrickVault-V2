@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import { api, ApiFailure, ContractFailure, type InventoryObservationPage, type InventoryScopeRead, type InventorySweepDetail, type Workspace } from './api'
-import { label, time } from './presentation'
+import { label, requestReasons, time } from './presentation'
 import LotReadback from './LotReadback.vue'
 
 const props = defineProps<{ workspace: Workspace; workspaceId: string; sweepId: string; connected: boolean }>()
@@ -92,6 +92,7 @@ function coverage(scope: InventoryScopeRead) {
   return states[scope.status] + ' · quantity unknown'
 }
 function reasonText(reason: InventoryScopeRead['reason']) {
+  if (reason && Object.hasOwn(requestReasons, reason)) return requestReasons[reason as keyof typeof requestReasons]
   if (reason === 'http-error') return 'The simulator returned an error.'
   if (reason === 'invalid-response') return 'The simulator response could not be verified.'
   if (reason === 'unavailable') return 'The simulator was unavailable.'
@@ -101,6 +102,10 @@ function reasonText(reason: InventoryScopeRead['reason']) {
 
 <template>
   <div class="observations">
+    <nav class="related-inventory" aria-label="Simulator inventory tools">
+      <a href="#observations/reconciliation">Reconcile all scopes or check a lot</a>
+      <a href="#observations/publication">Listing requests and reconciliation</a>
+    </nav>
     <p v-if="indexError" class="warning" role="alert">{{ indexError }} <span v-if="first">Showing the last verified history.</span></p>
     <p v-if="!first && !indexError" class="message" role="status">{{ connected ? 'Loading sweep history…' : 'Sweep history is unavailable.' }}</p>
     <aside v-if="latest && latest.status !== 'complete'" class="warning latest-attempt" aria-label="Latest attempt status">
@@ -180,6 +185,7 @@ function reasonText(reason: InventoryScopeRead['reason']) {
 
 <style scoped>
 .observations { overflow-wrap: anywhere }
+.related-inventory { display: flex; flex-wrap: wrap; gap: 8px 20px; margin: 0 0 14px }
 .observation-layout { display: grid; grid-template-columns: minmax(0, 2fr) minmax(220px, 1fr); align-items: start; gap: 16px }
 .latest-attempt { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 9px }
 .observations a { color: #295844; text-underline-offset: 2px }

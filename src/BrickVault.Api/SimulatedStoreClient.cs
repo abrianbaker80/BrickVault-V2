@@ -1,15 +1,18 @@
 using System.Net;
 using System.Net.Http.Headers;
+using System.Text.Json;
 
 namespace BrickVault.Api;
 
 internal sealed class SimulatedStoreClient : IDisposable
 {
     private readonly HttpClient client;
+    private readonly MarketplaceAdmission admission;
 
-    internal SimulatedStoreClient(int port)
+    internal SimulatedStoreClient(int port, MarketplaceAdmission admission)
     {
         if (port is < 1 or > 65535) throw new ArgumentOutOfRangeException(nameof(port));
+        this.admission = admission;
         client = new HttpClient(new SocketsHttpHandler
         {
             AllowAutoRedirect = false, UseProxy = false, UseCookies = false,
@@ -25,17 +28,61 @@ internal sealed class SimulatedStoreClient : IDisposable
 
     public void Dispose() => client.Dispose();
 
-    internal async Task<(byte[]? Bytes, string? Failure)> Read(string path, CancellationToken token)
+    internal async Task<(byte[]? Bytes, string? Failure)> Read(string path, MarketplaceCallKind kind, CancellationToken token)
+    {
+        var result = await Send(HttpMethod.Get, path, null, kind, token);
+        return result.StatusCode == 200 && result.Failure is null ? (result.Bytes, null) : (null, result.Failure ?? "http-error");
+    }
+
+    internal Task<MarketplaceHttpResult> Send(HttpMethod method, string path, byte[]? body, MarketplaceCallKind kind, CancellationToken token)
+    {
+        if (path.Length == 0 || path[0] == '/' || path.Contains('\\') || path.Contains('#') ||
+            !Uri.TryCreate(client.BaseAddress, path, out var target) || !client.BaseAddress!.IsBaseOf(target) ||
+            target.UserInfo.Length != 0)
+            throw new ArgumentException("Expected a fixed simulator store path.", nameof(path));
+        return admission.Call(kind, method == HttpMethod.Get, ct => Dispatch(method, target, body, ct), token);
+    }
+
+    private async Task<MarketplaceHttpResult> Dispatch(HttpMethod method, Uri target, byte[]? body, CancellationToken token)
     {
         try
         {
-            using var response = await client.GetAsync(path, token);
-            if (response.StatusCode != HttpStatusCode.OK) return (null, "http-error");
-            if (!string.Equals(response.Content.Headers.ContentType?.MediaType, "application/json", StringComparison.OrdinalIgnoreCase))
-                return (null, "invalid-response");
-            return (await response.Content.ReadAsByteArrayAsync(token), null);
+            using var request = new HttpRequestMessage(method, target);
+            if (body is not null)
+            {
+                request.Content = new ByteArrayContent(body);
+                request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+            }
+            using var response = await client.SendAsync(request, token);
+            var status = (int)response.StatusCode;
+            if (status is < 100 or > 599) return new(true, null, null, "invalid-response");
+            var retry = response.Headers.RetryAfter?.Delta ?? (response.Headers.RetryAfter?.Date - DateTimeOffset.UtcNow);
+            var json = string.Equals(response.Content.Headers.ContentType?.MediaType, "application/json", StringComparison.OrdinalIgnoreCase);
+            var bytes = json ? await response.Content.ReadAsByteArrayAsync(token) : null;
+            var meta = MetaCode(bytes);
+            var failure = (response.StatusCode, meta) switch
+            {
+                (HttpStatusCode.TooManyRequests, _) or (_, 429) => "throttled",
+                (HttpStatusCode.ServiceUnavailable, _) or (_, 503) when retry is not null => "maintenance",
+                (HttpStatusCode.OK, not 200) when method == HttpMethod.Get => "invalid-response",
+                _ => null
+            };
+            return new(true, status, bytes, failure) { RetryAfter = retry };
         }
-        catch (HttpRequestException) { return (null, "unavailable"); }
-        catch (OperationCanceledException) when (!token.IsCancellationRequested) { return (null, "unavailable"); }
+        catch (HttpRequestException) { return new(true, null, null, "unavailable"); }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested) { return new(true, null, null, "unavailable"); }
+    }
+
+    private static int? MetaCode(byte[]? bytes)
+    {
+        if (bytes is null) return null;
+        try
+        {
+            using var response = JsonDocument.Parse(bytes, new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 16 });
+            return response.RootElement.ValueKind == JsonValueKind.Object && response.RootElement.TryGetProperty("meta", out var meta) &&
+                meta.ValueKind == JsonValueKind.Object && meta.TryGetProperty("code", out var code) &&
+                code.ValueKind == JsonValueKind.Number && code.TryGetInt32(out var status) ? status : null;
+        }
+        catch (JsonException) { return null; }
     }
 }

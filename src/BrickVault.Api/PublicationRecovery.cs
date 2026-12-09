@@ -1,0 +1,57 @@
+using System.Text.Json;
+using static BrickVault.Api.Database;
+
+namespace BrickVault.Api;
+
+internal sealed partial class Publication
+{
+    private static string? RestoreGeneration => Environment.GetEnvironmentVariable("BV_PUBLICATION_GENERATION");
+    private sealed record StoreCheckpoint(Guid StoreId, long ReceivedWrites);
+
+    private static async Task<StoreCheckpoint> ReadStoreCheckpoint(SimulatedStoreClient simulator, CancellationToken token)
+    {
+        var (bytes, failure) = await simulator.Read("simulator/checkpoint", MarketplaceCallKind.Confirmation, token);
+        if (failure is not null || bytes is null) throw new StartupFault("simulator_checkpoint_unavailable");
+        using var document = JsonDocument.Parse(bytes, new JsonDocumentOptions { AllowDuplicateProperties = false });
+        var data = document.RootElement.GetProperty("data");
+        if (!data.GetProperty("storeId").TryGetGuid(out var id) || id == Guid.Empty ||
+            !data.GetProperty("receivedWrites").TryGetInt64(out var writes) || writes < 0 ||
+            !data.GetProperty("pendingWrites").TryGetInt32(out var pending) || pending != 0)
+            throw new StartupFault("simulator_quiescence_unverified");
+        return new(id, writes);
+    }
+
+    internal async Task<object> QualifyRestoredPublisher(int port, CancellationToken token)
+    {
+        var reason = Environment.GetEnvironmentVariable("BV_PUBLICATION_RECOVERY_REASON");
+        if (!Guid.TryParseExact(RestoreGeneration, "D", out var generation) || !PublicationRules.ValidReason(reason))
+            throw new StartupFault("restore_generation_and_reason_required");
+        await using var connection = await db.OpenConnectionAsync(token);
+        await using var tx = await connection.BeginTransactionAsync(token);
+        await using var lease = Query(connection, tx, "SELECT pg_try_advisory_xact_lock(471139,69)");
+        if (await lease.ExecuteScalarAsync(token) is not true) throw new StartupFault("publisher_still_active");
+
+        var admission = new MarketplaceAdmission(db);
+        using var store = new SimulatedStoreClient(port, admission);
+        var before = await ReadStoreCheckpoint(store, token);
+        using var orders = new SimulatedOrderClient(port, admission);
+        var scan = await new OrderDiscovery(db).Discover(Guid.NewGuid(), orders, token);
+        var snapshot = await new PublicationWire(store).Read(token);
+        if (scan.Status != "complete" || snapshot.Failure is not null ||
+            await OpenOrders(connection, tx, scan.Id, token) || await ReadStoreCheckpoint(store, token) != before)
+            throw new StartupFault("restore_marketplace_evidence_incomplete");
+
+        await LockLocal(connection, tx, token);
+        var old = await Load(connection, tx, "WHERE state IN ('queued','dispatching') ORDER BY id", token);
+        foreach (var intent in old)
+        {
+            var changed = intent.State == "queued"
+                ? intent with { State = "superseded", Reason = "retired_after_restore", RefreshRequested = false }
+                : intent with { State = "uncertain", Reason = "dispatch_interrupted_by_restore", RefreshRequested = false };
+            await Change(connection, tx, changed, token, note: reason);
+        }
+        await tx.CommitAsync(token);
+        return new { generation, before.StoreId, before.ReceivedWrites, scanId = scan.Id, inventoryDigest = PublicationRules.Digest(snapshot.Listings),
+            retired = old.Count(i => i.State == "queued"), interrupted = old.Count(i => i.State == "dispatching"), qualifiedAt = DateTime.UtcNow };
+    }
+}

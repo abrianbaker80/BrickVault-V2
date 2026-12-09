@@ -226,8 +226,13 @@ class Instance:
             "DOTNET_NOLOGO": "1",
             "DOTNET_CLI_TELEMETRY_OPTOUT": "1",
         }
+        if "publicationRecovery" in self.config:
+            environment["BV_PUBLICATION_GENERATION"] = str(uuid.UUID(self.config["publicationRecovery"]["generation"]))
         if role == "bv_api":
+            from inventory_reconciliation_worker import SETTINGS
+
             environment.update(
+                BV_INVENTORY_RECONCILIATION_SETTINGS=str(self.path / SETTINGS),
                 BV_WORKSPACE_ID=str(
                     uuid.UUID(self.config.get("workspaceId", self.config["id"]))
                 ),
@@ -452,6 +457,34 @@ class Instance:
                         TO bv_api,bv_worker;
                     REVOKE ALL ON FUNCTION brickvault.lock_sim_customer_demand_sources(bigint,integer) FROM PUBLIC;
                     GRANT EXECUTE ON FUNCTION brickvault.lock_sim_customer_demand_sources(bigint,integer) TO bv_api,bv_worker;
+                END IF;
+                IF (SELECT max(version) FROM brickvault.schema_version) >= 25 THEN
+                    GRANT SELECT, INSERT ON brickvault.sim_marketplace_calls, brickvault.sim_marketplace_call_outcomes TO bv_worker;
+                    GRANT SELECT, INSERT ON brickvault.sim_order_collection_hints TO bv_worker;
+                    GRANT SELECT, INSERT, UPDATE (daily_limit,order_reserve) ON brickvault.sim_marketplace_policy TO bv_worker;
+                END IF;
+                IF (SELECT max(version) FROM brickvault.schema_version) >= 26 THEN
+                    GRANT SELECT ON brickvault.sim_publication_intents,brickvault.sim_publication_events,
+                        brickvault.sim_publication_reads,brickvault.current_sim_lot_bindings TO bv_worker;
+                    GRANT SELECT (purchase_id,currency,unit_price_minor,price_scale_verified,command_id) ON brickvault.offers TO bv_worker;
+                    GRANT SELECT (item_number,item_type,condition,color_state,color_id,completeness,variant) ON brickvault.catalog TO bv_worker;
+                    GRANT SELECT (command_id,entity_id,kind) ON brickvault.commands TO bv_worker;
+                    GRANT SELECT (command_id) ON brickvault.audit TO bv_worker;
+                    GRANT INSERT ON brickvault.sim_publication_intents TO bv_api;
+                    GRANT UPDATE (desired,observed,before_image,affected,attempt_id,outcome,state,reason,revision,
+                        fenced,refresh_requested,updated_at,next_eligible_at) ON brickvault.sim_publication_intents TO bv_api,bv_worker;
+                    GRANT INSERT ON brickvault.sim_publication_events TO bv_api,bv_worker;
+                    GRANT INSERT ON brickvault.sim_publication_reads TO bv_worker;
+                    REVOKE ALL ON FUNCTION brickvault.lock_publication_offer(uuid) FROM PUBLIC;
+                    REVOKE ALL ON FUNCTION brickvault.finish_publication_binding(uuid,uuid,uuid,bigint,smallint,jsonb,bytea) FROM PUBLIC;
+                    GRANT EXECUTE ON FUNCTION brickvault.lock_publication_offer(uuid) TO bv_worker;
+                    GRANT EXECUTE ON FUNCTION brickvault.finish_publication_binding(uuid,uuid,uuid,bigint,smallint,jsonb,bytea) TO bv_worker;
+                END IF;
+                IF (SELECT max(version) FROM brickvault.schema_version) >= 27 THEN
+                    GRANT INSERT (id,inventory_id) ON brickvault.sim_inventory_reconciliation_requests TO bv_api;
+                    GRANT SELECT ON brickvault.sim_inventory_reconciliation_requests TO bv_worker;
+                    GRANT SELECT, INSERT ON brickvault.sim_inventory_reconciliation_starts,
+                        brickvault.sim_inventory_reconciliation_outcomes TO bv_worker;
                 END IF;
             END $grants$;
             COMMIT;

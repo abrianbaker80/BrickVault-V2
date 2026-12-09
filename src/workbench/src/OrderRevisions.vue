@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { ApiFailure, api, type OrderRevisionLine as Line, type OrderRevisionPage } from './api'
 import OrderRevisionLine from './OrderRevisionLine.vue'
-import { label, time } from './presentation'
+import { label, requestReasons, time } from './presentation'
 
 const props = defineProps<{ workspaceId: string; orderId: string; revision?: number; refreshKey: number }>()
 const emit = defineEmits<{ failure: [unknown] }>()
@@ -52,6 +52,7 @@ const revisionTitle = computed(() => (current.value ? 'Current' : 'Historical') 
 const review = computed(() => result.value?.openReview)
 const latestAttempt = computed(() => result.value?.latestAttempt)
 const reasons: Record<string, string> = {
+  ...requestReasons,
   'http-error': 'The simulator returned an error.',
   unavailable: 'The simulator was unavailable.',
   'invalid-response': 'The response could not be verified.',

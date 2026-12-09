@@ -7,6 +7,7 @@ import stat
 import tempfile
 
 from instance import Instance, RELEASE, ROOT, private_dir
+from inventory_reconciliation_worker import SETTINGS as INVENTORY_RECONCILIATION_SETTINGS
 from recovery import ADDED_COLUMNS, row_signatures, signatures
 from runtime import ORDER_DISCOVERY_SCHEDULE, exclusive, operation
 
@@ -41,7 +42,7 @@ def verify_opening_stock(instance):
         )
 
 
-def copy_order_discovery_schedule(source, destination):
+def copy_private_setting(source, destination):
     def regular(metadata):
         return (stat.S_ISREG(metadata.st_mode) and metadata.st_nlink == 1
                 and not getattr(metadata, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
@@ -51,12 +52,12 @@ def copy_order_discovery_schedule(source, destination):
     except FileNotFoundError:
         return
     if not regular(original):
-        raise ValueError("The order discovery schedule must be a self-contained regular file.")
+        raise ValueError("The simulator setting must be a self-contained regular file.")
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
     with os.fdopen(os.open(source, flags), "rb") as incoming:
         opened = os.fstat(incoming.fileno())
         if not regular(opened) or not os.path.samestat(original, opened):
-            raise ValueError("The order discovery schedule changed before it could be copied.")
+            raise ValueError("The simulator setting changed before it could be copied.")
         # Preserve the raw setting. Invalid settings remain fail-closed when the candidate is started later.
         with open(destination, "xb", opener=lambda path, flags: os.open(path, flags, 0o600)) as outgoing:
             shutil.copyfileobj(incoming, outgoing)
@@ -98,7 +99,8 @@ def stage_upgrade(source, output, release=RELEASE):
             with tempfile.TemporaryDirectory(dir=output) as tmp:
                 stage = Path(tmp) / "instance"
                 private_dir(stage)
-                copy_order_discovery_schedule(source.path / ORDER_DISCOVERY_SCHEDULE, stage / ORDER_DISCOVERY_SCHEDULE)
+                for setting in (ORDER_DISCOVERY_SCHEDULE, INVENTORY_RECONCILIATION_SETTINGS):
+                    copy_private_setting(source.path / setting, stage / setting)
                 # The supported foundation uses a self-contained PostgreSQL cluster.
                 # Links to external storage must never reach back into the original.
                 for root, dirs, files in os.walk(source.cluster):

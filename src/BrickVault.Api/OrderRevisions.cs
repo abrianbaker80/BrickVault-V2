@@ -7,6 +7,8 @@ using static BrickVault.Api.Database;
 
 namespace BrickVault.Api;
 
+internal sealed record ScheduledOrderContents(OrderReadAttempt? Attempt, int RetryAfterSeconds);
+
 internal sealed class OrderRevisions(NpgsqlDataSource db)
 {
     private const string Source = "bricklink-simulator";
@@ -65,16 +67,92 @@ internal sealed class OrderRevisions(NpgsqlDataSource db)
         await gate.ExecuteNonQueryAsync(token);
         try
         {
-            var replay = await Start(connection, orderId, requestId, token);
-            if (replay is not null) return replay;
-            var result = await simulator.Read(orderId, (version, ct) => RecordHeader(connection, requestId, version, ct), token);
-            return await Finish(connection, orderId, requestId, result, token);
+            return await Collect(connection, orderId, requestId, null, simulator, token);
         }
         finally
         {
             await using var release = Query(connection, null, "SELECT pg_advisory_unlock(471139, 65)");
             await release.ExecuteNonQueryAsync(CancellationToken.None);
         }
+    }
+
+    internal async Task<ScheduledOrderContents> ReadIfDue(int interval, SimulatedOrderDetailClient simulator, CancellationToken token)
+    {
+        await using var connection = await db.OpenConnectionAsync(token);
+        await using var gate = Query(connection, null, "SELECT pg_try_advisory_lock(471139,65)");
+        if (await gate.ExecuteScalarAsync(token) is not true) return new(null, 2);
+        try
+        {
+            var delay = await MarketplaceAdmission.OrderDelay(connection, interval, token);
+            if (delay > 0) return new(null, delay);
+            var due = (await Rows(connection, null, """
+                WITH discovered AS (
+                    SELECT j.order_id::bigint AS order_id,min(s.recorded_at) AS first_seen
+                    FROM brickvault.sim_order_scan_scopes s CROSS JOIN LATERAL jsonb_array_elements_text(s.order_ids) j(order_id)
+                    WHERE s.status='read' GROUP BY j.order_id::bigint
+                ), candidates AS (
+                    SELECT d.order_id,d.first_seen,GREATEST(r.started_at,r.finished_at) AS last_read,
+                        h.recorded_at > COALESCE(r.started_at,'-infinity') AS hinted,
+                        CASE WHEN v.status IS NULL THEN 'first'
+                        WHEN v.status IN ('SHIPPED','RECEIVED','COMPLETED','CANCELLED','CANCELED','ARCHIVED') THEN 'historical'
+                        ELSE 'open' END AS lane
+                    FROM discovered d
+                    LEFT JOIN LATERAL (SELECT status FROM brickvault.sim_order_revisions WHERE order_id=d.order_id
+                        ORDER BY revision DESC LIMIT 1) v ON true
+                    LEFT JOIN LATERAL (SELECT r.started_at,a.finished_at FROM brickvault.sim_order_read_requests r
+                        LEFT JOIN brickvault.sim_order_read_attempts a ON a.request_id=r.id WHERE r.order_id=d.order_id
+                        ORDER BY r.sequence_no DESC LIMIT 1) r ON true
+                    LEFT JOIN LATERAL (SELECT recorded_at FROM brickvault.sim_order_collection_hints WHERE order_id=d.order_id
+                        ORDER BY recorded_at DESC LIMIT 1) h ON true
+                ), due AS (
+                    SELECT *, COALESCE(last_read+make_interval(secs=>CASE lane
+                        WHEN 'historical' THEN greatest(120,4*$1) WHEN 'open' THEN greatest(30,$1)
+                        ELSE greatest(15,$1) END),first_seen) AS due_at FROM candidates
+                ), turn AS (
+                    SELECT CASE count(*)%5 WHEN 2 THEN 'open' WHEN 4 THEN 'historical' ELSE 'first' END AS lane
+                    FROM brickvault.sim_order_read_requests WHERE collection_lane IS NOT NULL
+                )
+                SELECT d.order_id,d.lane FROM due d CROSS JOIN turn t WHERE d.hinted OR d.due_at<=statement_timestamp()
+                ORDER BY (d.lane=t.lane) DESC, CASE d.lane WHEN 'first' THEN 0 WHEN 'open' THEN 1 ELSE 2 END,
+                    COALESCE(d.hinted,false) DESC,d.due_at,d.first_seen,d.order_id LIMIT 1
+                """, row => (OrderId: row.GetInt64(0), Lane: row.GetString(1)), token, interval)).SingleOrDefault();
+            if (due.OrderId == 0) return new(null, Math.Min(15, interval));
+            var attempt = await Collect(connection, due.OrderId, Guid.NewGuid(), due.Lane, simulator, token);
+            return new(attempt, Random.Shared.Next(2, 5));
+        }
+        finally
+        {
+            await using var release = Query(connection, null, "SELECT pg_advisory_unlock(471139,65)");
+            await release.ExecuteNonQueryAsync(CancellationToken.None);
+        }
+    }
+
+    internal async Task<bool> Hint(long orderId, Guid hintId, CancellationToken token)
+    {
+        await using var connection = await db.OpenConnectionAsync(token);
+        await using var tx = await connection.BeginTransactionAsync(token);
+        await Migration.CheckWithin(connection, tx, token);
+        await using var insert = Query(connection, tx, """
+            INSERT INTO brickvault.sim_order_collection_hints(id,order_id) VALUES ($1,$2) ON CONFLICT (id) DO NOTHING
+            """, hintId, orderId);
+        var added = await insert.ExecuteNonQueryAsync(token) == 1;
+        if (!added)
+        {
+            await using var digest = Query(connection, tx, "SELECT order_id FROM brickvault.sim_order_collection_hints WHERE id=$1", hintId);
+            if (await digest.ExecuteScalarAsync(token) is not long original || original != orderId)
+                throw new StartupFault("order_hint_conflict");
+        }
+        await tx.CommitAsync(token);
+        return added;
+    }
+
+    private static async Task<OrderReadAttempt> Collect(NpgsqlConnection connection, long orderId, Guid requestId,
+        string? lane, SimulatedOrderDetailClient simulator, CancellationToken token)
+    {
+        var replay = await Start(connection, orderId, requestId, lane, token);
+        if (replay is not null) return replay;
+        var result = await simulator.Read(orderId, (version, ct) => RecordHeader(connection, requestId, version, ct), token);
+        return await Finish(connection, orderId, requestId, result, token);
     }
 
     private static async Task<bool> IsKnown(NpgsqlConnection connection, NpgsqlTransaction tx, long orderId, CancellationToken token)
@@ -86,7 +164,8 @@ internal sealed class OrderRevisions(NpgsqlDataSource db)
         return await command.ExecuteScalarAsync(token) is true;
     }
 
-    private static async Task<OrderReadAttempt?> Start(NpgsqlConnection connection, long orderId, Guid requestId, CancellationToken token)
+    private static async Task<OrderReadAttempt?> Start(NpgsqlConnection connection, long orderId, Guid requestId, string? lane,
+        CancellationToken token)
     {
         await using var tx = await connection.BeginTransactionAsync(token);
         await Migration.CheckWithin(connection, tx, token);
@@ -109,9 +188,9 @@ internal sealed class OrderRevisions(NpgsqlDataSource db)
         if (replay is null)
         {
             await using var insert = Query(connection, tx, """
-                INSERT INTO brickvault.sim_order_read_requests(id,order_id,sequence_no)
-                SELECT $1,$2,COALESCE(max(sequence_no),0)+1 FROM brickvault.sim_order_read_requests
-                """, requestId, orderId);
+                INSERT INTO brickvault.sim_order_read_requests(id,order_id,sequence_no,collection_lane)
+                SELECT $1,$2,COALESCE(max(sequence_no),0)+1,$3 FROM brickvault.sim_order_read_requests
+                """, requestId, orderId, Nullable(NpgsqlDbType.Text, lane));
             await insert.ExecuteNonQueryAsync(token);
         }
         else if (replay.Status == "pending") replay = await ByRequest(connection, tx, requestId, token);
@@ -174,7 +253,7 @@ internal sealed class OrderRevisions(NpgsqlDataSource db)
     internal static (string Status, string? Reason, string? Stage) Decide(OrderReadResult result, OrderRevision? current,
         int? observedVersion, int? coherentVersion)
     {
-        if (result.Snapshot is not { } incoming) return ("review", result.Reason, result.Stage);
+        if (result.Snapshot is not { } incoming) return (MarketplaceAdmission.Deferred(result.Reason) ? "deferred" : "review", result.Reason, result.Stage);
         if (incoming.SimulatorRevision < observedVersion) return ("stale", "older-revision", "coherence");
         if (current is null) return ("accepted", null, null);
         if (incoming.Matches(current)) return ("unchanged", null, null);

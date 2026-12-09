@@ -74,7 +74,7 @@ def qualify_scheduled_orders(lab, port, browser):
     store = ScheduledOrders()
     with running_simulator(store) as simulator_port, isolated_instance(lab, "scheduled-orders", port) as instance:
         client = signed_in(browser, instance)
-        disabled = {"status": "disabled", "simulatorPort": None, "intervalSeconds": None}
+        disabled = {"status": "disabled", "simulatorPort": None, "intervalSeconds": None, "collectContents": False}
         assert json.loads(operator(instance, "status"))["orderDiscovery"] == disabled
         store.expect_quiet([], 1.5)
         initial = client.call(DISCOVERY)
@@ -101,7 +101,7 @@ def qualify_scheduled_orders(lab, port, browser):
         store.set_available(filed=True, available=False)
         operator(instance, "configure-order-discovery", "--simulator-port", str(simulator_port),
                  "--interval-seconds", str(INTERVAL))
-        enabled = {"status": "enabled", "simulatorPort": simulator_port, "intervalSeconds": INTERVAL}
+        enabled = {"status": "enabled", "simulatorPort": simulator_port, "intervalSeconds": INTERVAL, "collectContents": False}
         assert json.loads(operator(instance, "status"))["orderDiscovery"] == enabled
         partial, incomplete = wait_attempt(client, complete["id"])
         assert incomplete["status"] == "incomplete" and partial["latestComplete"] == complete

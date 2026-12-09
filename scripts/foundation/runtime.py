@@ -34,6 +34,7 @@ from instance import (
     password_hash,
     write_private,
 )
+from inventory_reconciliation_worker import InventoryReconciliationWorker
 
 
 def build():
@@ -244,22 +245,23 @@ def order_discovery_status(s):
     try:
         data = json.loads(config.read_text(encoding="utf-8"))
         port, seconds = data["simulatorPort"], data["intervalSeconds"]
-        if not valid_order_discovery_schedule(port, seconds):
+        contents = data.get("collectContents", False)
+        if not valid_order_discovery_schedule(port, seconds) or type(contents) is not bool:
             raise ValueError("Invalid schedule")
     except FileNotFoundError:
-        return {"status": "disabled", "simulatorPort": None, "intervalSeconds": None}
+        return {"status": "disabled", "simulatorPort": None, "intervalSeconds": None, "collectContents": False}
     except (OSError, ValueError, TypeError, KeyError):
-        return {"status": "invalid", "simulatorPort": None, "intervalSeconds": None}
-    return {"status": "enabled", "simulatorPort": port, "intervalSeconds": seconds}
+        return {"status": "invalid", "simulatorPort": None, "intervalSeconds": None, "collectContents": False}
+    return {"status": "enabled", "simulatorPort": port, "intervalSeconds": seconds, "collectContents": contents}
 
 
-def configure_order_discovery(s, port=None, seconds=None):
+def configure_order_discovery(s, port=None, seconds=None, collect_contents=False):
     with operation(s):
         config = s.path / ORDER_DISCOVERY_SCHEDULE
         if port is None:
             config.unlink(missing_ok=True)
         else:
-            write_private(config, json.dumps({"simulatorPort": port, "intervalSeconds": seconds}))
+            write_private(config, json.dumps({"simulatorPort": port, "intervalSeconds": seconds, "collectContents": collect_contents}))
 
 
 class OrderDiscoveryScheduler:
@@ -280,7 +282,7 @@ class OrderDiscoveryScheduler:
         if invalid and not self.invalid:
             print("Order discovery scheduling paused due to invalid configuration.", file=sys.stderr, flush=True)
         self.invalid = invalid
-        schedule = (config["simulatorPort"], config["intervalSeconds"]) if config["status"] == "enabled" else None
+        schedule = (config["simulatorPort"], config["intervalSeconds"], config["collectContents"]) if config["status"] == "enabled" else None
         if schedule != self.schedule:
             self.schedule = schedule
             self.next_check = now
@@ -296,7 +298,7 @@ class OrderDiscoveryScheduler:
             exit_code = self.child.returncode
             self.child = None
             if self.launched == self.schedule:
-                _, seconds = self.schedule
+                _, seconds, _ = self.schedule
                 try:
                     if exit_code != 0:
                         raise ValueError("Collector failed")
@@ -312,10 +314,11 @@ class OrderDiscoveryScheduler:
         self.reload(now)
         if self.schedule is None:
             return
-        port, seconds = self.schedule
+        port, seconds, contents = self.schedule
+        action = "collect-orders-if-due" if contents else "discover-orders-if-due"
         try:
             self.child = subprocess.Popen(
-                [DOTNET, self.dll, "discover-orders-if-due", "--port", str(port), "--interval-seconds", str(seconds)],
+                [DOTNET, self.dll, action, "--port", str(port), "--interval-seconds", str(seconds)],
                 cwd=self.release, env=self.instance.app_env("bv_worker"), stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE, creationflags=NO_WINDOW, close_fds=True,
             )
@@ -332,6 +335,8 @@ class OrderDiscoveryScheduler:
 
 
 def supervise(s):
+    from publication_worker import PublicationWorker
+
     with exclusive(s.path / "supervisor.lock"):
         stopfile = s.path / "stop.request"
         stopfile.unlink(missing_ok=True)
@@ -341,7 +346,7 @@ def supervise(s):
 
         signal.signal(signal.SIGTERM, request_stop)
         signal.signal(signal.SIGINT, request_stop)
-        api = worker = gateway = scheduler = None
+        api = worker = gateway = scheduler = reconciliation = publisher = None
         try:
             s.pg_start()
             release = s.path / "release"
@@ -361,6 +366,8 @@ def supervise(s):
             worker = start_worker()
             gateway = start_gateway(s)
             scheduler = OrderDiscoveryScheduler(s, release, dll)
+            reconciliation = InventoryReconciliationWorker(s, release)
+            publisher = PublicationWorker(s, release)
             while not stopfile.exists():
                 if api.poll() is not None or gateway.poll() is not None:
                     raise RuntimeError(
@@ -372,10 +379,16 @@ def supervise(s):
                 elif not worker or worker.poll() is not None:
                     worker = start_worker()
                 scheduler.tick()
+                reconciliation.tick()
+                publisher.tick()
                 time.sleep(0.15)
         finally:
+            if reconciliation is not None:
+                reconciliation.stop()
             if scheduler is not None:
                 scheduler.stop()
+            if publisher is not None:
+                publisher.stop()
             end(gateway)
             end(api)
             end(worker)

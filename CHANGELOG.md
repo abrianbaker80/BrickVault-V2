@@ -2,6 +2,8 @@
 
 ## M4 BrickLink observations
 
+- Workbench collects simulated order contents, budgets calls across workers, checks all inventory scopes or one lot, and tracks approved listing changes through readback. Operators can inspect an uncertain write and qualify a restored publisher before resuming. [Marketplace workflows](docs/verification/m4-marketplace.md)
+
 - Operators can schedule received-order checks against the local simulator. After downtime the server checks both filing lists once, including orders filed while Workbench was offline. [Schedule order discovery](docs/verification/m4-order-discovery.md#schedule-scans-on-a-development-instance)
 
 - Order discovery shows which orders still need their first accepted contents and which have an open review. Each order links to the retained revision and read evidence. [Order intake](docs/verification/m4-order-discovery.md)

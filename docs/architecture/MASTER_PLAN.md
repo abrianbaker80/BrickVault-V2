@@ -93,7 +93,7 @@ Carry the accepted interactions into production qualification. Check long names 
 
 ## Milestones and acceptance
 
-Phase 0 recorded the architecture review. The owner accepted M0 and M1. M2 is in progress with its second-workstation sign-in on hold. M3 is in progress on the isolated foundation. Receiving and per-bin receipt inspection are deployed to the private V2 development server. Later milestones are planned. The Architect sequences work within the approved plan according to its dependencies. Routine transitions require a documented evidence checkpoint. Major decisions follow D08. The feature matrix allocates individual requirements. Checkpoints include independent inspection, actual test evidence and the GitHub record described in the decision register.
+Phase 0 recorded the architecture review. The owner accepted M0 and M1. M2 is in progress with its second-workstation sign-in on hold. M3 is in progress on the isolated foundation. Receiving and per-bin receipt inspection are deployed to the private V2 development server. M4 has an integrated simulator and an authorized read-only provider comparison. M5 onward are planned. The Architect sequences work within the approved plan according to its dependencies. Routine transitions require a documented evidence checkpoint. Major decisions follow D08. The feature matrix allocates individual requirements. Checkpoints include independent inspection, actual test evidence and the GitHub record described in the decision register.
 
 | Milestone / dependencies | Complete workflow and focused evidence | Failure, owner gate and stop |
 |---|---|---|
@@ -121,6 +121,10 @@ Phase 0 recorded the architecture review. The owner accepted M0 and M1. M2 is in
 | Local device behavior and carrier choices | USB/camera/scale and label stock can differ from installed drivers. Confirm the owner's essential devices, label formats and carrier workflow before final scope, then test physically. |
 | Physical custody at transition and ancillary V1 workflows | Recount/review designated high-risk lots and any active pick/packed parcel. Approve a retention or replacement plan for every used capability before retirement. |
 | Repository protection and project-scoped orchestration | Verify enforceable rules and a successful required check on the public repository. Witness the full Insiders sidebar delegation, correction, review and approval-pause exercise. |
+
+## M4 integration checkpoint
+
+The simulator covers automatic order contents, shared request admission, six-scope and targeted inventory checks, signed listing changes and operator recovery. Workbench exposes the original request, the remote observation, and the status of any unresolved attempt. The authorized read-only shadow reached the real store. The real buyer-visible set comparison remains open. [Operate the M4 workflows](../verification/m4-marketplace.md) · [Provider comparison](../verification/m4-provider-shadow.md) · [Qualification checkpoint](https://github.com/abrianbaker80/BrickVault-V2/issues/83)
 
 ## M4 received-order discovery checkpoint
 

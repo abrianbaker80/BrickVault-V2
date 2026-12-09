@@ -78,11 +78,20 @@ SCHEMA_FACTS[23] = SCHEMA_FACTS[22] + (
     "sim_customer_demand_events", "sim_customer_demand_allocations", "sim_customer_demand_frontiers",
 )
 SCHEMA_FACTS[24] = SCHEMA_FACTS[23]
+SCHEMA_FACTS[25] = SCHEMA_FACTS[24] + (
+    "sim_marketplace_policy", "sim_marketplace_calls", "sim_marketplace_call_outcomes", "sim_order_collection_hints",
+)
+SCHEMA_FACTS[26] = SCHEMA_FACTS[25] + ("sim_publication_intents", "sim_publication_events", "sim_publication_reads")
+
+SCHEMA_FACTS[27] = SCHEMA_FACTS[26] + (
+    "sim_inventory_reconciliation_requests", "sim_inventory_reconciliation_starts", "sim_inventory_reconciliation_outcomes",
+)
 
 
 # Only the stopped-copy upgrade uses these column introductions to reconstruct
 # the historical row shape. Backups and restores sign every current column.
 ADDED_COLUMNS = {
+    25: {"sim_order_read_requests": ("collection_lane",)},
     16: {"offers": ("currency", "price_scale_verified")},
     17: {
         "offer_backing": ("purchase_revision",),
@@ -356,6 +365,9 @@ def activate(s, target):
                     "Restore changed after verification. Select a fresh verified recovery target."
                 )
             s.grants(target)
+            # A snapshot may predate an effect that the external store already applied.
+            (s.path / "publication-simulator.json").unlink(missing_ok=True)
+            s.config["publicationRecovery"] = {"generation": str(uuid.uuid4()), "target": target}
             s.config["workspaceId"] = proof["workspaceId"]
             s.config["database"] = target
             s.save()
