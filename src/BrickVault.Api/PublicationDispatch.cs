@@ -23,7 +23,7 @@ internal sealed partial class Publication
             var wire = new PublicationWire(simulator);
             using var orders = new SimulatedOrderClient(port, new MarketplaceAdmission(db), MarketplaceCallKind.Confirmation, expectedStore);
             if (intent.RefreshRequested && intent.Reason is "inspect_settlement" or "close_settlement")
-                return await Settle(connection, intent, simulator, wire, orders, token);
+                return await Settle(connection, intent, simulator, wire, orders, expectedStore, token);
             if (intent.RefreshRequested) return await Review(connection, intent, wire, orders, expectedStore, token);
 
             var orderScan = await new OrderDiscovery(db).Discover(Guid.NewGuid(), orders, token);

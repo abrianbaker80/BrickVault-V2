@@ -9,23 +9,24 @@ internal sealed partial class Publication
     private static bool SettlementReady(Intent row) => row.Fenced && !row.RefreshRequested &&
         row.Reason == "settlement_evidence_ready" && DateTime.UtcNow - row.UpdatedAt <= TimeSpan.FromMinutes(5);
 
-    private static async Task<StoreCheckpoint?> CheckSettlementStore(SimulatedStoreClient client, CancellationToken token)
+    private static async Task<StoreCheckpoint?> CheckSettlementStore(SimulatedStoreClient client, Guid expectedStore, CancellationToken token)
     {
-        try { return await ReadStoreCheckpoint(client, token); }
+        try { return await ReadStoreCheckpoint(client, token, expectedStore); }
         catch (Exception e) when (e is InvalidOperationException or JsonException or KeyNotFoundException or FormatException)
         { return null; }
     }
 
     private async Task<PublicationWork> Settle(NpgsqlConnection connection, Intent row, SimulatedStoreClient store,
-        PublicationWire wire, SimulatedOrderClient orders, CancellationToken token)
+        PublicationWire wire, SimulatedOrderClient orders, Guid expectedStore, CancellationToken token)
     {
-        var first = await CheckSettlementStore(store, token);
-        var observation = first is null ? new PublicationObservation([], "simulator_quiescence_unverified", null) : await wire.Read(token);
+        var first = await CheckSettlementStore(store, expectedStore, token);
+        var observation = first is null ? new PublicationObservation([], "simulator_quiescence_unverified", null) :
+            await wire.Read(token, expectedStore: expectedStore);
         var clean = false;
         if (first is not null && observation.Failure is null && observation.StoreId == first.StoreId)
         {
             var sweep = await new OrderDiscovery(db).Discover(Guid.NewGuid(), orders, token);
-            var last = await CheckSettlementStore(store, token);
+            var last = await CheckSettlementStore(store, expectedStore, token);
             await using var check = await connection.BeginTransactionAsync(token);
             clean = first == last && sweep.Status == "complete" && !await OpenOrders(connection, check, sweep.Id, token);
             await check.CommitAsync(token);
