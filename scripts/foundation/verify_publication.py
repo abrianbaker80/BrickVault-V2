@@ -203,6 +203,46 @@ def exercise(instance, client, store, port):
     return offers, identities
 
 
+def check_journal_history(instance, client, fence, other_offer):
+    fence_id = fence["id"]
+    offer = fence["offerId"]
+    # Populate the long receipt history in one fixture transaction, without adding simulator writes.
+    # A single timestamp forces continuation through the UUID tie break.
+    instance.sql(f"""
+        WITH recent AS (
+            INSERT INTO brickvault.sim_publication_intents(id,offer_id,command,basis,state,reason,created_at)
+            SELECT generated.id,i.offer_id,jsonb_set(i.command,'{{commandId}}',to_jsonb(generated.id::text)),i.basis,
+                'cancelled','qualification_history',statement_timestamp()
+            FROM brickvault.sim_publication_intents i
+            CROSS JOIN (SELECT gen_random_uuid() AS id FROM generate_series(1,105)) generated
+            WHERE i.id='{fence_id}'
+            RETURNING id
+        )
+        INSERT INTO brickvault.sim_publication_events(intent_id,revision,state,reason,command_id,command_hash)
+        SELECT id,1,'cancelled','qualification_history',id,'fixture-history' FROM recent;
+    """)
+    first = client.call(PAGE)
+    assert len(first["rows"]) == 100 and all(row["id"] != fence_id for row in first["rows"])
+    assert first["activeFence"] == {"id": fence_id, "offerId": offer, "state": fence["state"]}
+    assert first["nextBefore"] == first["rows"][-1]["id"]
+    prior = client.call(f"{PAGE}?before={first['nextBefore']}")
+    assert prior["activeFence"] == first["activeFence"]
+    assert sum(row["id"] == fence_id for row in prior["rows"]) == 1
+    assert not ({row["id"] for row in first["rows"]} & {row["id"] for row in prior["rows"]})
+    assert prior["nextBefore"] is None
+    scoped = client.call(f"{PAGE}?offerId={offer}")
+    assert scoped["activeFence"] == first["activeFence"] and len(scoped["rows"]) == 100
+    assert client.call(f"{PAGE}?offerId={other_offer}")["activeFence"] == first["activeFence"]
+    wrong_scope = client.call(f"{PAGE}?offerId={other_offer}&before={first['nextBefore']}", expected=404)
+    assert wrong_scope["code"] == "unknown_publication_cursor"
+    assert len(client.call(f"{PAGE}?limit=1")["rows"]) == 1
+    client.call(f"{PAGE}?limit=101", expected=400)
+    assert client.call(f"{PAGE}/{fence_id}")["events"] == fence["events"]
+    command = fence["events"][0]["commandId"]
+    assert client.call(f"{PAGE}/commands/{command}")["id"] == fence_id
+    client.call(f"{PAGE}/commands/{command}", headers={"X-Workspace-Id": str(uuid4())}, expected=409)
+
+
 def verify_fence(instance, client, store, port, offers, ids):
     store.inject("delay-sale")
     id, _ = submit(client, offers[2], "quantity", quantityDelta=1)
@@ -224,6 +264,7 @@ def verify_fence(instance, client, store, port, offers, ids):
     client.login((instance.path / "owner-login.txt").read_text().splitlines()[1])
     uncertain = poll(client, id, {"uncertain", "observed-converged"})
     assert uncertain["attemptId"] == inflight["attemptId"] and uncertain["fenced"]
+    check_journal_history(instance, client, uncertain, offers[3])
     resolve(client, uncertain, "refresh")
     deadline = monotonic() + 30
     while (refreshed := client.call(f"{PAGE}/{id}"))["reason"] != "fenced_after_fresh_read":
@@ -255,6 +296,7 @@ def verify_fence(instance, client, store, port, offers, ids):
     resolve(client, wait_reason("settlement_evidence_ready"), "close-settlement")
     closed = wait_reason("operator_closed_unattributed")
     assert not closed["fenced"] and closed["state"] != "confirmed"
+    assert client.call(f"{PAGE}?limit=1")["activeFence"] is None
     assert client.call(f"{PAGE}/{queued}")["reason"] == "fresh_approval_after_uncertain_write"
     assert len(writes(store)) == calls
 

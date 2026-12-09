@@ -420,9 +420,30 @@ export const api = {
   async marketplaceAdmission(workspaceId: string) {
     return read('marketplace/admission', valid.MarketplaceAdmissionStatus, { headers: { 'X-Workspace-Id': workspaceId } })
   },
-  async publication(workspaceId: string, offerId?: string) {
-    return read('marketplace/publication' + (offerId ? '?offerId=' + encodeURIComponent(offerId) : ''),
-      valid.PublicationPage, { headers: { 'X-Workspace-Id': workspaceId } })
+  async publication(workspaceId: string, offerId?: string, before = '') {
+    const query = new URLSearchParams()
+    if (offerId) query.set('offerId', offerId)
+    // Bound the number of full event histories rendered at once.
+    query.set('limit', '25')
+    if (before) query.set('before', before)
+    const page = await read('marketplace/publication?' + query, valid.PublicationPage, { headers: { 'X-Workspace-Id': workspaceId } })
+    if ((page.nextBefore && page.nextBefore !== page.rows.at(-1)?.id) ||
+        new Set(page.rows.map(row => row.id)).size !== page.rows.length ||
+        page.rows.some(row => (offerId && row.offerId !== offerId) ||
+          row.fenced !== (row.id === page.activeFence?.id))) throw new ContractFailure()
+    return page
+  },
+  async publicationRequest(workspaceId: string, id: string) {
+    const row = await read('marketplace/publication/' + encodeURIComponent(id), valid.PublicationRow,
+      { headers: { 'X-Workspace-Id': workspaceId } })
+    if (row.id !== id) throw new ContractFailure()
+    return row
+  },
+  async publicationReceipt(workspaceId: string, commandId: string) {
+    const row = await read('marketplace/publication/commands/' + encodeURIComponent(commandId), valid.PublicationRow,
+      { headers: { 'X-Workspace-Id': workspaceId } })
+    if (!row.events.some(event => event.commandId === commandId)) throw new ContractFailure()
+    return row
   },
   async publicationPreview(workspaceId: string, offerId: string) {
     const preview = await read('marketplace/publication/preview?offerId=' + encodeURIComponent(offerId),
@@ -436,8 +457,10 @@ export const api = {
       method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf, 'X-Workspace-Id': workspaceId },
       body: JSON.stringify(input)
     })
-    if (row.id !== (intentId ?? input.commandId) || ('offerId' in input && row.offerId !== input.offerId) ||
-        !row.events.some(event => event.commandId === input.commandId)) throw new ContractFailure()
+    if (row.id !== (intentId ?? input.commandId) ||
+        ('offerId' in input && (row.offerId !== input.offerId || row.operation !== input.operation)) ||
+        !row.events.some(event => event.commandId === input.commandId && event.operatorReason === input.reason))
+      throw new ContractFailure()
     return row
   },
   async inventoryReconciliations(workspaceId: string, before = '') {

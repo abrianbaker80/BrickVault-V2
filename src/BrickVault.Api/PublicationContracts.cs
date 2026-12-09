@@ -46,7 +46,9 @@ internal sealed record PublicationRow(Guid Id, Guid OfferId, string Operation, s
     PublicationOutcome? Outcome, IReadOnlyList<string> AffectedInventoryIds, DateTime CreatedAt, DateTime UpdatedAt,
     bool Fenced, IReadOnlyList<PublicationEvent> Events, string IntentReason, IReadOnlyList<string> Resolutions);
 
+internal sealed record PublicationJournalFence(Guid Id, Guid OfferId, string State);
+
 internal sealed record PublicationPage(string Source, IReadOnlyList<PublicationRow> Rows,
-    IReadOnlyList<PublicationListing> RemoteOnly, DateTime? ObservedAt);
+    PublicationJournalFence? ActiveFence, Guid? NextBefore, IReadOnlyList<PublicationListing> RemoteOnly, DateTime? ObservedAt);
 
 internal sealed record PublicationWork(Guid? IntentId, string Status, int RetryAfterSeconds);

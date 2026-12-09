@@ -279,9 +279,15 @@ try
         lotOwnership.Get(inventoryId, offerId, ct));
     api.MapGet("/marketplace/lot-readback", (Guid? sweepId, string? after, int? limit, CancellationToken ct) =>
         lotOwnership.Readback(sweepId, after, limit ?? 25, ct));
-    api.MapGet("/marketplace/publication", (Guid? offerId, CancellationToken ct) => publication.Page(offerId, ct));
+    api.MapGet("/marketplace/publication", (Guid? offerId, Guid? before, int? limit, CancellationToken ct) =>
+        publication.Page(offerId, before, limit ?? 100, ct));
     api.MapGet("/marketplace/publication/preview", (Guid offerId, CancellationToken ct) => publication.Preview(offerId, ct));
     api.MapGet("/marketplace/publication/{intentId:guid}", (Guid intentId, CancellationToken ct) => publication.Get(intentId, ct));
+    api.MapGet("/marketplace/publication/commands/{commandId:guid}", (Guid commandId, HttpContext c, CancellationToken ct) =>
+    {
+        ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
+        return publication.CommandReceipt(commandId, ct);
+    });
     api.MapPost("/marketplace/publication/intents", async (HttpContext c, CancellationToken ct) =>
         await publication.Save(await RequestBody<PublicationIntentCommand>(c, ct), ct));
     api.MapPost("/marketplace/publication/{intentId:guid}/resolve", async (Guid intentId, HttpContext c, CancellationToken ct) =>

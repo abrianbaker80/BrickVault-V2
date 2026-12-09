@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, ref, shallowRef, watch } from 'vue'
 import { api, ApiFailure, explain, type PublicationIntent, type PublicationPage, type PublicationPreview,
   type PublicationResolution, type PublicationRow } from './api'
 import * as valid from './validators.cjs'
@@ -7,11 +7,17 @@ import { label, time } from './presentation'
 import PublicationEditor from './PublicationEditor.vue'
 import PublicationListingEvidence from './PublicationListingEvidence.vue'
 
-const props = defineProps<{ workspaceId: string; csrf: string; enabled: boolean; offerId?: string; refreshKey: number }>()
+const props = defineProps<{ workspaceId: string; csrf: string; enabled: boolean; offerId?: string; intentId?: string; refreshKey: number }>()
 const emit = defineEmits<{ failure: [unknown] }>()
 type Saved = { body: PublicationIntent | PublicationResolution; intentId?: string }
 const page = shallowRef<PublicationPage>()
 const preview = shallowRef<PublicationPreview>()
+const selected = shallowRef<PublicationRow>()
+const rows = computed(() => props.intentId ? (selected.value ? [selected.value] : []) : page.value?.rows ?? [])
+const cursors = ref<string[]>([])
+const before = computed(() => cursors.value.at(-1) || '')
+const journalHeading = ref<HTMLElement>()
+const requestLink = (id: string) => '#observations/publication/requests/' + id
 const saved = shallowRef<Saved>()
 const busy = ref(false)
 const error = ref('')
@@ -22,8 +28,9 @@ const revision = ref(0)
 const reviewId = ref('')
 const resolution = ref('')
 const reason = ref('')
-const journalTitle = 'Publication journal'
-const key = computed(() => 'brickvault.v2.publication.' + props.workspaceId + '.' + (props.offerId || 'journal'))
+const journalTitle = computed(() => props.intentId ? 'Selected listing request' : 'Publication journal')
+const key = computed(() => 'brickvault.v2.publication.' + props.workspaceId + '.' +
+  (props.offerId || (props.intentId ? 'request.' + props.intentId : 'journal')))
 const enabled = computed(() => props.enabled && !busy.value && !unavailable.value && !saved.value && !!page.value)
 const human = (text: string) => label(text.replaceAll('_',' '))
 const actionName: Record<string,string> = { refresh:'Read the listing again', cancel:'Cancel this request',
@@ -43,23 +50,57 @@ function restore() {
     error.value = 'The saved request could not be read. Review the journal before submitting another change.'
   }
 }
+function exactReceipt(row: PublicationRow, item: Saved) {
+  if (!row.events.some(event => event.commandId === item.body.commandId && event.operatorReason === item.body.reason)) return false
+  if (item.intentId) return row.id === item.intentId
+  return 'offerId' in item.body && row.id === item.body.commandId && row.offerId === item.body.offerId &&
+    row.operation === item.body.operation
+}
+function clearSaved(item: Saved) {
+  if (saved.value?.body.commandId !== item.body.commandId) return
+  sessionStorage.removeItem(key.value)
+  saved.value = undefined
+}
+async function receipt(item: Saved) {
+  try {
+    return exactReceipt(await api.publicationReceipt(props.workspaceId, item.body.commandId), item) ? 'recorded' : 'unverified'
+  } catch (cause) {
+    if (cause instanceof ApiFailure && cause.status === 404 && cause.detail?.code === 'unknown_publication_command') return 'absent'
+    return 'unverified'
+  }
+}
+function definitiveFailure(cause: unknown) {
+  if (!(cause instanceof ApiFailure)) return false
+  const code = cause.detail?.code
+  return (cause.status === 400 && (code === 'invalid_publication' || code === 'invalid_publication_resolution')) ||
+    (cause.status === 409 && (code === 'publication_stale' || code === 'publication_precondition'))
+}
 restore()
-watch(() => [props.workspaceId, props.offerId, props.refreshKey, revision.value], async (_, __, onCleanup) => {
+watch(before, async () => {
+  await nextTick()
+  journalHeading.value?.focus()
+})
+watch(() => [props.workspaceId, props.offerId, props.intentId, props.refreshKey, revision.value, before.value], async (_, __, onCleanup) => {
   let current = true
   onCleanup(() => { current = false })
   page.value = undefined
+  selected.value = undefined
   preview.value = undefined
   reviewId.value = ''
   if (!unavailable.value) error.value = ''
   try {
-    const [history, target] = await Promise.all([api.publication(props.workspaceId, props.offerId),
-      props.offerId ? api.publicationPreview(props.workspaceId, props.offerId) : undefined])
+    const [history, target, intent] = await Promise.allSettled([api.publication(props.workspaceId, props.offerId, before.value),
+      props.offerId ? api.publicationPreview(props.workspaceId, props.offerId) : undefined,
+      props.intentId ? api.publicationRequest(props.workspaceId, props.intentId) : undefined])
     if (!current) return
-    page.value = history
-    preview.value = target
-    if (saved.value && history.rows.some(row => row.events.some(event => event.commandId === saved.value?.body.commandId))) {
-      sessionStorage.removeItem(key.value)
-      saved.value = undefined
+    if (history.status === 'fulfilled') page.value = history.value
+    if (target.status === 'fulfilled') preview.value = target.value
+    if (intent.status === 'fulfilled') selected.value = intent.value
+    const failure = [history, target, intent].find(result => result.status === 'rejected')
+    if (failure?.status === 'rejected') { error.value = explain(failure.reason); emit('failure', failure.reason) }
+    const pending = saved.value
+    if (pending && await receipt(pending) === 'recorded' && current) {
+      clearSaved(pending)
       feedback.value = 'The saved command appears in the publication journal.'
     }
   } catch (cause) {
@@ -76,15 +117,17 @@ async function send(item: Saved) {
     sessionStorage.setItem(key.value, JSON.stringify(item))
     saved.value = item
     await api.publicationCommand(props.workspaceId, props.csrf, item.body, item.intentId)
-    sessionStorage.removeItem(key.value)
-    saved.value = undefined
+    clearSaved(item)
     feedback.value = 'Request recorded in the publication journal.'
     revision.value++
   } catch (cause) {
-    if (cause instanceof ApiFailure && [400,403,404,409,422].includes(cause.status)) {
-      sessionStorage.removeItem(key.value)
-      saved.value = undefined
-      revision.value++
+    if (definitiveFailure(cause)) {
+      const result = await receipt(item)
+      if (result === 'recorded' || result === 'absent') {
+        clearSaved(item)
+        if (result === 'recorded') feedback.value = 'The saved command appears in the publication journal.'
+        revision.value++
+      }
     }
     actionError.value = explain(cause)
     emit('failure', cause)
@@ -104,7 +147,7 @@ function decide(row: PublicationRow) {
 <template>
   <div class="publication">
     <nav aria-label="Listing navigation"><a href="#observations">BrickLink inventory</a>
-      <a v-if="offerId" href="#observations/publication">All listing requests</a></nav>
+      <a v-if="offerId || intentId" href="#observations/publication">All listing requests</a></nav>
     <p v-if="error" class="warning" role="alert">{{ error }}</p>
     <p v-if="actionError" class="warning" role="alert">{{ actionError }}</p>
     <p v-if="feedback" class="success" role="status">{{ feedback }}</p>
@@ -113,17 +156,21 @@ function decide(row: PublicationRow) {
       <button type="button" :disabled="busy || !props.enabled || unavailable" @click="send(saved)">Retry the saved request</button>
     </div>
     <p v-if="!page && !error" role="status">Reading listing requests…</p>
+    <aside v-if="page?.activeFence" class="warning" aria-label="Simulator writes blocked">
+      <p>Simulator writes are blocked while a request may still take effect.</p>
+      <a v-if="page.activeFence.id !== intentId" :href="requestLink(page.activeFence.id)">Review blocking request</a>
+    </aside>
     <PublicationEditor v-if="preview" :preview="preview" :enabled="enabled" @submit="send({body:$event})" />
-    <section v-if="page" class="panel" :aria-label="journalTitle">
-      <header class="panel-head"><h2>{{ journalTitle }}</h2></header>
-      <p v-if="!page.rows.length" class="empty">No listing requests recorded{{ offerId ? ' for this offer' : '' }}.</p>
-      <article v-for="row in page.rows" :key="row.id">
+    <section class="panel" :aria-label="journalTitle">
+      <header class="panel-head"><h2 ref="journalHeading" tabindex="-1">{{ journalTitle }}</h2></header>
+      <p v-if="page && !rows.length" class="empty">No listing requests recorded{{ offerId ? ' for this offer' : '' }}.</p>
+      <article v-for="row in rows" :key="row.id">
         <div class="summary"><h3>{{ human(row.operation) }} · {{ row.desired?.itemNumber || row.before?.itemNumber || 'Listing' }}</h3>
           <strong>{{ human(row.state) }}</strong></div>
         <p>Operator reason: {{ row.intentReason }}</p>
         <p v-if="row.reason !== row.intentReason">{{ human(row.reason) }}</p>
-        <p v-if="row.fenced" class="warning">Further writes are blocked while this request may still take effect.</p>
-        <p><time :datetime="row.updatedAt">{{ time(row.updatedAt) }}</time> · <a :href="'#observations/publication/' + row.offerId">Open offer</a></p>
+        <p><time :datetime="row.updatedAt">{{ time(row.updatedAt) }}</time> · <a :href="'#observations/publication/' + row.offerId">Open offer</a>
+          <template v-if="!intentId"> · <a :href="requestLink(row.id)">Open request {{ row.id }}</a></template></p>
         <details>
           <summary>Evidence for request {{ row.id }}</summary>
           <dl><div><dt>Before the request</dt><dd><PublicationListingEvidence v-if="row.before" :listing="row.before" /><span v-else>Unknown</span></dd></div>
@@ -142,8 +189,12 @@ function decide(row: PublicationRow) {
           <button class="primary" :disabled="!enabled">Confirm review</button>
         </form>
       </article>
+      <div v-if="!intentId && (before || page?.nextBefore)" class="pagination" aria-label="Publication journal pages">
+        <button v-if="before" type="button" @click="cursors.pop()">Newer requests</button>
+        <button v-if="page?.nextBefore" type="button" @click="cursors.push(page.nextBefore)">Older requests</button>
+      </div>
     </section>
-    <section v-if="page && !offerId" class="panel" aria-label="Unbound store listings">
+    <section v-if="page && !offerId && !intentId" class="panel" aria-label="Unbound store listings">
       <header class="panel-head"><h2>Unbound store listings</h2></header>
       <p v-if="!page.observedAt" class="empty">No store observation is available.</p>
       <template v-else><p class="empty">Observed {{ time(page.observedAt) }}</p>
@@ -161,6 +212,7 @@ function decide(row: PublicationRow) {
 nav, .summary { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px }
 article { padding: 14px 17px; border-top: 1px solid var(--line); display: grid; gap: 7px }
 article p, h3, dd { margin: 0 }
+.pagination { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 17px; border-top: 1px solid var(--line) }
 summary, button { cursor: pointer }
 dt { color: var(--muted); font-size: .85rem }
 dl, form, label { display: grid; gap: 6px }

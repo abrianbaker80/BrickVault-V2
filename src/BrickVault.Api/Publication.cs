@@ -19,14 +19,33 @@ internal sealed partial class Publication(NpgsqlDataSource db)
         fenced, refresh_requested, created_at, updated_at
         """;
 
-    internal async Task<PublicationPage> Page(Guid? offerId, CancellationToken token)
+    internal async Task<PublicationPage> Page(Guid? offerId, Guid? before, int limit, CancellationToken token)
     {
+        if (offerId == Guid.Empty || before == Guid.Empty || limit is < 1 or > 100)
+            throw new Fault(400, "invalid_publication_page", "Choose a valid offer, cursor and page size.");
         await using var connection = await db.OpenConnectionAsync(token);
         await using var tx = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
-        var intents = await Load(connection, tx, "WHERE $1::uuid IS NULL OR offer_id=$1 ORDER BY created_at DESC,id LIMIT 100",
-            token, Nullable(NpgsqlDbType.Uuid, offerId));
+        var offer = Nullable(NpgsqlDbType.Uuid, offerId);
+        DateTime? cursor = null;
+        if (before is Guid id)
+        {
+            await using var lookup = Query(connection, tx, """
+                SELECT created_at FROM brickvault.sim_publication_intents WHERE id=$1 AND ($2::uuid IS NULL OR offer_id=$2)
+                """, id, offer);
+            cursor = await lookup.ExecuteScalarAsync(token) as DateTime? ??
+                throw new Fault(404, "unknown_publication_cursor", "The cursor does not identify a request in this journal.");
+        }
+        var intents = await Load(connection, tx, """
+            WHERE ($1::uuid IS NULL OR offer_id=$1)
+              AND ($2::timestamptz IS NULL OR created_at<$2 OR (created_at=$2 AND id>$3))
+            ORDER BY created_at DESC,id LIMIT $4
+            """, token, Nullable(NpgsqlDbType.Uuid, offerId), Nullable(NpgsqlDbType.TimestampTz, cursor),
+            Nullable(NpgsqlDbType.Uuid, before), limit + 1);
+        var nextBefore = intents.Count > limit ? intents[limit - 1].Id : (Guid?)null;
         var rows = new List<PublicationRow>();
-        foreach (var intent in intents) rows.Add(await Present(connection, tx, intent, token));
+        foreach (var intent in intents.Take(limit)) rows.Add(await Present(connection, tx, intent, token));
+        var fence = (await Rows(connection, tx, "SELECT id,offer_id,state FROM brickvault.sim_publication_intents WHERE fenced",
+            row => new PublicationJournalFence(row.GetGuid(0), row.GetGuid(1), row.GetString(2)), token)).SingleOrDefault();
         var reading = (await Rows(connection, tx, """
             SELECT evidence,observed_at FROM brickvault.sim_publication_reads WHERE complete ORDER BY observed_at DESC,id LIMIT 1
             """, row => (Listings: Read<PublicationListing[]>(row, 0)!, At: (DateTime?)row.GetDateTime(1)), token)).SingleOrDefault();
@@ -34,7 +53,7 @@ internal sealed partial class Publication(NpgsqlDataSource db)
             row => row.GetString(0), token);
         await tx.CommitAsync(token);
         var known = active.ToHashSet();
-        return new(Source, rows, reading.Listings?.Where(lot => !known.Contains(lot.InventoryId!)).ToArray() ?? [], reading.At);
+        return new(Source, rows, fence, nextBefore, reading.Listings?.Where(lot => !known.Contains(lot.InventoryId!)).ToArray() ?? [], reading.At);
     }
 
     internal async Task<PublicationRow> Get(Guid id, CancellationToken token)
@@ -44,20 +63,40 @@ internal sealed partial class Publication(NpgsqlDataSource db)
         return await Present(connection, tx, await One(connection, tx, id, token), token);
     }
 
+    internal async Task<PublicationRow> CommandReceipt(Guid commandId, CancellationToken token)
+    {
+        await using var connection = await db.OpenConnectionAsync(token);
+        await using var tx = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
+        var intent = (await Rows(connection, tx, "SELECT intent_id FROM brickvault.sim_publication_events WHERE command_id=$1",
+            row => row.GetGuid(0), token, commandId)).SingleOrDefault();
+        if (intent == Guid.Empty)
+            throw new Fault(404, "unknown_publication_command", "The selected publication command has no recorded receipt.");
+        return await Present(connection, tx, await One(connection, tx, intent, token), token);
+    }
+
     internal async Task<PublicationPreview> Preview(Guid offerId, CancellationToken token)
     {
         await using var connection = await db.OpenConnectionAsync(token);
         await using var tx = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
         var current = await Basis(connection, tx, offerId, token);
-        var history = await Load(connection, tx, "WHERE offer_id=$1 ORDER BY created_at DESC,id LIMIT 100", token, offerId);
-        var ids = history.Where(effect => effect.Fenced || effect.State is "queued" or "blocked").Select(effect => effect.Id).ToArray();
+        var ids = await Rows(connection, tx, """
+            SELECT id FROM brickvault.sim_publication_intents
+            WHERE offer_id=$1 AND (fenced OR state IN ('queued','blocked')) ORDER BY created_at DESC,id
+            """, row => row.GetGuid(0), token, offerId);
+        var observed = (await Rows(connection, tx, """
+            SELECT observed FROM brickvault.sim_publication_intents WHERE offer_id=$1 AND observed IS NOT NULL
+            ORDER BY created_at DESC,id LIMIT 1
+            """, row => Read<PublicationListing>(row, 0), token, offerId)).SingleOrDefault();
+        var desired = (await Rows(connection, tx, """
+            SELECT desired FROM brickvault.sim_publication_intents WHERE offer_id=$1 AND state IN ('queued','confirmed')
+            ORDER BY created_at DESC,id LIMIT 1
+            """, row => Read<PublicationListing>(row, 0), token, offerId)).SingleOrDefault();
         var reasons = new List<string>();
         if (!current.Offer.Eligible) reasons.Add("local_offer_unverified");
         if (current.BindingId.HasValue && current.Baseline is null) reasons.Add("bound_inventory_unobserved");
         if ((await Load(connection, tx, "WHERE fenced LIMIT 1", token)).Count != 0) reasons.Add("uncertain_write_fenced");
         return new(offerId, await AuthorizationToken(connection, tx, current, token), current.Offer, current.BindingId,
-            history.FirstOrDefault(effect => effect.Observed is not null)?.Observed ?? current.Baseline,
-            history.FirstOrDefault(effect => effect.State is "queued" or "confirmed")?.Desired ?? current.Baseline,
+            observed ?? current.Baseline, desired ?? current.Baseline,
             ids, reasons, Operations(current));
     }
 

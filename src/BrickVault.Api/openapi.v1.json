@@ -39,6 +39,26 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 100
+            }
           }
         ]
       }
@@ -166,6 +186,53 @@
           {
             "name": "intentId",
             "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/marketplace/publication/commands/{commandId}": {
+      "get": {
+        "operationId": "getSimulatorPublicationCommandReceipt",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicationRow"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "commandId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
             "required": true,
             "schema": {
               "type": "string",
@@ -6926,13 +6993,42 @@
         },
         "additionalProperties": false
       },
+      "PublicationJournalFence": {
+        "type": "object",
+        "required": [
+          "id",
+          "offerId",
+          "state"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "offerId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "dispatching",
+              "uncertain",
+              "observed-converged"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
       "PublicationPage": {
         "type": "object",
         "required": [
           "source",
           "rows",
           "remoteOnly",
-          "observedAt"
+          "observedAt",
+          "activeFence",
+          "nextBefore"
         ],
         "properties": {
           "source": {
@@ -6963,6 +7059,23 @@
                 "type": "null"
               }
             ]
+          },
+          "activeFence": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PublicationJournalFence"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "nextBefore": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
           }
         },
         "additionalProperties": false

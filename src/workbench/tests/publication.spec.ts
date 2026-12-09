@@ -1,4 +1,5 @@
 import { expect } from '@playwright/test'
+import { randomUUID } from 'node:crypto'
 import { audit, fixture } from './bin-fixture'
 import { test } from './trusted'
 
@@ -26,7 +27,49 @@ test('queues one listing from its offer, then follows its confirmed wire receipt
   await editor.getByLabel('Reason', {exact:true}).fill('List one inspected training set')
   await editor.getByRole('button', {name:'Review listing request'}).click()
   await expect(editor.getByRole('button', {name:'Confirm listing request'})).toBeEnabled()
+  const attempts: { command: string; workspace: string }[] = []
+  const opaqueFailures = [400, 403, 404, 409, 422]
+  await page.route(url => url.pathname === '/api/v1/marketplace/publication/intents', async route => {
+    const request = route.request()
+    const workspace = request.headers()['x-workspace-id']
+    attempts.push({ command: request.postDataJSON().commandId, workspace })
+    if (attempts.length === 1) {
+      const accepted = await route.fetch()
+      try { expect(accepted.ok()).toBeTruthy() } finally { await accepted.dispose() }
+      await route.abort()
+    } else if (attempts.length === 2) {
+      const wrong = await route.fetch({ headers: { ...request.headers(), 'x-workspace-id': randomUUID() } })
+      try {
+        expect(wrong.status()).toBe(409)
+        expect((await wrong.json()).code).toBe('workspace_mismatch')
+        await route.fulfill({ response: wrong })
+      } finally { await wrong.dispose() }
+    } else if (attempts.length === 3) {
+      const invalid = await route.fetch({ headers: { ...request.headers(), 'x-csrf-token': randomUUID() } })
+      try {
+        expect(invalid.status()).toBe(403)
+        expect((await invalid.json()).code).toBe('csrf_denied')
+        await route.fulfill({ response: invalid })
+      } finally { await invalid.dispose() }
+    } else if (attempts.length <= 3 + opaqueFailures.length) {
+      await route.fulfill({ status: opaqueFailures[attempts.length - 4], json: {} })
+    } else {
+      await route.continue()
+    }
+  })
   await editor.getByRole('button', {name:'Confirm listing request'}).click()
+  const retry = page.getByRole('button', { name: 'Retry the saved request' })
+  await expect(retry).toBeEnabled()
+  for (let i = 0; i < 2 + opaqueFailures.length; i++) {
+    const reply = page.waitForResponse(r => r.url().endsWith('/publication/intents'))
+    await retry.click()
+    await reply
+    await expect(retry).toBeEnabled()
+  }
+  await retry.click()
+  await expect(retry).toHaveCount(0)
+  expect(attempts).toHaveLength(4 + opaqueFailures.length)
+  expect(attempts.every(item => item.command === attempts[0].command && item.workspace === attempts[0].workspace)).toBeTruthy()
   const journal = page.getByRole('region', {name:'Publication journal'})
   await expect(journal.locator('article')).toHaveCount(1)
   await expect(async () => {
@@ -42,4 +85,11 @@ test('queues one listing from its offer, then follows its confirmed wire receipt
   await page.setViewportSize({width:320,height:760})
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy()
   await page.screenshot({path:testInfo.outputPath('listing-request-mobile.png'),fullPage:true})
+  await journal.getByRole('link', { name: 'Open request ' + attempts[0].command }).click()
+  const selected = page.getByRole('region', { name: 'Selected listing request' })
+  await expect(selected.getByText('Confirmed', { exact: true })).toBeVisible()
+  await page.reload()
+  await expect(selected.locator('article')).toHaveCount(1)
+  await selected.locator('summary').click()
+  await expect(selected).toContainText('Store attempt')
 })
