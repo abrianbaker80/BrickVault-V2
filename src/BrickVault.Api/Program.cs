@@ -67,6 +67,7 @@ try
     var orderDiscovery = new OrderDiscovery(db);
     var orderRevisions = new OrderRevisions(db);
     var lotOwnership = new LotOwnership(db);
+    var customerDemand = new CustomerDemand(db);
     var setInspections = new SetPositionInspections(db);
     var counts = new StockCounts(db);
     var closeShortages = new StockShortageClosures(db);
@@ -127,6 +128,10 @@ try
                 BadHttpRequestException { StatusCode: StatusCodes.Status413PayloadTooLarge } => new Fault(413,
                     "request_too_large", "This request exceeds the allowed size. Reduce the payload and submit it again."),
                 BadHttpRequestException bad => new Fault(bad.StatusCode, "invalid_request", "The request could not be read."),
+                PostgresException { ConstraintName: "customer_demand_priority" } => new Fault(409, "customer_demand_priority",
+                    "An open buyer commitment has priority at this position. Review it before changing project holds."),
+                PostgresException { ConstraintName: "buyer_reserved_stock_unavailable" } => new Fault(409, "buyer_reserved_stock_unavailable",
+                    "That change would take stock reserved for a buyer. Review the buyer commitment first."),
                 NpgsqlException or TimeoutException or InvalidOperationException => new Fault(503, "foundation_unavailable",
                     "The foundation service is unavailable. Retry the same command after recovery."),
                 _ => new Fault(500, "request_failed", "The request could not be completed.")
@@ -195,6 +200,8 @@ try
     api.MapPost("/marketplace/lot-ownership/bind", (HttpContext c, CancellationToken ct) => Save<BindSimLotCommand>(c, lotOwnership.Bind, ct));
     api.MapPost("/marketplace/lot-ownership/retire", (HttpContext c, CancellationToken ct) => Save<RetireSimLotCommand>(c, lotOwnership.Retire, ct));
     api.MapPost("/marketplace/lot-ownership/resolve", (HttpContext c, CancellationToken ct) => Save<ResolveSimOrderLotCommand>(c, lotOwnership.Resolve, ct));
+    api.MapGet("/marketplace/orders/{orderId}/customer-demand", (string orderId, CancellationToken ct) => customerDemand.Get(orderId, ct));
+    api.MapPost("/marketplace/customer-demand/release-hold", (HttpContext c, CancellationToken ct) => Save<ReleaseCustomerDemandHoldCommand>(c, customerDemand.ReleaseHold, ct));
     api.MapGet("/receiving", (CancellationToken ct) => receiving.LegacySnapshot(ct)).WithSetDetails().WithOfferPrices();
     api.MapGet("/receiving/offers/{offerId:guid}/target-preview", offerTargets.Get);
     api.MapGet("/receiving/current", async (HttpContext c, CancellationToken ct) =>
@@ -203,8 +210,8 @@ try
                 c.Request.Query["partOuts"] == "true", PooledOffers.Supported(c.Request, receiving: true), PurchaseInvoices.Negotiate(c))
             : await receiving.CurrentSnapshot(c.Request.Query["holds"] == "true", ct)).WithSetDetails().WithPoolProof(receiving: true).WithOfferPrices();
     api.MapGet("/receiving/bins/{locationId:guid}/positions/{positionId:guid}/holds",
-        (Guid locationId, Guid positionId, Guid? after, int? limit, Guid? commandId, bool? quarantine, CancellationToken ct) =>
-            holds.Snapshot(locationId, positionId, after, limit ?? 25, ct, commandId, quarantine == true));
+        (Guid locationId, Guid positionId, Guid? after, int? limit, Guid? commandId, bool? quarantine, bool? buyerDemand, CancellationToken ct) =>
+            holds.Snapshot(locationId, positionId, after, limit ?? 25, ct, commandId, quarantine == true, buyerDemand == true));
     api.MapGet("/receiving/bins/{locationId:guid}/positions/{positionId:guid}/holds/{holdId:guid}/releases",
         (Guid locationId, Guid positionId, Guid holdId, Guid? after, int? limit, Guid? commandId, CancellationToken ct) =>
             holds.Releases(locationId, positionId, holdId, after, limit ?? 25, ct, commandId));
@@ -212,7 +219,7 @@ try
     api.MapPost("/receiving/holds/release", (HttpContext c, CancellationToken ct) => Save<StockHoldReleaseCommand>(c, holds.Save, ct));
     api.MapGet("/receiving/bins/{locationId:guid}/positions/{positionId:guid}/shortages/{caseId:guid}/adjustment-review",
         (Guid locationId, Guid positionId, Guid caseId, string? after, int? limit, bool? quarantine, bool? draftEligibility, CancellationToken ct) =>
-            adjustmentReviews.Read(locationId, positionId, caseId, after, limit ?? 25, ct, quarantine == true, draftEligibility == true)).WithOfferPrices();
+            adjustmentReviews.Read(locationId, positionId, caseId, after, limit ?? 25, ct, quarantine == true, draftEligibility == true)).WithOfferPrices().WithBuyerStock();
     api.MapGet("/receiving/bins/{locationId:guid}/counts",
         (Guid locationId, Guid? positionId, Guid? after, int? limit, Guid? observationId, Guid? commandId, bool? closures,
             CancellationToken ct) => counts.Snapshot(locationId, ct, positionId, after, limit ?? 25, observationId, commandId, closures == true));
@@ -228,12 +235,12 @@ try
         (Guid locationId, Guid positionId, Guid? caseId, Guid? observationId, Guid? postingId, Guid? commandId,
             string? after, int? limit, bool? quarantine, string? quarantineAfter, int? quarantineLimit, bool? recoveries, bool? partOuts, CancellationToken ct) =>
             stockLosses.Read(locationId, positionId, caseId, observationId, postingId, commandId, after, limit ?? 25, ct,
-                quarantine == true, quarantineAfter, quarantineLimit ?? 25, recoveries == true, partOuts == true)).WithOfferPrices();
+                quarantine == true, quarantineAfter, quarantineLimit ?? 25, recoveries == true, partOuts == true)).WithOfferPrices().WithBuyerStock();
     api.MapPost("/receiving/part-outs", (HttpContext c, CancellationToken ct) =>
         Save<StockPartOutCommand>(c, stockPartOuts.Save, ct, TransferCommand.MaxRequestBodyBytes));
     api.MapGet("/inventory/positions/{positionId:guid}/part-out-review",
         (Guid positionId, int? quantity, Guid? after, int? limit, CancellationToken ct) =>
-            stockPartOuts.Review(positionId, quantity ?? 1, after, limit ?? 25, ct)).WithSetDetails();
+            stockPartOuts.Review(positionId, quantity ?? 1, after, limit ?? 25, ct)).WithSetDetails().WithBuyerStock();
     api.MapGet("/inventory/positions/{positionId:guid}/part-out-receipt",
         (Guid positionId, Guid? partOutId, Guid? commandId, string? outputAfter, int? outputLimit, string? residualAfter,
             int? residualLimit, CancellationToken ct) =>
@@ -252,16 +259,17 @@ try
     api.MapGet("/inventory/positions/{positionId:guid}/movements", (Guid positionId, Guid? after, int? limit, CancellationToken ct) =>
         inventory.History(positionId, after, limit ?? 25, ct));
     api.MapGet("/inventory/positions/{positionId:guid}/timeline",
-        (Guid positionId, string? after, int? limit, bool? withdrawals, bool? quarantine, bool? closures, bool? recoveries, bool? partOuts, CancellationToken ct) =>
-            positionTimelines.Read(positionId, after, limit ?? 25, ct, withdrawals == true, quarantine == true, closures == true, recoveries == true, partOuts == true)).WithSetDetails();
+        (HttpContext c, Guid positionId, string? after, int? limit, bool? withdrawals, bool? quarantine, bool? closures, bool? recoveries, bool? partOuts, string? buyerAfter, CancellationToken ct) =>
+            positionTimelines.Read(positionId, after, limit ?? 25, ct, withdrawals == true, quarantine == true, closures == true, recoveries == true, partOuts == true,
+                BuyerStockProjection.Supported(c.Request), buyerAfter)).WithSetDetails();
     api.MapGet("/inventory/receipt-lots/{deliveryId:guid}",
         (Guid deliveryId, string? positionAfter, string? eventAfter, int? positionLimit, int? eventLimit,
-            bool? withdrawals, bool? quarantine, bool? closures, bool? recoveries, bool? partOuts, CancellationToken ct) =>
+            bool? withdrawals, bool? quarantine, bool? closures, bool? recoveries, bool? partOuts, bool? buyerDemand, CancellationToken ct) =>
             receiptLots.Read(deliveryId, positionAfter, eventAfter, positionLimit ?? 25, eventLimit ?? 25, ct,
-                withdrawals == true, quarantine == true, closures == true, recoveries == true, partOuts == true)).WithSetDetails();
+                withdrawals == true, quarantine == true, closures == true, recoveries == true, partOuts == true, buyerDemand == true)).WithSetDetails();
     api.MapGet("/inventory/positions/{positionId:guid}/quarantine",
         (Guid positionId, Guid? after, int? limit, bool? lossAttribution, bool? recoveries, bool? partOuts, CancellationToken ct) =>
-            quarantines.Snapshot(positionId, after, limit ?? 25, ct, lossAttribution == true, recoveries == true, partOuts == true)).WithSetDetails();
+            quarantines.Snapshot(positionId, after, limit ?? 25, ct, lossAttribution == true, recoveries == true, partOuts == true)).WithSetDetails().WithBuyerStock();
     api.MapGet("/inventory/positions/{positionId:guid}/quarantine/receipts",
         (Guid positionId, Guid? receiptId, Guid? commandId, bool? recoveries, bool? partOuts, CancellationToken ct) =>
             quarantines.Evidence(positionId, receiptId, commandId, ct, recoveries == true, partOuts == true));
@@ -270,10 +278,11 @@ try
     api.MapGet("/receiving/bins/{locationId:guid}", (Guid locationId, bool? quarantine, CancellationToken ct) =>
         bins.Snapshot(locationId, ct, quarantine == true)).WithSetDetails();
     api.MapGet("/inventory/positions/{positionId:guid}/draft-backing", (HttpContext c, Guid positionId, string? after, int? limit, bool? quarantine, CancellationToken ct) =>
-        draftBacking.Snapshot(positionId, after, limit ?? 25, ct, quarantine == true, PooledOffers.Supported(c.Request))).WithSetDetails().WithPoolProof().WithOfferPrices();
+        draftBacking.Snapshot(positionId, after, limit ?? 25, ct, quarantine == true, PooledOffers.Supported(c.Request))).WithSetDetails().WithPoolProof().WithOfferPrices().WithBuyerStock();
     api.MapGet("/inventory/positions/{positionId:guid}/draft-backing/{offerId:guid}/history",
-        (HttpContext c, Guid positionId, Guid offerId, string? after, int? limit, bool? quarantine, CancellationToken ct) =>
-            draftBacking.History(positionId, offerId, after, limit ?? 25, ct, quarantine == true, PooledOffers.Supported(c.Request))).WithSetDetails().WithPoolProof().WithOfferPrices();
+        (HttpContext c, Guid positionId, Guid offerId, string? after, int? limit, bool? quarantine, string? buyerAfter, CancellationToken ct) =>
+            draftBacking.History(positionId, offerId, after, limit ?? 25, ct, quarantine == true, PooledOffers.Supported(c.Request),
+                BuyerStockProjection.Supported(c.Request), buyerAfter)).WithSetDetails().WithPoolProof().WithOfferPrices().WithBuyerStock();
     api.MapGet("/inventory/positions/{positionId:guid}/draft-backing/receipts",
         (HttpContext c, Guid positionId, Guid? receiptId, Guid? commandId, CancellationToken ct) =>
             draftBacking.Evidence(positionId, receiptId, commandId, ct, PooledOffers.Supported(c.Request))).WithSetDetails().WithPoolProof().WithOfferPrices();

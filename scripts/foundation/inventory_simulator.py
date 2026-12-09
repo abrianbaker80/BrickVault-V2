@@ -11,10 +11,13 @@ BOXED = "Used set with original box and printed manual."
 LOOSE = "Used set without box or printed manual."
 SCOPES = {"Y": (41001, BOXED), "S": (41002, LOOSE)}
 PATH = "/api/store/v1/inventories"
+DEMAND_LOT = 41491
+DEMAND_SET = "LAB-TRAIN-49"
 
 
 class SimulatedStore:
-    def __init__(self):
+    def __init__(self, *, demand_lot=False):
+        self.demand_lot = demand_lot
         self.quantities = {"Y": 3, "S": 2}
         self.unavailable = set()
         self.requests = []
@@ -51,7 +54,12 @@ class SimulatedStore:
                 }
                 if scope == "S":
                     lot["stock_room_id"] = "A"
-                return 200, {"meta": {"code": 200, "message": "OK", "description": "OK"}, "data": [lot]}
+                lots = [lot]
+                if self.demand_lot and scope == "Y":
+                    lots.append({**lot, "inventory_id": DEMAND_LOT,
+                                 "item": {**lot["item"], "no": DEMAND_SET, "name": "Fictional reservation train"},
+                                 "quantity": 2})
+                return 200, {"meta": {"code": 200, "message": "OK", "description": "OK"}, "data": lots}
             return 404, {"meta": {"code": 404, "message": "RESOURCE_NOT_FOUND"}}
 
 
@@ -96,10 +104,11 @@ def main():
     parser.add_argument("--port", type=int, required=True)
     parser.add_argument("--available-quantity", type=int, default=3)
     parser.add_argument("--stockroom-unavailable", action="store_true")
+    parser.add_argument("--demand-lot", action="store_true", help="Include the fictional customer-reservation lot.")
     args = parser.parse_args()
     if not 1024 <= args.port <= 65535 or args.available_quantity < 0:
         parser.error("Choose an unprivileged port and a nonnegative quantity.")
-    store = SimulatedStore()
+    store = SimulatedStore(demand_lot=args.demand_lot)
     store.change("Y", quantity=args.available_quantity)
     store.change("S", available=not args.stockroom_unavailable)
     with server_for(store, args.port) as server:

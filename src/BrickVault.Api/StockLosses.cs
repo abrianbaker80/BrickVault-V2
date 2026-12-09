@@ -122,7 +122,7 @@ internal sealed class StockLosses(NpgsqlDataSource db)
                 q.quarantined_quantity_before,
                 COALESCE((SELECT sum(qa.quantity) FROM brickvault.stock_loss_quarantine_attributions qa WHERE qa.loss_id=l.id),0)::integer,
                 COALESCE(basis.had_prior_recovery,false),context.prior_transformed_quantity,context.prior_transformed_item_cost_minor,
-                EXISTS (SELECT 1 FROM brickvault.stock_part_out_outputs o WHERE o.delivery_id=l.delivery_id)
+                EXISTS (SELECT 1 FROM brickvault.stock_part_out_outputs o WHERE o.delivery_id=l.delivery_id),l.protected_buyer_quantity
             FROM brickvault.stock_loss_postings l JOIN brickvault.commands c ON c.command_id=l.command_id
             LEFT JOIN brickvault.stock_loss_part_out_context context ON context.loss_id=l.id
             LEFT JOIN brickvault.stock_loss_basis_assignments basis ON basis.loss_id=l.id
@@ -141,7 +141,7 @@ internal sealed class StockLosses(NpgsqlDataSource db)
                 AllocatedCost: Optional<int>(r,19), RemainingCost: Optional<int>(r,20),
                 Receipt: new AdjustmentReceiptEvidence(r.GetGuid(21), r.GetString(22), r.GetInt32(23), Optional<int>(r,24),
                     r.GetString(25), r.GetGuid(26), r.GetGuid(27), r.GetInt32(28)), Reduction: r.GetInt32(29), QuarantineBefore: Optional<int>(r,30), QuarantineLoss: r.GetInt32(31), PriorRecovery: r.GetBoolean(32), Transformed: Optional<int>(r,33),
-                TransformedBasis: Optional<int>(r,34), IsDerived: r.GetBoolean(35)),
+                TransformedBasis: Optional<int>(r,34), IsDerived: r.GetBoolean(35), ProtectedBuyer: Optional<int>(r,36)),
             token, locationId, positionId, selector);
         if (postings.Count == 0)
             throw new Fault(404, "unknown_stock_loss", "No matching posted stock loss belongs to this receipt position and bin.");
@@ -200,7 +200,8 @@ internal sealed class StockLosses(NpgsqlDataSource db)
             quarantine ? row.QuarantineBefore.HasValue : null, quarantine ? row.QuarantineBefore ?? 0 : null,
             quarantine ? (row.QuarantineBefore ?? 0)-row.QuarantineLoss : null, attributions, nextQuarantine,
             recoveries ? row.PriorRecovery ? "active" : "cumulative" : null,
-            partOuts ? row.Transformed : null,partOuts ? row.TransformedBasis : null);
+            partOuts ? row.Transformed : null, partOuts ? row.TransformedBasis : null,
+            BuyerStockProjection.Positive(row.ProtectedBuyer ?? 0));
     }
 
     private static async Task<Guid?> CheckCursor(NpgsqlConnection connection, NpgsqlTransaction tx,

@@ -55,7 +55,8 @@ internal sealed record DraftBackingSnapshot(string Scope, DateTime AsOf, bool Co
     int PurchaseRevision, bool HasOpenShortage, int PhysicalOnHand, int HeldQuantity, int SellableQuantity,
     int OfferBackedQuantity, int WithheldQuantity, int FreeToBackQuantity, IReadOnlyList<DraftBackingOfferRow> Offers,
     string? NextAfter,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? UnavailableQuantity = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? UnavailableQuantity = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? BuyerReservedQuantity = null) : IBuyerStockProjection;
 
 internal sealed record DraftBackingContribution(Guid Id, Guid CommandId, Guid CorrelationId, int Revision,
     DateTime? RecordedAt, string Kind, int BackingDelta, Guid? RelatedPositionId, string? Reason);
@@ -64,7 +65,9 @@ internal sealed record DraftBackingHistory(string Scope, DateTime AsOf, bool Com
     int PurchaseRevision, bool HasOpenShortage, int PhysicalOnHand, int HeldQuantity, int SellableQuantity,
     int OfferBackedQuantity, int WithheldQuantity, int FreeToBackQuantity, DraftBackingOfferRow Offer,
     IReadOnlyList<DraftBackingContribution> Contributions, string? NextAfter,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? UnavailableQuantity = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? UnavailableQuantity = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? BuyerReservedQuantity = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BuyerReservationHistory? BuyerHistory = null) : IBuyerStockProjection;
 
 internal sealed record DraftBackingWithdrawalEvidence(string Scope, DateTime AsOf, bool Complete, Guid Id, Guid CommandId,
     Guid CorrelationId, int Revision, Guid PurchaseId, Guid PositionId, Guid OfferId, LocationRow Location,
@@ -121,7 +124,7 @@ internal sealed class DraftBackingWithdrawals(NpgsqlDataSource db)
         }
     }
 
-    private sealed record PositionContext(DateTime AsOf, StockRegisterRow Position, int Revision, bool Open, int Held, int Unavailable)
+    private sealed record PositionContext(DateTime AsOf, StockRegisterRow Position, int Revision, bool Open, int Held, int Unavailable, int BuyerReserved)
     {
         internal BinStockLayer Layer => Position.Layer;
         internal int Sellable => Layer.Quantity - Held - Unavailable;
@@ -148,9 +151,9 @@ internal sealed class DraftBackingWithdrawals(NpgsqlDataSource db)
     private static async Task<PositionContext> ReadPosition(NpgsqlConnection connection, NpgsqlTransaction tx,
         Guid positionId, CancellationToken token, bool quarantine)
     {
-        var rows = await Rows(connection, tx, "SELECT " + PositionRows.RegisterSelect + ",transaction_timestamp()\n" +
+        var rows = await Rows(connection, tx, "SELECT " + PositionRows.RegisterSelect + ",transaction_timestamp()," + BuyerStockProjection.Select + "\n" +
             PositionRows.RegisterFrom + "\nWHERE p.id=$1", r => new PositionContext(r.GetDateTime(40),
-                PositionRows.ReadRegister(r, quarantine), r.GetInt32(29), r.GetBoolean(31), r.GetInt32(32), r.GetInt32(33)), token, positionId);
+                PositionRows.ReadRegister(r, quarantine), r.GetInt32(29), r.GetBoolean(31), r.GetInt32(32), r.GetInt32(33), r.GetInt32(41)), token, positionId);
         var position = rows.SingleOrDefault() ?? throw new Fault(404, "unknown_position", "No stock position has that identifier.");
         if (!quarantine && position.Unavailable > 0) throw StockQuarantines.Upgrade();
         return position;
@@ -210,10 +213,11 @@ internal sealed class DraftBackingWithdrawals(NpgsqlDataSource db)
         }
         if (!pooledOffers && rows.Any(row => row.IsPooled)) throw PooledOffers.Upgrade();
         return new DraftBackingSnapshot("position-draft-backing", p.AsOf, true, p.Position, p.Revision, p.Open,
-            p.Layer.Quantity, p.Held, p.Sellable, p.Layer.BackedQuantity, p.Withheld, p.Layer.FreeToBackQuantity, rows, next, quarantine ? p.Unavailable : null);
+            p.Layer.Quantity, p.Held - p.BuyerReserved, p.Sellable, p.Layer.BackedQuantity, p.Withheld, p.Layer.FreeToBackQuantity, rows, next, quarantine ? p.Unavailable : null, BuyerStockProjection.Positive(p.BuyerReserved));
     }
 
-    public async Task<DraftBackingHistory> History(Guid positionId, Guid offerId, string? after, int limit, CancellationToken token, bool quarantine = false, bool pooledOffers = false)
+    public async Task<DraftBackingHistory> History(Guid positionId, Guid offerId, string? after, int limit, CancellationToken token, bool quarantine = false, bool pooledOffers = false,
+        bool buyerHistory = false, string? buyerAfter = null)
     {
         CheckLimit(limit);
         await using var connection = await db.OpenConnectionAsync(token);
@@ -259,7 +263,8 @@ internal sealed class DraftBackingWithdrawals(NpgsqlDataSource db)
             next = FormattableString.Invariant($"{positionId:N}.{p.Revision}.{offerId:N}.{rows[^1].Id:N}.{rows[^1].Kind}");
         }
         return new DraftBackingHistory("position-draft-backing-history", p.AsOf, true, p.Position, p.Revision, p.Open,
-            p.Layer.Quantity, p.Held, p.Sellable, p.Layer.BackedQuantity, p.Withheld, p.Layer.FreeToBackQuantity, offer, rows, next, quarantine ? p.Unavailable : null);
+            p.Layer.Quantity, p.Held - p.BuyerReserved, p.Sellable, p.Layer.BackedQuantity, p.Withheld, p.Layer.FreeToBackQuantity, offer, rows, next, quarantine ? p.Unavailable : null, BuyerStockProjection.Positive(p.BuyerReserved),
+            await BuyerReservationHistory.Read(connection, tx, positionId, offerId, buyerAfter, limit, buyerHistory, token));
     }
 
     private static string[] ScopeCursor(string after, Guid positionId, int revision, int size)

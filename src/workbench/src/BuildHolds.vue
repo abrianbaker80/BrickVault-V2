@@ -34,7 +34,7 @@ const bins=useBinRegistry(()=>[binCode.value])
 const purpose = ref('')
 const reason = ref('')
 const message = ref('')
-const stale = computed(() => draft.value && snapshot.value && (draft.value.revision !== snapshot.value.purchaseRevision ||
+const stale = computed(() => draft.value && snapshot.value && (snapshot.value.customerDemandPriority || draft.value.revision !== snapshot.value.purchaseRevision ||
   draft.value.catalogRevision !== snapshot.value.currentCatalog.revision || draft.value.workspace !== props.controls.workspaceId || draft.value.locationCode !== props.location.code || draft.value.caseId !== snapshot.value.shortageId ||
   draft.value.observation !== snapshot.value.latestObservationId || (draft.value.selected &&
   snapshot.value.holds.find(h => h.id === draft.value?.selected?.id)?.remainingQuantity !== draft.value.selected.remainingQuantity)))
@@ -84,7 +84,7 @@ watch(() => [props.positionId, props.location.id, props.connected, props.asOf, r
 onMounted(() => dialog.value?.showModal())
 async function edit(selected?: Hold) {
   const data = snapshot.value
-  if (!ready.value || !data) return
+  if (!ready.value || !data || data.customerDemandPriority) return
   draft.value = { selected, locationCode: data.location.code, revision: data.purchaseRevision, catalogRevision: data.currentCatalog.revision, workspace: props.controls.workspaceId,
     caseId: data.shortageId, observation: data.latestObservationId }
   amount.value = ''; binCode.value = ''; purpose.value = ''; reason.value = ''; result.value = ''; message.value = ''
@@ -150,6 +150,7 @@ async function save() {
         <dl class="details"><dt>Ledger quantity</dt><dd>{{ snapshot.ledgerQuantity }}</dd>
           <dt>Backed by offers</dt><dd>{{ snapshot.offerBackedQuantity }}</dd>
           <dt>Reserved for builds</dt><dd>{{ snapshot.reservedQuantity }}</dd>
+          <template v-if="snapshot.buyerReservedQuantity"><dt>Reserved for buyers</dt><dd>{{ snapshot.buyerReservedQuantity }}</dd></template>
           <template v-if="snapshot.quarantinedQuantity"><dt>Quarantined in bin</dt><dd>{{ snapshot.quarantinedQuantity }}</dd></template>
           <dt>Available for a new hold</dt><dd>{{ snapshot.availableToHoldQuantity }}</dd></dl>
         <section v-if="snapshot.shortageId" class="warning" aria-label="Shortage evidence">
@@ -159,8 +160,10 @@ async function save() {
             <p>{{ evidence.reason }} · {{ time(evidence.observedAt) }}</p>
             <a :href="countReceiptLink(location.id, evidence.id)">View latest witnessed count</a>
           </template>
-          <p>Choose a project and quantity to release. The shortage stays open for review.</p>
+          <p v-if="!snapshot.customerDemandPriority">Choose a project and quantity to release. The shortage stays open for review.</p>
         </section>
+        <p v-if="snapshot.customerDemandPriority" class="warning">A buyer has an outstanding obligation at this position.
+          Open the buyer’s <a href="#order-discovery">order</a> to review the demand and choose a project hold to release.</p>
         <template v-if="!draft">
           <button ref="createButton" class="primary" :disabled="!ready || !snapshot.availableToHoldQuantity" @click="edit()">Create build hold</button>
           <ul v-if="snapshot.holds.length" class="receipt-lines" aria-label="Project holds">
@@ -171,7 +174,7 @@ async function save() {
                 @click="historyId = historyId === hold.id ? '' : hold.id">Release history</button>
               <HoldReleases v-if="historyId === hold.id" :key="hold.id" :bin="location.id" :position="positionId" :hold="hold.id"
                 :connected="connected" :as-of="snapshot.asOf" @failure="emit('failure', $event)" />
-              <button v-if="hold.remainingQuantity" :data-release="hold.id" :aria-label="'Release pieces from ' + hold.purpose + ' · Hold ID ' + hold.id" :disabled="!ready" @click="edit(hold)">Release pieces</button>
+              <button v-if="hold.remainingQuantity" :data-release="hold.id" :aria-label="'Release pieces from ' + hold.purpose + ' · Hold ID ' + hold.id" :disabled="!ready || snapshot.customerDemandPriority" @click="edit(hold)">Release pieces</button>
             </li>
           </ul>
           <p v-else-if="ready">No build holds recorded for this position.</p>

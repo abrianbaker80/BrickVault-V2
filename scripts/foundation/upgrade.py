@@ -120,6 +120,9 @@ def stage_upgrade(source, output, release=RELEASE):
                     comparable = after.copy()
                     source_version = before["schema_version"]["rows"]
                     target_version = after["schema_version"]["rows"]
+                    if "stock_loss_postings" in before and source_version < 23 <= target_version:
+                        if candidate.sql("SELECT EXISTS (SELECT FROM brickvault.stock_loss_postings WHERE protected_buyer_quantity IS NOT NULL)") == "t":
+                            raise ValueError("A historical loss acquired a buyer quantity that was never recorded.")
                     if "offers" in before and source_version < 16 <= target_version:
                         # The old price had been entered in the purchase currency. Verify that fact
                         # and compare every pre-existing offer column against its original signature.

@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 import re
 from threading import Lock
 
-from inventory_simulator import BOXED, LOOSE, server_for
+from inventory_simulator import BOXED, DEMAND_LOT, DEMAND_SET, LOOSE, server_for
 
 
 ORDERS = "/api/store/v1/orders"
@@ -65,6 +65,22 @@ def store_sale(order_id, ordered_at):
                 line.update(description=LOOSE, quantity=1)
     header["data"]["date_ordered"] = ordered_at.astimezone(timezone.utc).isoformat()
     header["data"]["total_count"] = sum(line["quantity"] for batch in items["data"] for line in batch)
+    return header, items
+
+
+def demand_sale(ordered_at, *, quantity=3, revision=1, status="PAID"):
+    """A fictional customer order with one stable inventory lot on a single receipt position."""
+    if ordered_at.utcoffset() is None or type(quantity) is not int or quantity < 1:
+        raise ValueError("Customer sale requires a known date and a positive whole quantity.")
+    header, items = order_documents(71049)
+    line = items["data"][0][0]
+    line.update(inventory_id=DEMAND_LOT, quantity=quantity, description=BOXED, unit_price="19.5000")
+    line["item"]["no"] = DEMAND_SET
+    items["data"] = [[line]]
+    header["data"].update(date_ordered=ordered_at.astimezone(timezone.utc).isoformat(),
+                          unique_count=1, total_count=quantity, status=status)
+    for doc in (header, items):
+        doc["meta"].update(simulator_revision=revision, simulator_batch_count=1)
     return header, items
 
 
@@ -134,7 +150,11 @@ def main():
                         default="baseline", help="Order 71001 detail and item responses.")
     parser.add_argument("--sale-at", type=datetime.fromisoformat,
                         help="Also list fictional orders 71011 and 71012 with this offset-aware order time.")
+    parser.add_argument("--demand-sale-at", type=datetime.fromisoformat,
+                        help="Also list fictional customer order 71049 at this offset-aware time.")
     args = parser.parse_args()
+    if args.demand_sale_at is not None and args.demand_sale_at.utcoffset() is None:
+        parser.error("Choose a customer sale time with a UTC offset.")
     if args.sale_at is not None and args.sale_at.utcoffset() is None:
         parser.error("--sale-at requires a timestamp with a UTC offset")
     if not 1024 <= args.port <= 65535:
@@ -145,6 +165,9 @@ def main():
         for order_id in (71011, 71012):
             store.record(order_id, filed=False)
             store.set_documents(order_id, *store_sale(order_id, args.sale_at))
+    if args.demand_sale_at is not None:
+        store.record(71049, filed=False)
+        store.set_documents(71049, *demand_sale(args.demand_sale_at))
     if args.scenario != "baseline":
         store.record(71001, filed=True)
         store.record(71003, filed=False)

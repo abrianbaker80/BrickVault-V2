@@ -17,6 +17,8 @@ const observationTests = /market-observations\.spec\.ts$/
 const orderDiscoveryTests = /order-discovery\.spec\.ts$/
 const orderRevisionTests = /order-revisions\.spec\.ts$/
 const lotOwnershipTests = /lot-ownership\.spec\.ts$/
+const customerDemandHistoryTests = /customer-demand-history\.spec\.ts$/
+const customerDemandTests = /customer-demand\.spec\.ts$/
 
 export default defineConfig({
   testDir: './tests',
@@ -27,12 +29,14 @@ export default defineConfig({
   timeout: 45_000,
   reporter: 'list',
   projects: [
-    { name: 'workbench', testIgnore: [setStockTests, observationTests, orderDiscoveryTests, orderRevisionTests, lotOwnershipTests] },
+    { name: 'workbench', testIgnore: [setStockTests, observationTests, orderDiscoveryTests, orderRevisionTests, lotOwnershipTests, customerDemandTests, customerDemandHistoryTests] },
     { name: 'set-stock', testMatch: setStockTests, dependencies: ['workbench'] },
     { name: 'market-observations', testMatch: observationTests },
     { name: 'order-discovery', testMatch: orderDiscoveryTests },
     { name: 'order-revisions', testMatch: orderRevisionTests },
-    { name: 'lot-ownership', testMatch: lotOwnershipTests }
+    { name: 'lot-ownership', testMatch: lotOwnershipTests },
+    { name: 'customer-demand', testMatch: customerDemandTests },
+    { name: 'customer-demand-history', testMatch: customerDemandHistoryTests }
   ],
   use: {
     baseURL: origin.origin,

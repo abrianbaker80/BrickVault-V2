@@ -75,6 +75,8 @@ internal sealed class OfferTargetPreviews(NpgsqlDataSource db)
                         WHERE other.placement_id=b.placement_id)
                     + COALESCE((SELECT sum(h.remaining_quantity) FROM brickvault.current_build_holds h
                         WHERE h.position_id=b.placement_id),0)
+                    + COALESCE((SELECT buyer.quantity FROM brickvault.current_buyer_reservation_totals buyer
+                        WHERE buyer.position_id=b.placement_id),0)
                     + COALESCE((SELECT q.quantity FROM brickvault.current_position_quarantine q
                         WHERE q.position_id=b.placement_id),0),
                 sc.set_contents

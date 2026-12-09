@@ -63,7 +63,8 @@ internal sealed record StockQuarantineRow(Guid Id, int Quantity, int ReleasedQua
 internal sealed record StockQuarantineSnapshot(string Scope, DateTime AsOf, bool Complete, StockRegisterRow Position,
     int PurchaseRevision, bool HasOpenShortage, int OnHandQuantity, int QuarantinedQuantity, int HeldQuantity,
     int OfferBackedQuantity, int SellableQuantity, int AvailableToQuarantineQuantity,
-    IReadOnlyList<StockQuarantineRow> Quarantines, Guid? NextAfter);
+    IReadOnlyList<StockQuarantineRow> Quarantines, Guid? NextAfter,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? BuyerReservedQuantity = null) : IBuyerStockProjection;
 
 internal sealed record StockQuarantineEvidence(string Scope, DateTime AsOf, bool Complete, Guid PositionId,
     LocationRow Location, string ConfirmedLocationCode, Guid CatalogId, int CatalogRevision, CatalogRow RecordedCatalog,
@@ -142,9 +143,9 @@ internal sealed class StockQuarantines(NpgsqlDataSource db)
         await using (var mode = Query(connection, tx, "SET TRANSACTION READ ONLY"))
             await mode.ExecuteNonQueryAsync(token);
         await Migration.CheckWithin(connection, tx, token);
-        var position = (await Rows(connection, tx, "SELECT " + PositionRows.RegisterSelect + "\n" +
+        var position = (await Rows(connection, tx, "SELECT " + PositionRows.RegisterSelect + "," + BuyerStockProjection.Select + "\n" +
             PositionRows.RegisterFrom + "\nWHERE p.id=$1", r => (Row: PositionRows.ReadRegister(r, true),
-                Revision: r.GetInt32(29), Open: r.GetBoolean(31), Held: r.GetInt32(32)), token, positionId)).SingleOrDefault();
+                Revision: r.GetInt32(29), Open: r.GetBoolean(31), Held: r.GetInt32(32), Buyer: r.GetInt32(40)), token, positionId)).SingleOrDefault();
         if (position.Row is null) throw new Fault(404, "unknown_position", "No stock position has that identifier.");
         if (!lossAttribution)
         {
@@ -211,8 +212,8 @@ internal sealed class StockQuarantines(NpgsqlDataSource db)
         var quarantined = layer.QuarantinedQuantity.GetValueOrDefault();
         var sellable = layer.Quantity - quarantined - position.Held;
         return new StockQuarantineSnapshot("position-quarantine", (DateTime)(await clock.ExecuteScalarAsync(token))!, true,
-            position.Row, position.Revision, position.Open, layer.Quantity, quarantined, position.Held, layer.BackedQuantity,
-            sellable, position.Open ? 0 : sellable - layer.BackedQuantity, rows, next);
+            position.Row, position.Revision, position.Open, layer.Quantity, quarantined, position.Held - position.Buyer, layer.BackedQuantity,
+            sellable, position.Open ? 0 : sellable - layer.BackedQuantity, rows, next, BuyerStockProjection.Positive(position.Buyer));
     }
 
     public async Task<StockQuarantineEvidence> Evidence(Guid positionId, Guid? receiptId, Guid? commandId, CancellationToken token, bool recoveries = false, bool partOuts = false)

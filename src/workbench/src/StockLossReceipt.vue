@@ -54,6 +54,7 @@ watch([()=>props.connected,()=>props.asOf,()=>requested.value,()=>quarantineRequ
       <p>{{ page.reason }}</p>
       <dl class="details"><dt>Ledger before posting</dt><dd>{{ page.ledgerQuantityBefore }}</dd><dt>Witnessed count</dt><dd>{{ page.reviewedObservation.countedQuantity }}</dd>
         <dt>Ledger after posting</dt><dd>{{ page.ledgerQuantityAfter }}</dd><dt>Protected build holds</dt><dd>{{ page.protectedProjectQuantity }}</dd>
+        <template v-if="page.protectedBuyerQuantity"><dt>Protected buyer reservations</dt><dd>{{ page.protectedBuyerQuantity }}</dd></template>
         <dt>Offer backing before</dt><dd>{{ page.offerBackedQuantityBefore }}</dd><dt>Offer backing after</dt><dd>{{ page.offerBackedQuantityAfter }}</dd>
         <dt>Original delivery cost</dt><dd>{{ receiptCost(page.receipt.itemCostMinor,page.receipt.currency) }}</dd>
         <template v-if="page.priorDeliveryLossQuantityMode==='active'"><dt>Still missing from earlier postings at that time</dt><dd>{{ page.priorDeliveryLossQuantity }}</dd></template>

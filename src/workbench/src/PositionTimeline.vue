@@ -2,6 +2,7 @@
 import { ref } from 'vue'
 import { api, ApiFailure } from './api'
 import type { PositionTimelinePage, TimelineEvent } from './api'
+import BuyerReservationActivity from './BuyerReservationActivity.vue'
 import StockPositionDetails from './StockPositionDetails.vue'
 import { partOutLink, closureLink, countReceiptLink, lossReceiptLink, draftBackingLink, quarantineLink, recoveryLink } from './countLinks'
 import { time } from './presentation'
@@ -51,6 +52,9 @@ function signed(value: number) { return value > 0 ? '+' + value : String(value) 
       <p v-if="page.hasUndatedEvents" class="undated">Some events have no recorded time. Events follow the purchase revision, newest first.</p>
       <p v-if="!page.events.length && page.complete && !partial && !loading && !error && state === 'ready'" class="muted">
         {{ confirmed.length > 1 ? 'No older events on this page.' : 'No events recorded for this position.' }}</p>
+      <BuyerReservationActivity v-if="page.buyerHistory" :key="id + page.asOf" :first="page.buyerHistory"
+        :state="state" :as-of="page.asOf" :read="async after => (await api.positionTimeline(id,'',undefined,after)).buyerHistory"
+        @failure="emit('failure',$event)" />
       <ol v-if="page.events.length" class="events" aria-label="Stock activity, newest revision first">
         <li v-for="event in page.events" :key="event.kind + '/' + event.id">
           <div class="event-head"><strong>{{ titles[event.kind] }}</strong><small>Revision {{ event.purchaseRevision }} · <time v-if="event.occurredAt" :datetime="event.occurredAt">{{ time(event.occurredAt) }}</time><span v-else>Time not recorded</span></small></div>

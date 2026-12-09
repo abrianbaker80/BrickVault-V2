@@ -140,6 +140,7 @@ const removed = computed(() => {
           <h2>{{ revisionTitle }}</h2>
           <time :datetime="selected.observedAt">{{ time(selected.observedAt) }}</time>
         </header>
+        <a v-if="current" class="demand-link" :href="href() + '/customer-demand'">Customer demand and reservations</a>
         <dl class="summary">
           <div><dt>Provider status</dt><dd>{{ selected.status }}</dd></div>
           <div><dt>Date ordered</dt><dd><time v-if="selected.dateOrdered" :datetime="selected.dateOrdered">{{ time(selected.dateOrdered) }}</time><template v-else>Unknown</template></dd></div>
@@ -205,4 +206,5 @@ const removed = computed(() => {
 .history time { color: var(--muted) }
 .comparison a { display: inline-block; min-height: 24px }
 .lot-evidence { display: inline-block; margin: 0 16px 14px; min-height: 24px; font-size: 13px }
+.demand-link { display: inline-block; margin: 3px 16px 10px; min-height: 24px; font-size: 14px; font-weight: 620 }
 </style>

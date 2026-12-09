@@ -430,6 +430,29 @@ class Instance:
                     GRANT INSERT (id,sequence_no,command_id,order_id,revision,inventory_id,binding_id,state,reason,backing)
                         ON brickvault.sim_order_lot_resolutions TO bv_api;
                 END IF;
+                IF (SELECT max(version) FROM brickvault.schema_version) >= 23 THEN
+                    GRANT SELECT ON brickvault.sim_customer_demand_frontiers, brickvault.sim_customer_demand_events,
+                        brickvault.sim_customer_demand_allocations, brickvault.current_customer_demands,
+                        brickvault.current_buyer_reservations, brickvault.current_buyer_reservation_totals,
+                        brickvault.sim_order_lot_resolutions, brickvault.sim_lot_bindings, brickvault.sim_lot_binding_retirements,
+                        brickvault.current_offer_backing, brickvault.current_placement_stock,
+                        brickvault.position_set_contents, brickvault.current_build_holds, brickvault.current_position_quarantine TO bv_worker;
+                    GRANT SELECT (id,catalog_id,catalog_revision,set_contents) ON brickvault.offers TO bv_worker;
+                    GRANT SELECT (id,revision,integration_eligible) ON brickvault.catalog TO bv_worker;
+                    GRANT SELECT (id,code) ON brickvault.locations TO bv_worker;
+                    GRANT SELECT (id,position_id,resolved_by_command_id) ON brickvault.stock_shortage_cases TO bv_worker;
+                    GRANT SELECT (id,position_id,expected_purchase_revision,counted_quantity) ON brickvault.stock_count_observations TO bv_worker;
+                    GRANT SELECT (id,revision) ON brickvault.purchases TO bv_worker;
+                    GRANT INSERT (order_id,revision) ON brickvault.sim_customer_demand_frontiers TO bv_worker;
+                    GRANT INSERT (id,sequence_no,order_id,revision,inventory_id,binding_id,state,reason,required_quantity,protected_quantity)
+                        ON brickvault.sim_customer_demand_events TO bv_worker;
+                    GRANT INSERT (id,sequence_no,order_id,revision,inventory_id,binding_id,state,reason,required_quantity,protected_quantity,
+                        command_id,hold_release_id) ON brickvault.sim_customer_demand_events TO bv_api;
+                    GRANT INSERT (event_id,position_id,quantity,from_offer_quantity) ON brickvault.sim_customer_demand_allocations
+                        TO bv_api,bv_worker;
+                    REVOKE ALL ON FUNCTION brickvault.lock_sim_customer_demand_sources(bigint,integer) FROM PUBLIC;
+                    GRANT EXECUTE ON FUNCTION brickvault.lock_sim_customer_demand_sources(bigint,integer) TO bv_api,bv_worker;
+                END IF;
             END $grants$;
             COMMIT;
         """,

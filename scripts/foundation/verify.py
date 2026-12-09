@@ -362,6 +362,13 @@ def migration_test(s):
         "A failed ownership migration changed the prior order database.",
     )
     s.sql("DROP TABLE brickvault.sim_order_lot_resolutions", db, "bv_migrator")
+    s.migrate(db, to=22)
+    s.sql("CREATE TABLE brickvault.sim_customer_demand_allocations(test boolean)", db, "bv_migrator")
+    expected_failure(lambda: s.migrate(db))
+    require(s.sql("SELECT max(version) FROM brickvault.schema_version", db) == "22"
+            and s.sql("SELECT to_regclass('brickvault.sim_customer_demand_events') IS NULL", db) == "t"
+            and s.sql(inspect, db) == expected, "A failed demand migration changed the previous schema.")
+    s.sql("DROP TABLE brickvault.sim_customer_demand_allocations", db, "bv_migrator")
     s.migrate(db)
     s.grants(db)
     require(
@@ -375,11 +382,11 @@ def migration_test(s):
     )
     expected_failure(lambda: s.migrate(db))
     require(
-        s.sql("SELECT count(*) FROM brickvault.schema_version", db) == "22",
+        s.sql("SELECT count(*) FROM brickvault.schema_version", db) == "23",
         "Version ledger changed unexpectedly.",
     )
     print(
-        "Migrations through v22, interrupted upgrade rollback, checksum rejection: passed.",
+        "Migrations through v23, interrupted upgrade rollback, checksum rejection: passed.",
         flush=True,
     )
 
@@ -467,6 +474,10 @@ def qualify_staged_upgrade(lab, port, source_version):
                     (request_id,order_id,status,reason,stage,simulator_revision,header_simulator_revision)
                     VALUES ('{order_read}',71001,'review','unavailable','items',4,4);
             """, role="bv_worker")
+        if source_version == 22:
+            from verify_customer_demand import seed_prior_custody, seed_prior_loss
+            seed_prior_custody(original)
+            prior_loss = seed_prior_loss(original, records[0])
         expected_failure(lambda: stage_upgrade(original, output))
         require(not output.exists(), "Running source created a staged directory.")
     finally:
@@ -476,7 +487,7 @@ def qualify_staged_upgrade(lab, port, source_version):
         qualify_windows_pg_stop(original)
     stage_upgrade(original, output)
     candidate = Instance(output / "instance")
-    for inst, schema in ((candidate, "22"), (original, str(source_version))):
+    for inst, schema in ((candidate, "23"), (original, str(source_version))):
         inst.pg_start()
         try:
             require(
@@ -488,6 +499,10 @@ def qualify_staged_upgrade(lab, port, source_version):
                 inst.sql(query, role="bv_api") == "OLD-01",
                 "Upgrade lost a baseline location.",
             )
+            if source_version == 22:
+                check = " AND protected_buyer_quantity IS NULL" if inst is candidate else ""
+                require(inst.sql(f"SELECT lost_quantity=1{check} FROM brickvault.stock_loss_postings WHERE id='{prior_loss}'",
+                                 role="bv_api") == "t", "Historical loss receipt changed during upgrade.")
             if inst is candidate and source_version >= 3:
                 offer_currency = "IQD" if source_version >= 16 else basis
                 was_verified = "true" if source_version >= 16 else "false"
@@ -593,6 +608,9 @@ def qualify_staged_upgrade(lab, port, source_version):
                 """) == "t", "Upgrade lost the original withdrawal receipt or restored its withdrawn backing.")
         finally:
             inst.pg_stop()
+    if source_version == 22:
+        from verify_customer_demand import verify_prior_custody
+        verify_prior_custody(candidate, Browser, poll)
     print(
         f"Stopped schema-{source_version} instance upgraded independently; original database retained its records.",
         flush=True,
@@ -943,12 +961,14 @@ def verify(port):
     qualify_listener_probe()
     with keep_verifier_awake(), tempfile.TemporaryDirectory(prefix="bv-m2-qualification-") as tmp:
         lab = Path(tmp)
-        for source_version in range(2, 22):
+        for source_version in range(2, 23):
             qualify_staged_upgrade(lab, port, source_version)
         from verify_pooled_offers import qualify_set_workspace
         qualify_set_workspace(lab, port, init, Browser, run_workbench_tests, poll)
         from verify_lot_ownership import qualify_lot_workspace
         qualify_lot_workspace(lab, port, init, Browser, run_workbench_tests)
+        from verify_customer_demand import qualify_customer_demand
+        qualify_customer_demand(lab, port, init, Browser, run_workbench_tests)
         from verify_withdrawals import verify_legacy_allocation
         legacy = init(lab / "legacy-withdrawal", lab / "legacy-keys", port)
         try:

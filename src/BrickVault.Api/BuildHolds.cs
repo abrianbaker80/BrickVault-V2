@@ -63,7 +63,7 @@ internal sealed class BuildHolds(NpgsqlDataSource db)
         new(409, "revision_conflict", "This purchase has changed. Reload the selected position and confirm the hold action.");
 
     public async Task<StockHoldPositionSnapshot> Snapshot(Guid locationId, Guid positionId, Guid? after, int limit,
-        CancellationToken token, Guid? commandId = null, bool quarantine = false)
+        CancellationToken token, Guid? commandId = null, bool quarantine = false, bool buyerDemand = false)
     {
         RequirePage(limit, after, commandId);
         await using var connection = await db.OpenConnectionAsync(token);
@@ -78,7 +78,9 @@ internal sealed class BuildHolds(NpgsqlDataSource db)
                  ORDER BY n.expected_purchase_revision DESC LIMIT 1),
                 buy.reference,d.reference,p.catalog_revision,c.id,c.revision,c.item_type,c.item_number,c.variant,c.name,
                 c.color_id,c.color_state,c.condition,c.completeness,c.source,c.license,c.mapping,c.integration_eligible,
-                COALESCE((SELECT q.quantity FROM brickvault.current_position_quarantine q WHERE q.position_id=p.id),0)
+                COALESCE((SELECT q.quantity FROM brickvault.current_position_quarantine q WHERE q.position_id=p.id),0),
+                COALESCE((SELECT b.quantity FROM brickvault.current_buyer_reservation_totals b WHERE b.position_id=p.id),0),
+                EXISTS (SELECT 1 FROM brickvault.customer_priority_positions b WHERE b.position_id=p.id)
             FROM brickvault.current_placement_stock p
             JOIN brickvault.locations l ON l.id=p.location_id
             JOIN brickvault.purchases buy ON buy.id=p.purchase_id
@@ -90,7 +92,7 @@ internal sealed class BuildHolds(NpgsqlDataSource db)
                 Purchase: r.GetGuid(5), Revision: r.GetInt32(6), Ledger: r.GetInt32(7), Backed: r.GetInt32(8),
                 Reserved: r.GetInt32(9), Eligible: r.GetBoolean(10), Shortage: Optional<Guid>(r, 11), Latest: Optional<Guid>(r, 12),
                 PurchaseRef: r.GetString(13), DeliveryRef: r.GetString(14), CatalogRevision: r.GetInt32(15), CurrentCatalog: References.ReadCatalog(r, 16),
-                Quarantined: r.GetInt32(30)),
+                Quarantined: r.GetInt32(30), BuyerReserved: r.GetInt32(31), BuyerPriority: r.GetBoolean(32)),
             token, positionId, locationId);
         if (positions.Count == 0)
             throw new Fault(404, "unknown_hold_position", "No receipt position with that identifier belongs to this bin.");
@@ -112,13 +114,16 @@ internal sealed class BuildHolds(NpgsqlDataSource db)
             token, positionId, Nullable(NpgsqlDbType.Integer, cursor), limit + 1, Nullable(NpgsqlDbType.Uuid, commandId));
         RequireMatch(holds.Count, commandId);
         if (!quarantine && position.Quarantined > 0) throw StockQuarantines.Upgrade();
+        if (!buyerDemand && (position.BuyerReserved > 0 || position.BuyerPriority))
+            throw new Fault(426, "buyer_demand_client_upgrade_required", "Update Workbench to review named holds and buyer reservations together.");
         var next = Next(holds, limit, h => h.Id);
-        var free = position.Ledger - position.Reserved - position.Quarantined;
-        var available = position.Eligible && position.Shortage is null ? free - position.Backed : 0;
+        var free = position.Ledger - position.Reserved - position.Quarantined - position.BuyerReserved;
+        var available = position.Eligible && position.Shortage is null && !position.BuyerPriority ? free - position.Backed : 0;
         return new StockHoldPositionSnapshot("position-holds", position.AsOf, true, position.Location,
             positionId, position.Purchase, position.Revision, position.PurchaseRef, position.DeliveryRef, position.CatalogRevision,
             position.CurrentCatalog, position.Ledger, position.Backed, position.Reserved,
-            free, available, position.Shortage, position.Latest, holds, next, quarantine ? position.Quarantined : null);
+            free, available, position.Shortage, position.Latest, holds, next, quarantine ? position.Quarantined : null,
+            buyerDemand ? position.BuyerReserved : null, buyerDemand ? position.BuyerPriority : null);
     }
 
     public async Task<StockHoldReleasePage> Releases(Guid locationId, Guid positionId, Guid holdId, Guid? after,

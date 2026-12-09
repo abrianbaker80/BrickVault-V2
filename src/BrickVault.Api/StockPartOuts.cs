@@ -81,7 +81,8 @@ internal sealed record StockPartOutSummary(Guid Id,Guid CommandId,DateTime Recor
     int? SourceItemCostMinor,int? ResidualItemCostMinor,int OutputCount);
 internal sealed record StockPartOutReview(string Scope,DateTime AsOf,bool Complete,StockRegisterRow Position,int PurchaseRevision,
     bool HasOpenShortage,int HeldQuantity,int AvailableQuantity,int RequestedQuantity,bool SelectionAvailable,int? SourceItemCostMinor,
-    string Currency,IReadOnlyList<StockPartOutSummary> PartOuts,Guid? NextAfter);
+    string Currency,IReadOnlyList<StockPartOutSummary> PartOuts,Guid? NextAfter,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? BuyerReservedQuantity = null) : IBuyerStockProjection;
 internal sealed record StockPartOutOutput(Guid LineId,Guid DeliveryId,Guid PositionId,Guid CommandId,Guid CorrelationId,
     CatalogRow RecordedCatalog,LocationRow Location,string ConfirmedLocationCode,int Quantity,int? ItemCostMinor,
     string Disposition,Guid? QuarantineId,
@@ -195,9 +196,9 @@ internal sealed class StockPartOuts(NpgsqlDataSource db)
         await using var connection=await db.OpenConnectionAsync(token);
         await using var tx=await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead,token);
         await BeginRead(connection,tx,token);
-        var positions=await Rows(connection,tx,"SELECT "+PositionRows.RegisterSelect+",transaction_timestamp()\n"+
+        var positions=await Rows(connection,tx,"SELECT "+PositionRows.RegisterSelect+",transaction_timestamp(),"+BuyerStockProjection.Select+"\n"+
             PositionRows.RegisterFrom+"\nWHERE p.id=$1",r=>(Position:PositionRows.ReadRegister(r,true),
-                Revision:r.GetInt32(29),Shortage:r.GetBoolean(31),Held:r.GetInt32(32),AsOf:r.GetDateTime(40)),token,positionId);
+                Revision:r.GetInt32(29),Shortage:r.GetBoolean(31),Held:r.GetInt32(32),AsOf:r.GetDateTime(40),Buyer:r.GetInt32(41)),token,positionId);
         if (positions.Count==0) throw new Fault(404,"unknown_position","No stock position has that identifier.");
         var position=positions.Single();
         var layer=position.Position.Layer;
@@ -229,7 +230,8 @@ internal sealed class StockPartOuts(NpgsqlDataSource db)
             """,r=>new StockPartOutSummary(r.GetGuid(0),r.GetGuid(1),r.GetDateTime(2),r.GetInt32(3),Optional<int>(r,4),
                 Optional<int>(r,5),r.GetInt32(6)),token,positionId,Nullable(NpgsqlDbType.Integer,previous),limit+1);
         return new StockPartOutReview("part-out-review",position.AsOf,true,position.Position,position.Revision,position.Shortage,
-            position.Held,available,quantity,selected,basis,layer.Currency,history,Next(history,limit,row=>row.Id));
+            position.Held-position.Buyer,available,quantity,selected,basis,layer.Currency,history,Next(history,limit,row=>row.Id),
+            BuyerStockProjection.Positive(position.Buyer));
     }
 
     public async Task<StockPartOutEvidence> Evidence(Guid sourcePositionId,Guid? partOutId,Guid? commandId,string? outputAfter,int outputLimit,

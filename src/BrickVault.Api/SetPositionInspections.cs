@@ -114,7 +114,8 @@ internal sealed class SetPositionInspections(NpgsqlDataSource db)
             SELECT transaction_timestamp(),p.purchase_id,b.revision,p.location_id,p.catalog_id,p.catalog_revision,p.quantity,
                 p.quantity-COALESCE((SELECT sum(quantity) FROM brickvault.current_offer_backing WHERE placement_id=p.id),0)
                     -COALESCE((SELECT sum(remaining_quantity) FROM brickvault.current_build_holds WHERE position_id=p.id),0)
-                    -COALESCE((SELECT quantity FROM brickvault.current_position_quarantine WHERE position_id=p.id),0),
+                    -COALESCE((SELECT quantity FROM brickvault.current_position_quarantine WHERE position_id=p.id),0)
+                    -COALESCE((SELECT quantity FROM brickvault.current_buyer_reservation_totals WHERE position_id=p.id),0),
                 EXISTS(SELECT 1 FROM brickvault.stock_shortage_cases WHERE position_id=p.id AND resolved_by_command_id IS NULL),
                 observed.set_contents
             FROM brickvault.current_placement_stock p JOIN brickvault.purchases b ON b.id=p.purchase_id

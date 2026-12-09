@@ -124,11 +124,15 @@ Phase 0 recorded the architecture review. The owner accepted M0 and M1. M2 is in
 
 ## M4 received-order discovery checkpoint
 
-Signed-in Workbench shows the last sighting of distinct simulated received-order IDs, including orders filed while the collector was offline. Each on-demand scan records both filing scopes independently. Selecting a discovered ID opens its [accepted order contents](../verification/m4-order-revisions.md), including dated amendments and the last accepted revision during an incomplete read. A [dated lot binding](../verification/m4-lot-ownership.md) links an accepted order line to the local offer and its receipt positions. Order scheduling, live provider revalidation, and the buyer-priority workflow remain open. [Order discovery](../verification/m4-order-discovery.md) · [Buyer demand and named holds](https://github.com/abrianbaker80/BrickVault-V2/issues/49)
+Signed-in Workbench shows the last sighting of distinct simulated received-order IDs, including orders filed while the collector was offline. Each on-demand scan records both filing scopes independently. Selecting a discovered ID opens its [accepted order contents](../verification/m4-order-revisions.md), including dated amendments and the last accepted revision during an incomplete read. A [dated lot binding](../verification/m4-lot-ownership.md) links an accepted order line to the local offer and its receipt positions. Order scheduling and live provider revalidation remain open. [Order discovery](../verification/m4-order-discovery.md) · [Buyer demand and named holds](https://github.com/abrianbaker80/BrickVault-V2/issues/49)
+
+## M4 customer reservation checkpoint
+
+A trusted simulated order can create a buyer obligation against a dated sale lot. Workbench identifies the units reserved, the units still needed and the source positions. A witness can record a lower quantity while both named build holds remain in place. The operator can choose a specific partial release and see how much it contributes to the buyer. Live provider qualification and shipping custody are tracked separately. [Customer reservation example](../verification/m4-customer-demand.md)
 
 ## M4 inventory observation checkpoint
 
-The first simulator workflow records available and stockroom A inventory separately. Signed-in Workbench identifies each lot by its store ID, shows the most recent complete sweep and preserves what was read during later incomplete attempts. Actual store reads, offer bindings, order-demand qualification and publication remain open. [Simulator workflow](../verification/m4-inventory-observations.md) · [Live lot comparison](https://github.com/abrianbaker80/BrickVault-V2/issues/56)
+The first simulator workflow records available and stockroom A inventory separately. Signed-in Workbench identifies each lot by its store ID, shows the most recent complete sweep and preserves what was read during later incomplete attempts. Actual store reads, live offer-binding qualification and publication remain open. [Simulator workflow](../verification/m4-inventory-observations.md) · [Live lot comparison](https://github.com/abrianbaker80/BrickVault-V2/issues/56)
 
 ## M3 receiving checkpoint
 

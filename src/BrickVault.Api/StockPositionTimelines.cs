@@ -15,7 +15,8 @@ internal sealed record StockPositionTimelineEvent(string Kind, Guid Id, Guid Com
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? TransformationId = null);
 internal sealed record StockPositionTimeline(string Scope, DateTime AsOf, bool Complete, bool HasUndatedEvents, Guid PositionId,
     Guid PurchaseId, Guid OriginPlacementId, Guid DeliveryId, LocationRow Location,
-    string? NextAfter, IReadOnlyList<StockPositionTimelineEvent> Events, StockRegisterRow Position);
+    string? NextAfter, IReadOnlyList<StockPositionTimelineEvent> Events, StockRegisterRow Position,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BuyerReservationHistory? BuyerHistory = null);
 
 internal sealed record StockTimelineAtPosition(Guid PositionId, StockPositionTimelineEvent Event);
 
@@ -135,7 +136,7 @@ internal sealed class StockPositionTimelines(NpgsqlDataSource db)
         )
         """;
 
-    public async Task<StockPositionTimeline> Read(Guid positionId, string? after, int limit, CancellationToken token, bool withdrawals = false, bool quarantine = false, bool closures = false, bool recoveries = false, bool partOuts = false)
+    public async Task<StockPositionTimeline> Read(Guid positionId, string? after, int limit, CancellationToken token, bool withdrawals = false, bool quarantine = false, bool closures = false, bool recoveries = false, bool partOuts = false, bool buyerHistory = false, string? buyerAfter = null)
     {
         if (limit is < 1 or > 100)
             throw new Fault(400, "invalid_timeline_page", "Choose a timeline page size between 1 and 100.");
@@ -175,7 +176,8 @@ internal sealed class StockPositionTimelines(NpgsqlDataSource db)
             next = $"{positionId:N}.{rows[^1].Event.Kind}.{rows[^1].Event.Id:N}";
         }
         return new StockPositionTimeline("position-timeline", metadata.AsOf, true, metadata.HasUndatedEvents, positionId,
-            position.Layer.PurchaseId, position.OriginPlacementId, position.Layer.DeliveryId, position.Location, next, rows.Select(r => r.Event).ToList(), position);
+            position.Layer.PurchaseId, position.OriginPlacementId, position.Layer.DeliveryId, position.Location, next, rows.Select(r => r.Event).ToList(), position,
+            await BuyerReservationHistory.Read(connection, tx, positionId, null, buyerAfter, limit, buyerHistory, token));
     }
 
     internal static Task<List<StockTimelineAtPosition>> ReadEvents(NpgsqlConnection connection, NpgsqlTransaction tx,
