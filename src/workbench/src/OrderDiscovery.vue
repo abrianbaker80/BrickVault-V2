@@ -120,9 +120,10 @@ function coverage(scope: OrderDiscoverySweepSummary['scopes'][number]) {
             <tbody>
               <tr v-for="order in result.orders" :key="order.orderId">
                 <th scope="row"><a :href="'#order-discovery/' + order.orderId">{{ order.orderId }}</a></th>
-                <td><time :datetime="order.lastSeenAt">{{ time(order.lastSeenAt) }}</time></td>
-                <td>{{ order.filed ? 'Filed' : 'Unfiled' }}</td>
+                <td><span class="mobile-label" aria-hidden="true">Last seen</span><time :datetime="order.lastSeenAt">{{ time(order.lastSeenAt) }}</time></td>
+                <td><span class="mobile-label" aria-hidden="true">Filing at last sighting</span>{{ order.filed ? 'Filed' : 'Unfiled' }}</td>
                 <td v-if="order.contents">
+                  <span class="mobile-label" aria-hidden="true">Order contents</span>
                   {{ order.contents.acceptedRevision === null ? 'Awaiting first accepted contents' : 'Accepted revision ' + order.contents.acceptedRevision }}
                   <strong v-if="order.contents.openReview" class="review-state">Needs review</strong>
                 </td>
@@ -142,9 +143,10 @@ function coverage(scope: OrderDiscoverySweepSummary['scopes'][number]) {
 
 <style scoped>
 .order-discovery { overflow-wrap: anywhere }
-.contents-filter { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 17px }
+.contents-filter { display: grid; gap: 6px; max-width: 22rem; margin: 12px 17px }
 .contents-filter select { max-width: 100% }
 .review-state { display: block; color: #81420d }
+.mobile-label { display: none }
 .sweeps { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-bottom: 16px }
 .sweep-times, .paging { display: flex; flex-wrap: wrap; gap: 6px 14px; border-top: 1px solid var(--line); padding: 12px 17px }
 .sweep-times, .order-note, .muted { color: var(--muted); font-size: 13px }
@@ -159,8 +161,13 @@ thead th:first-child { width: 28% }
 tbody th { color: var(--ink); background: none; font-size: 13px; letter-spacing: normal; font-variant-numeric: tabular-nums }
 tbody a { color: var(--ink); display: inline-block; min-height: 24px; padding-block: 3px }
 @media (max-width: 900px) { .sweeps { grid-template-columns: minmax(0, 1fr) } }
-@media (max-width: 480px) {
-  th, td { padding-inline: 8px }
+@media (max-width: 600px) {
+  .table-wrap table, .table-wrap tbody { display: block }
+  .table-wrap thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
+  tbody tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; padding: 12px 17px; border-top: 1px solid var(--line) }
+  tbody th, tbody td { padding: 0; border: 0 }
+  tbody th, tbody td:last-child { grid-column: 1 / -1 }
+  .mobile-label { display: block; margin-bottom: 2px; font-size: 12px; font-weight: 600; color: var(--muted) }
   .scope-coverage div { padding-inline: 8px }
 }
 </style>
