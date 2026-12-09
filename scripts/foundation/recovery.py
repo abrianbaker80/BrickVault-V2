@@ -92,6 +92,7 @@ ADDED_COLUMNS = {
         "stock_loss_recoveries": ("set_contents", "result_position_id"),
         "offers": ("set_contents",),
     },
+    23: {"stock_loss_postings": ("protected_buyer_quantity",)},
 }
 
 

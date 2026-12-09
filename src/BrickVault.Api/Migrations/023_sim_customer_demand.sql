@@ -35,6 +35,8 @@ CREATE TABLE brickvault.sim_customer_demand_allocations (
     PRIMARY KEY (event_id,position_id)
 );
 
+CREATE INDEX sim_customer_demand_position_history ON brickvault.sim_customer_demand_allocations (position_id,event_id);
+
 CREATE VIEW brickvault.current_customer_demands AS
 SELECT DISTINCT ON (order_id,inventory_id) * FROM brickvault.sim_customer_demand_events
 ORDER BY order_id,inventory_id,sequence_no DESC;

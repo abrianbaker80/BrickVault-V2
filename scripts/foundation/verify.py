@@ -475,8 +475,9 @@ def qualify_staged_upgrade(lab, port, source_version):
                     VALUES ('{order_read}',71001,'review','unavailable','items',4,4);
             """, role="bv_worker")
         if source_version == 22:
-            from verify_customer_demand import seed_prior_custody
+            from verify_customer_demand import seed_prior_custody, seed_prior_loss
             seed_prior_custody(original)
+            prior_loss = seed_prior_loss(original, records[0])
         expected_failure(lambda: stage_upgrade(original, output))
         require(not output.exists(), "Running source created a staged directory.")
     finally:
@@ -498,6 +499,10 @@ def qualify_staged_upgrade(lab, port, source_version):
                 inst.sql(query, role="bv_api") == "OLD-01",
                 "Upgrade lost a baseline location.",
             )
+            if source_version == 22:
+                check = " AND protected_buyer_quantity IS NULL" if inst is candidate else ""
+                require(inst.sql(f"SELECT lost_quantity=1{check} FROM brickvault.stock_loss_postings WHERE id='{prior_loss}'",
+                                 role="bv_api") == "t", "Historical loss receipt changed during upgrade.")
             if inst is candidate and source_version >= 3:
                 offer_currency = "IQD" if source_version >= 16 else basis
                 was_verified = "true" if source_version >= 16 else "false"

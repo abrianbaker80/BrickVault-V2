@@ -24,7 +24,9 @@ internal sealed partial class CustomerDemand
                 OR EXISTS (SELECT FROM brickvault.current_offer_backing s WHERE s.offer_id=b.offer_id AND s.placement_id=ANY($2))
                 OR EXISTS (SELECT FROM brickvault.current_buyer_reservations r WHERE r.offer_id=b.offer_id AND r.position_id=ANY($2)))
             ORDER BY (SELECT min(e.sequence_no) FROM brickvault.sim_customer_demand_events e WHERE e.order_id=d.order_id
-                AND e.inventory_id=d.inventory_id AND e.binding_id=d.binding_id AND e.state='active'),d.order_id,d.inventory_id
+                AND e.inventory_id=d.inventory_id AND e.binding_id=d.binding_id AND e.state='active'
+                AND e.sequence_no>COALESCE((SELECT max(c.sequence_no) FROM brickvault.sim_customer_demand_events c
+                    WHERE c.order_id=d.order_id AND c.inventory_id=d.inventory_id AND c.state='cancelled'),0)),d.order_id,d.inventory_id
             """, row => (Order: row.GetInt64(0), Lot: row.GetInt64(1)), token, changedOrder, positions.ToArray());
 
         foreach (var (orderId, lotId) in waiting)

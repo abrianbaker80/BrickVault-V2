@@ -4,7 +4,7 @@ Open **Order discovery**, choose the current accepted revision, and follow **Cus
 
 A trusted open order reserves available stock when its revision is accepted. A repeat read preserves the original reservation. Workbench uses the dated lot identity and checks the receipt stock currently available. Uncertain order or item evidence stays visible for review. A stock count records what the operator saw. Posting an actual loss is a separate decision.
 
-When a pre-pick cancellation or a confirmed decrease frees a receipt position, BrickVault checks other accepted buyer lines already waiting for that stock. An affected order can gain coverage while retaining its original intake receipt. A cancellation after picking keeps its reservation under review until custody can be verified.
+When a pre-pick cancellation or a confirmed decrease frees a receipt position, BrickVault checks other accepted buyer lines already waiting for that stock. BrickVault visits waiting lines in the order their current obligations were first accepted. An affected order can gain coverage while retaining its original intake receipt. A cancellation after picking keeps its reservation under review until custody can be verified.
 
 ## A buyer and two existing builds
 

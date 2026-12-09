@@ -174,6 +174,36 @@ def seed_prior_custody(instance):
         """, role="bv_worker")
 
 
+def seed_prior_loss(instance, purchase):
+    count, observation, command, posting = (uuid4() for _ in range(4))
+    instance.sql(f"""
+        BEGIN;
+        INSERT INTO brickvault.stock_count_observations(id,command_id,purchase_id,position_id,location_id,location_code,
+            expected_purchase_revision,counted_quantity,reason)
+            SELECT '{observation}','{count}',p.purchase_id,p.id,p.location_id,p.location_code,b.revision,0,'Empty shelf'
+            FROM brickvault.current_placement_stock p JOIN brickvault.purchases b ON b.id=p.purchase_id
+            WHERE p.purchase_id='{purchase}' AND p.location_code='NEW-02';
+        INSERT INTO brickvault.commands(command_id,kind,digest,entity_id,revision,correlation_id)
+            SELECT '{count}','count',decode(repeat('00',32),'hex'),id,expected_purchase_revision+1,gen_random_uuid()
+            FROM brickvault.stock_count_observations WHERE id='{observation}';
+        INSERT INTO brickvault.audit(command_id,actor) VALUES ('{count}','operator');
+        COMMIT;
+        BEGIN;
+        INSERT INTO brickvault.stock_loss_postings(id,command_id,purchase_id,position_id,location_id,location_code,case_id,
+            observation_id,expected_purchase_revision,reason)
+            SELECT '{posting}','{command}',n.purchase_id,n.position_id,n.location_id,n.location_code,s.id,n.id,
+                n.expected_purchase_revision+1,'Confirmed empty shelf'
+            FROM brickvault.stock_count_observations n JOIN brickvault.stock_shortage_cases s ON s.position_id=n.position_id
+            WHERE n.id='{observation}' AND s.resolved_by_command_id IS NULL;
+        INSERT INTO brickvault.commands(command_id,kind,digest,entity_id,revision,correlation_id)
+            SELECT '{command}','stock-loss',decode(repeat('00',32),'hex'),id,expected_purchase_revision+1,gen_random_uuid()
+            FROM brickvault.stock_loss_postings WHERE id='{posting}';
+        INSERT INTO brickvault.audit(command_id,actor) VALUES ('{command}','operator');
+        COMMIT;
+    """, role="bv_migrator")
+    return posting
+
+
 def verify_prior_custody(candidate, browser, poll):
     start(candidate)
     try:
