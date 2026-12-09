@@ -66,6 +66,8 @@
 
 ## M2 isolated technical foundation
 
+- Workbench verification can run the API tests and selected Firefox workflows during development. A protected merge with matching pull-request evidence gets a startup and operator sign-in check. [Workbench test cadence](docs/verification/m2-foundation.md#choose-checks-for-a-change)
+
 - Protected private request and response fields in gateway diagnostics when a response is interrupted. The service still records the operational warning.
 
 - Dedicated backup and restore qualification runs at major milestones. Routine releases keep product and staged rollback checks. Before a database migration, the controller verifies and retains a local encrypted point and queues it for normal nightly publication. [Hosted backup operations](docs/verification/m2-hosted-backups.md)

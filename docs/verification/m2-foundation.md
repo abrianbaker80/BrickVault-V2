@@ -27,8 +27,19 @@ try {
     if ($IsWindows) { npx playwright install firefox }
     else { npx playwright install --with-deps firefox }
 } finally { Pop-Location }
-Invoke-Foundation verify --port 25440
 ```
+
+## Choose checks for a change
+
+During development, run the API tests and the Firefox workflows affected by the edit. For example, the following command checks the order list and order detail on isolated PostgreSQL and HTTPS instances.
+
+```powershell
+Invoke-Foundation verify --profile focused --project order-discovery --project order-revisions --port 25440
+```
+
+Use `Invoke-Foundation verify --help` for supported projects. Run `Invoke-Foundation verify --profile routine --port 25440` before merging a change to shared business rules, schemas, runtime code or the verification system. Documentation-only work uses the repository checks. An unclassified code change receives the full routine suite.
+
+After merge, the hosted workflow checks for a successful run on the associated pull request whose tested Git tree matches the merged files. With matching evidence it builds the merged release and runs `Invoke-Foundation verify --profile smoke --port 25440` to start the application and verify operator sign-in. Missing or different evidence sends a product change through the full routine suite. Documentation-only changes do not produce a new Workbench release. To qualify and package a particular revision explicitly, use the manual M2 foundation workflow.
 
 `verify` uses the routine profile by default. Choose nine available consecutive ports below the host's ephemeral TCP port range. The routine profile exercises authenticated HTTPS, retries, worker recovery, permissions, staged migrations and rollback, xUnit, Firefox Workbench flows, credential rotation, cookie expiry, expired-only worker deletion, surviving sessions and audit, repeat grant refresh, isolation between workspaces and guest LAN access. Both the HTTPS client and the browser verify the instance certificate. Each test browser profile receives the public CA for that instance. [Qualification entry point](../../scripts/foundation/verify.py) · [Playwright browser installation](https://playwright.dev/docs/browsers)
 

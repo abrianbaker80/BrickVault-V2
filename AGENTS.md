@@ -24,6 +24,8 @@ Define the assignment's objective, writable paths, verification and stop conditi
 
 ## Issues, protection and checkpoints
 
+Use repository checks for documentation and fast API tests plus the affected browser workflows while editing Workbench. Before merge, run the full product suite for shared behavior, migrations, verification code and unclassified product changes. After merge, use the startup and sign-in check when GitHub verifies prior qualification on the exact integrated tree. [Workbench test cadence](docs/verification/m2-foundation.md#choose-checks-for-a-change)
+
 Routine releases use the nightly offsite backup schedule and retain product, migration and staged rollback checks. Before a migration or bulk data change, record a fresh locally verified encrypted capture and retain the matching rollback state. Scheduled publication keeps its normal provider and integrity checks. Run dedicated backup tests, provider recovery checks and restore drills at major milestone checkpoints. [Backup and release cadence](docs/verification/m2-hosted-backups.md#routine-releases-and-changes-to-stored-data)
 
 Manage routine authorized GitHub and documentation work. Open or reuse the milestone and issue, then link requirements, branch, pull request, reviewed commit, independent review, local checks and hosted CI. Keep the plan, matrix, decision register and changelog accurate.
