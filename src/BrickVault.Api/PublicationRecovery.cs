@@ -21,6 +21,12 @@ internal sealed partial class Publication
         return new(id, writes);
     }
 
+    internal async Task<Guid> IdentifySimulator(int port, CancellationToken token)
+    {
+        using var store = new SimulatedStoreClient(port, new MarketplaceAdmission(db));
+        return (await ReadStoreCheckpoint(store, token)).StoreId;
+    }
+
     internal async Task<object> QualifyRestoredPublisher(int port, CancellationToken token)
     {
         var reason = Environment.GetEnvironmentVariable("BV_PUBLICATION_RECOVERY_REASON");
@@ -34,10 +40,10 @@ internal sealed partial class Publication
         var admission = new MarketplaceAdmission(db);
         using var store = new SimulatedStoreClient(port, admission);
         var before = await ReadStoreCheckpoint(store, token);
-        using var orders = new SimulatedOrderClient(port, admission);
+        using var orders = new SimulatedOrderClient(port, admission, MarketplaceCallKind.Confirmation);
         var scan = await new OrderDiscovery(db).Discover(Guid.NewGuid(), orders, token);
         var snapshot = await new PublicationWire(store).Read(token);
-        if (scan.Status != "complete" || snapshot.Failure is not null ||
+        if (scan.Status != "complete" || snapshot.Failure is not null || snapshot.StoreId != before.StoreId ||
             await OpenOrders(connection, tx, scan.Id, token) || await ReadStoreCheckpoint(store, token) != before)
             throw new StartupFault("restore_marketplace_evidence_incomplete");
 

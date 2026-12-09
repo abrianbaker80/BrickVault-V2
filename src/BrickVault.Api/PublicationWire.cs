@@ -8,7 +8,8 @@ internal sealed record PublicationObservation(IReadOnlyList<PublicationListing> 
 
 internal sealed class PublicationWire(SimulatedStoreClient client)
 {
-    internal async Task<PublicationObservation> Read(CancellationToken token, MarketplaceCallKind kind = MarketplaceCallKind.Confirmation)
+    internal async Task<PublicationObservation> Read(CancellationToken token, MarketplaceCallKind kind = MarketplaceCallKind.Confirmation,
+        Guid? expectedStore = null)
     {
         var rows = new List<PublicationListing>();
         Guid? storeId = null;
@@ -39,6 +40,8 @@ internal sealed class PublicationWire(SimulatedStoreClient client)
                     rows.AddRange(scoped);
                     if (meta.TryGetProperty("simulator_id", out var value) && value.ValueKind == JsonValueKind.String &&
                         value.TryGetGuid(out var id) && id != Guid.Empty) storeId = id;
+                    if (storeId is null || expectedStore.HasValue && expectedStore != storeId)
+                        return new([], "simulator_identity_unverified", null);
                 }
                 else if (!scoped.Select(PublicationRules.Digest).Order().SequenceEqual(rows.Where(lot => lot.ProviderScope == scope)
                     .Select(PublicationRules.Digest).Order())) return new(rows, "inventory_coverage_changed", null);
@@ -60,13 +63,13 @@ internal sealed class PublicationWire(SimulatedStoreClient client)
         scopes.EnumerateArray().Select(scope => scope.GetString()).ToHashSet().SetEquals(["Y", "S", "B", "C", "N", "R"]);
 
     internal async Task<(PublicationOutcome Outcome, DateTime? NextEligibleAt)> Write(string operation,
-        PublicationListing? before, PublicationListing? desired, int? delta, CancellationToken token)
+        PublicationListing? before, PublicationListing? desired, int? delta, Guid storeId, CancellationToken token)
     {
         var method = operation switch { "create" => HttpMethod.Post, "delete" => HttpMethod.Delete, _ => HttpMethod.Put };
         var path = before?.InventoryId is { } id ? "inventories/" + id : "inventories";
         var payload = operation == "delete" ? null : JsonSerializer.SerializeToUtf8Bytes(
             Payload(operation, before, desired!, delta), Wire.Json);
-        var reply = await client.Send(method, path, payload, MarketplaceCallKind.Background, token);
+        var reply = await client.Send(method, path, payload, MarketplaceCallKind.Background, token, storeId);
         int? meta = null;
         string? returned = null;
         if (reply.Bytes is { } bytes)
@@ -82,14 +85,24 @@ internal sealed class PublicationWire(SimulatedStoreClient client)
             }
             catch (Exception e) when (e is JsonException or InvalidOperationException or FormatException or KeyNotFoundException) { }
         }
-        var definitive = reply.StatusCode is 400 or 401 or 403 or 404 or 409 or 422 or 429 && meta == reply.StatusCode &&
-                         reply.Failure is null or "throttled";
-        var code = !reply.Sent ? reply.Failure ?? "not-sent" : definitive ? "rejected" :
-            reply.Failure is not null ? "uncertain-response" :
-            operation == "delete" && reply.StatusCode == 204 ? "acknowledged" :
-            reply.StatusCode is 200 or 201 && meta == reply.StatusCode && returned is not null ? "acknowledged" :
-            "uncertain-response";
+        var code = ClassifyReceipt(operation, before?.InventoryId, reply, meta, returned);
         return (new(code, reply.StatusCode, meta, reply.Sent, returned), reply.NextEligibleAt);
+    }
+
+    internal static string ClassifyReceipt(string operation, string? expectedId, MarketplaceHttpResult reply, int? meta, string? returned)
+    {
+        var definitive = reply.StatusCode is 400 or 401 or 403 or 404 or 409 or 412 or 422 or 429 && meta == reply.StatusCode &&
+                         reply.Failure is null or "throttled";
+        if (!reply.Sent) return reply.Failure ?? "not-sent";
+        if (definitive) return "rejected";
+        if (reply.Failure is not null) return "uncertain-response";
+        var acknowledged = operation switch
+        {
+            "create" => reply.StatusCode == 201 && meta == 201 && returned is not null,
+            "delete" => reply.StatusCode == 204 && reply.Bytes is not { Length: > 0 } && meta is null && returned is null,
+            _ => reply.StatusCode == 200 && meta == 200 && returned is not null && returned == expectedId
+        };
+        return acknowledged ? "acknowledged" : "uncertain-response";
     }
 
     internal static PublicationListing Listing(JsonElement row)

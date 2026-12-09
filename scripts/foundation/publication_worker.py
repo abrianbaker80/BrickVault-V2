@@ -3,6 +3,7 @@
 import json
 import subprocess
 import time
+import uuid
 
 from instance import DOTNET, NO_WINDOW, Instance, execute, write_private
 
@@ -39,12 +40,18 @@ def configure_publication(instance, port=None):
                 raise ValueError("Choose an unprivileged simulator port.")
             current = Instance(instance.path)
             recovery = current.config.get("publicationRecovery")
-            target = {"simulatorPort": port}
+            identity = str(uuid.UUID(execute([DOTNET, current.path / "release/BrickVault.Api.dll", "identify-publication-simulator",
+                                              "--port", str(port)], env=current.app_env("bv_worker"), cwd=current.path / "release")))
+            target = {"simulatorPort": port, "storeId": identity}
             if recovery is not None:
                 proof = recovery.get("proof")
-                if not proof or proof["simulatorPort"] != port:
+                if not proof or proof["simulatorPort"] != port or proof["storeId"] != identity:
                     raise ValueError("Qualify the restored publisher for this simulator before enabling it.")
-                target.update(generation=recovery["generation"], storeId=proof["storeId"])
+                target["generation"] = recovery["generation"]
+            elif current.config.get("publicationStoreId", identity) != identity:
+                raise ValueError("The simulator does not match the store previously commissioned for this instance.")
+            current.config["publicationStoreId"] = identity
+            current.save()
             write_private(settings, json.dumps(target))
 
 

@@ -19,6 +19,12 @@ try
         return 0;
     }
     await Migration.Check(db, token);
+    if (args is ["identify-publication-simulator", "--port", var identifyPort])
+    {
+        if (!PositiveNumber(identifyPort, 1024, 65535, out var port)) throw new StartupFault("invalid_simulator_port");
+        Console.WriteLine(await new Publication(db).IdentifySimulator(port, token));
+        return 0;
+    }
     if (args is ["qualify-restored-publisher", "--port", var recoveryPort])
     {
         if (!PositiveNumber(recoveryPort, 1024, 65535, out var port)) throw new StartupFault("invalid_simulator_port");

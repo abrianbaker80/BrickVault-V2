@@ -19,17 +19,29 @@ internal sealed partial class Publication
             var intent = await Select(connection, selected, token);
             if (intent is null) return new(selected, "idle", 3);
             using var simulator = new SimulatedStoreClient(port, new MarketplaceAdmission(db));
-            if (expectedStore is not null && (await ReadStoreCheckpoint(simulator, token)).StoreId != expectedStore)
-                return new(intent.Id, "recovery_store_changed", 30);
+            // The operator-pinned identity follows this attempt across each inventory read and the conditional send.
             var wire = new PublicationWire(simulator);
-            using var orders = new SimulatedOrderClient(port, new MarketplaceAdmission(db));
+            using var orders = new SimulatedOrderClient(port, new MarketplaceAdmission(db), MarketplaceCallKind.Confirmation);
             if (intent.RefreshRequested && intent.Reason is "inspect_settlement" or "close_settlement")
                 return await Settle(connection, intent, simulator, wire, orders, token);
-            if (intent.RefreshRequested) return await Review(connection, intent, wire, orders, token);
+            if (intent.RefreshRequested) return await Review(connection, intent, wire, orders, expectedStore, token);
 
             var orderScan = await new OrderDiscovery(db).Discover(Guid.NewGuid(), orders, token);
-            if (orderScan.Status != "complete") return new(intent.Id, "order_preflight_deferred", 10);
-            var beforeRead = await wire.Read(token);
+            if (orderScan.Status != "complete")
+            {
+                var reason = orderScan.Scopes.Select(scope => scope.Reason).FirstOrDefault(MarketplaceAdmission.Deferred);
+                if (reason is null) return new(intent.Id, "order_preflight_deferred", 10);
+                var usage = await new MarketplaceAdmission(db).Usage(token);
+                await using var tx = await connection.BeginTransactionAsync(token);
+                await LockLocal(connection, tx, token);
+                var current = await One(connection, tx, intent.Id, token);
+                if (current.State == "queued")
+                    await Change(connection, tx, current with { Reason = reason }, token,
+                        next: usage.NextOtherEligibleAt ?? DateTime.UtcNow.AddSeconds(3));
+                await tx.CommitAsync(token);
+                return new(intent.Id, "order_preflight_deferred", 3);
+            }
+            var beforeRead = await wire.Read(token, expectedStore: expectedStore);
             if (!TargetIsEnabled(port, out var currentStore) || currentStore != expectedStore) return new(intent.Id, "disabled", 3);
             var prepared = await Prepare(connection, intent, beforeRead, orderScan.Id, token);
             if (prepared.State != "dispatching") return new(prepared.Id, prepared.State, 3);
@@ -42,10 +54,10 @@ internal sealed partial class Publication
             };
             // A dangerous send gets a fresh transport connection. Earlier preflight reads cannot leave a stale pooled socket.
             using var writer = new SimulatedStoreClient(port, new MarketplaceAdmission(db));
-            var (outcome, next) = await new PublicationWire(writer).Write(prepared.Command.Operation, prepared.Before, prepared.Desired, delta, token);
+            var (outcome, next) = await new PublicationWire(writer).Write(prepared.Command.Operation, prepared.Before, prepared.Desired, delta, expectedStore, token);
             prepared = await RecordOutcome(connection, prepared, outcome, next, token);
             if (!outcome.Sent || outcome.Code == "rejected") return new(prepared.Id, prepared.State, 3);
-            var observed = await wire.Read(token);
+            var observed = await wire.Read(token, expectedStore: expectedStore);
             var afterOrders = await new OrderDiscovery(db).Discover(Guid.NewGuid(), orders, token);
             try
             {
@@ -69,9 +81,9 @@ internal sealed partial class Publication
         }
     }
 
-    private static bool TargetIsEnabled(int port, out Guid? store)
+    private static bool TargetIsEnabled(int port, out Guid store)
     {
-        store = null;
+        store = Guid.Empty;
         try
         {
             var file = Environment.GetEnvironmentVariable("BV_PUBLICATION_CONFIG");
@@ -79,11 +91,9 @@ internal sealed partial class Publication
             using var settings = JsonDocument.Parse(File.ReadAllBytes(file));
             var root = settings.RootElement;
             if (root.GetProperty("simulatorPort").GetInt32() != port) return false;
-            if (!root.TryGetProperty("generation", out var generation)) return RestoreGeneration is null;
-            if (RestoreGeneration is null || generation.GetString() != RestoreGeneration ||
-                !root.GetProperty("storeId").TryGetGuid(out var id) || id == Guid.Empty) return false;
-            store = id;
-            return true;
+            if (!root.GetProperty("storeId").TryGetGuid(out store) || store == Guid.Empty) return false;
+            return root.TryGetProperty("generation", out var generation)
+                ? RestoreGeneration is not null && generation.GetString() == RestoreGeneration : RestoreGeneration is null;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or KeyNotFoundException or
                                   InvalidOperationException or FormatException) { return false; }
@@ -180,8 +190,10 @@ internal sealed partial class Publication
         var outcome = current.Outcome!;
         var id = current.Before?.InventoryId ?? outcome.ReturnedInventoryId;
         var observed = Selected(reading, id);
-        var changed = Differences(preflight.Listings, reading.Listings);
-        var exact = reading.Failure is null && id is not null && changed.SequenceEqual([id]) &&
+        var changed = reading.Failure is null && preflight.StoreId.HasValue && reading.StoreId == preflight.StoreId
+            ? Differences(preflight.Listings, reading.Listings) : [];
+        var exact = reading.Failure is null && preflight.StoreId.HasValue && reading.StoreId == preflight.StoreId &&
+            id is not null && changed.SequenceEqual([id]) &&
             (current.Desired is null ? observed is null : PublicationRules.Same(current.Desired with { InventoryId = id }, observed));
         var clean = orders.Status == "complete" && !await OpenOrders(connection, tx, orders.Id, token);
         var bindingStillCurrent = PublicationRules.Digest(await Basis(connection, tx, current.Command.OfferId, token)) ==
@@ -210,19 +222,20 @@ internal sealed partial class Publication
     }
 
     private async Task<PublicationWork> Review(NpgsqlConnection connection, Intent row, PublicationWire wire,
-        SimulatedOrderClient orderClient, CancellationToken token)
+        SimulatedOrderClient orderClient, Guid expectedStore, CancellationToken token)
     {
-        var reading = await wire.Read(token);
+        var reading = await wire.Read(token, expectedStore: expectedStore);
         if (row.Fenced && row.Outcome?.Code == "acknowledged" && reading.Failure is null)
         {
             var before = (await Rows(connection, null, """
-                SELECT evidence FROM brickvault.sim_publication_reads WHERE intent_id=$1 AND purpose='preflight' AND complete
+                SELECT evidence,store_id FROM brickvault.sim_publication_reads WHERE intent_id=$1 AND purpose='preflight' AND complete
                 ORDER BY observed_at DESC,id LIMIT 1
-                """, result => Read<PublicationListing[]>(result, 0)!, token, row.Id)).SingleOrDefault();
-            if (before is not null)
+                """, result => new PublicationObservation(Read<PublicationListing[]>(result, 0)!, null, null, Optional<Guid>(result, 1)),
+                token, row.Id)).SingleOrDefault();
+            if (before is not null && before.StoreId == expectedStore)
             {
                 var orders = await new OrderDiscovery(db).Discover(Guid.NewGuid(), orderClient, token);
-                return await Finish(connection, row, new(before, null, null), reading, orders, token);
+                return await Finish(connection, row, before, reading, orders, token);
             }
         }
         await using var tx = await connection.BeginTransactionAsync(token);
@@ -257,7 +270,7 @@ internal sealed partial class Publication
             .Order(StringComparer.Ordinal).ToArray();
     }
 
-    private static bool IsAdmission(string failure) => failure.StartsWith("admission-", StringComparison.Ordinal);
+    private static bool IsAdmission(string failure) => MarketplaceAdmission.Deferred(failure) || failure == "admission-recovery";
 
     private static PublicationListing? Selected(PublicationObservation reading, string? inventoryId) => inventoryId is null ? null :
         reading.Listings.SingleOrDefault(lot => lot.InventoryId == inventoryId);

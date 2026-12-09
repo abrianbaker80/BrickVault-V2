@@ -286,6 +286,68 @@ def verify_consolidation(lab, port, browser):
         assert client.call(f"{PAGE}/preview?offerId={offers[1]}")["bindingId"] is None
 
 
+def verify_publication_reserve(lab, port, browser):
+    from inventory_simulator import running_simulator
+    from order_simulator import SimulatedOrders
+    from verify_marketplace_admission import budget, collect, scan
+
+    store = PublicationStore()
+    with simulator(store) as sim, isolated_instance(lab, "publication-reserve", port) as instance:
+        client = signed_in(browser, instance)
+        first, second, *_ = seed(client)
+        operator(instance, "configure-publication", "--simulator-port", str(sim))
+        budget(instance, 5, 4)  # The commissioning GET used the only non-order call.
+        queued = [submit(client, offer, "create", targetQuantity=1, terms={"description": "Verified fictional variant"})[0]
+                  for offer in (first, second)]
+        for command in queued:
+            deadline = monotonic() + 30
+            while (row := client.call(f"{PAGE}/{command}"))["reason"] != "admission-budget":
+                assert monotonic() < deadline, row["reason"]
+                sleep(.25)
+        assert len(store.requests) == 1 and not writes(store)
+        orders = SimulatedOrders()
+        orders.filed.pop(71002)
+        with running_simulator(orders) as inbox:
+            assert scan(instance, inbox, str(uuid4()))["status"] == "complete"
+            assert collect(instance, inbox, order_id=71001)["status"] == "accepted"
+            assert len(orders.requests) == 4 and client.call("marketplace/admission")["orderRemaining"] == 0
+
+
+def verify_store_identity(lab, port, browser):
+    store = PublicationStore()
+    original = store.store_id
+    with simulator(store) as sim, isolated_instance(lab, "publication-identity", port) as instance:
+        client = signed_in(browser, instance)
+        offer, other, *_ = seed(client)
+        operator(instance, "configure-publication", "--simulator-port", str(sim))
+        store.next_index_status = 429
+        store.inject("replace-before-send")
+        first, _ = submit(client, offer, "create", targetQuantity=1, terms={"description": "Original inspected box"})
+        rejected = poll(client, first, {"rejected", "uncertain", "confirmed"})
+        assert rejected["state"] == "rejected" and rejected["outcome"]["httpStatus"] == 412 and not store.lots
+        assert any(e["state"] == "queued" and e["reason"] == "throttled" for e in rejected["events"])
+        with store.lock:
+            store.store_id = original
+        store.inject("replace-after-apply")
+        second, _ = submit(client, other, "create", targetQuantity=1, terms={"description": "One inspected set"})
+        uncertain = poll(client, second, {"uncertain", "confirmed"})
+        assert uncertain["fenced"] and uncertain["reason"] == "simulator_identity_unverified" and not uncertain["affectedInventoryIds"]
+        assert client.call(f"{PAGE}/preview?offerId={other}")["bindingId"] is None
+        resolve(client, uncertain, "refresh")
+        deadline = monotonic() + 30
+        while (refreshed := client.call(f"{PAGE}/{second}"))["reason"] != "simulator_identity_unverified":
+            assert monotonic() < deadline
+            sleep(.2)
+        assert refreshed["fenced"] and len(writes(store)) == 2
+        with store.lock:
+            store.store_id = original
+        store.next_index_status = 503
+        resolve(client, refreshed, "refresh")
+        final = poll(client, second, {"confirmed"})
+        assert final["observed"]["inventoryId"] == uncertain["outcome"]["returnedInventoryId"]
+        assert any(e["reason"] == "maintenance" for e in final["events"])
+
+
 def qualify_publication(lab, port, browser):
     store = PublicationStore()
     with simulator(store) as simulator_port, isolated_instance(lab, "publication", port) as instance:
@@ -294,4 +356,6 @@ def qualify_publication(lab, port, browser):
         offers, ids = exercise(instance, client, store, simulator_port)
         verify_fence(instance, client, store, simulator_port, offers, ids)
     verify_consolidation(lab, port, browser)
+    verify_store_identity(lab, port, browser)
+    verify_publication_reserve(lab, port, browser)
     print("Confirmed simulator listing changes, bound receipts, read-first discrepancy review and delayed-write fencing passed.", flush=True)

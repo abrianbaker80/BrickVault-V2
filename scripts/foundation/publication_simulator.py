@@ -25,6 +25,7 @@ class PublicationStore:
         self.entered = Event()
         self.release = Event()
         self.read_failure = False
+        self.next_index_status = None
         self.index_available = True
         self.index_scopes = ["Y", "S", "B", "C", "N", "R"]
 
@@ -46,6 +47,9 @@ class PublicationStore:
             if path == endpoint:
                 return self.result(200, deepcopy(self.orders[filed]))
         if path == PATH:
+            if self.next_index_status is not None:
+                status, self.next_index_status = self.next_index_status, None
+                return self.result(status)
             if not self.index_available:
                 return self.result(503)
             status, document = self.result(200, [deepcopy(lot) for lot in self.lots.values()])
@@ -64,11 +68,15 @@ class PublicationStore:
             return self.result(200, [deepcopy(lot) for lot in self.lots.values() if lot["provider_scope"] == scope])
         return self.result(404)
 
-    def handle(self, method, path, body, peer):
+    def handle(self, method, path, body, peer, expected_store=None):
         with self.lock:
             self.requests.append((method, path, deepcopy(body), peer))
             if method == "GET":
                 return self.read(path)
+            if self.fault == "replace-before-send":
+                self.store_id, self.fault = str(uuid4()), None
+            if expected_store != self.store_id:
+                return self.result(412)
             self.received_writes += 1
             self.pending_writes += 1
             fault, self.fault = self.fault, None
@@ -91,6 +99,8 @@ class PublicationStore:
                     return None
                 if fault == "partial":
                     self.read_failure = True
+                if fault == "replace-after-apply":
+                    self.store_id = str(uuid4())
                 if fault == "unknown-id":
                     return self.result(reply[0], {})
                 return reply
@@ -143,7 +153,7 @@ def server_for(store, port):
                 return
             try:
                 body = json.loads(self.rfile.read(size)) if size else None
-                result = store.handle(self.command, self.path, body, self.client_address[0])
+                result = store.handle(self.command, self.path, body, self.client_address[0], self.headers.get("X-BV-Simulator-Id"))
             except (ValueError, json.JSONDecodeError):
                 result = store.result(422)
             if result is None:
@@ -153,7 +163,7 @@ def server_for(store, port):
             payload = json.dumps(document).encode() if document is not None else b""
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
-            if status == 429:
+            if status in (429, 503):
                 self.send_header("Retry-After", "2")
             self.send_header("Content-Length", str(len(payload)))
             try:

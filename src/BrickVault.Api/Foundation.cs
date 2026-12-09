@@ -19,7 +19,7 @@ internal static class Foundation
             "serve" => "bv_api",
             "worker" or "observe-inventory" or "discover-orders" or "discover-orders-if-due" or "collect-orders-if-due"
                 or "configure-marketplace-admission" or "hint-simulated-order" or "read-order" or "publish-simulator"
-                or "collect-inventory-reconciliation" or "qualify-restored-publisher" => "bv_worker",
+                or "collect-inventory-reconciliation" or "qualify-restored-publisher" or "identify-publication-simulator" => "bv_worker",
             _ => throw new StartupFault("expected_migrate_serve_or_worker")
         };
         var config = new NpgsqlConnectionStringBuilder(Required("BV_DB"));
