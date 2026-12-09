@@ -154,7 +154,7 @@ watch(() => [props.workspaceId, props.offerId, props.intentId, props.refreshKey,
       if (result === 'recorded') {
         clearSaved(pending)
         feedback.value = 'The saved command appears in the publication journal.'
-      } else if (pending.needsReconciliation) {
+      } else if (result === 'absent' || pending.needsReconciliation) {
         await checkClosure(pending, () => current)
       }
     }
@@ -182,6 +182,7 @@ async function send(item: SavedPublication) {
     feedback.value = 'Request recorded in the publication journal.'
     revision.value++
   } catch (cause) {
+    if (cause instanceof ApiFailure && cause.status === 409 && cause.detail?.code === 'publication_issuer_closed') revision.value++
     if (definitiveFailure(cause)) {
       const result = await receipt(item)
       if (result === 'recorded' || (result === 'absent' && !replay)) {

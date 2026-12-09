@@ -63,6 +63,17 @@ def qualify_issuer_closure(instance, simulator_port):
                        expected=409)["code"] == "publication_issuer_closure_conflict"
     rejection = client.call("marketplace/publication/intents", "POST", original, expected=409)
     assert rejection["code"] == "publication_issuer_closed"
+
+    target_id, review_id = str(uuid4()), str(uuid4())
+    review = {"commandId": review_id, "reviewToken": "former review authority", "resolution": "refresh",
+              "reason": "Original lost request to review simulator inventory"}
+    review_route = f"marketplace/publication/issuer-closures/{review_id}"
+    review_receipt = client.call(review_route, "POST", {
+        **command, "intentId": target_id, "originalIntent": None, "originalResolution": review,
+    })
+    assert review_receipt["intentId"] == target_id and review_receipt["originalResolution"] == review
+    review_denied = client.call(f"marketplace/publication/{target_id}/resolve", "POST", review, expected=409)
+    assert review_denied["code"] == "publication_issuer_closed"
     assert instance.sql("SELECT count(*) FROM brickvault.sim_publication_intents;") == "0"
 
 
@@ -81,7 +92,8 @@ def qualify_publication_workbench(lab, port, run_tests):
             instance.config["publicationRecovery"] = {"target": instance.database, "generation": str(uuid4())}
             instance.save()
             start(instance)
-            operator(instance, "qualify-restored-publisher", *target, "--reason", "Reconciled retained local simulator after restore")
+            operator(instance, "qualify-restored-publisher", *target, "--prior-publisher-stopped",
+                     "--reason", "Reconciled retained local simulator after restore")
             qualify_issuer_closure(instance, server.server_port)
             operator(instance, "configure-inventory-reconciliation", *target)
             operator(instance, "configure-publication", *target)

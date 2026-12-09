@@ -43,7 +43,10 @@ internal sealed partial class Publication
                 "This original command already has a closure receipt. Review its recorded reason and evidence.");
             return closed;
         }
-        await using var recorded = Query(connection, tx, "SELECT EXISTS(SELECT FROM brickvault.sim_publication_events WHERE command_id=$1)", id);
+        await using var recorded = Query(connection, tx, """
+            SELECT EXISTS(SELECT FROM brickvault.sim_publication_events WHERE command_id=$1)
+                OR EXISTS(SELECT FROM brickvault.sim_publication_intents WHERE id=$1)
+            """, id);
         if (await recorded.ExecuteScalarAsync(token) is true)
             throw new Fault(409, "publication_issuer_has_receipt", "The original command has a publication receipt. Open that receipt for review.");
 
@@ -68,9 +71,12 @@ internal sealed partial class Publication
 
     private static bool ValidIssuerOriginal(Guid id, PublicationIssuerClosureCommand command) =>
         (command.OriginalIntent is { } create && command.OriginalResolution is null && command.IntentId is null &&
-         create.CommandId == id && create.OfferId != Guid.Empty && PublicationRules.ValidReason(create.Reason)) ||
+         create.CommandId == id && create.OfferId != Guid.Empty && PublicationRules.ValidReason(create.Reason) &&
+         create.Operation is "create" or "quantity" or "terms" or "withdraw" or "retain" or "delete" &&
+         PublicationRules.ValidTerms(create.Terms)) ||
         (command.OriginalResolution is { } review && command.OriginalIntent is null && command.IntentId is Guid intentId &&
-         intentId != Guid.Empty && review.CommandId == id && PublicationRules.ValidReason(review.Reason));
+         intentId != Guid.Empty && review.CommandId == id && PublicationRules.ValidReason(review.Reason) &&
+         review.Resolution is "acknowledge" or "cancel" or "refresh" or "inspect-settlement" or "close-settlement");
 
     private static async Task RequireObsoleteAuthority(NpgsqlConnection connection, NpgsqlTransaction tx,
         PublicationIssuerClosureCommand command, CancellationToken token)

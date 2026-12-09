@@ -204,7 +204,9 @@ test('settles an absent issuer command after reviewing fresh inventory and recov
 
   await page.getByRole('link', { name: 'Open simulator inventory reconciliation' }).click()
   await page.getByRole('button', { name: 'Request all scopes' }).click()
-  await expect(page.getByText('All scopes · Complete', { exact: true }).first()).toBeVisible({ timeout: 15_000 })
+  await expect(page).toHaveURL(/#observations\/reconciliation\/[a-f0-9-]{36}$/)
+  const read = page.getByRole('region', { name: 'Selected request' })
+  await expect(read.getByText('All scopes · Complete', { exact: true })).toBeVisible({ timeout: 15_000 })
   const reconciliationId = new URL(page.url()).hash.split('/').at(-1)
   await page.goto(offerUrl)
   const link = page.getByRole('link', { name: 'Review the qualifying inventory evidence' })
