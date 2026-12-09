@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, shallowRef, watch } from 'vue'
 import { api, ApiFailure, explain, type PublicationPage, type PublicationPreview,
-  type PublicationResolution, type PublicationRow } from './api'
+  type PublicationIssuerClosure, type PublicationIssuerEvidence, type PublicationResolution, type PublicationRow } from './api'
 import { forgetPublication, markPublicationReconciliation, publicationJournalChanged,
   readPublicationJournal, rememberPublication, type SavedPublication } from './publicationJournal'
 import { label, time } from './presentation'
@@ -19,6 +19,9 @@ const before = computed(() => cursors.value.at(-1) || '')
 const journalHeading = ref<HTMLElement>()
 const requestLink = (id: string) => '#observations/publication/requests/' + id
 const saved = shallowRef<SavedPublication[]>([])
+const recoveryEvidence = reactive<Record<string, PublicationIssuerEvidence | undefined>>({})
+const closureReasons = reactive<Record<string, string>>({})
+const closedIssuer = shallowRef<PublicationIssuerClosure>()
 const busy = ref(false)
 const error = ref('')
 const actionError = ref('')
@@ -70,6 +73,52 @@ async function receipt(item: SavedPublication) {
     return 'unverified'
   }
 }
+function sameSavedValue(left: unknown, right: unknown): boolean {
+  if (left === right) return true
+  if (left === null || right === null || typeof left !== 'object' || typeof right !== 'object') return false
+  if (Array.isArray(left) || Array.isArray(right))
+    return Array.isArray(left) && Array.isArray(right) && left.length === right.length &&
+      left.every((part, index) => sameSavedValue(part, right[index]))
+  const original = left as Record<string, unknown>
+  const echoed = right as Record<string, unknown>
+  return [...new Set([...Object.keys(original), ...Object.keys(echoed)])].every(key =>
+    sameSavedValue(original[key] ?? null, echoed[key] ?? null))
+}
+function acceptClosure(entry: SavedPublication, closure: PublicationIssuerClosure) {
+  const body = entry.intentId ? closure.originalResolution : closure.originalIntent
+  if (closure.commandId !== entry.body.commandId || closure.intentId !== (entry.intentId ?? null) ||
+      !sameSavedValue(entry.body, body)) return false
+  clearSaved(entry)
+  closedIssuer.value = closure
+  return true
+}
+async function checkClosure(entry: SavedPublication, current: () => boolean) {
+  const result = await api.publicationIssuerClosure(props.workspaceId, entry.body.commandId)
+  if (!current()) return
+  recoveryEvidence[entry.body.commandId] = result.evidence ?? undefined
+  if (result.closure && !acceptClosure(entry, result.closure))
+    actionError.value = 'The closure receipt differs from the saved issuer command. Review the original before proceeding.'
+}
+async function closeIssuer(entry: SavedPublication) {
+  if (busy.value || !props.enabled || unavailable.value || !entry.needsReconciliation) return
+  const id = entry.body.commandId
+  const evidence = recoveryEvidence[id]
+  if (!evidence || !closureReasons[id]?.trim()) return
+  busy.value = true
+  actionError.value = feedback.value = ''
+  try {
+    const result = await api.closePublicationIssuer(props.workspaceId, props.csrf, id, {
+      reconciliationId: evidence.id, reason: closureReasons[id].trim(), intentId: entry.intentId ?? null,
+      originalIntent: 'offerId' in entry.body ? entry.body : null,
+      originalResolution: 'resolution' in entry.body ? entry.body : null
+    })
+    if (!acceptClosure(entry, result))
+      actionError.value = 'The closure reply did not confirm the saved issuer command. Check the journal again.'
+  } catch (cause) {
+    actionError.value = explain(cause)
+    emit('failure', cause)
+  } finally { busy.value = false }
+}
 function definitiveFailure(cause: unknown) {
   if (!(cause instanceof ApiFailure)) return false
   const code = cause.detail?.code
@@ -105,6 +154,8 @@ watch(() => [props.workspaceId, props.offerId, props.intentId, props.refreshKey,
       if (result === 'recorded') {
         clearSaved(pending)
         feedback.value = 'The saved command appears in the publication journal.'
+      } else if (pending.needsReconciliation) {
+        await checkClosure(pending, () => current)
       }
     }
   } catch (cause) {
@@ -140,7 +191,7 @@ async function send(item: SavedPublication) {
       } else if (result === 'absent') {
         saved.value = saved.value.map(record => record.body.commandId === item.body.commandId
           ? { ...record, needsReconciliation: true } : record)
-        try { markPublicationReconciliation(props.workspaceId, item.body.commandId) }
+        try { markPublicationReconciliation(props.workspaceId, item.body.commandId); revision.value++ }
         catch { unavailable.value = true; error.value = storageError }
       }
     }
@@ -166,6 +217,11 @@ function decide(row: PublicationRow) {
     <p v-if="error" class="warning" role="alert">{{ error }}</p>
     <p v-if="actionError" class="warning" role="alert">{{ actionError }}</p>
     <p v-if="feedback" class="success" role="status">{{ feedback }}</p>
+    <div v-if="closedIssuer" class="success" role="status">
+      <p>Issuer command {{ closedIssuer.commandId }} was closed. Its store outcome remains unknown.</p>
+      <p>Recorded reason: {{ closedIssuer.reason }}</p>
+      <a :href="'#observations/reconciliation/' + closedIssuer.reconciliationId">View the reviewed inventory evidence</a>
+    </div>
     <div v-for="entry in saved" :key="entry.body.commandId" class="warning">
       <p>Confirmation is pending for command {{ entry.body.commandId }}.</p>
       <template v-if="entry.needsReconciliation">
@@ -190,6 +246,15 @@ function decide(row: PublicationRow) {
             <div><dt>Operator reason</dt><dd>{{ entry.body.reason }}</dd></div>
           </dl>
         </details>
+        <form v-if="recoveryEvidence[entry.body.commandId]" @submit.prevent="closeIssuer(entry)">
+          <p>Reconciliation completed {{ time(recoveryEvidence[entry.body.commandId]!.finishedAt) }}.</p>
+          <a :href="'#observations/reconciliation/' + recoveryEvidence[entry.body.commandId]!.id">Review the qualifying inventory evidence</a>
+          <label>Reason for closing after inventory review<textarea v-model="closureReasons[entry.body.commandId]" required maxlength="500" /></label>
+          <button type="submit" :disabled="busy || !props.enabled || unavailable || !closureReasons[entry.body.commandId]?.trim()">
+            Close saved command without attributing a store change
+          </button>
+        </form>
+        <p v-else>Request a fresh complete read of the commissioned simulator, then check the journal again.</p>
         <button type="button" :disabled="busy || unavailable" @click="revision++">Check the journal again</button>
       </template>
       <button v-else type="button" :disabled="busy || !props.enabled || unavailable" @click="send(entry)">Retry the saved request</button>

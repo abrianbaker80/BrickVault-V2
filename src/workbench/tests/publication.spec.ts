@@ -178,3 +178,62 @@ test('retains an earlier ambiguous command when its authority is stale and the j
   await expect(freshTab.getByRole('button', { name: 'Retry the saved request' })).toHaveCount(1)
   expect(await freshTab.evaluate(() => Object.keys(sessionStorage).filter(key => key.startsWith('brickvault.v2.publication.')))).toEqual([])
 })
+
+test('settles an absent issuer command after reviewing fresh inventory and recovers a lost closure reply', async ({ page }) => {
+  const previewRoute = (url: URL) => url.pathname === '/api/v1/marketplace/publication/preview'
+  await page.route(previewRoute, async route => {
+    const response = await route.fetch()
+    try {
+      const preview = await response.json()
+      await route.fulfill({ response, json: { ...preview, token: 'a'.repeat(64) } })
+    } finally { await response.dispose() }
+  })
+  const { editor } = await prepareListing(page)
+  const offerUrl = page.url()
+  const publisher = (url: URL) => url.pathname === '/api/v1/marketplace/publication/intents'
+  const issued: string[] = []
+  await page.route(publisher, async route => {
+    issued.push(route.request().postDataJSON().commandId)
+    if (issued.length === 1) await route.abort()
+    else await route.continue()
+  })
+  await editor.getByRole('button', { name: 'Confirm listing request' }).click()
+  await page.getByRole('button', { name: 'Retry the saved request' }).click()
+  await expect(page.getByText('The current journal has no receipt for this saved request.', { exact: false })).toBeVisible()
+  expect(issued).toEqual([issued[0], issued[0]])
+
+  await page.getByRole('link', { name: 'Open simulator inventory reconciliation' }).click()
+  await page.getByRole('button', { name: 'Request all scopes' }).click()
+  await expect(page.getByText('All scopes · Complete', { exact: true }).first()).toBeVisible({ timeout: 15_000 })
+  const reconciliationId = new URL(page.url()).hash.split('/').at(-1)
+  await page.goto(offerUrl)
+  const link = page.getByRole('link', { name: 'Review the qualifying inventory evidence' })
+  await expect(link).toHaveAttribute('href', '#observations/reconciliation/' + reconciliationId)
+
+  const path = '/api/v1/marketplace/publication/issuer-closures/' + issued[0]
+  await page.route(url => url.pathname === path, async route => {
+    if (route.request().method() !== 'POST') { await route.continue(); return }
+    const response = await route.fetch()
+    try {
+      expect(response.status()).toBe(200)
+      expect((await response.json()).externalOutcome).toBe('unknown')
+    } finally { await response.dispose() }
+    await route.abort()
+  })
+  await page.getByRole('textbox', { name: 'Reason for closing after inventory review' }).fill('Reviewed available and reserved simulator inventory after restore')
+  await page.getByRole('button', { name: 'Close saved command without attributing a store change' }).click()
+  await expect(page.getByText('Confirmation is pending for command ' + issued[0] + '.')).toBeVisible()
+  await expect(page.getByRole('alert')).toBeVisible()
+
+  await page.unroute(previewRoute)
+  await page.getByRole('button', { name: 'Check the journal again' }).click()
+  await expect(page.getByText('Issuer command ' + issued[0] + ' was closed. Its store outcome remains unknown.')).toBeVisible()
+  await expect(page.getByText('Confirmation is pending for command ' + issued[0] + '.')).toHaveCount(0)
+  await editor.getByLabel('Listing action').selectOption('create')
+  await editor.getByLabel('Starting quantity').fill('1')
+  await editor.getByLabel('Buyer-visible description').fill('Independently prepared after inventory review')
+  await editor.getByLabel('Reason', { exact: true }).fill('Review a separately authorized listing request')
+  await editor.getByRole('button', { name: 'Review listing request' }).click()
+  await expect(editor.getByRole('button', { name: 'Confirm listing request' })).toBeEnabled()
+  expect(issued).toHaveLength(2)
+})

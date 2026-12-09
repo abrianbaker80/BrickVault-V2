@@ -22,6 +22,9 @@ export type MarketplaceAdmissionStatus = Schema['MarketplaceAdmissionStatus']
 export type PublicationPreview = Schema['PublicationPreview']
 export type PublicationPage = Schema['PublicationPage']
 export type PublicationRow = Schema['PublicationRow']
+export type PublicationIssuerClosure = Schema['PublicationIssuerClosure']
+export type PublicationIssuerClosureCommand = Schema['PublicationIssuerClosureCommand']
+export type PublicationIssuerEvidence = Schema['PublicationIssuerEvidence']
 export type PublicationIntent = Schema['PublicationIntentCommand']
 export type PublicationResolution = Schema['PublicationResolutionCommand']
 export type OrderContentsFilter = 'all' | 'awaiting' | 'review'
@@ -444,6 +447,21 @@ export const api = {
       { headers: { 'X-Workspace-Id': workspaceId } })
     if (!row.events.some(event => event.commandId === commandId)) throw new ContractFailure()
     return row
+  },
+  async publicationIssuerClosure(workspaceId: string, id: string) {
+    const result = await read('marketplace/publication/issuer-closures/' + encodeURIComponent(id), valid.PublicationIssuerClosurePage,
+      { headers: { 'X-Workspace-Id': workspaceId } })
+    if (result.closure && (result.closure.commandId !== id || result.evidence)) throw new ContractFailure()
+    return result
+  },
+  async closePublicationIssuer(workspaceId: string, csrf: string, id: string, command: PublicationIssuerClosureCommand) {
+    const result = await read('marketplace/publication/issuer-closures/' + encodeURIComponent(id), valid.PublicationIssuerClosure, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf, 'X-Workspace-Id': workspaceId },
+      body: JSON.stringify(command)
+    })
+    if (result.commandId !== id || result.reconciliationId !== command.reconciliationId || result.reason !== command.reason)
+      throw new ContractFailure()
+    return result
   },
   async publicationPreview(workspaceId: string, offerId: string) {
     const preview = await read('marketplace/publication/preview?offerId=' + encodeURIComponent(offerId),
