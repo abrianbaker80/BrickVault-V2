@@ -474,6 +474,9 @@ def qualify_staged_upgrade(lab, port, source_version):
                     (request_id,order_id,status,reason,stage,simulator_revision,header_simulator_revision)
                     VALUES ('{order_read}',71001,'review','unavailable','items',4,4);
             """, role="bv_worker")
+        if source_version == 22:
+            from verify_customer_demand import seed_prior_custody
+            seed_prior_custody(original)
         expected_failure(lambda: stage_upgrade(original, output))
         require(not output.exists(), "Running source created a staged directory.")
     finally:
@@ -600,6 +603,9 @@ def qualify_staged_upgrade(lab, port, source_version):
                 """) == "t", "Upgrade lost the original withdrawal receipt or restored its withdrawn backing.")
         finally:
             inst.pg_stop()
+    if source_version == 22:
+        from verify_customer_demand import verify_prior_custody
+        verify_prior_custody(candidate, Browser, poll)
     print(
         f"Stopped schema-{source_version} instance upgraded independently; original database retained its records.",
         flush=True,

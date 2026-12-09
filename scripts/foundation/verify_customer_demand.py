@@ -1,6 +1,7 @@
 """Exercise customer demand from the installed simulator collectors through signed-in Workbench."""
 
 from datetime import datetime, timezone
+import json
 from uuid import uuid4
 
 from inventory_simulator import DEMAND_LOT, DEMAND_SET, SimulatedStore, running_simulator
@@ -72,6 +73,26 @@ def check_line(line, ctx, ids, backed, bridge_remaining, observed):
     return pos
 
 
+def check_stock(client, ctx, ids, *, buyer, builds, priority):
+    position = "inventory/positions/" + ctx["positionId"]
+    headers = {**CAPABILITIES, "X-BrickVault-Price-Scale": "1"}
+    current = {**headers, "X-BrickVault-Buyer-Demand": "1"}
+    for path in (position + "/quarantine", position + "/part-out-review", position + "/draft-backing?quarantine=true"):
+        assert client.call(path, headers=headers, expected=426)["code"] == "buyer_reservation_client_upgrade_required"
+        assert client.call(path, headers=current)["buyerReservedQuantity"] == buyer
+    lot = "inventory/receipt-lots/" + ids["delivery"]
+    assert client.call(lot, headers=headers, expected=426)["code"] == "buyer_demand_client_upgrade_required"
+    receipt = client.call(lot + "?buyerDemand=true&quarantine=true", headers=current)
+    assert (receipt["currentOnHandQuantity"], receipt["buyerReservedQuantity"], receipt["heldQuantity"],
+            receipt["offerBackedQuantity"], receipt["freeToBackQuantity"], receipt["itemCostMinor"]) == (
+        6, buyer, builds, 0, 0, 2345)
+    holds = f"receiving/bins/{ctx['locationId']}/positions/{ctx['positionId']}/holds"
+    assert client.call(holds, expected=426)["code"] == "buyer_demand_client_upgrade_required"
+    summary = client.call(holds + "?buyerDemand=true")
+    assert (summary["buyerReservedQuantity"], summary["reservedQuantity"], summary["customerDemandPriority"],
+            summary["availableToHoldQuantity"]) == (buyer, builds, priority, 0)
+
+
 def exercise(instance, client, run_tests):
     ctx, ids = seed_source(instance, client)
     stable = ("deliveries", "placements", "current_placement_stock", "stock_quarantines", "stock_loss_postings")
@@ -85,6 +106,7 @@ def exercise(instance, client, run_tests):
         result = collect(instance, port, key, order_id=ORDER)
         assert result["status"] == "accepted"
         check_line(demand(client), ctx, ids, 2, 3, None)
+        check_stock(client, ctx, ids, buyer=2, builds=4, priority=True)
         snapshot = row_signatures(instance, instance.database, DEMAND_FACTS)
         calls = len(store.requests)
         assert collect(instance, port, key, order_id=ORDER) == result and len(store.requests) == calls
@@ -94,7 +116,8 @@ def exercise(instance, client, run_tests):
     revision = int(instance.sql(f"SELECT revision FROM brickvault.purchases WHERE id='{ctx['purchaseId']}'", role="bv_api"))
     proposed = dict(commandId=str(uuid4()), expectedRevision=revision, **ctx, quantity=1,
                     purpose="Third model", reason="Buyer obligations have priority")
-    client.call("receiving/holds", "POST", proposed, headers=CAPABILITIES, expected=409)
+    rejected = client.call("receiving/holds", "POST", proposed, headers=CAPABILITIES, expected=409)
+    assert rejected["code"] in ("customer_demand_priority", "buyer_reserved_stock_unavailable"), rejected
     count = write(client, "receiving/counts", revision, **ctx, countedQuantity=5, reason="Five trains witnessed")
     previous = demand(client)
     pos = check_line(previous, ctx, ids, 2, 3, 5)
@@ -117,6 +140,7 @@ def exercise(instance, client, run_tests):
     signed = row_signatures(instance, instance.database, DEMAND_FACTS + ("stock_build_hold_releases",))
     def readback(reader):
         assert demand(reader) == after
+        check_stock(reader, ctx, ids, buyer=3, builds=2, priority=False)
         assert reader.call(RELEASE, "POST", replay) == receipt
         with running_simulator(store) as port:
             calls = len(store.requests)
@@ -124,6 +148,46 @@ def exercise(instance, client, run_tests):
         assert row_signatures(reader.s, reader.s.database, stable) == before
         assert row_signatures(reader.s, reader.s.database, DEMAND_FACTS + ("stock_build_hold_releases",)) == signed
     return readback
+
+
+def seed_prior_custody(instance):
+    # This is the canonical schema-22 record layout written by the earlier collector.
+    order = 71048
+    line = dict(inventoryId=str(DEMAND_LOT), itemNumber=DEMAND_SET, itemType="SET", colorId=0, quantity=2,
+                condition="U", completeness="C", description="Box and manual included", unitPrice="19.5000",
+                currencyCode="USD", batch=1, line=1)
+    for revision, status in enumerate(("PAID", "PACKED", "CANCELLED"), start=1):
+        request = uuid4()
+        evidence = {"dateOrdered": "2026-01-05T12:00:00Z", "cost": {"currencyCode": "USD"},
+                    "lines": [] if status == "CANCELLED" else [line]}
+        rows = len(evidence["lines"])
+        instance.sql(f"""
+            BEGIN;
+            INSERT INTO brickvault.sim_order_read_requests(id,order_id,sequence_no) VALUES ('{request}',{order},{revision});
+            INSERT INTO brickvault.sim_order_read_headers(request_id,simulator_revision) VALUES ('{request}',{revision});
+            INSERT INTO brickvault.sim_order_revisions(order_id,revision,simulator_revision,request_id,status,total_count,
+                unique_count,batch_count,evidence) VALUES ({order},{revision},{revision},'{request}','{status}',{2*rows},
+                {rows},{rows},'{json.dumps(evidence)}'::jsonb);
+            INSERT INTO brickvault.sim_order_read_attempts(request_id,order_id,status,simulator_revision,
+                header_simulator_revision,items_simulator_revision,revision)
+                VALUES ('{request}',{order},'accepted',{revision},{revision},{revision},{revision});
+            COMMIT;
+        """, role="bv_worker")
+
+
+def verify_prior_custody(candidate, browser, poll):
+    start(candidate)
+    try:
+        reader = signed_in(browser, candidate)
+        poll(lambda: candidate.sql("SELECT count(*) FROM brickvault.sim_customer_demand_frontiers WHERE order_id=71048") == "1",
+             "The migrated accepted order was never assessed.")
+        page = reader.call("marketplace/orders/71048/customer-demand")
+        line, = page["lines"]
+        assert (page["revision"], page["providerStatus"], line["quantity"], line["protectedQuantity"],
+                line["backedQuantity"], line["status"]) == (3, "CANCELLED", 0, 2, 0, "review"), line
+        assert line["inventoryId"] == str(DEMAND_LOT) and not line["selectionToken"]
+    finally:
+        stop(candidate)
 
 
 def qualify_customer_demand(lab, port, init, browser, run_tests):

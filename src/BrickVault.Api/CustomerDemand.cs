@@ -186,7 +186,9 @@ internal sealed partial class CustomerDemand(NpgsqlDataSource db)
 
     private static async Task Lock(NpgsqlConnection connection, NpgsqlTransaction tx, long orderId, int revision, CancellationToken token)
     {
-        await using var cmd = Query(connection, tx, "SELECT pg_advisory_xact_lock(471139,66); SELECT brickvault.lock_sim_customer_demand_sources($1,$2)",
+        await using (var allocationLock = Query(connection, tx, "SELECT pg_advisory_xact_lock(471139,66)"))
+            await allocationLock.ExecuteNonQueryAsync(token);
+        await using var cmd = Query(connection, tx, "SELECT brickvault.lock_sim_customer_demand_sources($1,$2)",
             orderId, revision);
         await cmd.ExecuteNonQueryAsync(token);
     }

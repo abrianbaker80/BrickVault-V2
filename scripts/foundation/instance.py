@@ -441,9 +441,9 @@ class Instance:
                         brickvault.stock_shortage_cases, brickvault.stock_count_observations TO bv_worker;
                     GRANT SELECT (id,revision) ON brickvault.purchases TO bv_worker;
                     GRANT INSERT (order_id,revision) ON brickvault.sim_customer_demand_frontiers TO bv_worker;
-                    GRANT INSERT (id,sequence_no,order_id,revision,inventory_id,binding_id,state,reason,required_quantity)
+                    GRANT INSERT (id,sequence_no,order_id,revision,inventory_id,binding_id,state,reason,required_quantity,protected_quantity)
                         ON brickvault.sim_customer_demand_events TO bv_worker;
-                    GRANT INSERT (id,sequence_no,order_id,revision,inventory_id,binding_id,state,reason,required_quantity,
+                    GRANT INSERT (id,sequence_no,order_id,revision,inventory_id,binding_id,state,reason,required_quantity,protected_quantity,
                         command_id,hold_release_id) ON brickvault.sim_customer_demand_events TO bv_api;
                     GRANT INSERT (event_id,position_id,quantity,from_offer_quantity) ON brickvault.sim_customer_demand_allocations
                         TO bv_api,bv_worker;
