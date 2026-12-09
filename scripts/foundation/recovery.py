@@ -85,6 +85,7 @@ SCHEMA_FACTS[26] = SCHEMA_FACTS[25] + ("sim_publication_intents", "sim_publicati
 
 SCHEMA_FACTS[27] = SCHEMA_FACTS[26] + (
     "sim_inventory_reconciliation_requests", "sim_inventory_reconciliation_starts", "sim_inventory_reconciliation_outcomes",
+    "sim_publication_issuer_closures",
 )
 
 

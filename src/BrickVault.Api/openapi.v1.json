@@ -121,6 +121,108 @@
         ]
       }
     },
+    "/api/v1/marketplace/publication/issuer-closures/{id}": {
+      "get": {
+        "operationId": "readSimulatorPublicationIssuerClosure",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicationIssuerClosurePage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "closeSimulatorPublicationIssuer",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicationIssuerClosure"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublicationIssuerClosureCommand"
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/marketplace/publication/intents": {
       "post": {
         "operationId": "submitSimulatorPublication",
@@ -7048,6 +7150,171 @@
             ]
           }
         },
+        "additionalProperties": false
+      },
+      "PublicationIssuerClosureCommand": {
+        "type": "object",
+        "properties": {
+          "reconciliationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "intentId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "originalIntent": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PublicationIntentCommand"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "originalResolution": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PublicationResolutionCommand"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "reconciliationId",
+          "reason",
+          "intentId",
+          "originalIntent",
+          "originalResolution"
+        ],
+        "additionalProperties": false
+      },
+      "PublicationIssuerClosure": {
+        "type": "object",
+        "properties": {
+          "commandId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "reconciliationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "recordedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "intentId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "originalIntent": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PublicationIntentCommand"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "originalResolution": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PublicationResolutionCommand"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "externalOutcome": {
+            "type": "string",
+            "const": "unknown"
+          }
+        },
+        "required": [
+          "commandId",
+          "reconciliationId",
+          "recordedAt",
+          "reason",
+          "intentId",
+          "originalIntent",
+          "originalResolution",
+          "externalOutcome"
+        ],
+        "additionalProperties": false
+      },
+      "PublicationIssuerEvidence": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "finishedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "finishedAt"
+        ],
+        "additionalProperties": false
+      },
+      "PublicationIssuerClosurePage": {
+        "type": "object",
+        "properties": {
+          "closure": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PublicationIssuerClosure"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "evidence": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PublicationIssuerEvidence"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "closure",
+          "evidence"
+        ],
         "additionalProperties": false
       },
       "PublicationPage": {

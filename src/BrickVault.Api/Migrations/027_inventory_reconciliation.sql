@@ -27,3 +27,21 @@ CREATE TABLE brickvault.sim_inventory_reconciliation_outcomes (
     CHECK (status='complete' OR target_status IS NULL OR target_status='unknown'),
     CHECK (status<>'interrupted' OR lots='[]'::jsonb)
 );
+
+-- An operator closed an absent issuer command after reviewing restored simulator inventory.
+CREATE TABLE brickvault.sim_publication_issuer_closures (
+    command_id uuid PRIMARY KEY CHECK (command_id <> '00000000-0000-0000-0000-000000000000'),
+    workspace_id uuid NOT NULL,
+    actor text NOT NULL,
+    original_intent jsonb CHECK (jsonb_typeof(original_intent)='object'),
+    original_resolution jsonb CHECK (jsonb_typeof(original_resolution)='object'),
+    intent_id uuid,
+    reconciliation_id uuid NOT NULL REFERENCES brickvault.sim_inventory_reconciliation_outcomes(request_id),
+    restore_generation uuid NOT NULL,
+    store_id uuid NOT NULL,
+    reason text NOT NULL,
+    request_hash text NOT NULL,
+    recorded_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    CHECK ((original_intent IS NOT NULL AND original_resolution IS NULL AND intent_id IS NULL) OR
+           (original_intent IS NULL AND original_resolution IS NOT NULL AND intent_id IS NOT NULL))
+);

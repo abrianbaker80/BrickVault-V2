@@ -507,6 +507,7 @@ class Instance:
                     GRANT SELECT ON brickvault.sim_inventory_reconciliation_requests TO bv_worker;
                     GRANT SELECT, INSERT ON brickvault.sim_inventory_reconciliation_starts,
                         brickvault.sim_inventory_reconciliation_outcomes TO bv_worker;
+                    GRANT SELECT,INSERT ON brickvault.sim_publication_issuer_closures TO bv_api;
                 END IF;
             END $grants$;
             COMMIT;

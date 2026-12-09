@@ -240,7 +240,11 @@ internal sealed partial class Publication(NpgsqlDataSource db)
     {
         var previous = (await Rows(connection, tx, "SELECT intent_id,command_hash FROM brickvault.sim_publication_events WHERE command_id=$1",
             row => (Intent: row.GetGuid(0), Hash: row.GetString(1)), token, id)).SingleOrDefault();
-        if (previous.Intent == Guid.Empty) return null;
+        if (previous.Intent == Guid.Empty)
+        {
+            await RequireOpenIssuer(connection, tx, id, token);
+            return null;
+        }
         if (previous.Hash != digest) throw new Fault(409, "command_mismatch", "That command ID already identifies another intent.");
         return await Present(connection, tx, await One(connection, tx, previous.Intent, token), token);
     }

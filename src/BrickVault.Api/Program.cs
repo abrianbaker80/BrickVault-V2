@@ -297,6 +297,15 @@ try
         ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
         return publication.CommandReceipt(commandId, ct);
     });
+    api.MapGet("/marketplace/publication/issuer-closures/{id:guid}", (Guid id, HttpContext c, CancellationToken ct) =>
+    {
+        var session = (Session)c.Items[typeof(Session)]!;
+        session.RequireWorkspace(c.Request.Headers);
+        return publication.IssuerClosure(id, session, ct);
+    });
+    api.MapPost("/marketplace/publication/issuer-closures/{id:guid}", async (Guid id, HttpContext c, CancellationToken ct) =>
+        await publication.CloseIssuer(id, (Session)c.Items[typeof(Session)]!,
+            await RequestBody<PublicationIssuerClosureCommand>(c, ct), ct));
     api.MapPost("/marketplace/publication/intents", async (HttpContext c, CancellationToken ct) =>
         await publication.Save(await RequestBody<PublicationIntentCommand>(c, ct), ct));
     api.MapPost("/marketplace/publication/{intentId:guid}/resolve", async (Guid intentId, HttpContext c, CancellationToken ct) =>
