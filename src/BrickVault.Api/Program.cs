@@ -40,6 +40,18 @@ try
         Console.WriteLine(JsonSerializer.Serialize(result, Wire.Json));
         return 0;
     }
+    if (args is ["discover-orders-if-due", "--port", var scheduledPort, "--interval-seconds", var scheduledSeconds])
+    {
+        if (!int.TryParse(scheduledPort, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture,
+                out var port) || port is < 1024 or > 65535 ||
+            !int.TryParse(scheduledSeconds, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture,
+                out var seconds) || seconds is < 10 or > 86400)
+            throw new StartupFault("invalid_simulator_schedule");
+        using var simulator = new SimulatedOrderClient(port);
+        var result = await new OrderDiscovery(db).DiscoverIfDue(simulator, seconds, token);
+        Console.WriteLine(JsonSerializer.Serialize(result, Wire.Json));
+        return 0;
+    }
     if (args is ["observe-inventory", "--port", var portText, "--sweep-id", var sweepText])
     {
         if (!int.TryParse(portText, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture,
@@ -354,7 +366,7 @@ try
     await app.RunAsync();
     return 0;
 }
-catch (OperationCanceledException) { return args.FirstOrDefault() is "observe-inventory" or "discover-orders" or "read-order" ? 1 : 0; }
+catch (OperationCanceledException) { return args.FirstOrDefault() is "observe-inventory" or "discover-orders" or "discover-orders-if-due" or "read-order" ? 1 : 0; }
 catch (Exception e)
 {
     // Keep provider details, file paths and environment values out of process logs.

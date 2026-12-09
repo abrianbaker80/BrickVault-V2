@@ -2,6 +2,8 @@
 
 ## M4 BrickLink observations
 
+- Operators can schedule received-order checks against the local simulator. After downtime the server checks both filing lists once, including orders filed while Workbench was offline. [Schedule order discovery](docs/verification/m4-order-discovery.md#schedule-scans-on-a-development-instance)
+
 - Order discovery shows which orders still need their first accepted contents and which have an open review. Each order links to the retained revision and read evidence. [Order intake](docs/verification/m4-order-discovery.md)
 
 - Workbench compares each bound simulator listing with its local offer. Operators can review the exact price and buyer-visible description, a missing lot, and quantity changes after a sale. [Set listing comparison](docs/verification/m4-set-lot-readback.md)
