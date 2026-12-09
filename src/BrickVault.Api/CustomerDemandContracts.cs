@@ -12,14 +12,14 @@ internal sealed record ReleaseCustomerDemandHoldCommand
     public required string Reason { get; init; }
 }
 
-internal sealed record CustomerDemandHold(Guid Id, string Purpose, int RemainingQuantity);
+internal sealed record CustomerDemandHold(Guid Id, string Purpose, int RemainingQuantity, int? MinimumReleaseQuantity = null);
 internal sealed record CustomerDemandPosition(Guid PositionId, Guid PurchaseId, Guid DeliveryId, Guid LocationId, string LocationCode,
     int PhysicalQuantity, int? ObservedQuantity, int OfferBackedQuantity, int BuyerReservedQuantity, int TotalBuyerReservedQuantity,
     Guid? ShortageId, Guid? ObservationId, IReadOnlyList<CustomerDemandHold> ProjectHolds);
 internal sealed record CustomerDemandHoldRelease(Guid CommandId, Guid HoldId, Guid ReleaseId, Guid EventId, int Quantity, int AllocatedQuantity, Guid PositionId,
     DateTime RecordedAt);
 internal sealed record CustomerDemandLine(string InventoryId, int Quantity, string Status, string? Reason, Guid? BindingId, Guid? OfferId,
-    int BackedQuantity, int ShortfallQuantity, IReadOnlyList<CustomerDemandPosition> Positions, string? SelectionToken,
+    int ProtectedQuantity, int BackedQuantity, int ShortfallQuantity, IReadOnlyList<CustomerDemandPosition> Positions, string? SelectionToken,
     CustomerDemandHoldRelease? LastHoldRelease, Guid? EventId, Guid? IntakeEventId);
 internal sealed record CustomerDemandPage(string Source, string OrderId, int Revision, string ProviderStatus,
     IReadOnlyList<CustomerDemandLine> Lines);

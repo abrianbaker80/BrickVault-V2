@@ -158,7 +158,8 @@ internal sealed class OrderRevisions(NpgsqlDataSource db)
             Nullable(NpgsqlDbType.Integer, result.SimulatorRevision), Nullable(NpgsqlDbType.Integer, ordinal),
             Nullable(NpgsqlDbType.Integer, result.HeaderSimulatorRevision), Nullable(NpgsqlDbType.Integer, result.ItemsSimulatorRevision));
         await outcome.ExecuteNonQueryAsync(token);
-        if (state == "accepted")
+        if (state == "accepted" || (state == "unchanged" && ordinal is int acceptedRevision &&
+            await CustomerDemand.NeedsRevalidation(connection, tx, orderId, acceptedRevision, token)))
         {
             var accepted = (await Revision(connection, tx, orderId, ordinal, token))!;
             await CustomerDemand.Reconcile(connection, tx, orderId, accepted, token);

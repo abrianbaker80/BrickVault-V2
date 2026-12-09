@@ -16792,12 +16792,18 @@
           "remainingQuantity": {
             "type": "integer",
             "minimum": 1
+          },
+          "minimumReleaseQuantity": {
+            "type": ["integer", "null"],
+            "minimum": 1,
+            "description": "Least release from this named hold that can back any of this buyer's shortfall. Null if this hold is ineligible."
           }
         },
         "required": [
           "id",
           "purpose",
-          "remainingQuantity"
+          "remainingQuantity",
+          "minimumReleaseQuantity"
         ],
         "additionalProperties": false
       },
@@ -16952,7 +16958,13 @@
           },
           "quantity": {
             "type": "integer",
-            "minimum": 0
+            "minimum": 0,
+            "description": "Quantity requested by the current accepted revision. Zero denotes a removed or cancelled line."
+          },
+          "protectedQuantity": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Quantity retained as a protected commitment. May differ from quantity during custody or identity review."
           },
           "status": {
             "type": "string",
@@ -17055,6 +17067,7 @@
         "required": [
           "inventoryId",
           "quantity",
+          "protectedQuantity",
           "status",
           "reason",
           "bindingId",

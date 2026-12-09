@@ -15,17 +15,16 @@ CREATE TABLE brickvault.sim_customer_demand_events (
     state text NOT NULL CHECK (state IN ('active','review','cancelled')),
     reason text,
     required_quantity integer NOT NULL CHECK (required_quantity>=0),
+    protected_quantity integer NOT NULL CHECK (protected_quantity>=0),
     command_id uuid UNIQUE REFERENCES brickvault.commands(command_id) DEFERRABLE INITIALLY DEFERRED,
     hold_release_id uuid UNIQUE REFERENCES brickvault.stock_build_hold_releases(id),
     recorded_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     FOREIGN KEY (order_id,revision) REFERENCES brickvault.sim_order_revisions(order_id,revision),
     FOREIGN KEY (binding_id,inventory_id) REFERENCES brickvault.sim_lot_bindings(id,inventory_id),
     CHECK ((command_id IS NULL)=(hold_release_id IS NULL)),
-    CHECK (CASE state WHEN 'active' THEN binding_id IS NOT NULL AND required_quantity>0 AND reason IS NULL
-        WHEN 'cancelled' THEN required_quantity=0 AND reason IS NULL ELSE reason IS NOT NULL END)
+    CHECK (CASE state WHEN 'active' THEN binding_id IS NOT NULL AND required_quantity>0 AND reason IS NULL AND protected_quantity=required_quantity
+        WHEN 'cancelled' THEN required_quantity=0 AND protected_quantity=0 AND reason IS NULL ELSE reason IS NOT NULL END)
 );
-CREATE UNIQUE INDEX sim_customer_demand_intake_once ON brickvault.sim_customer_demand_events (order_id,revision,inventory_id)
-    WHERE command_id IS NULL;
 CREATE INDEX sim_customer_demand_history ON brickvault.sim_customer_demand_events (order_id,inventory_id,sequence_no DESC);
 
 CREATE TABLE brickvault.sim_customer_demand_allocations (
@@ -61,7 +60,7 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
 DECLARE selected_offer uuid;
 BEGIN
     SELECT offer_id INTO selected_offer FROM brickvault.sim_lot_bindings WHERE id=NEW.binding_id;
-    IF COALESCE((SELECT sum(quantity) FROM brickvault.sim_customer_demand_allocations WHERE event_id=NEW.id),0)>NEW.required_quantity THEN
+    IF COALESCE((SELECT sum(quantity) FROM brickvault.sim_customer_demand_allocations WHERE event_id=NEW.id),0)>NEW.protected_quantity THEN
         RAISE check_violation USING CONSTRAINT='customer_demand_allocation_invalid';
     END IF;
     IF EXISTS (
@@ -83,16 +82,37 @@ REVOKE ALL ON FUNCTION brickvault.require_customer_demand_evidence() FROM PUBLIC
 -- Keep all valid source positions for an unresolved buyer shortfall, including snapshots with zero offer backing remaining.
 CREATE VIEW brickvault.customer_priority_positions AS
 WITH latest AS (
-    SELECT DISTINCT ON (order_id) order_id,revision,status,evidence FROM brickvault.sim_order_revisions ORDER BY order_id,revision DESC
+    SELECT DISTINCT ON (order_id) order_id,revision,status,evidence,observed_at
+        FROM brickvault.sim_order_revisions ORDER BY order_id,revision DESC
 ), waiting AS (
     SELECT b.id binding_id,b.offer_id FROM brickvault.current_customer_demands d
         JOIN brickvault.sim_lot_bindings b ON b.id=d.binding_id
-    WHERE d.state<>'cancelled' AND d.required_quantity>COALESCE((SELECT sum(r.quantity) FROM brickvault.current_buyer_reservations r
+    WHERE d.state<>'cancelled' AND d.protected_quantity>COALESCE((SELECT sum(r.quantity) FROM brickvault.current_buyer_reservations r
         WHERE r.order_id=d.order_id AND r.inventory_id=d.inventory_id),0)
     UNION
-    SELECT b.id,b.offer_id FROM latest l CROSS JOIN LATERAL jsonb_array_elements(l.evidence->'lines') AS items(line)
+    SELECT b.id,b.offer_id FROM latest l JOIN LATERAL (
+        SELECT a.status FROM brickvault.sim_order_read_requests r LEFT JOIN brickvault.sim_order_read_attempts a ON a.request_id=r.id
+        WHERE r.order_id=l.order_id AND a.status IS DISTINCT FROM 'stale' ORDER BY r.sequence_no DESC LIMIT 1
+    ) trust ON trust.status IN ('accepted','unchanged')
+        CROSS JOIN LATERAL jsonb_array_elements(l.evidence->'lines') AS items(line)
         JOIN brickvault.sim_lot_bindings b ON b.inventory_id=(line->>'inventoryId')::bigint
-    WHERE l.status IN ('PENDING','UPDATED','PROCESSING','READY','PAID') AND NOT EXISTS (
+        JOIN brickvault.sim_inventory_lots lot ON lot.sweep_id=b.sweep_id AND lot.inventory_id=b.inventory_id
+        JOIN brickvault.offers o ON o.id=b.offer_id JOIN brickvault.catalog c ON c.id=o.catalog_id
+        LEFT JOIN brickvault.sim_lot_binding_retirements retirement ON retirement.binding_id=b.id
+    WHERE l.status IN ('PENDING','UPDATED','PROCESSING','READY','PAID')
+        AND c.integration_eligible AND c.revision=o.catalog_revision
+        AND lot.item_number=line->>'itemNumber' AND lot.item_type=line->>'itemType' AND lot.condition=line->>'condition'
+        AND lot.color_id=(line->>'colorId')::integer AND lot.completeness IS NOT DISTINCT FROM (line->>'completeness')
+        AND lot.description IS NOT DISTINCT FROM (line->>'description')
+        AND b.effective_at<=(l.evidence->>'dateOrdered')::timestamptz
+        AND (retirement.retired_at IS NULL OR (l.evidence->>'dateOrdered')::timestamptz<retirement.retired_at)
+        AND NOT EXISTS (SELECT 1 FROM brickvault.sim_order_revisions prev WHERE prev.order_id=l.order_id AND prev.revision<l.revision AND (
+            prev.status NOT IN ('PENDING','UPDATED','PROCESSING','READY','PAID','CANCELLED') OR
+            prev.observed_at<(l.evidence->>'dateOrdered')::timestamptz OR NOT EXISTS (
+                SELECT 1 FROM jsonb_array_elements(prev.evidence->'lines') AS prior(item)
+                WHERE (item - ARRAY['batch','line','quantity'])=(line - ARRAY['batch','line','quantity'])
+                  AND (item->>'quantity')::integer>=(line->>'quantity')::integer)))
+        AND (l.evidence->>'dateOrdered')::timestamptz<=l.observed_at AND NOT EXISTS (
         SELECT 1 FROM brickvault.sim_customer_demand_frontiers f WHERE f.order_id=l.order_id AND f.revision=l.revision)
 )
 SELECT (position->>'positionId')::uuid AS position_id FROM waiting w

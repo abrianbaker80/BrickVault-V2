@@ -10,11 +10,22 @@ internal sealed partial class CustomerDemand(NpgsqlDataSource db)
 {
     private const string Source = "bricklink-simulator";
     private const string ReleaseScope = "customer-demand-hold-release";
-    private sealed record Demand(Guid Id, long InventoryId, Guid? BindingId, string State, string? Reason, int Quantity, int Revision);
+    private sealed record Demand(Guid Id, long InventoryId, Guid? BindingId, string State, string? Reason, int Quantity,
+        int ProtectedQuantity, int Backed, int Revision);
+    private sealed record DemandPlan(long Lot, int Quantity, int ProtectedQuantity, Guid? BindingId, string State, string? Reason, Demand? Previous)
+    {
+        internal bool ReleasesStock => ReleasesBeforeGrowth(State, Previous?.Backed ?? 0, Quantity);
+    }
     private sealed record Allocation(Guid PositionId, int Quantity, int FromOffer);
-    private sealed record Supply(CustomerDemandPosition Position, int PurchaseRevision, int Available, bool Verified);
+    private sealed record Supply(CustomerDemandPosition Position, int PurchaseRevision, int Room, bool Verified)
+    {
+        internal int Available => Math.Max(0, Room);
+    }
 
-    internal static bool OpenStatus(string status) => status is "PENDING" or "UPDATED" or "PROCESSING" or "READY" or "PAID";
+    private static readonly string[] OpenStatuses = ["PENDING", "UPDATED", "PROCESSING", "READY", "PAID"];
+    private static readonly string[] SafeCustodyStatuses = [.. OpenStatuses, "CANCELLED"];
+    internal static bool OpenStatus(string status) => OpenStatuses.Contains(status, StringComparer.Ordinal);
+    internal static bool SafeCustodyStatus(string status) => SafeCustodyStatuses.Contains(status, StringComparer.Ordinal);
 
     internal static async Task<bool> ProcessPending(NpgsqlConnection connection, NpgsqlTransaction tx, CancellationToken token)
     {
@@ -25,67 +36,76 @@ internal sealed partial class CustomerDemand(NpgsqlDataSource db)
                 SELECT DISTINCT ON (order_id) order_id,revision,observed_at FROM brickvault.sim_order_revisions ORDER BY order_id,revision DESC
             )
             SELECT l.order_id,l.revision FROM latest l
-            JOIN LATERAL (SELECT a.status FROM brickvault.sim_order_read_requests r LEFT JOIN brickvault.sim_order_read_attempts a ON a.request_id=r.id
-                WHERE r.order_id=l.order_id AND a.status IS DISTINCT FROM 'stale' ORDER BY sequence_no DESC LIMIT 1) trust ON true
-            WHERE trust.status IN ('accepted','unchanged') AND NOT EXISTS (SELECT 1 FROM brickvault.sim_customer_demand_frontiers f
+            WHERE NOT EXISTS (SELECT 1 FROM brickvault.sim_customer_demand_frontiers f
                 WHERE f.order_id=l.order_id AND f.revision=l.revision)
             ORDER BY l.observed_at,l.order_id LIMIT 1
             """, row => (Id: row.GetInt64(0), Revision: row.GetInt32(1)), token)).SingleOrDefault();
         if (pending.Id == 0) return false;
         var order = (await OrderRevisions.Revision(connection, tx, pending.Id, pending.Revision, token))!;
-        await Reconcile(connection, tx, pending.Id, order, token);
+        await Reconcile(connection, tx, pending.Id, order, token, await Trusted(connection, tx, pending.Id, token));
         return true;
     }
 
     internal static async Task Reconcile(NpgsqlConnection connection, NpgsqlTransaction tx, long orderId, OrderRevision order,
-        CancellationToken token)
+        CancellationToken token, bool trusted = true)
     {
         await Lock(connection, tx, orderId, order.Revision, token);
         var current = (await Demands(connection, tx, orderId, token)).ToDictionary(line => line.InventoryId);
-        var saved = current.Values.OrderBy(line => line.InventoryId).ToArray();
-        var ownership = OpenStatus(order.Status)
+        var custodyUncertain = await CustodyUncertain(connection, tx, orderId, order.Revision, token);
+        var ownership = trusted && !custodyUncertain && OpenStatus(order.Status)
             ? (await LotOwnership.OrderLines(connection, tx, orderId, order, order.Lines, token, useSavedResolution: false))
                 .ToDictionary(line => line.InventoryId)
             : [];
-        var custodyUncertain = await CustodyUncertain(connection, tx, orderId, order.Revision, token);
+        var history = !trusted || custodyUncertain || (!OpenStatus(order.Status) && order.Status != "CANCELLED")
+            ? await HistoricalLines(connection, tx, orderId, order.Revision, token) : [];
+        var plans = new List<DemandPlan>();
         foreach (var incoming in order.Lines)
         {
             var inventoryId = long.Parse(incoming.InventoryId, CultureInfo.InvariantCulture);
-            current.Remove(inventoryId, out var previous);
-            await Change(connection, tx, orderId, order, inventoryId, incoming.Quantity, previous,
-                ownership.GetValueOrDefault(incoming.InventoryId), custodyUncertain, token);
+            plans.Add(Plan(inventoryId, incoming.Quantity, current.GetValueOrDefault(inventoryId),
+                ownership.GetValueOrDefault(incoming.InventoryId), history.GetValueOrDefault(inventoryId), order.Status, trusted, custodyUncertain));
         }
-        foreach (var missing in saved.Where(line => current.ContainsKey(line.InventoryId)))
-            await Change(connection, tx, orderId, order, missing.InventoryId, 0, missing, null, custodyUncertain, token);
+        var present = plans.Select(plan => plan.Lot).ToHashSet();
+        foreach (var missing in current.Keys.Concat(history.Keys).Distinct().Where(id => !present.Contains(id)))
+            plans.Add(Plan(missing, 0, current.GetValueOrDefault(missing), null, history.GetValueOrDefault(missing), order.Status,
+                trusted, custodyUncertain));
+
+        // Freeze all definite capacity releases before reserving new or increased lines on shared positions.
+        foreach (var plan in plans.OrderByDescending(plan => plan.ReleasesStock).ThenBy(plan => plan.Lot))
+            await Change(connection, tx, orderId, order.Revision, plan, token);
 
         await using var frontier = Query(connection, tx, """
-            INSERT INTO brickvault.sim_customer_demand_frontiers(order_id,revision) VALUES ($1,$2)
+            INSERT INTO brickvault.sim_customer_demand_frontiers(order_id,revision) VALUES ($1,$2) ON CONFLICT DO NOTHING
             """, orderId, order.Revision);
         await frontier.ExecuteNonQueryAsync(token);
     }
 
-    private static async Task Change(NpgsqlConnection connection, NpgsqlTransaction tx, long orderId, OrderRevision order,
-        long inventoryId, int quantity, Demand? previous, OrderLotOwnershipLine? ownership, bool custodyUncertain, CancellationToken token)
+    private static DemandPlan Plan(long inventoryId, int quantity, Demand? previous, OrderLotOwnershipLine? ownership,
+        int historicalQuantity, string providerStatus, bool trusted, bool custodyUncertain)
     {
-        var existing = previous is null ? [] : await Allocations(connection, tx, previous.Id, token);
-        if (!custodyUncertain && ((OpenStatus(order.Status) && quantity == 0) || order.Status == "CANCELLED"))
-        {
-            await Append(connection, tx, orderId, order.Revision, inventoryId, previous?.BindingId, "cancelled", null, 0, [], token);
-            return;
-        }
-
-        var reason = custodyUncertain || !OpenStatus(order.Status) ? "order_status_unverified" : ownership?.Reason;
+        if (providerStatus == "CANCELLED") quantity = 0;
+        if (CanClear(providerStatus, quantity, trusted, custodyUncertain))
+            return new(inventoryId, 0, 0, previous?.BindingId, "cancelled", null, previous);
+        var reason = !trusted ? "order_read_unverified" : custodyUncertain || !OpenStatus(providerStatus) ? "order_status_unverified" : ownership?.Reason;
         var binding = ownership?.Binding;
-        // Backing insufficiency does not invalidate historical identity or the buyer's quantity.
         if (reason is "insufficient_backing" or "unverified_backing") reason = null;
         if (binding is null || reason is not null || (previous?.BindingId is Guid bound && bound != binding.Id))
+            return new(inventoryId, quantity, previous?.ProtectedQuantity ?? historicalQuantity, previous?.BindingId, "review",
+                reason ?? "order_lot_unverified", previous);
+        return new(inventoryId, quantity, quantity, binding.Id, "active", null, previous);
+    }
+
+    private static async Task Change(NpgsqlConnection connection, NpgsqlTransaction tx, long orderId, int revision, DemandPlan plan,
+        CancellationToken token)
+    {
+        var existing = plan.Previous is null ? [] : await Allocations(connection, tx, plan.Previous.Id, token);
+        if (plan.State != "active" || plan.BindingId is not Guid bindingId)
         {
-            await Append(connection, tx, orderId, order.Revision, inventoryId, previous?.BindingId, "review",
-                reason ?? "order_lot_unverified", previous?.Quantity ?? quantity, existing, token);
+            await Append(connection, tx, orderId, revision, plan.Lot, plan.BindingId, plan.State, plan.Reason, plan.Quantity,
+                plan.ProtectedQuantity, plan.State == "cancelled" ? [] : existing, token);
             return;
         }
-
-        var remaining = quantity;
+        var remaining = plan.Quantity;
         var allocations = new Dictionary<Guid, Allocation>();
         foreach (var earlier in existing)
         {
@@ -95,16 +115,16 @@ internal sealed partial class CustomerDemand(NpgsqlDataSource db)
         }
         if (remaining > 0)
         {
-            foreach (var supply in await Supplies(connection, tx, orderId, inventoryId, binding.Id, token))
+            var supplies = (await Supplies(connection, tx, orderId, plan.Lot, bindingId, token))
+                .Where(supply => supply.Verified && supply.Available > 0).ToList();
+            foreach (var (index, added, converted) in AllocateAcrossSources(remaining,
+                supplies.Select(supply => (supply.Available, supply.Position.OfferBackedQuantity)).ToArray()))
             {
-                if (!supply.Verified || supply.Available <= 0) continue;
-                var added = Math.Min(remaining, supply.Available);
-                AddAllocation(allocations, supply, added);
-                remaining -= added;
-                if (remaining == 0) break;
+                AddAllocation(allocations, supplies[index], added, converted);
             }
         }
-        await Append(connection, tx, orderId, order.Revision, inventoryId, binding.Id, "active", null, quantity, allocations.Values, token);
+        await Append(connection, tx, orderId, revision, plan.Lot, bindingId, "active", null, plan.Quantity, plan.ProtectedQuantity,
+            allocations.Values, token);
     }
 
     internal async Task<CustomerDemandPage> Get(string orderId, CancellationToken token)
@@ -123,7 +143,7 @@ internal sealed partial class CustomerDemand(NpgsqlDataSource db)
         var seen = demands.Select(demand => DecimalId(demand.InventoryId)).ToHashSet();
         lines.AddRange(order.Lines.Where(line => !seen.Contains(line.InventoryId)).Select(line =>
             new CustomerDemandLine(line.InventoryId, line.Quantity, "review", "demand_intake_pending", null, null,
-                0, line.Quantity, [], null, null, null, null)));
+                0, 0, line.Quantity, [], null, null, null, null)));
         return new(Source, orderId, order.Revision, order.Status, lines);
     }
 
@@ -153,7 +173,8 @@ internal sealed partial class CustomerDemand(NpgsqlDataSource db)
         var sources = await Supplies(connection, tx, orderId, inventoryId, bindingId, token);
         var chosen = sources.SingleOrDefault(source => source.Position.ProjectHolds.Any(hold => hold.Id == command.HoldId));
         var hold = chosen?.Position.ProjectHolds.SingleOrDefault(hold => hold.Id == command.HoldId);
-        if (chosen is null || !chosen.Verified || hold is null || hold.RemainingQuantity < command.Quantity || view.ShortfallQuantity == 0) throw Blocked();
+        if (chosen is null || !chosen.Verified || hold is null || hold.RemainingQuantity < command.Quantity || view.ShortfallQuantity == 0 ||
+            MinimumRelease(chosen.Room, hold.RemainingQuantity) is not int minimum || command.Quantity < minimum) throw Blocked();
         var releaseId = Guid.NewGuid();
         await using (var release = Query(connection, tx, """
             INSERT INTO brickvault.stock_build_hold_releases(id,command_id,purchase_id,expected_purchase_revision,quantity,reason,
@@ -167,21 +188,42 @@ internal sealed partial class CustomerDemand(NpgsqlDataSource db)
         var allocated = AllocateReleased(view.ShortfallQuantity, command.Quantity, adjusted.Available);
         if (allocated <= 0) throw Blocked();
         var allocations = (await Allocations(connection, tx, demand.Id, token)).ToDictionary(line => line.PositionId);
-        AddAllocation(allocations, adjusted, allocated);
+        AddAllocation(allocations, adjusted, allocated, Math.Min(allocated, adjusted.Position.OfferBackedQuantity));
         await Append(connection, tx, orderId, order.Revision, inventoryId, bindingId, "active", null, demand.Quantity,
-            allocations.Values, token, command.CommandId, releaseId);
+            demand.ProtectedQuantity, allocations.Values, token, command.CommandId, releaseId);
         var receipt = new Receipt(command.CommandId, releaseId, checked(chosen.PurchaseRevision + 1), "hold-release", correlation);
         await CommandJournal.Append(connection, tx, receipt, digest, "record-receiving", token);
         await tx.CommitAsync(token);
         return receipt;
     }
 
-    private static void AddAllocation(Dictionary<Guid, Allocation> allocations, Supply source, int quantity)
+    private static void AddAllocation(Dictionary<Guid, Allocation> allocations, Supply source, int quantity, int converted)
     {
         var position = source.Position;
         var existing = allocations.GetValueOrDefault(position.PositionId) ?? new(position.PositionId, 0, 0);
         allocations[position.PositionId] = existing with { Quantity = existing.Quantity + quantity,
-            FromOffer = existing.FromOffer + Math.Min(quantity, position.OfferBackedQuantity) };
+            FromOffer = existing.FromOffer + converted };
+    }
+
+    internal static IEnumerable<(int Index, int Quantity, int Converted)> AllocateAcrossSources(int quantity,
+        IReadOnlyList<(int Capacity, int SellerBacking)> source)
+    {
+        var consumed = new int[source.Count];
+        for (var i = 0; i < source.Count && quantity > 0; i++)
+        {
+            var take = Math.Min(quantity, Math.Min(source[i].Capacity, source[i].SellerBacking));
+            if (take == 0) continue;
+            consumed[i] = take;
+            quantity -= take;
+            yield return (i, take, take);
+        }
+        for (var i = 0; i < source.Count && quantity > 0; i++)
+        {
+            var take = Math.Min(quantity, source[i].Capacity - consumed[i]);
+            if (take == 0) continue;
+            quantity -= take;
+            yield return (i, take, 0);
+        }
     }
 
     private static async Task Lock(NpgsqlConnection connection, NpgsqlTransaction tx, long orderId, int revision, CancellationToken token)
@@ -194,9 +236,16 @@ internal sealed partial class CustomerDemand(NpgsqlDataSource db)
     }
 
     private static string DecimalId(long id) => id.ToString(CultureInfo.InvariantCulture);
+    private static int CapacityRoom(int physical, int? witnessed, int buyer, int otherOffers, int quarantined, int held) =>
+        Math.Min(physical, witnessed ?? physical) - buyer - otherOffers - quarantined - held;
     internal static int AdditionalCapacity(int physical, int? witnessed, int buyer, int otherOffers, int quarantined, int held) =>
-        Math.Max(0, Math.Min(physical, witnessed ?? physical) - buyer - otherOffers - quarantined - held);
+        Math.Max(0, CapacityRoom(physical, witnessed, buyer, otherOffers, quarantined, held));
+    internal static int? MinimumRelease(int room, int held) => Math.Max(1, 1 - room) <= held ? Math.Max(1, 1 - room) : null;
     internal static int AllocateReleased(int shortfall, int released, int capacity) => Math.Min(shortfall, Math.Min(released, capacity));
+    internal static bool ReleasesBeforeGrowth(string state, int previouslyBacked, int quantity) =>
+        state == "cancelled" || (state == "active" && previouslyBacked > quantity);
+    internal static bool CanClear(string status, int quantity, bool trusted, bool custodyUncertain) =>
+        trusted && !custodyUncertain && (status == "CANCELLED" || (OpenStatus(status) && quantity == 0));
     private static Fault Stale() => new(409, "customer_demand_stale", "Reload the current buyer commitment and named hold before confirming.");
     private static Fault Blocked() => new(409, "customer_demand_release_blocked", "Choose an existing hold and a quantity that can contribute to this buyer's shortfall.");
     private static Fault Invalid() => new(400, "invalid_customer_demand", "Choose a current buyer line, named hold and exact release quantity.");

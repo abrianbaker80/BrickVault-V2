@@ -8,10 +8,12 @@ internal sealed partial class CustomerDemand
 {
     private static Task<List<Demand>> Demands(NpgsqlConnection connection, NpgsqlTransaction tx, long orderId, CancellationToken token) =>
         Rows(connection, tx, """
-            SELECT id,inventory_id,binding_id,state,reason,required_quantity,revision FROM brickvault.current_customer_demands
+            SELECT d.id,d.inventory_id,d.binding_id,d.state,d.reason,d.required_quantity,d.protected_quantity,
+                COALESCE((SELECT sum(quantity) FROM brickvault.sim_customer_demand_allocations WHERE event_id=d.id),0)::integer,d.revision
+            FROM brickvault.current_customer_demands d
             WHERE order_id=$1 ORDER BY inventory_id
             """, row => new Demand(row.GetGuid(0), row.GetInt64(1), Optional<Guid>(row, 2), row.GetString(3),
-                row.IsDBNull(4) ? null : row.GetString(4), row.GetInt32(5), row.GetInt32(6)), token, orderId);
+                row.IsDBNull(4) ? null : row.GetString(4), row.GetInt32(5), row.GetInt32(6), row.GetInt32(7), row.GetInt32(8)), token, orderId);
 
     private static Task<List<Allocation>> Allocations(NpgsqlConnection connection, NpgsqlTransaction tx, Guid id, CancellationToken token) =>
         Rows(connection, tx, """
@@ -20,18 +22,18 @@ internal sealed partial class CustomerDemand
             """, row => new Allocation(row.GetGuid(0), row.GetInt32(1), row.GetInt32(2)), token, id);
 
     private static async Task Append(NpgsqlConnection connection, NpgsqlTransaction tx, long orderId, int revision, long inventoryId,
-        Guid? bindingId, string state, string? reason, int quantity, IEnumerable<Allocation> allocations, CancellationToken token,
+        Guid? bindingId, string state, string? reason, int quantity, int protectedQuantity, IEnumerable<Allocation> allocations, CancellationToken token,
         Guid? commandId = null, Guid? releaseId = null)
     {
         var id = Guid.NewGuid();
         var columns = commandId is null ? "" : ",command_id,hold_release_id";
-        var values = commandId is null ? "" : ",$9,$10";
+        var values = commandId is null ? "" : ",$10,$11";
         object[] arguments = [id, orderId, revision, inventoryId, Nullable(NpgsqlDbType.Uuid, bindingId), state,
-            Nullable(NpgsqlDbType.Text, reason), quantity];
+            Nullable(NpgsqlDbType.Text, reason), quantity, protectedQuantity];
         if (commandId is Guid command && releaseId is Guid release) arguments = [.. arguments, command, release];
         await using (var add = Query(connection, tx, $"""
-            INSERT INTO brickvault.sim_customer_demand_events(id,sequence_no,order_id,revision,inventory_id,binding_id,state,reason,required_quantity{columns})
-            SELECT $1,COALESCE(max(sequence_no),0)+1,$2,$3,$4,$5,$6,$7,$8{values} FROM brickvault.sim_customer_demand_events
+            INSERT INTO brickvault.sim_customer_demand_events(id,sequence_no,order_id,revision,inventory_id,binding_id,state,reason,required_quantity,protected_quantity{columns})
+            SELECT $1,COALESCE(max(sequence_no),0)+1,$2,$3,$4,$5,$6,$7,$8,$9{values} FROM brickvault.sim_customer_demand_events
             """, arguments))
             await add.ExecuteNonQueryAsync(token);
         var reserve = allocations.ToArray();
@@ -77,7 +79,7 @@ internal sealed partial class CustomerDemand
             ORDER BY p.delivery_id,p.id
             """, row => new Supply(new(row.GetGuid(0), row.GetGuid(1), row.GetGuid(2), row.GetGuid(3), row.GetString(4), row.GetInt32(5),
                 Optional<int>(row, 6), row.GetInt32(7), row.GetInt32(8), row.GetInt32(9), Optional<Guid>(row, 10), Optional<Guid>(row, 11), []),
-                row.GetInt32(12), AdditionalCapacity(row.GetInt32(5), Optional<int>(row, 6), row.GetInt32(9), row.GetInt32(13),
+                row.GetInt32(12), CapacityRoom(row.GetInt32(5), Optional<int>(row, 6), row.GetInt32(9), row.GetInt32(13),
                     row.GetInt32(14), row.GetInt32(15)), row.GetBoolean(16)), token, orderId, inventoryId, bindingId);
         if (basic.Count == 0) return basic;
         var holds = (await Rows(connection, tx, """
@@ -96,7 +98,7 @@ internal sealed partial class CustomerDemand
     {
         var allocations = await Allocations(connection, tx, demand.Id, token);
         var backed = allocations.Sum(line => line.Quantity);
-        var shortfall = demand.Quantity - backed;
+        var shortfall = Math.Max(0, demand.Quantity - backed);
         var supplies = demand.BindingId is Guid binding ? await Supplies(connection, tx, orderId, demand.InventoryId, binding, token) : [];
         Guid? offerId = null;
         if (demand.BindingId is Guid bindingId)
@@ -105,16 +107,18 @@ internal sealed partial class CustomerDemand
             offerId = await reference.ExecuteScalarAsync(token) as Guid?;
         }
         var id = DecimalId(demand.InventoryId);
-        var selection = trusted && demand.State == "active" && demand.Revision == order.Revision && shortfall > 0 &&
-            supplies.Any(supply => supply.Verified && supply.Position.ProjectHolds.Count > 0)
+        var canRelease = trusted && demand.State == "active" && demand.Revision == order.Revision && shortfall > 0;
+        var positions = supplies.Select(supply => supply.Position with { ProjectHolds = supply.Position.ProjectHolds.Select(hold =>
+            hold with { MinimumReleaseQuantity = canRelease && supply.Verified ? MinimumRelease(supply.Room, hold.RemainingQuantity) : null }).ToArray() }).ToArray();
+        var selection = positions.Any(position => position.ProjectHolds.Any(hold => hold.MinimumReleaseQuantity is not null))
             ? Convert.ToHexString(LotOwnershipRules.Digest(ReleaseScope, new { demand, order.RequestId, supplies })) : null;
         await using var intake = Query(connection, tx, """
             SELECT id FROM brickvault.sim_customer_demand_events WHERE order_id=$1 AND inventory_id=$2
               AND command_id IS NULL ORDER BY sequence_no LIMIT 1
             """, orderId, demand.InventoryId);
         var intakeId = await intake.ExecuteScalarAsync(token) as Guid?;
-        return new(id, demand.Quantity, demand.State, demand.Reason, demand.BindingId, offerId, backed, shortfall,
-            supplies.Select(supply => supply.Position).ToArray(), selection, await LastHoldRelease(connection, tx, orderId, demand.InventoryId, token),
+        return new(id, demand.Quantity, demand.State, demand.Reason, demand.BindingId, offerId, demand.ProtectedQuantity, backed, shortfall,
+            positions, selection, await LastHoldRelease(connection, tx, orderId, demand.InventoryId, token),
             demand.Id, intakeId);
     }
 
@@ -147,7 +151,24 @@ internal sealed partial class CustomerDemand
     {
         await using var cmd = Query(connection, tx, """
             SELECT EXISTS (SELECT 1 FROM brickvault.sim_order_revisions WHERE order_id=$1 AND revision<$2
-                AND status IN ('PACKED','SHIPPED','RECEIVED','COMPLETED'))
+                AND status<>ALL($3::text[]))
+            """, orderId, revision, SafeCustodyStatuses);
+        return await cmd.ExecuteScalarAsync(token) is true;
+    }
+
+    private static async Task<Dictionary<long, int>> HistoricalLines(NpgsqlConnection connection, NpgsqlTransaction tx,
+        long orderId, int revision, CancellationToken token) => (await Rows(connection, tx, """
+        SELECT DISTINCT ON ((item->>'inventoryId')::bigint) (item->>'inventoryId')::bigint,(item->>'quantity')::integer
+        FROM brickvault.sim_order_revisions r CROSS JOIN LATERAL jsonb_array_elements(r.evidence->'lines') AS lines(item)
+        WHERE r.order_id=$1 AND r.revision<$2 ORDER BY (item->>'inventoryId')::bigint,r.revision DESC
+        """, row => (Lot: row.GetInt64(0), Quantity: row.GetInt32(1)), token, orderId, revision)).ToDictionary(row => row.Lot, row => row.Quantity);
+
+    internal static async Task<bool> NeedsRevalidation(NpgsqlConnection connection, NpgsqlTransaction tx, long orderId, int revision,
+        CancellationToken token)
+    {
+        await using var cmd = Query(connection, tx, """
+            SELECT NOT EXISTS (SELECT 1 FROM brickvault.sim_customer_demand_frontiers WHERE order_id=$1 AND revision=$2)
+                OR EXISTS (SELECT 1 FROM brickvault.current_customer_demands WHERE order_id=$1 AND revision=$2 AND reason='order_read_unverified')
             """, orderId, revision);
         return await cmd.ExecuteScalarAsync(token) is true;
     }
