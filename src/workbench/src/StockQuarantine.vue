@@ -44,6 +44,7 @@ const stale = computed(() => {
     old.stock.position.location.revision !== now.position.location.revision ||
     old.stock.position.layer.currentCatalog.revision !== now.position.layer.currentCatalog.revision ||
     old.stock.hasOpenShortage !== now.hasOpenShortage || old.stock.availableToQuarantineQuantity !== now.availableToQuarantineQuantity ||
+    (old.stock.buyerReservedQuantity ?? 0) !== (now.buyerReservedQuantity ?? 0) ||
     Boolean(old.record && !now.quarantines.some(q => q.id === old.record?.id && q.remainingQuantity === old.record.remainingQuantity))
 })
 const maximum = computed(() => draft.value?.record?.remainingQuantity ?? stock.value?.availableToQuarantineQuantity ?? 0)
@@ -144,6 +145,7 @@ async function save() {
         <dl class="details" aria-label="Current position quantities">
           <dt>Physical on hand</dt><dd>{{ stock.onHandQuantity }}</dd><dt>Quarantined in bin</dt><dd>{{ stock.quarantinedQuantity }}</dd>
           <dt>Reserved for builds</dt><dd>{{ stock.heldQuantity }}</dd><dt>Saleable stock</dt><dd>{{ stock.sellableQuantity }}</dd>
+          <template v-if="stock.buyerReservedQuantity"><dt>Reserved for buyers</dt><dd>{{ stock.buyerReservedQuantity }}</dd></template>
           <dt>Allocated to draft offers</dt><dd>{{ stock.offerBackedQuantity }}</dd><dt>Available to back a new offer</dt><dd>{{ layer.freeToBackQuantity }}</dd><dt>Available to quarantine</dt><dd>{{ stock.availableToQuarantineQuantity }}</dd>
         </dl>
         <p v-if="layer.catalogRevision !== layer.currentCatalog.revision && !layer.freeToBackQuantity" class="warning">The recorded catalog revision differs from the current identity. This position cannot back a new offer.</p>

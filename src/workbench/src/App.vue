@@ -25,6 +25,7 @@ const OrderDiscovery = defineAsyncComponent(() => import('./OrderDiscovery.vue')
 const OrderRevisions = defineAsyncComponent(() => import('./OrderRevisions.vue'))
 const LotOwnership = defineAsyncComponent(() => import('./LotOwnership.vue'))
 const OrderLotOwnership = defineAsyncComponent(() => import('./OrderLotOwnership.vue'))
+const CustomerDemand = defineAsyncComponent(() => import('./CustomerDemand.vue'))
 const pages = {
   catalog: { title: 'Catalog', icon: boxes, description: 'Inspect item identity, source rights and catalog mappings.' },
   inventory: { title: 'Inventory', icon: stockIcon, description: 'Find receipt-layer stock across bins and trace its custody.' },
@@ -47,15 +48,18 @@ const route = () => {
 const page = ref<Page>(route())
 const hash = ref(window.location.hash)
 const orderDetail = computed(() => hash.value.startsWith('#order-discovery/'))
+const demandRoute = computed(() => /^#order-discovery\/([1-9][0-9]{0,18})\/customer-demand$/.exec(hash.value))
 const orderRoute = computed(() => /^#order-discovery\/([1-9][0-9]{0,18})(?:\/revisions\/([1-9][0-9]{0,9}))?$/.exec(hash.value))
 const lotRoute = computed(() => /^#observations\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\/lots\/([1-9][0-9]{0,18})$/.exec(hash.value))
 const orderLotRoute = computed(() => /^#order-discovery\/([1-9][0-9]{0,18})\/revisions\/([1-9][0-9]{0,9})\/lots\/([1-9][0-9]{0,18})$/.exec(hash.value))
 const pageTitle = computed(() => {
+  if (demandRoute.value) return 'Customer demand for order ' + demandRoute.value[1]
   if (lotRoute.value) return 'Inventory lot ' + lotRoute.value[2]
   if (orderLotRoute.value) return 'Order ' + orderLotRoute.value[1] + ' lot ' + orderLotRoute.value[3]
   return orderDetail.value ? (orderRoute.value ? 'Order ' + orderRoute.value[1] : 'Order revisions') : pages[page.value].title
 })
 const pageDescription = computed(() => {
+  if (demandRoute.value) return 'Review reserved stock and outstanding buyer quantities for the current order.'
   if (lotRoute.value) return 'Compare a simulated lot with local offers and review its binding history.'
   if (orderLotRoute.value) return 'Trace an accepted order line to its local offer and recorded backing.'
   return orderDetail.value ? 'Review order evidence from the simulated BrickLink store.' : pages[page.value].description
@@ -206,7 +210,9 @@ function openForm() {
                 <small>Command {{ item.commandId }}</small></div>
             </li></ul>
           </section>
-          <OrderLotOwnership v-if="orderLotRoute" :key="session.workspaceId + hash" :workspace-id="session.workspaceId"
+          <CustomerDemand v-if="demandRoute" :key="session.workspaceId + hash" :workspace-id="session.workspaceId"
+            :order-id="demandRoute[1]" :refresh-key="ownershipRefresh" :enabled="canCreate" :dispatch="record" @failure="expired" />
+          <OrderLotOwnership v-else-if="orderLotRoute" :key="session.workspaceId + hash" :workspace-id="session.workspaceId"
             :order-id="orderLotRoute[1]" :revision="Number(orderLotRoute[2])" :lot-id="orderLotRoute[3]"
             :refresh-key="ownershipRefresh" :enabled="canCreate" :dispatch="record" @failure="expired" />
           <LotOwnership v-else-if="lotRoute" :key="session.workspaceId + hash" :workspace-id="session.workspaceId"

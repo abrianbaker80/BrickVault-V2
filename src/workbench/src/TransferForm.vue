@@ -7,7 +7,7 @@ import { itemLabel, recordedOfferPrice } from './receiving'
 import { contentKey, positionContents } from './setContents'
 
 const props = defineProps<{ source: Location; locations: Location[]; original: TransferPosition;
-  current?: TransferPosition; reserved: number; ready: boolean; confirmedBin: boolean; controls: TransferControls }>()
+  current?: TransferPosition; reserved: number; buyerReserved: number; ready: boolean; confirmedBin: boolean; controls: TransferControls }>()
 const emit = defineEmits<{ close: []; recover: [] }>()
 const dialog = ref<HTMLDialogElement>()
 const destinationId = ref('')
@@ -26,7 +26,7 @@ const sending = ref(false)
 const attempted = ref(false)
 const line = props.original.layer
 const sourceAtOpen = props.source.code
-const restricted = computed(() => props.reserved + (line.quarantinedQuantity ?? 0))
+const restricted = computed(() => props.reserved + props.buyerReserved + (line.quarantinedQuantity ?? 0))
 const movable = computed(() => line.quantity - restricted.value)
 const movableUnbacked = computed(() => line.unbackedQuantity - restricted.value)
 const stale = computed(() => !props.current || props.current.purchaseRevision !== props.original.purchaseRevision ||
@@ -83,7 +83,7 @@ async function submit() {
         <p class="field-hint">{{ itemLabel([line.currentCatalog], line.catalogId) }}</p>
         <p v-if="positionContents(line)">{{ positionContents(line) }}</p>
         <p>{{ line.quantity }} in {{ sourceAtOpen }} · {{ line.unbackedQuantity }} unbacked</p>
-        <p v-if="restricted" class="field-hint">{{ reserved }} reserved for builds · <template v-if="line.quarantinedQuantity">{{ line.quarantinedQuantity }} quarantined · </template>{{ movable }} can move, including {{ movableUnbacked }} without offer backing.</p></div>
+        <p v-if="restricted" class="field-hint">{{ reserved }} reserved for builds · <template v-if="buyerReserved">{{ buyerReserved }} reserved for buyers · </template><template v-if="line.quarantinedQuantity">{{ line.quarantinedQuantity }} quarantined · </template>{{ movable }} can move, including {{ movableUnbacked }} without offer backing.</p></div>
       <p v-if="line.catalogRevision !== line.currentCatalog.revision || !line.currentCatalog.integrationEligible" class="warning">
         The layer keeps its recorded catalog revision {{ line.catalogRevision }}. The current catalog revision is {{ line.currentCatalog.revision }}.
         The selected offer quantities stay backed when they move.

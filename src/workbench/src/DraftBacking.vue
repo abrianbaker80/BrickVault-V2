@@ -58,6 +58,7 @@ const stale = computed(() => {
     contentKey(prior.offer.setContents) !== contentKey(current.offer.setContents) ||
     prior.offer.offerId !== current.offer.offerId || prior.offer.backedQuantity !== current.offer.backedQuantity ||
     prior.offer.totalOfferBackedQuantity !== current.offer.totalOfferBackedQuantity ||
+    (prior.buyerReservedQuantity ?? 0) !== (current.buyerReservedQuantity ?? 0) ||
     prior.offer.canWithdraw !== current.offer.canWithdraw || prior.hasOpenShortage !== current.hasOpenShortage
 })
 const validQuantity = computed(() => Number.isInteger(quantity.value) && Number(quantity.value)>0 &&
@@ -131,6 +132,7 @@ async function save() {
         </section>
         <dl class="details" aria-label="Position balances">
           <dt>Physical on hand</dt><dd>{{ snapshot.physicalOnHand }}</dd><dt>Held for builds</dt><dd>{{ snapshot.heldQuantity }}</dd>
+          <template v-if="snapshot.buyerReservedQuantity"><dt>Reserved for buyers</dt><dd>{{ snapshot.buyerReservedQuantity }}</dd></template>
           <dt>In quarantine</dt><dd>{{ snapshot.unavailableQuantity }}</dd>
           <dt>Saleable</dt><dd>{{ snapshot.sellableQuantity }}</dd><dt>Offer-backed</dt><dd>{{ snapshot.offerBackedQuantity }}</dd>
           <dt>Withheld from offers</dt><dd>{{ snapshot.withheldQuantity }}</dd><dt>Available for new backing</dt><dd>{{ snapshot.freeToBackQuantity }}</dd></dl>
@@ -150,7 +152,8 @@ async function save() {
             <p>{{ history.offer.authority==='internal-unpublished' ? 'Internal unpublished offer' : 'Internal origin unverified' }}</p>
             <p v-if="history.offer.setContents || positionContents(history.position.layer)">Recorded offer contents · {{ contentLabel(history.offer.setContents) }}</p>
             <small>Offer {{ history.offer.offerId }}</small>
-            <p>{{ history.offer.backedQuantity }} backed at this position · {{ history.offer.totalOfferBackedQuantity }} across all positions</p></section>
+            <p>{{ history.offer.backedQuantity }} backed at this position · {{ history.offer.totalOfferBackedQuantity }} across all positions</p>
+            <p v-if="history.buyerReservedQuantity">{{ history.buyerReservedQuantity }} reserved for buyers at this position</p></section>
           <form v-if="frozen" @submit.prevent="save">
             <h3 ref="formTitle" tabindex="-1">Withdraw draft backing</h3>
             <p>Pieces stay in {{ frozen.data.position.location.code }}. Withdrawing backing preserves their cost and the offer price.</p>

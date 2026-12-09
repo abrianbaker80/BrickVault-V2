@@ -22,6 +22,7 @@ const ready = computed(() => confirmedBin.value && !loading.value && !readingSho
 const inspectingCount = computed(() => props.countLink?.binId === props.location.id && Boolean(props.countLink.positionId || props.countLink.receiptId))
 const selected = shallowRef<TransferPosition>()
 const selectedReserved = ref(0)
+const selectedBuyerReserved = ref(0)
 const heading = ref<HTMLElement>()
 const fenced = ref(new Set<string>())
 function closeCount() {
@@ -107,12 +108,13 @@ watchEffect(() => {
       holds.currentCatalog.id !== layer.catalogId || holds.currentCatalog.revision !== layer.currentCatalog.revision ||
       holds.ledgerQuantity !== layer.quantity || holds.offerBackedQuantity !== layer.backedQuantity ||
       holds.quarantinedQuantity === undefined || holds.quarantinedQuantity !== layer.quarantinedQuantity ||
-      holds.freeQuantity !== holds.ledgerQuantity - holds.reservedQuantity - holds.quarantinedQuantity ||
+      holds.freeQuantity !== holds.ledgerQuantity - holds.reservedQuantity - (holds.buyerReservedQuantity ?? 0) - holds.quarantinedQuantity ||
       holds.freeQuantity < holds.offerBackedQuantity) {
     transferError.value = changedSource
     return
   }
   selectedReserved.value = holds.reservedQuantity
+  selectedBuyerReserved.value = holds.buyerReservedQuantity ?? 0
   selected.value = current
 }, {flush: 'post'})
 async function openTransfer(position: TransferPosition, event: MouseEvent) {
@@ -272,7 +274,7 @@ watch(binScope,
       :key="countLink.positionId || countLink.receiptId" :location="location" :position-id="countLink.positionId" :receipt-id="countLink.receiptId"
       :as-of="asOf" :connected="connected" :controls="transfers" :catalog="catalog"
       @failure="emit('failure', $event)" @fenced="fenced.add($event)" @close="closeCount" @recover="recoverCount" />
-    <TransferForm v-if="selected" :source="location" :reserved="selectedReserved" :locations="locations" :original="selected"
+    <TransferForm v-if="selected" :source="location" :reserved="selectedReserved" :buyer-reserved="selectedBuyerReserved" :locations="locations" :original="selected"
       :current="stock?.positions.find(p => p.layer.placementId === selected?.layer.placementId)" :ready="ready && !fenced.has(selected.layer.placementId)" :confirmed-bin="confirmedBin && !fenced.has(selected.layer.placementId)" :controls="transfers"
       @close="closeTransfer" @recover="emit('recover')" />
   </section>

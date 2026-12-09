@@ -57,8 +57,9 @@ const projection = computed(() => {
   const unavailableAfter = review.quarantinedQuantity-lostFromQuarantine
   if (ordinaryLoss<0 || ordinaryLoss>review.ledgerQuantity-review.quarantinedQuantity || unavailableAfter<0) return
   const ordinaryAfter=review.postLossLedgerQuantity-unavailableAfter
-  const holdShortfall=Math.max(0,review.protectedProjectQuantity-ordinaryAfter)
-  const capacity=Math.max(0,ordinaryAfter-review.protectedProjectQuantity)
+  const reserved=review.protectedProjectQuantity+(review.buyerReservedQuantity ?? 0)
+  const holdShortfall=Math.max(0,reserved-ordinaryAfter)
+  const capacity=Math.max(0,ordinaryAfter-reserved)
   return {ordinaryLoss,unavailableAfter,ordinaryAfter,holdShortfall,capacity,reduction:Math.max(0,review.offerBackedQuantity-capacity)}
 })
 const permitted = computed(() => ready.value && !!page.value?.candidateLossQuantity && projection.value?.holdShortfall === 0)
@@ -91,7 +92,8 @@ watch(() => [props.caseId, props.asOf, props.connected, requested.value, quarant
       if (paired.purchaseRevision!==value.purchaseRevision || !paired.hasOpenShortage || paired.position.location.code!==value.location.code ||
           paired.position.layer.purchaseId!==value.purchaseId || paired.position.layer.deliveryId!==value.receipt.deliveryId ||
           paired.quarantinedQuantity!==value.quarantinedQuantity || paired.onHandQuantity!==value.ledgerQuantity ||
-          paired.heldQuantity!==value.protectedProjectQuantity || paired.offerBackedQuantity!==value.offerBackedQuantity) {
+          paired.heldQuantity!==value.protectedProjectQuantity || (paired.buyerReservedQuantity ?? 0)!==(value.buyerReservedQuantity ?? 0) ||
+          paired.offerBackedQuantity!==value.offerBackedQuantity) {
         stale.value=true
         return
       }
@@ -206,10 +208,13 @@ async function post() {
         <a :href="countReceiptLink(location.id,page.latestObservation.id)">Latest witnessed count</a>
         <dl class="details"><dt>Current ledger</dt><dd>{{ page.ledgerQuantity }}</dd><dt>Observed quantity</dt><dd>{{ page.latestObservation.countedQuantity }}</dd>
           <dt>Loss to post</dt><dd>{{ page.candidateLossQuantity }}</dd><dt>Ledger after posting</dt><dd>{{ page.postLossLedgerQuantity }}</dd>
-          <dt>Protected build holds</dt><dd>{{ page.protectedProjectQuantity }}</dd><dt>Capacity for offers after loss</dt><dd>{{ projection?.capacity ?? 'Pending identification of missing pieces' }}</dd>
+          <dt>Protected build holds</dt><dd>{{ page.protectedProjectQuantity }}</dd>
+          <template v-if="page.buyerReservedQuantity"><dt>Reserved for buyers</dt><dd>{{ page.buyerReservedQuantity }}</dd></template>
+          <dt>Capacity for offers after loss</dt><dd>{{ projection?.capacity ?? 'Pending identification of missing pieces' }}</dd>
           <dt>Currently backed here</dt><dd>{{ page.offerBackedQuantity }}</dd></dl>
         <a v-if="page.protectedProjectQuantity" :href="holdPositionLink(location.id,position)">Inspect named build holds</a>
-        <p v-if="projection?.holdShortfall" class="warning">Build holds exceed remaining stock by {{ projection.holdShortfall }}. Review the named holds before posting.</p>
+        <p v-if="projection?.holdShortfall" class="warning">{{ page.buyerReservedQuantity ? 'Buyer and build reservations' : 'Build holds' }} exceed remaining stock by {{ projection.holdShortfall }}.
+          {{ page.buyerReservedQuantity ? 'Review the buyer demand and named holds before posting.' : 'Review the named holds before posting.' }}</p>
         <p v-if="!page.candidateLossQuantity" class="warning">The latest witnessed count supports no stock loss.</p>
         <form @submit.prevent="post">
           <template v-if="needsAttribution && stock">

@@ -163,8 +163,9 @@ export function useWorkbench(page: Ref<string>) {
   const canCreate = computed(() => canSend.value && !pending.value.length)
 
   async function resolveSizeRejection(command: Command, reason: ApiFailure, firstAttempt: boolean) {
-    if (!firstAttempt && isOwnershipCommand(command)) {
-      error.value = 'The retry was too large. Confirmation is still pending for the original lot ownership command.'
+    if (!firstAttempt && (isOwnershipCommand(command) || command.kind === 'customer-demand-hold-release')) {
+      const original = command.kind === 'customer-demand-hold-release' ? 'buyer hold release' : 'lot ownership command'
+      error.value = 'The retry was too large. Confirmation is still pending for the original ' + original + '.'
       readState.value = 'disconnected'
       return
     }
@@ -475,8 +476,10 @@ export function useWorkbench(page: Ref<string>) {
         loadPending()
         await refresh()
         error.value = explain(reason) + ' Review current lot ownership before confirming again.'
-      } else if (isOwnershipCommand(command) && reason instanceof ApiFailure && reason.detail?.code === 'command_mismatch') {
-        error.value = 'Confirmation is still pending. The recorded request differs from the original lot ownership command. Reference ' + reason.detail.correlationId + '.'
+      } else if ((isOwnershipCommand(command) || command.kind === 'customer-demand-hold-release') &&
+          reason instanceof ApiFailure && reason.detail?.code === 'command_mismatch') {
+        const original = command.kind === 'customer-demand-hold-release' ? 'buyer hold release' : 'lot ownership command'
+        error.value = 'Confirmation is still pending. The recorded request differs from the original ' + original + '. Reference ' + reason.detail.correlationId + '.'
         readState.value = 'disconnected'
       } else if ((command.kind === 'pooled-offer' || command.kind === 'invoice-component') && !firstAttempt && reason instanceof ApiFailure &&
           reason.status === 409 && reason.detail?.code === 'command_mismatch') {
@@ -497,6 +500,7 @@ export function useWorkbench(page: Ref<string>) {
             'transfer_bin_confirmation_mismatch', 'transfer_quantity_unavailable', 'transfer_backing_unavailable', 'transfer_all_backing_requires_full', 'unknown_location',
             'invalid_count', 'count_position_mismatch', 'count_bin_confirmation_mismatch', 'stock_shortage_open', 'invalid_hold', 'hold_position_mismatch',
             'hold_bin_confirmation_mismatch', 'hold_catalog_ineligible', 'hold_quantity_unavailable', 'hold_shortage_frontier_conflict',
+            'invalid_customer_demand','customer_demand_stale','customer_demand_release_blocked','customer_demand_priority','buyer_reserved_stock_unavailable',
             'reserved_stock_unavailable','invalid_stock_loss','stock_loss_position_mismatch','stock_loss_bin_confirmation_mismatch',
             'stock_loss_case_conflict','stock_loss_observation_conflict','stock_loss_no_loss','stock_loss_protected_shortfall',
             'stock_loss_offer_reduction_mismatch','offer_reduction_requires_draft','stock_loss_quarantine_attribution_mismatch','invalid_shortage_closure','shortage_closure_position_mismatch',

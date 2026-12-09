@@ -90,6 +90,7 @@ function signed(value: number) { return value > 0 ? '+' + value : String(value) 
         <dt>Current on hand</dt><dd>{{ page.currentOnHandQuantity }}</dd>
         <template v-if="page.quarantinedQuantity"><dt>Quarantined in bins</dt><dd>{{ page.quarantinedQuantity }}</dd></template>
         <dt>Held for builds</dt><dd>{{ page.heldQuantity }}</dd>
+        <template v-if="page.buyerReservedQuantity"><dt>Reserved for buyers</dt><dd>{{ page.buyerReservedQuantity }}</dd></template>
         <dt>Backed by offers</dt><dd>{{ page.offerBackedQuantity }}</dd>
         <dt>Available to back</dt><dd>{{ page.freeToBackQuantity }}</dd>
         <dt>{{ page.partOut?.parentTransformationId ? 'Assigned output cost' : 'Whole-delivery item cost' }}</dt><dd>{{ receiptCost(page.itemCostMinor, page.currency) }}<template v-if="page.itemCostMinor === null"> ({{ page.currency }})</template></dd>

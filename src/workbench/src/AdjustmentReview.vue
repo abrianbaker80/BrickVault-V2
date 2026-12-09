@@ -20,6 +20,13 @@ const stalePage = ref(false)
 const awaitingWitness = ref('')
 const offersHeading = ref<HTMLElement>()
 const showingConfirmed = computed(() => page.value?.latestObservation.id === props.witnessId && !awaitingWitness.value)
+const reservationShortfall = computed(() => {
+  const review = page.value
+  if (!review || !review.buyerReservedQuantity) return review?.protectedProjectShortfall
+  if (review.quarantineBlocksLoss) return null
+  return Math.max(0, review.protectedProjectQuantity + (review.buyerReservedQuantity ?? 0) -
+    (review.postLossLedgerQuantity - (review.quarantinedQuantity ?? 0)))
+})
 
 watch(() => [expanded.value, props.bin, props.position, props.caseId, props.witnessId, props.asOf, props.connected, requested.value, retry.value] as const,
   async ([open, bin, position, caseId, witnessId, , online, cursors], _, cleanup) => {
@@ -94,16 +101,18 @@ function retryRead() {
           <dt>Loss under review</dt><dd>{{ page.candidateLossQuantity }}</dd>
           <dt>Remaining after proposed loss</dt><dd>{{ page.postLossLedgerQuantity }}</dd>
           <dt>Reserved for builds</dt><dd>{{ page.protectedProjectQuantity }}</dd>
+          <template v-if="page.buyerReservedQuantity"><dt>Reserved for buyers</dt><dd>{{ page.buyerReservedQuantity }}</dd></template>
           <dt>Capacity for offers after loss</dt><dd>{{ page.offerCapacityAfterLoss ?? 'Pending identification of missing pieces' }}</dd>
           <dt>Currently backing offers</dt><dd>{{ page.offerBackedQuantity }}</dd>
           <dt>Whole delivery cost ({{ page.receipt.deliveryQuantity }} units)</dt>
           <dd>{{ receiptCost(page.receipt.itemCostMinor, page.receipt.currency) }}<template v-if="page.receipt.itemCostMinor === null"> ({{ page.receipt.currency }})</template></dd>
         </dl>
         <p v-if="page.quarantineBlocksLoss && page.candidateLossQuantity > 0" class="warning">{{ page.quarantinedQuantity }} quarantined in this position. Identify whether any missing pieces came from named quarantine records before reviewing commitments.</p>
-        <p v-if="page.protectedProjectShortfall" class="warning">Build reservations exceed the proposed stock by {{ page.protectedProjectShortfall }}. Review the named holds.</p>
+        <p v-if="reservationShortfall" class="warning">{{ page.buyerReservedQuantity ? 'Buyer and build reservations' : 'Build reservations' }} exceed the proposed stock by {{ reservationShortfall }}.
+          {{ page.buyerReservedQuantity ? 'Review the buyer demand and named holds.' : 'Review the named holds.' }}</p>
         <p v-if="page.minimumOfferBackingReduction" class="warning">At least {{ page.minimumOfferBackingReduction }} units of offer backing need review.</p>
         <p v-if="!page.candidateLossQuantity">The latest count supports no stock loss.</p>
-        <a v-if="page.candidateLossQuantity && (page.quarantineBlocksLoss || !page.protectedProjectShortfall) && countReady && connected && !loading && !error && !partial"
+        <a v-if="page.candidateLossQuantity && (page.quarantineBlocksLoss || !reservationShortfall) && countReady && connected && !loading && !error && !partial"
           :href="lossCaseLink(bin, position, caseId)">{{ page.quarantineBlocksLoss ? 'Identify missing pieces and review stock loss' : 'Choose reductions and post stock loss' }}</a>
         <h3 ref="offersHeading" tabindex="-1">Unpublished offers ({{ page.offerCount }})</h3>
         <ul v-if="page.offers.length" class="receipt-lines">

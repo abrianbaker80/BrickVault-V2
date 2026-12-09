@@ -21,6 +21,7 @@ export type LotOwnershipPage = Schema['LotOwnershipPage']
 export type LotOwnershipBinding = Schema['LotOwnershipBinding']
 export type LotOwnershipBacking = Schema['LotOwnershipBacking']
 export type OrderLotOwnershipPage = Schema['OrderLotOwnershipPage']
+export type CustomerDemandLine = Schema['CustomerDemandPage']['lines'][number]
 export type Catalog = Schema['CatalogRow']
 export type Location = Schema['LocationRow']
 export type CapacityPage = Schema['LocationCapacitySnapshot']
@@ -96,7 +97,8 @@ export type OwnershipCommand = { workspaceId: string } & (
   | { kind: 'sim-lot-bind'; body: Schema['BindSimLotCommand'] }
   | { kind: 'sim-lot-retire'; body: Schema['RetireSimLotCommand'] }
   | { kind: 'sim-order-lot-resolve'; body: Schema['ResolveSimOrderLotCommand'] })
-export type Command = ReceivingCommand | OwnershipCommand | { workspaceId: string } & (
+export type DemandCommand = { workspaceId: string; kind: 'customer-demand-hold-release'; body: Schema['ReleaseCustomerDemandHoldCommand'] }
+export type Command = ReceivingCommand | OwnershipCommand | DemandCommand | { workspaceId: string } & (
   | { kind: 'catalog'; body: Schema['CatalogCommand'] }
   | { kind: 'location'; body: Schema['LocationCommand'] })
 export function isOwnershipCommand(command: Command): command is OwnershipCommand {
@@ -124,6 +126,8 @@ export function commandLabel(command: Command) {
     case 'sim-lot-bind': return 'binding for lot ' + command.body.inventoryId
     case 'sim-lot-retire': return 'retirement of binding ' + command.body.bindingId
     case 'sim-order-lot-resolve': return 'review of order ' + command.body.orderId + ' lot ' + command.body.inventoryId
+    case 'customer-demand-hold-release': return 'release of ' + command.body.quantity + ' from hold ' + command.body.holdId +
+      ' for order ' + command.body.orderId + ' lot ' + command.body.inventoryId
     case 'set-inspection': return 'Set inspection in ' + command.body.confirmedLocationCode
     case 'hold': return 'Build hold for ' + command.body.purpose
     case 'hold-release': return 'Release of ' + command.body.quantity + (command.body.quantity === 1 ? ' held unit' : ' held units')
@@ -155,6 +159,7 @@ const commands = {
   'sim-lot-bind': { path: 'marketplace/lot-ownership/bind', valid: valid.BindSimLotCommand },
   'sim-lot-retire': { path: 'marketplace/lot-ownership/retire', valid: valid.RetireSimLotCommand },
   'sim-order-lot-resolve': { path: 'marketplace/lot-ownership/resolve', valid: valid.ResolveSimOrderLotCommand },
+  'customer-demand-hold-release': { path: 'marketplace/customer-demand/release-hold', valid: valid.ReleaseCustomerDemandHoldCommand },
   'set-inspection': { path: 'inventory/set-inspections', valid: valid.SetInspectionCommand },
   'shortage-closure': { path:'receiving/shortage-closures', valid: valid.StockShortageClosureCommand },
   'part-out': { path: 'receiving/part-outs', valid: valid.StockPartOutCommand },
@@ -184,7 +189,7 @@ async function request(path: string, options: RequestInit = {}) {
     ...options, cache: 'no-store', mode: 'same-origin', credentials: 'same-origin', redirect: 'error',
     signal: AbortSignal.timeout(15000),
     headers: { Accept: 'application/json', ...options.headers, 'X-BrickVault-Price-Scale': '1', 'X-BrickVault-Set-Contents': '1',
-      'X-BrickVault-Invoice-Components': '1' }
+      'X-BrickVault-Invoice-Components': '1', 'X-BrickVault-Buyer-Demand': '1' }
   })
   if (!response.ok) {
     const body: unknown = await response.json().catch(() => null)
@@ -255,7 +260,7 @@ function verifyDraftBalance(page: DraftBackingPage | DraftOfferHistory, bin: str
   if (page.position.location.id !== bin || layer.placementId !== position || (page.complete &&
       (page.physicalOnHand !== layer.quantity || page.offerBackedQuantity !== layer.backedQuantity ||
        page.unavailableQuantity === undefined || page.unavailableQuantity !== layer.quarantinedQuantity ||
-       page.heldQuantity + page.unavailableQuantity + page.sellableQuantity !== page.physicalOnHand ||
+       page.heldQuantity + (page.buyerReservedQuantity ?? 0) + page.unavailableQuantity + page.sellableQuantity !== page.physicalOnHand ||
        page.withheldQuantity + page.offerBackedQuantity !== page.sellableQuantity ||
        page.freeToBackQuantity !== layer.freeToBackQuantity || page.freeToBackQuantity > page.withheldQuantity))) throw new ContractFailure()
   const offers = 'offers' in page ? page.offers : [page.offer]
@@ -303,6 +308,25 @@ function validOrderSweep(sweep: OrderDiscoverySweepSummary) {
 }
 
 export const api = {
+  async customerDemand(workspaceId: string, orderId: string) {
+    const page = await read('marketplace/orders/' + encodeURIComponent(orderId) + '/customer-demand', valid.CustomerDemandPage,
+      { headers: { 'X-Workspace-Id': workspaceId } })
+    if (page.orderId !== orderId || new Set(page.lines.map(line => line.inventoryId)).size !== page.lines.length)
+      throw new ContractFailure()
+    for (const line of page.lines) {
+      if (line.backedQuantity + line.shortfallQuantity !== line.quantity ||
+          (line.status === 'active' && line.positions.reduce((total, position) => total + position.buyerReservedQuantity, 0) !== line.backedQuantity) ||
+          (line.selectionToken !== null && (line.status !== 'active' || !line.shortfallQuantity)) ||
+          new Set(line.positions.map(position => position.positionId)).size !== line.positions.length ||
+          line.positions.some(position => position.buyerReservedQuantity > position.totalBuyerReservedQuantity ||
+            position.totalBuyerReservedQuantity > position.physicalQuantity ||
+            Boolean(position.shortageId) !== Boolean(position.observationId) ||
+            Boolean(position.observationId) !== (position.observedQuantity !== null) ||
+            new Set(position.projectHolds.map(hold => hold.id)).size !== position.projectHolds.length) ||
+          (line.lastHoldRelease && line.lastHoldRelease.allocatedQuantity > line.lastHoldRelease.quantity)) throw new ContractFailure()
+    }
+    return page
+  },
   async lotOwnership(workspaceId: string, inventoryId: string, offerId?: string) {
     const params = new URLSearchParams({ inventoryId })
     if (offerId) params.set('offerId', offerId)
@@ -506,7 +530,7 @@ export const api = {
     return read('inventory/positions/' + encodeURIComponent(id) + '/movements?' + query, valid.PositionMovementPage)
   },
   async receiptLot(id: string, positionAfter: string, eventAfter: string) {
-    const query = new URLSearchParams({ positionLimit: '25', eventLimit: '25', quarantine: 'true', withdrawals: 'true', closures:'true', recoveries:'true', partOuts:'true' })
+    const query = new URLSearchParams({ positionLimit: '25', eventLimit: '25', quarantine: 'true', withdrawals: 'true', closures:'true', recoveries:'true', partOuts:'true', buyerDemand:'true' })
     if (positionAfter) query.set('positionAfter', positionAfter)
     if (eventAfter) query.set('eventAfter', eventAfter)
     const response = await request('inventory/receipt-lots/' + encodeURIComponent(id) + '?' + query)
@@ -526,8 +550,8 @@ export const api = {
     }
     if (lot.complete && (lot.receivedQuantity !== lot.unplacedQuantity + lot.positionedQuantity + lot.lostQuantity + (lot.partOut?.consumedQuantity ?? 0) ||
         lot.currentOnHandQuantity !== lot.unplacedQuantity + lot.positionedQuantity ||
-        lot.positionCount < lot.positions.length || lot.heldQuantity + lot.offerBackedQuantity > lot.positionedQuantity ||
-        lot.freeToBackQuantity + lot.heldQuantity + lot.offerBackedQuantity > lot.positionedQuantity ||
+        lot.positionCount < lot.positions.length ||
+        lot.freeToBackQuantity + lot.heldQuantity + (lot.buyerReservedQuantity ?? 0) + lot.offerBackedQuantity > lot.positionedQuantity ||
         (lot.itemCostMinor === null
           ? lot.allocatedLostItemCostMinor !== null || lot.remainingItemCostMinor !== null
           : lot.allocatedLostItemCostMinor === null || lot.remainingItemCostMinor === null ||
@@ -588,7 +612,7 @@ export const api = {
     verifyPositionContents(layer, capability(response,'X-BrickVault-Set-Contents'))
     if (result.position.location.id !== bin || layer.placementId !== position || layer.currentCatalog.id !== layer.catalogId ||
         (result.complete && (result.onHandQuantity !== layer.quantity || result.offerBackedQuantity !== layer.backedQuantity ||
-          result.sellableQuantity + result.heldQuantity + result.quarantinedQuantity !== result.onHandQuantity ||
+          result.sellableQuantity + result.heldQuantity + (result.buyerReservedQuantity ?? 0) + result.quarantinedQuantity !== result.onHandQuantity ||
           result.offerBackedQuantity > result.sellableQuantity ||
           result.availableToQuarantineQuantity > result.sellableQuantity - result.offerBackedQuantity ||
           result.quarantines.some(q => q.lostQuantity === undefined || q.quantity !== q.remainingQuantity + q.releasedQuantity + q.lostQuantity)))) throw new ContractFailure()
@@ -693,7 +717,7 @@ export const api = {
     verifyPositionContents(layer,setContentsSupported)
     if (layer.placementId!==source || layer.catalogId!==layer.currentCatalog.id || page.requestedQuantity!==quantity ||
         (page.complete && (layer.quarantinedQuantity===undefined ||
-         page.availableQuantity!==(page.hasOpenShortage ? 0 : layer.quantity-page.heldQuantity-layer.backedQuantity-layer.quarantinedQuantity) ||
+         page.availableQuantity!==(page.hasOpenShortage ? 0 : layer.quantity-page.heldQuantity-(page.buyerReservedQuantity ?? 0)-layer.backedQuantity-layer.quarantinedQuantity) ||
          page.selectionAvailable!==(quantity<=page.availableQuantity) ||
          (!page.selectionAvailable && page.sourceItemCostMinor!==null)))) throw new ContractFailure()
     return { ...page, setContentsSupported }
@@ -772,12 +796,16 @@ export const api = {
     return result
   },
   async positionHolds(binId: string, positionId: string, after = '', commandId = '') {
-    const params = new URLSearchParams({ limit: '25', quarantine:'true' })
+    const params = new URLSearchParams({ limit: '25', quarantine:'true', buyerDemand: 'true' })
     if (after) params.set('after', after)
     if (commandId) params.set('commandId', commandId)
     const result = await read('receiving/bins/' + encodeURIComponent(binId) + '/positions/' +
       encodeURIComponent(positionId) + '/holds?' + params, valid.StockHoldPositionSnapshot)
     if (result.location.id !== binId || result.positionId !== positionId ||
+        ((result.buyerReservedQuantity === undefined) !== (result.customerDemandPriority === undefined)) ||
+        (result.complete && result.buyerReservedQuantity !== undefined && (result.freeQuantity !== result.ledgerQuantity -
+          result.reservedQuantity - result.buyerReservedQuantity - (result.quarantinedQuantity ?? 0) ||
+          (result.customerDemandPriority && result.availableToHoldQuantity !== 0))) ||
         (commandId && (result.holds.length !== 1 || result.holds[0].commandId !== commandId))) throw new ContractFailure()
     return result
   },
@@ -865,7 +893,7 @@ export const api = {
       : command.kind === 'location-capacity' ? await read(path,valid.LocationCapacityReceipt,options)
       : command.kind === 'location-label' ? await read(path,valid.LocationLabelReceipt,options)
       : command.kind === 'location-archive' ? await read(path,valid.LocationArchiveReceipt,options)
-      : command.kind === 'hold' || command.kind === 'hold-release' ? await read(path, valid.StockHoldReceipt, options)
+      : command.kind === 'hold' || command.kind === 'hold-release' || command.kind === 'customer-demand-hold-release' ? await read(path, valid.StockHoldReceipt, options)
       : command.kind === 'quarantine' || command.kind === 'quarantine-release' ? await read(path, valid.StockQuarantineReceipt, options)
       : command.kind === 'offer-withdrawal' ? await read(path, valid.DraftBackingWithdrawalReceipt, options)
       : command.kind === 'recount' ? await read(path, valid.RecountReceipt, options)
@@ -875,7 +903,8 @@ export const api = {
       : command.kind === 'stock-loss' ? await read(path, valid.StockLossReceipt, options)
       : command.kind === 'count' ? await read(path, valid.StockCountReceipt, options)
       : command.kind === 'transfer' ? await read(path, valid.TransferReceipt, options) : await read(path, valid.ReceivingReceipt, options)
-    if (receipt.commandId !== command.body.commandId || receipt.kind !== (command.kind === 'pooled-offer' ? 'offer' : command.kind) ||
+    const expectedKind = command.kind === 'pooled-offer' ? 'offer' : command.kind === 'customer-demand-hold-release' ? 'hold-release' : command.kind
+    if (receipt.commandId !== command.body.commandId || receipt.kind !== expectedKind ||
         ((command.kind === 'pooled-offer' || command.kind === 'invoice-component') && receipt.revision !== command.body.expectedRevision + 1) ||
         (command.kind === 'set-inspection' && receipt.revision !== command.body.expectedRevision + 1) ||
         ((command.kind === 'quarantine' || command.kind === 'quarantine-release') && receipt.revision !== command.body.expectedRevision + 1) ||

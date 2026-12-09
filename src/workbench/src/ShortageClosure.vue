@@ -34,7 +34,7 @@ const exact=computed(()=>review.value && openingId.value!==route.id && review.va
   review.value.latestObservation.countedQuantity===review.value.ledgerQuantity && review.value.latestObservation.ledgerQuantity===review.value.ledgerQuantity &&
   !review.value.latestObservation.missingQuantity && !review.value.latestObservation.unidentifiedSurplusQuantity && !review.value.candidateLossQuantity)
 const commitmentsFit=computed(()=>review.value && review.value.quarantinedQuantity!==undefined &&
-  review.value.quarantinedQuantity+review.value.protectedProjectQuantity+review.value.offerBackedQuantity<=review.value.ledgerQuantity)
+  review.value.quarantinedQuantity+review.value.protectedProjectQuantity+(review.value.buyerReservedQuantity ?? 0)+review.value.offerBackedQuantity<=review.value.ledgerQuantity)
 const ready=computed(()=>exact.value && commitmentsFit.value && !stale.value && !error.value && !loading.value && props.connected && props.workspaceReady &&
   props.controls.enabled && !sending.value && !closureId.value && !lossId.value)
 const allowed=computed(()=>ready.value && bins.matches(review.value?.location,bin.value) && reason.value.trim().length>0 && acknowledged.value)
@@ -146,6 +146,7 @@ async function submit() {
           <dl class="details" aria-label="Evidence for closure">
             <dt>Ledger quantity</dt><dd>{{ review.ledgerQuantity }}</dd><dt>Latest witnessed count</dt><dd>{{ review.latestObservation.countedQuantity }}</dd>
             <dt>In quarantine</dt><dd>{{ review.quarantinedQuantity }}</dd><dt>Held for builds</dt><dd>{{ review.protectedProjectQuantity }}</dd>
+            <template v-if="review.buyerReservedQuantity"><dt>Reserved for buyers</dt><dd>{{ review.buyerReservedQuantity }}</dd></template>
             <dt>Backing offers</dt><dd>{{ review.offerBackedQuantity }}</dd><dt>Original delivery cost</dt><dd>{{ receiptCost(review.receipt.itemCostMinor,review.receipt.currency) }}</dd></dl>
           <nav aria-label="Count evidence"><a :href="countReceiptLink(location.id,openingId)">Opening count receipt</a><a :href="countReceiptLink(location.id,route.id)">Witnessed recount receipt</a></nav>
           <form @submit.prevent="submit"><fieldset :disabled="!ready">

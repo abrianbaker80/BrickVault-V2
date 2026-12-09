@@ -151,6 +151,7 @@ async function save() {
         <p>Original input lot · {{ page.position.layer.receiptQuantity }} units · {{ receiptCost(page.position.layer.receiptItemCostMinor,page.currency) }} item cost</p>
         <a :href="'#inventory/lot/'+page.position.layer.deliveryId">Inspect input receipt lot</a>
         <dl class="details"><dt>On hand</dt><dd>{{ page.position.layer.quantity }}</dd><dt>Held for builds</dt><dd>{{ page.heldQuantity }}</dd>
+          <template v-if="page.buyerReservedQuantity"><dt>Reserved for buyers</dt><dd>{{ page.buyerReservedQuantity }}</dd></template>
           <dt>Backing offers</dt><dd>{{ page.position.layer.backedQuantity }}</dd><dt>Quarantined</dt><dd>{{ page.position.layer.quarantinedQuantity }}</dd>
           <dt>Available for part-out</dt><dd>{{ page.availableQuantity }}</dd></dl>
         <small>Purchase revision {{ page.purchaseRevision }} · Read {{ time(page.asOf) }}</small>
