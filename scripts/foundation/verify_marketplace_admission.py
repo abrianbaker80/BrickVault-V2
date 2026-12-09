@@ -6,13 +6,13 @@ import json
 from pathlib import Path
 import subprocess
 import sys
-from threading import Thread
+from threading import Event, Thread
 import time
 from uuid import uuid4
 
 from instance import NO_WINDOW, RELEASE, init
 from inventory_simulator import SimulatedStore, running_simulator
-from order_simulator import SimulatedOrders, order_documents
+from order_simulator import LIST_PATHS, ORDERS, SimulatedOrders, order_documents
 from runtime import start, stop
 from verify_market_observations import observe
 from verify_order_discovery import scan
@@ -22,6 +22,48 @@ from verify_order_revisions import collect
 MANAGE = Path(__file__).with_name("manage.py")
 USAGE = "marketplace/admission"
 DISCOVERY = "marketplace/order-discovery"
+FIRST_ORDER = f"{ORDERS}/71001"
+FIRST_REVISIONS = "marketplace/orders/71001/revisions"
+FIRST_INTAKE_REQUESTS = [("GET", path, "127.0.0.1") for path in (
+    LIST_PATHS[False], LIST_PATHS[True], FIRST_ORDER, FIRST_ORDER + "/items",
+)]
+
+
+class DelayedFirstIntake(SimulatedOrders):
+    def __init__(self):
+        super().__init__()
+        self.items_received = Event()
+        self.release_items = Event()
+
+    def read(self, method, path, peer):
+        response = super().read(method, path, peer)
+        if method == "GET" and path == FIRST_ORDER + "/items":
+            self.items_received.set()
+            if not self.release_items.wait(8):
+                return 503, {"meta": {"code": 503, "message": "ITEMS_FIXTURE_TIMED_OUT"}}
+        return response
+
+
+def check_first_intake_budget(client, orders):
+    usage = client.call(USAGE)
+    assert orders.requests == FIRST_INTAKE_REQUESTS, orders.requests
+    assert (usage["rollingUsed"], usage["otherRemaining"], usage["orderRemaining"]) == (8, 0, 0), usage
+
+
+def wait_for_first_revision(client, orders, deadline):
+    while True:
+        view = client.call(FIRST_REVISIONS)
+        attempt = view["latestAttempt"]
+        revision = view["selected"]
+        if attempt and attempt["status"] == "accepted" and revision and revision["revision"] == 1:
+            assert revision["requestId"] == attempt["id"] and not view["openReview"], view
+            return view
+        if (attempt and attempt["status"] != "pending") or time.monotonic() >= deadline:
+            raise AssertionError(
+                f"First order revision was not accepted: attempt={attempt}, "
+                f"selected={revision and revision['revision']}, wire_requests={orders.requests}, allowance={client.call(USAGE)}"
+            )
+        time.sleep(0.1)
 
 
 def command(instance, action, *arguments):
@@ -90,7 +132,7 @@ def qualify_marketplace_admission(lab, port, browser, *, release=RELEASE):
         assert usage["nextOtherEligibleAt"] is not None and usage["nextOrderEligibleAt"] is None
         print("Fictional per-request usage exhausted non-order headroom while preserving the order reserve.", flush=True)
 
-        orders = SimulatedOrders()
+        orders = DelayedFirstIntake()
         orders.filed.pop(71002)
         with running_simulator(orders) as simulator_port:
             assert scan(instance, simulator_port, str(uuid4()))["status"] == "complete"
@@ -98,14 +140,26 @@ def qualify_marketplace_admission(lab, port, browser, *, release=RELEASE):
             command(instance, "configure-order-discovery", "--simulator-port", str(simulator_port), "--interval-seconds", "10",
                     "--collect-contents")
             deadline = time.monotonic() + 25
-            while len(orders.requests) < 4 and time.monotonic() < deadline:
-                time.sleep(0.1)
-            command(instance, "disable-order-discovery")
-            view = client.call("marketplace/orders/71001/revisions")
-            assert view["selected"]["revision"] == 1 and len(orders.requests) == 4
-            assert client.call(USAGE)["orderRemaining"] == 0
-            assert collect(instance, simulator_port)["status"] == "deferred" and len(orders.requests) == 4
-            assert client.call("marketplace/orders/71001/revisions")["openReview"] is None
+            try:
+                assert orders.items_received.wait(max(0, deadline - time.monotonic())), (
+                    f"First order items never reached the simulator: wire_requests={orders.requests}, "
+                    f"attempt={client.call(FIRST_REVISIONS)['latestAttempt']}, allowance={client.call(USAGE)}"
+                )
+                pending = client.call(FIRST_REVISIONS)
+                assert pending["selected"] is None and pending["latestAttempt"]["status"] == "pending", pending
+                assert pending["latestAttempt"]["headerSimulatorRevision"] == 1, pending
+                check_first_intake_budget(client, orders)
+                orders.release_items.set()
+                view = wait_for_first_revision(client, orders, deadline)
+            finally:
+                orders.release_items.set()
+                command(instance, "disable-order-discovery")
+            check_first_intake_budget(client, orders)
+            denied = collect(instance, simulator_port)
+            assert (denied["status"], denied["reason"]) == ("deferred", "admission-budget"), denied
+            check_first_intake_budget(client, orders)
+            reread = client.call(FIRST_REVISIONS)
+            assert reread["selected"] == view["selected"] and reread["openReview"] is None, reread
             print("The running supervisor accepted first contents from the reserve and respected the exhausted account budget.", flush=True)
 
             budget(instance, 50, 10)
