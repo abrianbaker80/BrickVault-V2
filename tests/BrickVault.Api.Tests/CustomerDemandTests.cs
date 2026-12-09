@@ -62,4 +62,14 @@ public sealed class CustomerDemandTests
         Assert.Equal([(1, 2, 2), (0, 1, 0)], CustomerDemand.AllocateAcrossSources(3, [(3, 0), (2, 2)]));
         Assert.Equal([(0, 1, 1), (1, 2, 2), (0, 1, 0)], CustomerDemand.AllocateAcrossSources(4, [(3, 1), (2, 2)]));
     }
+
+    [Fact]
+    public void ALineRemovedBeforeCustodyUncertaintyIsNotBroughtBackByAnotherLotsLaterReview()
+    {
+        // Revision 1 originally contained the lot. Revision 2 safely removed it, and revision 3 became uncertain.
+        Assert.Equal(2, CustomerDemand.HistoryStart(revision: 4, firstUncertain: 3));
+        Assert.False(CustomerDemand.CarryMissingLine(previousState: "cancelled", historicalQuantity: 0));
+        Assert.True(CustomerDemand.CarryMissingLine(previousState: "active", historicalQuantity: 2));
+        Assert.True(CustomerDemand.CarryMissingLine(previousState: null, historicalQuantity: 2));
+    }
 }

@@ -146,22 +146,22 @@ internal sealed partial class CustomerDemand
         return await cmd.ExecuteScalarAsync(token) is true;
     }
 
-    private static async Task<bool> CustodyUncertain(NpgsqlConnection connection, NpgsqlTransaction tx, long orderId,
+    private static async Task<int?> FirstUncertainRevision(NpgsqlConnection connection, NpgsqlTransaction tx, long orderId,
         int revision, CancellationToken token)
     {
         await using var cmd = Query(connection, tx, """
-            SELECT EXISTS (SELECT 1 FROM brickvault.sim_order_revisions WHERE order_id=$1 AND revision<$2
-                AND status<>ALL($3::text[]))
+            SELECT min(revision) FROM brickvault.sim_order_revisions WHERE order_id=$1 AND revision<$2 AND status<>ALL($3::text[])
             """, orderId, revision, SafeCustodyStatuses);
-        return await cmd.ExecuteScalarAsync(token) is true;
+        return await cmd.ExecuteScalarAsync(token) as int?;
     }
 
     private static async Task<Dictionary<long, int>> HistoricalLines(NpgsqlConnection connection, NpgsqlTransaction tx,
-        long orderId, int revision, CancellationToken token) => (await Rows(connection, tx, """
+        long orderId, int revision, int start, CancellationToken token) => (await Rows(connection, tx, """
         SELECT DISTINCT ON ((item->>'inventoryId')::bigint) (item->>'inventoryId')::bigint,(item->>'quantity')::integer
         FROM brickvault.sim_order_revisions r CROSS JOIN LATERAL jsonb_array_elements(r.evidence->'lines') AS lines(item)
-        WHERE r.order_id=$1 AND r.revision<$2 ORDER BY (item->>'inventoryId')::bigint,r.revision DESC
-        """, row => (Lot: row.GetInt64(0), Quantity: row.GetInt32(1)), token, orderId, revision)).ToDictionary(row => row.Lot, row => row.Quantity);
+        WHERE r.order_id=$1 AND r.revision>=$3 AND r.revision<$2 AND r.status<>'CANCELLED'
+        ORDER BY (item->>'inventoryId')::bigint,r.revision DESC
+        """, row => (Lot: row.GetInt64(0), Quantity: row.GetInt32(1)), token, orderId, revision, start)).ToDictionary(row => row.Lot, row => row.Quantity);
 
     internal static async Task<bool> NeedsRevalidation(NpgsqlConnection connection, NpgsqlTransaction tx, long orderId, int revision,
         CancellationToken token)

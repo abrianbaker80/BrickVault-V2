@@ -51,13 +51,14 @@ internal sealed partial class CustomerDemand(NpgsqlDataSource db)
     {
         await Lock(connection, tx, orderId, order.Revision, token);
         var current = (await Demands(connection, tx, orderId, token)).ToDictionary(line => line.InventoryId);
-        var custodyUncertain = await CustodyUncertain(connection, tx, orderId, order.Revision, token);
+        var firstUncertain = await FirstUncertainRevision(connection, tx, orderId, order.Revision, token);
+        var custodyUncertain = firstUncertain.HasValue;
         var ownership = trusted && !custodyUncertain && OpenStatus(order.Status)
             ? (await LotOwnership.OrderLines(connection, tx, orderId, order, order.Lines, token, useSavedResolution: false))
                 .ToDictionary(line => line.InventoryId)
             : [];
         var history = !trusted || custodyUncertain || (!OpenStatus(order.Status) && order.Status != "CANCELLED")
-            ? await HistoricalLines(connection, tx, orderId, order.Revision, token) : [];
+            ? await HistoricalLines(connection, tx, orderId, order.Revision, HistoryStart(order.Revision, firstUncertain), token) : [];
         var plans = new List<DemandPlan>();
         foreach (var incoming in order.Lines)
         {
@@ -67,8 +68,12 @@ internal sealed partial class CustomerDemand(NpgsqlDataSource db)
         }
         var present = plans.Select(plan => plan.Lot).ToHashSet();
         foreach (var missing in current.Keys.Concat(history.Keys).Distinct().Where(id => !present.Contains(id)))
-            plans.Add(Plan(missing, 0, current.GetValueOrDefault(missing), null, history.GetValueOrDefault(missing), order.Status,
-                trusted, custodyUncertain));
+        {
+            var previous = current.GetValueOrDefault(missing);
+            var historicalQuantity = history.GetValueOrDefault(missing);
+            if (CarryMissingLine(previous?.State, historicalQuantity))
+                plans.Add(Plan(missing, 0, previous, null, historicalQuantity, order.Status, trusted, custodyUncertain));
+        }
 
         // Freeze all definite capacity releases before reserving new or increased lines on shared positions.
         foreach (var plan in plans.OrderByDescending(plan => plan.ReleasesStock).ThenBy(plan => plan.Lot))
@@ -246,6 +251,8 @@ internal sealed partial class CustomerDemand(NpgsqlDataSource db)
         state == "cancelled" || (state == "active" && previouslyBacked > quantity);
     internal static bool CanClear(string status, int quantity, bool trusted, bool custodyUncertain) =>
         trusted && !custodyUncertain && (status == "CANCELLED" || (OpenStatus(status) && quantity == 0));
+    internal static int HistoryStart(int revision, int? firstUncertain) => Math.Max(1, (firstUncertain ?? revision) - 1);
+    internal static bool CarryMissingLine(string? previousState, int historicalQuantity) => previousState != "cancelled" || historicalQuantity > 0;
     private static Fault Stale() => new(409, "customer_demand_stale", "Reload the current buyer commitment and named hold before confirming.");
     private static Fault Blocked() => new(409, "customer_demand_release_blocked", "Choose an existing hold and a quantity that can contribute to this buyer's shortfall.");
     private static Fault Invalid() => new(400, "invalid_customer_demand", "Choose a current buyer line, named hold and exact release quantity.");
