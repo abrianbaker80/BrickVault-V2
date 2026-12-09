@@ -147,6 +147,18 @@ def qualify_inventory_reconciliation(lab, port, browser, *, release=RELEASE, run
                     run_tests(instance, "inventory-reconciliation")
                 finally:
                     operator(instance, "disable-inventory-reconciliation")
+            assert instance.sql(f"SELECT store_id IS NULL AND restore_generation IS NULL FROM "
+                                f"brickvault.sim_inventory_reconciliation_outcomes WHERE request_id='{sweep}';") == "t"
+            store.mode = None
+            operator(instance, "configure-publication", "--simulator-port", str(simulator_port))
+            operator(instance, "disable-publication")
+            replacement = CoverageStore()
+            with simulator(replacement) as different_port:
+                foreign = collect(instance, different_port, client)
+                assert foreign["attempt"]["status"] == "partial" and foreign["attempt"]["reason"] == "simulator_identity_unverified"
+                assert foreign["lots"] == []
+                wrong_target = collect(instance, different_port, client, "41701")
+                assert wrong_target["attempt"]["targetStatus"] == "unknown" and wrong_target["lots"] == []
             assert all(method == "GET" and peer == "127.0.0.1" for method, _, _, peer in store.requests)
         assert instance.sql("SELECT count(*) FROM brickvault.sim_publication_intents;") == "0"
         print("Standalone six-scope coverage, targeted evidence, durable interruption and unchanged legacy captures passed.", flush=True)
