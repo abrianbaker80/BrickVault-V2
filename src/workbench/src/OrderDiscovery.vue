@@ -69,6 +69,7 @@ const failureReasons = {
   ...requestReasons,
   'http-error': 'The simulator returned an error.',
   'invalid-response': 'The response could not be verified.',
+  simulator_identity_unverified: 'The responding simulator could not confirm the commissioned store identity.',
   unavailable: 'The simulator was unavailable.'
 }
 
