@@ -34,6 +34,7 @@ watch(() => [props.workspaceId, props.refreshKey], async (_, __, onCleanup) => {
       <p><strong>{{ snapshot.awaitingContents }}</strong> awaiting first contents · <strong>{{ snapshot.openReview }}</strong> with open review</p>
       <p v-if="snapshot.oldestAwaitingAt">Oldest awaiting since <time :datetime="snapshot.oldestAwaitingAt">{{ time(snapshot.oldestAwaitingAt) }}</time>.</p>
       <p v-if="snapshot.cooldownUntil" class="warning">Store requests paused until <time :datetime="snapshot.cooldownUntil">{{ time(snapshot.cooldownUntil) }}</time>.</p>
+      <p v-if="snapshot.recoveryReadRequired" class="warning">Listing changes are paused until a fresh store read succeeds after the cooldown.</p>
       <details>
         <summary>Request allowance</summary>
         <dl>

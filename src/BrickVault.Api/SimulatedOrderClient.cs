@@ -5,7 +5,8 @@ namespace BrickVault.Api;
 
 internal sealed record OrderScopeObservation(List<string>? OrderIds, string? Failure);
 
-internal sealed class SimulatedOrderClient(int port, MarketplaceAdmission admission, MarketplaceCallKind kind = MarketplaceCallKind.Order) : IDisposable
+internal sealed class SimulatedOrderClient(int port, MarketplaceAdmission admission, MarketplaceCallKind kind = MarketplaceCallKind.Order,
+    Guid? requiredStore = null) : IDisposable
 {
     private readonly SimulatedStoreClient client = new(port, admission);
 
@@ -14,7 +15,7 @@ internal sealed class SimulatedOrderClient(int port, MarketplaceAdmission admiss
     internal async Task<OrderScopeObservation> Read(bool filed, CancellationToken token)
     {
         var (bytes, failure) = await client.Read(filed ? "orders?direction=in&filed=true" : "orders?direction=in&filed=false",
-            kind, token);
+            kind, token, requiredStore);
         return bytes is null ? new(null, failure) : Decode(bytes);
     }
 

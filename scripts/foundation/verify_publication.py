@@ -381,8 +381,10 @@ def verify_store_identity(lab, port, browser):
             assert monotonic() < deadline
             sleep(.2)
         assert refreshed["fenced"] and len(writes(store)) == 2
+        assert instance.sql("SELECT count(*) FROM brickvault.sim_order_scan_scopes WHERE order_ids @> '[\"71991\"]'::jsonb;") == "0"
         with store.lock:
             store.store_id = original
+            store.orders[False] = []
         store.next_index_status = 503
         resolve(client, refreshed, "refresh")
         final = poll(client, second, {"confirmed"})

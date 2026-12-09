@@ -72,7 +72,8 @@ internal sealed class MarketplaceAdmission(NpgsqlDataSource db)
             }
             var outcome = result.Failure switch
             {
-                "throttled" => "throttled", "maintenance" => "maintenance", "unavailable" => "unavailable", "invalid-response" => "invalid-response",
+                "throttled" => "throttled", "maintenance" => "maintenance", "unavailable" => "unavailable",
+                "invalid-response" or "simulator_identity_unverified" => "invalid-response",
                 _ when result.StatusCode == 503 => "unavailable", _ => "response"
             };
             var delay = await CooldownDelay(connection, result.RetryAfter, outcome, CancellationToken.None);

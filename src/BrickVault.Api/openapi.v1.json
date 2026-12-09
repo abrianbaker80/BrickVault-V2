@@ -17091,7 +17091,7 @@
           "reason": {
             "type": ["string", "null"],
             "enum": ["http-error", "invalid-response", "unavailable", "admission-budget", "admission-cooldown",
-              "admission-busy", "throttled", "maintenance", "interrupted", null]
+              "admission-busy", "throttled", "maintenance", "simulator_identity_unverified", "interrupted", null]
           }
         },
         "required": ["filed", "status", "observedAt", "orderCount", "reason"],

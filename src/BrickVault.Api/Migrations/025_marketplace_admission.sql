@@ -46,7 +46,7 @@ ALTER TABLE brickvault.sim_inventory_scopes ADD CONSTRAINT sim_inventory_scopes_
 
 ALTER TABLE brickvault.sim_order_scan_scopes DROP CONSTRAINT sim_order_scan_scopes_check;
 ALTER TABLE brickvault.sim_order_scan_scopes ADD CONSTRAINT sim_order_scan_scopes_reason CHECK (CASE status
-    WHEN 'failed' THEN reason IS NOT NULL AND reason IN ('http-error','invalid-response','unavailable',
+    WHEN 'failed' THEN reason IS NOT NULL AND reason IN ('http-error','invalid-response','unavailable','simulator_identity_unverified',
         'admission-budget','admission-cooldown','admission-busy','throttled','maintenance')
     WHEN 'interrupted' THEN reason IS NOT DISTINCT FROM 'interrupted'
     ELSE reason IS NULL END);

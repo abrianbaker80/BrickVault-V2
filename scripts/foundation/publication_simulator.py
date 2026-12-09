@@ -72,7 +72,11 @@ class PublicationStore:
         with self.lock:
             self.requests.append((method, path, deepcopy(body), peer))
             if method == "GET":
-                return self.read(path)
+                if expected_store is not None and expected_store != self.store_id:
+                    return self.result(412)
+                status, document = self.read(path)
+                document["meta"]["simulator_id"] = self.store_id
+                return status, document
             if self.fault == "replace-before-send":
                 self.store_id, self.fault = str(uuid4()), None
             if expected_store != self.store_id:
@@ -101,6 +105,7 @@ class PublicationStore:
                     self.read_failure = True
                 if fault == "replace-after-apply":
                     self.store_id = str(uuid4())
+                    self.orders[False] = [{"order_id": 71991}]
                 if fault == "unknown-id":
                     return self.result(reply[0], {})
                 return reply

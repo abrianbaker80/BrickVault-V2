@@ -42,6 +42,8 @@ python scripts/foundation/manage.py configure-publication --state STATE --simula
 
 The recovery receipt identifies the restore generation, simulator, write counter, order sweep and inventory digest. Requests queued in the snapshot are permanently superseded. Possibly sent attempts retain their fence. The milestone drill backs up a queued request, lets it take effect, restores the older database, and verifies that only a new authorization can send again. [Recovery cadence](m2-hosted-backups.md)
 
+Activation carries forward the original instance’s current call policy, recent calls and cooldown. If the predecessor’s recent call history is unavailable, Workbench shows a 24-hour hold. A successful store read after the hold expires releases listing writes.
+
 ## Provider qualification
 
 The separate real-store shadow used the registered connection and a read-only V1 inventory snapshot. Its receipt and differences stay in private custody. V1 remains the sole real publisher. Buyer-visible set configuration evidence remains tracked separately. [Provider comparison](m4-provider-shadow.md) · [M4 integration](https://github.com/abrianbaker80/BrickVault-V2/issues/83) · [Set variants](https://github.com/abrianbaker80/BrickVault-V2/issues/56)

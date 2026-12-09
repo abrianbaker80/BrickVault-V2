@@ -28,9 +28,10 @@ internal sealed class SimulatedStoreClient : IDisposable
 
     public void Dispose() => client.Dispose();
 
-    internal async Task<(byte[]? Bytes, string? Failure)> Read(string path, MarketplaceCallKind kind, CancellationToken token)
+    internal async Task<(byte[]? Bytes, string? Failure)> Read(string path, MarketplaceCallKind kind, CancellationToken token,
+        Guid? requiredStore = null)
     {
-        var result = await Send(HttpMethod.Get, path, null, kind, token);
+        var result = await Send(HttpMethod.Get, path, null, kind, token, requiredStore);
         return result.StatusCode == 200 && result.Failure is null ? (result.Bytes, null) : (null, result.Failure ?? "http-error");
     }
 
@@ -61,12 +62,14 @@ internal sealed class SimulatedStoreClient : IDisposable
             var retry = response.Headers.RetryAfter?.Delta ?? (response.Headers.RetryAfter?.Date - DateTimeOffset.UtcNow);
             var json = string.Equals(response.Content.Headers.ContentType?.MediaType, "application/json", StringComparison.OrdinalIgnoreCase);
             var bytes = json ? await response.Content.ReadAsByteArrayAsync(token) : null;
-            var meta = MetaCode(bytes);
+            var (meta, store) = ResponseIdentity(bytes);
             var failure = (response.StatusCode, meta) switch
             {
                 (HttpStatusCode.TooManyRequests, _) or (_, 429) => "throttled",
                 (HttpStatusCode.ServiceUnavailable, _) or (_, 503) when retry is not null => "maintenance",
+                (HttpStatusCode.PreconditionFailed, 412) when method == HttpMethod.Get && requiredStore.HasValue => "simulator_identity_unverified",
                 (HttpStatusCode.OK, not 200) when method == HttpMethod.Get => "invalid-response",
+                (HttpStatusCode.OK, 200) when method == HttpMethod.Get && requiredStore.HasValue && store != requiredStore => "simulator_identity_unverified",
                 _ => null
             };
             return new(true, status, bytes, failure) { RetryAfter = retry };
@@ -75,16 +78,19 @@ internal sealed class SimulatedStoreClient : IDisposable
         catch (OperationCanceledException) when (!token.IsCancellationRequested) { return new(true, null, null, "unavailable"); }
     }
 
-    private static int? MetaCode(byte[]? bytes)
+    private static (int? Code, Guid? Store) ResponseIdentity(byte[]? bytes)
     {
-        if (bytes is null) return null;
+        if (bytes is null) return (null, null);
         try
         {
             using var response = JsonDocument.Parse(bytes, new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 16 });
-            return response.RootElement.ValueKind == JsonValueKind.Object && response.RootElement.TryGetProperty("meta", out var meta) &&
-                meta.ValueKind == JsonValueKind.Object && meta.TryGetProperty("code", out var code) &&
-                code.ValueKind == JsonValueKind.Number && code.TryGetInt32(out var status) ? status : null;
+            if (response.RootElement.ValueKind != JsonValueKind.Object || !response.RootElement.TryGetProperty("meta", out var meta) ||
+                meta.ValueKind != JsonValueKind.Object || !meta.TryGetProperty("code", out var code) ||
+                code.ValueKind != JsonValueKind.Number || !code.TryGetInt32(out var status)) return (null, null);
+            Guid? store = meta.TryGetProperty("simulator_id", out var value) && value.ValueKind == JsonValueKind.String &&
+                value.TryGetGuid(out var identity) && identity != Guid.Empty ? identity : null;
+            return (status, store);
         }
-        catch (JsonException) { return null; }
+        catch (JsonException) { return (null, null); }
     }
 }

@@ -18,7 +18,7 @@ internal sealed class PublicationWire(SimulatedStoreClient client)
         foreach (var scope in new[] { "all", "Y", "S" })
         {
             var response = await client.Send(HttpMethod.Get, scope == "all" ? "inventories" : "inventories?status=" + scope, null,
-                kind, token);
+                kind, token, expectedStore ?? storeId);
             if (response.StatusCode != 200 || response.Bytes is null || response.Failure is not null)
                 return new(rows, response.Failure ?? (scope == "all" ? "inventory_index_unavailable" : "inventory_scope_unavailable"),
                     response.NextEligibleAt);

@@ -21,7 +21,7 @@ internal sealed partial class Publication
             using var simulator = new SimulatedStoreClient(port, new MarketplaceAdmission(db));
             // The operator-pinned identity follows this attempt across each inventory read and the conditional send.
             var wire = new PublicationWire(simulator);
-            using var orders = new SimulatedOrderClient(port, new MarketplaceAdmission(db), MarketplaceCallKind.Confirmation);
+            using var orders = new SimulatedOrderClient(port, new MarketplaceAdmission(db), MarketplaceCallKind.Confirmation, expectedStore);
             if (intent.RefreshRequested && intent.Reason is "inspect_settlement" or "close_settlement")
                 return await Settle(connection, intent, simulator, wire, orders, token);
             if (intent.RefreshRequested) return await Review(connection, intent, wire, orders, expectedStore, token);
@@ -29,17 +29,18 @@ internal sealed partial class Publication
             var orderScan = await new OrderDiscovery(db).Discover(Guid.NewGuid(), orders, token);
             if (orderScan.Status != "complete")
             {
-                var reason = orderScan.Scopes.Select(scope => scope.Reason).FirstOrDefault(MarketplaceAdmission.Deferred);
+                var wrongStore = orderScan.Scopes.Any(scope => scope.Reason == "simulator_identity_unverified");
+                var reason = wrongStore ? "simulator_identity_unverified" : orderScan.Scopes.Select(scope => scope.Reason).FirstOrDefault(MarketplaceAdmission.Deferred);
                 if (reason is null) return new(intent.Id, "order_preflight_deferred", 10);
                 var usage = await new MarketplaceAdmission(db).Usage(token);
                 await using var tx = await connection.BeginTransactionAsync(token);
                 await LockLocal(connection, tx, token);
                 var current = await One(connection, tx, intent.Id, token);
                 if (current.State == "queued")
-                    await Change(connection, tx, current with { Reason = reason }, token,
-                        next: usage.NextOtherEligibleAt ?? DateTime.UtcNow.AddSeconds(3));
+                    await Change(connection, tx, current with { State = wrongStore ? "blocked" : current.State, Reason = reason }, token,
+                        next: wrongStore ? null : usage.NextOtherEligibleAt ?? DateTime.UtcNow.AddSeconds(3));
                 await tx.CommitAsync(token);
-                return new(intent.Id, "order_preflight_deferred", 3);
+                return new(intent.Id, wrongStore ? "blocked" : "order_preflight_deferred", 3);
             }
             var beforeRead = await wire.Read(token, expectedStore: expectedStore);
             if (!TargetIsEnabled(port, out var currentStore) || currentStore != expectedStore) return new(intent.Id, "disabled", 3);
