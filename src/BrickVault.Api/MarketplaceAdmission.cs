@@ -1,4 +1,5 @@
 using System.Data;
+using System.Globalization;
 using Npgsql;
 using NpgsqlTypes;
 using static BrickVault.Api.Database;
@@ -13,7 +14,7 @@ internal sealed record MarketplaceHttpResult(bool Sent, int? StatusCode, byte[]?
 }
 
 internal sealed record MarketplaceUsage(string Source, DateTime AsOf, int DailyLimit, int OrderReserve, int DailyUsed,
-    int RollingUsed, int OrderRemaining, int OtherRemaining, DateTime? CooldownUntil, DateTime? NextOrderEligibleAt,
+    int RollingUsed, int OrderRemaining, int OtherRemaining, DateTime? CooldownUntil, bool RecoveryReadRequired, DateTime? NextOrderEligibleAt,
     DateTime? NextOtherEligibleAt, int AwaitingContents, DateTime? OldestAwaitingAt, int OpenReview, DateTime? LastCompleteAt);
 
 internal sealed class MarketplaceAdmission(NpgsqlDataSource db)
@@ -21,6 +22,16 @@ internal sealed class MarketplaceAdmission(NpgsqlDataSource db)
     private const int DefaultLimit = 2400;
     private const int DefaultReserve = 480;
     private const int Lock = 70;
+
+    private static DateTime? RecoveryUntil()
+    {
+        var setting = Environment.GetEnvironmentVariable("BV_MARKETPLACE_RECOVERY_UNTIL");
+        if (setting is null) return null;
+        if (!DateTimeOffset.TryParseExact(setting, "yyyy-MM-dd'T'HH:mm:ss.FFFFFFFzzz",
+                CultureInfo.InvariantCulture, DateTimeStyles.None, out var time) || time.Offset != TimeSpan.Zero)
+            throw new StartupFault("invalid_marketplace_recovery_hold");
+        return time.UtcDateTime;
+    }
 
     internal static bool Deferred(string? reason) => reason is "admission-budget" or "admission-cooldown" or "admission-busy" or "throttled" or "maintenance";
 
@@ -41,7 +52,7 @@ internal sealed class MarketplaceAdmission(NpgsqlDataSource db)
                 var budget = kind == MarketplaceCallKind.Order ? state.NextOrder : state.NextOther;
                 var next = Later(state.Cooldown, budget);
                 if (next is not null)
-                    return new(false, null, null, state.Cooldown == next ? "admission-cooldown" : "admission-budget", next);
+                    return new(false, null, null, state.Cooldown is not null ? "admission-cooldown" : "admission-budget", next);
                 if (!read && state.RecoveryReadRequired)
                     return new(false, null, null, "admission-recovery");
 
@@ -91,7 +102,7 @@ internal sealed class MarketplaceAdmission(NpgsqlDataSource db)
     }
 
     private sealed record BudgetState(DateTime At, int Limit, int Reserve, int Daily, int Rolling,
-        DateTime? Cooldown, DateTime? NextOrder, DateTime? NextOther, bool RecoveryReadRequired);
+        DateTime? Cooldown, DateTime? NextOrder, DateTime? NextOther, bool RecoveryReadRequired, bool UnknownHistoryHold);
 
     private static async Task<BudgetState> Budget(NpgsqlConnection connection, NpgsqlTransaction tx, CancellationToken token) =>
         (await Rows(connection, tx, """
@@ -102,9 +113,11 @@ internal sealed class MarketplaceAdmission(NpgsqlDataSource db)
                 SELECT count(*)::int AS rolling, count(*) FILTER (
                     WHERE started_at >= date_trunc('day',p.now,'UTC'))::int AS daily
                 FROM brickvault.sim_marketplace_calls c CROSS JOIN policy p WHERE c.started_at > p.now-interval '24 hours'
-            ), recent_cooldown AS (SELECT max(cooldown_until) AS ended FROM brickvault.sim_marketplace_call_outcomes)
+            ), recent_cooldown AS (
+                SELECT greatest(max(cooldown_until),$3) AS ended FROM brickvault.sim_marketplace_call_outcomes
+            )
             SELECT p.now,p.daily_limit,p.order_reserve,v.daily,v.rolling,
-                (SELECT max(o.cooldown_until) FROM brickvault.sim_marketplace_call_outcomes o WHERE o.cooldown_until>p.now),
+                CASE WHEN x.ended>p.now THEN x.ended END,
                 CASE WHEN v.rolling>=p.daily_limit THEN (SELECT c.started_at+interval '24 hours'
                     FROM brickvault.sim_marketplace_calls c WHERE c.started_at>p.now-interval '24 hours'
                     ORDER BY c.started_at OFFSET (v.rolling-p.daily_limit) LIMIT 1) END,
@@ -113,10 +126,12 @@ internal sealed class MarketplaceAdmission(NpgsqlDataSource db)
                     ORDER BY c.started_at OFFSET (v.rolling-p.daily_limit+p.order_reserve) LIMIT 1) END,
                 x.ended IS NOT NULL AND NOT EXISTS (
                     SELECT 1 FROM brickvault.sim_marketplace_call_outcomes o JOIN brickvault.sim_marketplace_calls c ON c.id=o.call_id
-                    WHERE c.is_read AND o.outcome='response' AND o.http_status=200 AND o.finished_at>=x.ended)
+                    WHERE c.is_read AND o.outcome='response' AND o.http_status=200 AND o.finished_at>=x.ended),
+                COALESCE($3>p.now,false)
             FROM policy p CROSS JOIN volume v CROSS JOIN recent_cooldown x
             """, r => new BudgetState(r.GetDateTime(0), r.GetInt32(1), r.GetInt32(2), r.GetInt32(3), r.GetInt32(4),
-                Optional<DateTime>(r, 5), Optional<DateTime>(r, 6), Optional<DateTime>(r, 7), r.GetBoolean(8)), token, DefaultLimit, DefaultReserve)).Single();
+                Optional<DateTime>(r, 5), Optional<DateTime>(r, 6), Optional<DateTime>(r, 7), r.GetBoolean(8), r.GetBoolean(9)), token, DefaultLimit, DefaultReserve,
+                Nullable(NpgsqlDbType.TimestampTz, RecoveryUntil()))).Single();
 
     private static DateTime? Later(DateTime? first, DateTime? second) =>
         first is null || second > first ? second : first;
@@ -182,7 +197,8 @@ internal sealed class MarketplaceAdmission(NpgsqlDataSource db)
                  WHERE y.filed AND y.status='read') FROM intake
             """, r => (Awaiting: r.GetInt32(0), Oldest: Optional<DateTime>(r, 1), Review: r.GetInt32(2), Complete: Optional<DateTime>(r, 3)), token)).Single();
         return new("bricklink-simulator", state.At, state.Limit, state.Reserve, state.Daily, state.Rolling,
-            Math.Max(0, state.Limit - state.Rolling), Math.Max(0, state.Limit - state.Reserve - state.Rolling), state.Cooldown,
-            Later(state.Cooldown, state.NextOrder), Later(state.Cooldown, state.NextOther), counts.Awaiting, counts.Oldest, counts.Review, counts.Complete);
+            state.UnknownHistoryHold ? 0 : Math.Max(0, state.Limit - state.Rolling),
+            state.UnknownHistoryHold ? 0 : Math.Max(0, state.Limit - state.Reserve - state.Rolling), state.Cooldown,
+            state.RecoveryReadRequired, Later(state.Cooldown, state.NextOrder), Later(state.Cooldown, state.NextOther), counts.Awaiting, counts.Oldest, counts.Review, counts.Complete);
     }
 }

@@ -238,6 +238,8 @@ def backup(s, destination):
                 "workspaceId": str(
                     uuid.UUID(s.config.get("workspaceId", s.config["id"]))
                 ),
+                "sourceInstanceId": str(uuid.UUID(s.config["id"])),
+                "marketplaceRecoveryUntil": s.config.get("marketplaceRecoveryUntil"),
                 "created": datetime.now(timezone.utc).isoformat(),
                 "dumpSha256": digest(dump),
                 "release": release_files(s),
@@ -312,6 +314,7 @@ def restore(s, source, identity, target):
                 "Backup checksum or recovery release mismatch. Use the matching published release."
             )
         lineage = str(uuid.UUID(m["workspaceId"]))
+        origin = str(uuid.UUID(m["sourceInstanceId"])) if "sourceInstanceId" in m else None
         s.create_db(target)
         execute(
             [
@@ -337,7 +340,8 @@ def restore(s, source, identity, target):
         write_private(
             receipts / (target + ".json"),
             json.dumps(
-                {"facts": m["facts"], "release": m["release"], "workspaceId": lineage}
+                {"facts": m["facts"], "release": m["release"], "workspaceId": lineage,
+                 "sourceInstanceId": origin, "marketplaceRecoveryUntil": m.get("marketplaceRecoveryUntil")}
             ),
         )
         return m
@@ -345,6 +349,7 @@ def restore(s, source, identity, target):
 
 def activate(s, target):
     """Select a verified restore on this stopped instance and retain its former database."""
+    from marketplace_recovery import transfer
     from runtime import exclusive, operation
 
     target = label(target)
@@ -354,17 +359,23 @@ def activate(s, target):
             "Choose a database with a successful restore on this instance."
         )
     with operation(s), exclusive(s.path / "supervisor.lock"):
+        if s.database == target and s.config.get("publicationRecovery", {}).get("target") == target:
+            return  # An interrupted reply must not quarantine the selected database again.
         proof = json.loads(receipt.read_text(encoding="utf-8"))
         s.pg_start()
         try:
-            if (
-                release_files(s) != proof["release"]
-                or signatures(s, target) != proof["facts"]
-            ):
-                raise ValueError(
-                    "Restore changed after verification. Select a fresh verified recovery target."
-                )
+            if release_files(s) != proof["release"]:
+                raise ValueError("Restore release changed after verification.")
+            actual = signatures(s, target)
+            path = receipt.with_suffix(".activation.json")
+            hold = transfer(s, target, actual, proof, path)
+            merged = json.loads(path.read_bytes())["after"]
+            if signatures(s, target) != merged:
+                raise ValueError("Restore admission transfer did not preserve its expected facts.")
             s.grants(target)
+            s.config.pop("marketplaceRecoveryUntil", None)
+            if hold is not None:
+                s.config["marketplaceRecoveryUntil"] = hold
             # A snapshot may predate an effect that the external store already applied.
             (s.path / "publication-simulator.json").unlink(missing_ok=True)
             s.config["publicationRecovery"] = {"generation": str(uuid.uuid4()), "target": target}

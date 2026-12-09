@@ -16964,6 +16964,7 @@
           "orderRemaining": {"type": "integer", "minimum": 0},
           "otherRemaining": {"type": "integer", "minimum": 0},
           "cooldownUntil": {"type": ["string", "null"], "format": "date-time"},
+          "recoveryReadRequired": {"type": "boolean"},
           "nextOrderEligibleAt": {"type": ["string", "null"], "format": "date-time"},
           "nextOtherEligibleAt": {"type": ["string", "null"], "format": "date-time"},
           "awaitingContents": {"type": "integer", "minimum": 0},
@@ -16972,7 +16973,7 @@
           "lastCompleteAt": {"type": ["string", "null"], "format": "date-time"}
         },
         "required": ["source", "asOf", "dailyLimit", "orderReserve", "dailyUsed", "rollingUsed", "orderRemaining", "otherRemaining",
-          "cooldownUntil", "nextOrderEligibleAt", "nextOtherEligibleAt", "awaitingContents", "oldestAwaitingAt", "openReview", "lastCompleteAt"]
+          "cooldownUntil", "recoveryReadRequired", "nextOrderEligibleAt", "nextOtherEligibleAt", "awaitingContents", "oldestAwaitingAt", "openReview", "lastCompleteAt"]
       },
       "InventoryScopeRead": {
         "type": "object",

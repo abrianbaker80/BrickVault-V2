@@ -92,14 +92,23 @@ def private_dir(path):
     return path
 
 
-def write_private(path, text):
+def write_private(path, text, *, durable=False):
     temp = path.with_name(path.name + "." + uuid.uuid4().hex + ".tmp")
     try:
         with temp.open("x", encoding="utf-8", newline="\n") as handle:
             if not WIN:
                 os.chmod(temp, 0o600)
             handle.write(text)
+            if durable:
+                handle.flush()
+                os.fsync(handle.fileno())
         os.replace(temp, path)
+        if durable and not WIN:
+            fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
     finally:
         temp.unlink(missing_ok=True)
 
@@ -226,6 +235,8 @@ class Instance:
             "DOTNET_NOLOGO": "1",
             "DOTNET_CLI_TELEMETRY_OPTOUT": "1",
         }
+        if "marketplaceRecoveryUntil" in self.config:
+            environment["BV_MARKETPLACE_RECOVERY_UNTIL"] = self.config["marketplaceRecoveryUntil"]
         if "publicationRecovery" in self.config:
             environment["BV_PUBLICATION_GENERATION"] = str(uuid.UUID(self.config["publicationRecovery"]["generation"]))
         if role == "bv_api":

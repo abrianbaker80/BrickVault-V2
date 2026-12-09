@@ -1104,8 +1104,10 @@ def verify(port, *, profile="routine", projects=()):
         from verify_publication import qualify_publication
         qualify_publication(lab, port, Browser)
         if include_recovery:
+            from verify_marketplace_restore import qualify_marketplace_restore
             from verify_publication_restore import qualify_publication_restore
             qualify_publication_restore(lab, port, Browser)
+            qualify_marketplace_restore(lab, port, Browser)
         from verify_inventory_reconciliation import qualify_inventory_reconciliation
         qualify_inventory_reconciliation(lab, port, Browser, run_tests=run_workbench_tests)
         from verify_lot_ownership import qualify_lot_workspace

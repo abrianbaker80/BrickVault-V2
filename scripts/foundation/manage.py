@@ -33,6 +33,20 @@ FOCUSED_PROJECTS = (
 )
 
 
+def marketplace_command(instance, action, options, *, publication=False):
+    # Hold the same operator lock as restore activation until transport drains.
+    with operation(instance):
+        env = instance.app_env("bv_worker")
+        if publication:
+            from publication_worker import SETTINGS, publication_status
+
+            if publication_status(instance)["simulatorPort"] != int(options[1]):
+                raise ValueError("Enable this exact loopback publication target before running its queue.")
+            env["BV_PUBLICATION_CONFIG"] = str(instance.path / SETTINGS)
+        return execute([DOTNET, instance.path / "release/BrickVault.Api.dll", action, *options],
+                       env=env, cwd=instance.path / "release")
+
+
 def main():
     default = (
         Path(os.environ.get("LOCALAPPDATA") or Path.home() / ".local/state")
@@ -206,8 +220,7 @@ def main():
             configure_inventory_reconciliation(s)
             print("Simulator inventory reconciliation disabled.")
         elif args.action == "collect-inventory-reconciliation":
-            print(execute([DOTNET, s.path / "release/BrickVault.Api.dll", args.action, "--port", str(args.simulator_port)],
-                          env=s.app_env("bv_worker"), cwd=s.path / "release"))
+            print(marketplace_command(s, args.action, ["--port", str(args.simulator_port)]))
         elif args.action == "qualify-restored-publisher":
             from publication_worker import qualify_restored_publisher
 
@@ -219,17 +232,10 @@ def main():
             configure_publication(s, args.simulator_port)
             print("Fictional simulator publication target saved." if args.simulator_port else "Simulator publication disabled.")
         elif args.action == "publish-simulator":
-            from publication_worker import SETTINGS, publication_status
-
-            if publication_status(s)["simulatorPort"] != args.simulator_port:
-                raise ValueError("Enable this exact loopback publication target before running its queue.")
             options = ["--intent-id", str(args.intent_id)] if args.intent_id else []
-            print(execute([DOTNET, s.path / "release/BrickVault.Api.dll", args.action, "--port", str(args.simulator_port),
-                           *options], env={**s.app_env("bv_worker"), "BV_PUBLICATION_CONFIG": str(s.path / SETTINGS)},
-                          cwd=s.path / "release"))
+            print(marketplace_command(s, args.action, ["--port", str(args.simulator_port), *options], publication=True))
         elif args.action == "configure-marketplace-admission":
-            execute([DOTNET, s.path / "release/BrickVault.Api.dll", args.action, "--daily-limit", str(args.daily_limit),
-                     "--order-reserve", str(args.order_reserve)], env=s.app_env("bv_worker"), cwd=s.path / "release")
+            marketplace_command(s, args.action, ["--daily-limit", str(args.daily_limit), "--order-reserve", str(args.order_reserve)])
             print("Simulator admission policy saved.")
         elif args.action == "hint-simulated-order":
             print(execute([DOTNET, s.path / "release/BrickVault.Api.dll", args.action, "--order-id", str(args.order_id),
@@ -256,11 +262,7 @@ def main():
                 options = ["--order-id", str(args.order_id), "--request-id", str(args.request_id)]
             else:
                 options = ["--interval-seconds", str(args.interval_seconds)]
-            print(execute(
-                [DOTNET, s.path / "release/BrickVault.Api.dll", args.action,
-                 "--port", str(args.simulator_port), *options],
-                env=s.app_env("bv_worker"), cwd=s.path / "release",
-            ))
+            print(marketplace_command(s, args.action, ["--port", str(args.simulator_port), *options]))
         elif args.action == "rotate":
             rotate(s)
             print("Operator login and session credentials rotated.")
