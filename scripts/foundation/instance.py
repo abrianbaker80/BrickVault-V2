@@ -511,6 +511,27 @@ class Instance:
                         brickvault.sim_inventory_reconciliation_outcomes TO bv_worker;
                     GRANT SELECT,INSERT ON brickvault.sim_publication_issuer_closures TO bv_api;
                 END IF;
+                IF (SELECT max(version) FROM brickvault.schema_version) >= 28 THEN
+                    GRANT INSERT ON brickvault.fulfillment_events,brickvault.fulfillment_movements,brickvault.fulfillment_parcels TO bv_api;
+                    GRANT SELECT ON brickvault.fulfillment_line_progress TO bv_worker;
+                    GRANT EXECUTE ON FUNCTION brickvault.reconcile_fulfillment_custody(bigint,integer) TO bv_api,bv_worker;
+                END IF;
+                IF (SELECT max(version) FROM brickvault.schema_version) >= 29 THEN
+                    GRANT INSERT ON brickvault.fulfillment_address_reviews TO bv_api;
+                    GRANT INSERT (order_id,revision,request_id,terms,terms_digest), SELECT (order_id,revision,terms_digest)
+                        ON brickvault.fulfillment_order_terms TO bv_worker;
+                END IF;
+                IF (SELECT max(version) FROM brickvault.schema_version) >= 30 THEN
+                    GRANT INSERT ON brickvault.fulfillment_refund_reviews,brickvault.fulfillment_command_closures,brickvault.fulfillment_postage,brickvault.fulfillment_shipping_documents TO bv_api;
+                    GRANT SELECT ON brickvault.fulfillment_dispatch_steps,brickvault.fulfillment_dispatch_events,
+                        brickvault.fulfillment_dispatch_targets TO bv_worker;
+                    GRANT UPDATE(state,version,reason,store_id,generation,notice,next_check) ON brickvault.fulfillment_dispatch_steps TO bv_api,bv_worker;
+                    GRANT INSERT ON brickvault.fulfillment_dispatch_approvals TO bv_api;
+                    GRANT SELECT(step_id,order_id,order_revision,manifest_basis) ON brickvault.fulfillment_dispatch_approvals TO bv_worker;
+                    GRANT INSERT ON brickvault.fulfillment_dispatch_events TO bv_api;
+                    GRANT INSERT(step_id,version,state,reason,store_id,observed_tracking,observed_status,http_status,notice)
+                        ON brickvault.fulfillment_dispatch_events TO bv_worker;
+                END IF;
             END $grants$;
             COMMIT;
         """,

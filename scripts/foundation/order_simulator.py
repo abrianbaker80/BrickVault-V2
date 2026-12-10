@@ -41,6 +41,10 @@ def order_documents(order_id, scenario="baseline"):
             "simulator_revision": version, "simulator_batch_count": len(batches)}
     header = {"order_id": order_id, "status": "COMPLETED" if order_id == 71002 else "PAID",
               "date_ordered": "2026-01-05T12:00:00Z", "buyer_name": "Fictional private buyer",
+              "shipping": {"method": "Sample parcel", "address": {"name": {"full": "Training Recipient"},
+                           "full": "42 Example Lane\nFixture Town, ZZ 00000", "country_code": "US"}},
+              "payment": {"method": "Training payment", "status": "Received", "currency_code": "USD",
+                          "date_paid": "2026-01-05T12:05:00Z"},
               "unique_count": sum(map(len, batches)),
               "total_count": sum(line["quantity"] for batch in batches for line in batch),
               "cost": {"currency_code": "USD", "subtotal": "2.7600" if version == 2 else None,

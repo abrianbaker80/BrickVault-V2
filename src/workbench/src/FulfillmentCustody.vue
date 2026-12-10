@@ -1,0 +1,162 @@
+<script setup lang="ts">
+import { computed, ref, shallowRef, watch } from 'vue'
+import { explain } from './api'
+import { time } from './presentation'
+import { money } from './receiving'
+import { actionLabels, readOrder, type OrderDetail } from './fulfillmentOrders'
+import { balanceStates, custodyActions, custodyPath, readCustody, type Custody, type CustodyCommand, type CustodyTarget } from './fulfillmentCustody'
+import FulfillmentPending from './FulfillmentPending.vue'
+import FulfillmentCustodyForm from './FulfillmentCustodyForm.vue'
+import { useFulfillmentCommand } from './useFulfillmentCommand'
+
+const props = defineProps<{ orderId: string; workspaceId: string; csrf: string; enabled: boolean; refreshKey: number }>()
+const emit = defineEmits<{ failure: [unknown] }>()
+const page = shallowRef<Custody>(), detail = shallowRef<OrderDetail>(), selected = shallowRef<CustodyTarget>()
+const loading = ref(false), error = ref(''), message = ref(''), refresh = ref(0)
+const conditionNames: Record<string,string> = { N:'New', U:'Used', damaged:'Damaged', unverified:'Unable to verify' }
+const journal = useFulfillmentCommand(props)
+const { submit, pending, busy, storageError } = journal
+const canWrite = computed(() => props.enabled && !error.value && !loading.value && !busy.value && !storageError.value && !pending.value)
+const canPickPack = computed(() => page.value?.current && !detail.value?.order.pickup &&
+  ['PENDING','UPDATED','PROCESSING','READY','PAID'].includes(page.value.providerStatus))
+const route = computed(() => '#fulfillment/' + props.orderId)
+const totalRemaining = computed(() => page.value?.sources.reduce((total, row) => total+row.quantity,0) ?? 0)
+
+watch([() => props.workspaceId, () => props.orderId], () => {
+  page.value = undefined
+  detail.value = undefined
+  selected.value = undefined
+  message.value = ''
+}, { immediate:true })
+watch([() => props.workspaceId, () => props.orderId, () => props.refreshKey, refresh], async (_, __, clean) => {
+  let active = true
+  clean(() => { active = false })
+  loading.value = true
+  error.value = ''
+  try {
+    const [result, order] = await Promise.all([readCustody(props.workspaceId, props.orderId),readOrder(props.workspaceId, props.orderId)])
+    if (!active) return
+    if (order.order.revision !== result.orderRevision) throw new Error('The order changed during this read. Refresh custody.')
+    page.value = result
+    detail.value = order
+  } catch (e) {
+    if (active) { error.value = explain(e); emit('failure',e) }
+  } finally { if (active) loading.value = false }
+}, { immediate:true })
+
+async function save(command: CustodyCommand) {
+  if (!canWrite.value) return
+  try {
+    const saved = await submit(custodyPath(props.orderId)+'/commands','fulfillment-custody',command)
+    message.value = 'Custody recorded. Receipt ' + saved.commandId
+    selected.value = undefined
+  } catch (e) { message.value=explain(e); emit('failure',e) }
+  finally { ++refresh.value }
+}
+function confirmed(id: string) {
+  message.value = 'Saved receipt confirmed. ' + id
+  selected.value = undefined
+  ++refresh.value
+}
+</script>
+
+<template>
+  <div class="custody">
+    <div class="links"><a :href="route">Order {{ orderId }}</a><a :href="route+'/shipping'">Documents and shipping</a></div>
+    <p v-if="loading" role="status">Reading custody…</p>
+    <p v-if="error" role="alert" class="warning">{{ error }} <button @click="++refresh">Refresh custody</button></p>
+    <p v-if="message" role="status" class="message">{{ message }}</p>
+    <FulfillmentPending :journal="journal" :enabled="enabled" @confirmed="confirmed" @failure="emit('failure',$event)" />
+    <template v-if="page && detail">
+      <section class="panel" aria-label="Order custody">
+        <header class="panel-head"><h2>Order {{ orderId }} custody</h2><span>{{ page.providerStatus }}</span></header>
+        <div class="body">
+          <strong>{{ actionLabels[detail.order.nextAction] ?? detail.order.nextAction }}</strong>
+          <p>{{ totalRemaining }} remaining in bins · Order revision {{ page.orderRevision }} · Custody version {{ page.version }}</p>
+          <p v-if="detail.order.pickup" class="warning">Local pickup requires operator review.</p>
+          <p v-if="!page.current" class="warning">Review the current order contents and buyer reservations before picking or packing.</p>
+        </div>
+      </section>
+      <FulfillmentCustodyForm v-if="selected && !pending" :key="selected.action" :page="page" :target="selected" :disabled="!canWrite"
+        @cancel="selected=undefined" @confirm="save" />
+      <section class="panel" aria-label="Pick by bin">
+        <header class="panel-head"><h2>Pick by bin</h2><span>{{ totalRemaining }} remaining</span></header>
+        <p v-if="!page.sources.length" class="empty">No remaining bin reservations.</p>
+        <article class="body" v-for="s in page.sources" :key="s.inventoryId+'.'+s.positionId">
+          <h3>{{ s.binCode }} · {{ s.itemName }}</h3>
+          <p>Lot {{ s.inventoryId }} · Item {{ s.itemNumber }} · Color {{ s.colorId }} · {{ s.condition==='N' ? 'New' : 'Used' }}</p>
+          <p v-if="s.variantDetails">{{ s.variantDetails }}</p>
+          <p>{{ s.quantity }} reserved in this bin<span v-if="s.shortQuantity" class="warning"> · {{ s.shortQuantity }} reported short</span>
+            · <a :href="'#inventory/lot/'+s.deliveryId">Receipt layer</a></p>
+          <div v-if="!selected" class="buttons">
+            <button :disabled="!canWrite || !canPickPack" @click="selected={action:'pick',source:s}">Pick units</button>
+            <button :disabled="!canWrite || !canPickPack || s.quantity<=s.shortQuantity" @click="selected={action:'short',source:s}">Report short pick</button>
+            <button :disabled="!canWrite || !canPickPack" @click="selected={action:'substitution',source:s}">Propose substitution</button>
+          </div>
+        </article>
+      </section>
+      <section class="panel" aria-label="Stock in custody">
+        <header class="panel-head"><h2>Stock in custody</h2></header>
+        <p v-if="!page.balances.length" class="empty">No units in totes, parcels or recovery.</p>
+        <article class="body" v-for="b in page.balances" :key="[b.pickId,b.state,b.parcelId].join('.')">
+          <h3>{{ balanceStates[b.state] ?? b.state }} · {{ b.quantity }} {{ b.itemName }}</h3>
+          <p>Tote {{ b.toteCode }} · Bin {{ b.binCode }}<template v-if="b.parcelLabel"> · Parcel {{ b.parcelLabel }}</template></p>
+          <p>Lot {{ b.inventoryId }} · Item {{ b.itemNumber }} · Color {{ b.colorId }} · {{ b.condition==='N' ? 'New' : 'Used' }}
+            · <a :href="'#inventory/lot/'+b.deliveryId">Receipt layer</a></p>
+          <p v-if="b.variantDetails">{{ b.variantDetails }}</p>
+          <div v-if="!selected" class="buttons">
+            <button v-if="b.state==='picked'" :disabled="!canWrite || !canPickPack" @click="selected={action:'pack',balance:b}">Verify and pack</button>
+            <button v-if="b.state==='recovery' || (['picked','packed'].includes(b.state) && page.amendments.some(a=>a.inventoryId===b.inventoryId && a.excessQuantity>0))"
+              :disabled="!canWrite" @click="selected={action:'recover',balance:b}">Recover amended or canceled stock</button>
+            <button v-if="b.state==='shipped'" :disabled="!canWrite" @click="selected={action:'return',balance:b}">Receive return</button>
+            <button v-if="b.state==='quarantine'" :disabled="!canWrite" @click="selected={action:'inspect',balance:b}">Inspect returned stock</button>
+          </div>
+        </article>
+      </section>
+      <section class="panel" aria-label="Parcels">
+        <header class="panel-head"><h2>Parcels</h2></header>
+        <p v-if="!page.parcels.length" class="empty">No parcels recorded.</p>
+        <article class="body" v-for="p in page.parcels" :key="p.id">
+          <h3>{{ p.label }} · {{ p.handoffEventId ? 'Handed to carrier' : 'On hand' }}</h3>
+          <p>Tote {{ p.toteCode }} · {{ p.packedQuantity }} packed on hand · Pack version {{ p.packVersion }}</p>
+          <div class="buttons"><a :href="route+'/shipping'">Shipping documents and postage</a>
+            <button v-if="!p.handoffEventId && p.packedQuantity && !selected" :disabled="!canWrite || !canPickPack"
+              @click="selected={action:'handoff',parcel:p}">Record carrier handoff</button></div>
+        </article>
+      </section>
+      <section class="panel" aria-label="Item cost movements">
+        <header class="panel-head"><h2>Item cost movements</h2></header>
+        <p v-if="!page.costs.length" class="empty">No item costs have moved through handoff or return.</p>
+        <ul v-else class="body rows"><li v-for="c in page.costs" :key="c.eventId+'.'+c.pickId">
+          {{ c.action }} · {{ c.quantity }} units · {{ money(c.itemCostMinor,c.currency) }} · <a :href="'#inventory/lot/'+c.deliveryId">Receipt layer</a>
+        </li></ul>
+      </section>
+      <section v-if="page.restockReviews.length" class="panel" aria-label="Marketplace restock reviews">
+        <header class="panel-head"><h2>Marketplace restock reviews</h2></header>
+        <article v-for="review in page.restockReviews" :key="review.requestId" class="body">
+          <h3>Lot {{ review.inventoryId }} · {{ review.state.replaceAll('-',' ') }}</h3>
+          <p>{{ review.cause === 'physical-return' ? 'Physically received return' : 'Reduced order quantity' }} · Order revision {{ review.orderRevision }}</p>
+          <p>{{ review.observedQuantity ?? 'Unknown' }} observed on the marketplace · {{ review.backedQuantity }} backed locally</p>
+          <p v-if="review.observedAt"><time :datetime="review.observedAt">{{ time(review.observedAt) }}</time> · {{ review.remoteScope }}</p>
+          <a :href="'#observations/reconciliation/'+review.observationId">Review targeted inventory observation</a>
+        </article>
+      </section>
+      <section class="panel" aria-label="Custody history">
+        <header class="panel-head"><h2>Custody history</h2></header>
+        <p v-if="!page.events.length" class="empty">No custody actions recorded.</p>
+        <ol v-else class="body rows"><li v-for="event in page.events" :key="event.id">
+          <strong>{{ custodyActions[event.action as keyof typeof custodyActions] ?? event.action }}</strong>
+          · <time :datetime="event.recordedAt">{{ time(event.recordedAt) }}</time> · Order revision {{ event.orderRevision }} · Custody version {{ event.version }}
+          <p v-if="event.observedCondition">Observed condition · {{ conditionNames[event.observedCondition] }}</p>
+          <p v-if="event.reason">{{ event.reason }}</p><p v-if="event.evidence">{{ event.evidence }}</p>
+        </li></ol>
+      </section>
+    </template>
+  </div>
+</template>
+
+<style scoped>
+.custody{display:grid;gap:16px;overflow-wrap:anywhere}.links,.buttons{display:flex;gap:12px;flex-wrap:wrap;align-items:center}
+.body,.empty{padding:14px 16px}.body p+p,.body .buttons,.body>button,summary+form{margin-top:8px}.body h3{font-size:1em;margin:0 0 5px}article+article,.rows li+li{border-top:1px solid var(--line)}
+.rows{list-style:none;margin:0}.rows li{padding:8px 0}.body details{margin-top:12px}.body label{display:grid;gap:4px}.body form{display:grid;gap:8px;max-width:32rem}
+</style>

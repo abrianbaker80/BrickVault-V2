@@ -22,6 +22,9 @@ const lotOwnershipTests = /lot-ownership\.spec\.ts$/
 const setLotReadbackTests = /set-lot-readback\.spec\.ts$/
 const customerDemandHistoryTests = /customer-demand-history\.spec\.ts$/
 const customerDemandTests = /customer-demand\.spec\.ts$/
+const fulfillmentOrders = /fulfillment-orders\.spec\.ts$/
+const fulfillmentCustody = /fulfillment-custody\.spec\.ts$/
+const fulfillmentShipping = /fulfillment-shipping\.spec\.ts$/
 const smokeTests = /workbench-smoke\.spec\.ts$/
 
 export default defineConfig({
@@ -33,7 +36,10 @@ export default defineConfig({
   timeout: 45_000,
   reporter: 'list',
   projects: process.env.BV_WORKBENCH_SMOKE === '1' ? [{ name: 'smoke', testMatch: smokeTests }] : [
-    { name: 'workbench', testIgnore: [setStockTests, observationTests, orderDiscoveryTests, orderRevisionTests, lotOwnershipTests, setLotReadbackTests, customerDemandTests, customerDemandHistoryTests, smokeTests, publicationTests, reconciliationTests] },
+    { name: 'workbench', testIgnore: [fulfillmentOrders, fulfillmentCustody, fulfillmentShipping, setStockTests, observationTests, orderDiscoveryTests, orderRevisionTests, lotOwnershipTests, setLotReadbackTests, customerDemandTests, customerDemandHistoryTests, smokeTests, publicationTests, reconciliationTests] },
+    { name: 'fulfillment-orders', testMatch: fulfillmentOrders },
+    { name: 'fulfillment-custody', testMatch: fulfillmentCustody },
+    { name: 'fulfillment-shipping', testMatch: fulfillmentShipping },
     { name: 'publication', testMatch: publicationTests },
     { name: 'inventory-reconciliation', testMatch: reconciliationTests },
     { name: 'set-stock', testMatch: setStockTests, dependencies: ['workbench'] },

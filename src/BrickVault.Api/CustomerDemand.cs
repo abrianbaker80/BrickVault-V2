@@ -50,6 +50,11 @@ internal sealed partial class CustomerDemand(NpgsqlDataSource db)
         CancellationToken token, bool trusted = true)
     {
         await Lock(connection, tx, orderId, order.Revision, token);
+        if (trusted)
+        {
+            await using var physical = Query(connection, tx, "SELECT brickvault.reconcile_fulfillment_custody($1,$2)", orderId, order.Revision);
+            await physical.ExecuteNonQueryAsync(token);
+        }
         var current = (await Demands(connection, tx, orderId, token)).ToDictionary(line => line.InventoryId);
         var firstUncertain = await FirstUncertainRevision(connection, tx, orderId, order.Revision, token);
         var custodyUncertain = firstUncertain.HasValue;
@@ -113,7 +118,8 @@ internal sealed partial class CustomerDemand(NpgsqlDataSource db)
                 plan.ProtectedQuantity, plan.State == "cancelled" ? [] : existing, token);
             return;
         }
-        var remaining = plan.Quantity;
+        var coverage = await FulfillmentCoverage(connection, tx, orderId, plan.Lot, token);
+        var remaining = Math.Max(0, plan.Quantity - coverage.Active - coverage.Shipped);
         var allocations = new Dictionary<Guid, Allocation>();
         foreach (var earlier in existing)
         {
@@ -245,7 +251,7 @@ internal sealed partial class CustomerDemand(NpgsqlDataSource db)
         }
     }
 
-    private static async Task Lock(NpgsqlConnection connection, NpgsqlTransaction tx, long orderId, int revision, CancellationToken token)
+    internal static async Task Lock(NpgsqlConnection connection, NpgsqlTransaction tx, long orderId, int revision, CancellationToken token)
     {
         await using (var allocationLock = Query(connection, tx, "SELECT pg_advisory_xact_lock(471139,66)"))
             await allocationLock.ExecuteNonQueryAsync(token);

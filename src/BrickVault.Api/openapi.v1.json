@@ -1492,6 +1492,7 @@
               }
             },
             "headers": {
+              "X-BrickVault-Fulfillment-Stock": {"description":"Negotiated fulfillment custody projection","schema":{"type":"string","enum":["1"]}},
               "X-BrickVault-Pooled-Offers": {
                 "description": "The server understood the requested pooled-offer contract.",
                 "schema": {
@@ -1538,6 +1539,7 @@
         },
         "description": "Read a complete receiving snapshot, including all positions backing each offer after transfers. Use holds=true to read active build holds in the balances. Use losses=true for a snapshot with original receipt, posted loss and remaining basis quantities.",
         "parameters": [
+          {"name":"X-BrickVault-Fulfillment-Stock","in":"header","required":false,"schema":{"type":"string","enum":["1"]}},
           {
             "name": "holds",
             "in": "query",
@@ -2629,6 +2631,7 @@
         "operationId": "getStockPositionTimeline",
         "description": "Read retained immutable facts for one receipt position, including a depleted position. The page is ordered by committed purchase revision descending, then kind and stable ID and includes physical, witness, reservation and offer backing evidence. Each cursor belongs to the exact selected position and event.",
         "parameters": [
+          {"name":"X-BrickVault-Fulfillment-Stock","in":"header","required":false,"schema":{"type":"string","enum":["1"]}},
           {
             "name": "buyerAfter",
             "in": "query",
@@ -2657,7 +2660,7 @@
             "schema": {
               "type": "string",
               "maxLength": 85,
-              "pattern": "^[0-9a-f]{32}\\.(putaway|transfer-in|transfer-out|count|hold|hold-release|stock-loss|offer-backing|quarantine|quarantine-release|offer-withdrawal|shortage-closure|stock-loss-recovery|part-out|part-out-output|set-inspection)\\.[0-9a-f]{32}$"
+              "pattern": "^[0-9a-f]{32}\\.(putaway|transfer-in|transfer-out|count|hold|hold-release|stock-loss|offer-backing|quarantine|quarantine-release|offer-withdrawal|shortage-closure|stock-loss-recovery|part-out|part-out-output|set-inspection|fulfillment-pick|fulfillment-handoff|fulfillment-return|fulfillment-recover|fulfillment-inspect)\\.[0-9a-f]{32}$"
             }
           },
           {
@@ -2727,6 +2730,7 @@
               }
             },
             "headers": {
+              "X-BrickVault-Fulfillment-Stock": {"description":"Negotiated fulfillment custody projection","schema":{"type":"string","enum":["1"]}},
               "X-BrickVault-Set-Contents": {
                 "description": "Confirmed support for recorded physical set contents.",
                 "schema": {
@@ -3092,6 +3096,7 @@
         "operationId": "getStockReceiptLot",
         "description": "Read one complete delivery layer with independent position and evidence pages, including depleted positions. Transfers change location within this layer and count once. Reload both lists from the start after a stale purchase revision.",
         "parameters": [
+          {"name":"X-BrickVault-Fulfillment-Stock","in":"header","required":false,"schema":{"type":"string","enum":["1"]}},
           {
             "name": "deliveryId",
             "in": "path",
@@ -3203,6 +3208,7 @@
               }
             },
             "headers": {
+              "X-BrickVault-Fulfillment-Stock": {"description":"Negotiated fulfillment custody projection","schema":{"type":"string","enum":["1"]}},
               "X-BrickVault-Set-Contents": {
                 "description": "Confirmed support for recorded physical set contents.",
                 "schema": {
@@ -6569,6 +6575,873 @@
             }
           }
         }
+      }
+    },
+    "/api/v1/fulfillment/orders": {
+      "get": {
+        "operationId": "listFulfillmentOrders",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FulfillmentQueue"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "filter",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/fulfillment/orders/{orderId}": {
+      "get": {
+        "operationId": "getFulfillmentOrder",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FulfillmentOrderDetail"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "orderId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/fulfillment/address-reviews": {
+      "post": {
+        "operationId": "reviewFulfillmentAddress",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FulfillmentReceipt"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FulfillmentAddressCommand"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/fulfillment/orders/{orderId}/custody": {
+      "get": {
+        "operationId": "getFulfillmentCustody",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FulfillmentCustodyPage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "orderId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/fulfillment/orders/{orderId}/custody/commands": {
+      "post": {
+        "operationId": "recordFulfillmentCustody",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FulfillmentReceipt"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "orderId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FulfillmentCommand"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/fulfillment/orders/{orderId}/shipping": {
+      "get": {
+        "operationId": "getFulfillmentShipping",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FulfillmentShippingPage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "orderId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/fulfillment/orders/{orderId}/refunds": {
+      "get": {
+        "operationId": "getFulfillmentRefundReviews",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FulfillmentRefundPage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "orderId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/fulfillment/refund-reviews": {
+      "post": {
+        "operationId": "reviewFulfillmentRefund",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FulfillmentReceipt"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FulfillmentRefundCommand"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/fulfillment/closures": {
+      "post": {
+        "operationId": "closeMissingFulfillmentCommand",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FulfillmentReceipt"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FulfillmentClosureCommand"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/fulfillment/documents": {
+      "post": {
+        "operationId": "issueShippingDocument",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FulfillmentReceipt"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ShippingDocumentCommand"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/fulfillment/postage": {
+      "post": {
+        "operationId": "recordParcelPostage",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FulfillmentReceipt"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ParcelPostageCommand"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/fulfillment/orders/{orderId}/documents/{documentId}/print": {
+      "get": {
+        "operationId": "printShippingDocument",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "orderId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "documentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "workspaceId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/fulfillment/orders/{orderId}/documents/{documentId}/label": {
+      "get": {
+        "operationId": "downloadCarrierLabel",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/pdf": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "orderId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "documentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "workspaceId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/fulfillment/orders/{orderId}/dispatch": {
+      "get": {
+        "operationId": "getFulfillmentDispatch",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FulfillmentDispatchPage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "orderId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/fulfillment/dispatch-reviews": {
+      "post": {
+        "operationId": "resolveFulfillmentDispatch",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FulfillmentReceipt"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FulfillmentDispatchCommand"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/fulfillment/commands/{commandId}": {
+      "get": {
+        "operationId": "getFulfillmentReceipt",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FulfillmentReceipt"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "commandId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
       }
     }
   },
@@ -11535,6 +12408,7 @@
       "LossDeliveryRow": {
         "type": "object",
         "properties": {
+          "fulfillment": {"$ref": "#/components/schemas/FulfilledLayer"},
           "id": {
             "type": "string",
             "format": "uuid"
@@ -11745,6 +12619,7 @@
       "StockPositionTimelineEvent": {
         "type": "object",
         "properties": {
+          "fulfillmentOrderId": {"type":["string","null"],"pattern":"^[1-9][0-9]{0,18}$"},
           "kind": {
             "type": "string",
             "enum": [
@@ -11763,7 +12638,12 @@
               "stock-loss-recovery",
               "part-out",
               "part-out-output",
-              "set-inspection"
+              "set-inspection",
+              "fulfillment-pick",
+              "fulfillment-handoff",
+              "fulfillment-return",
+              "fulfillment-recover",
+              "fulfillment-inspect"
             ]
           },
           "id": {
@@ -11908,7 +12788,7 @@
           },
           "quarantineDelta": {
             "type": "integer",
-            "minimum": 0,
+            "minimum": -1000000,
             "maximum": 1000000
           },
           "transformationId": {
@@ -11984,7 +12864,7 @@
               "null"
             ],
             "maxLength": 85,
-            "pattern": "^[0-9a-f]{32}\\.(putaway|transfer-in|transfer-out|count|hold|hold-release|stock-loss|offer-backing|quarantine|quarantine-release|offer-withdrawal|shortage-closure|stock-loss-recovery|part-out|part-out-output|set-inspection)\\.[0-9a-f]{32}$"
+            "pattern": "^[0-9a-f]{32}\\.(putaway|transfer-in|transfer-out|count|hold|hold-release|stock-loss|offer-backing|quarantine|quarantine-release|offer-withdrawal|shortage-closure|stock-loss-recovery|part-out|part-out-output|set-inspection|fulfillment-pick|fulfillment-handoff|fulfillment-return|fulfillment-recover|fulfillment-inspect)\\.[0-9a-f]{32}$"
           },
           "events": {
             "type": "array",
@@ -12601,6 +13481,7 @@
       "StockReceiptLot": {
         "type": "object",
         "properties": {
+          "fulfillment": {"$ref": "#/components/schemas/FulfilledLayer"},
           "scope": {
             "type": "string",
             "const": "receipt-lot"
@@ -19165,6 +20046,2032 @@
           "attempt",
           "lots"
         ]
+      },
+      "FulfillmentAddress": {
+        "type": "object",
+        "required": [
+          "recipient",
+          "full",
+          "countryCode"
+        ],
+        "properties": {
+          "recipient": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "full": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "countryCode": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "FulfillmentTerms": {
+        "type": "object",
+        "required": [
+          "shippingMethod",
+          "address",
+          "paymentMethod",
+          "paymentStatus",
+          "paymentCurrency",
+          "paidAt"
+        ],
+        "properties": {
+          "shippingMethod": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "address": {
+            "$ref": "#/components/schemas/FulfillmentAddress"
+          },
+          "paymentMethod": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "paymentStatus": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "paymentCurrency": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "paidAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "FulfillmentAddressCommand": {
+        "type": "object",
+        "required": [
+          "commandId",
+          "orderId",
+          "revision",
+          "action",
+          "reason"
+        ],
+        "properties": {
+          "commandId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "orderId": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "expectedReviewId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "action": {
+            "type": "string"
+          },
+          "address": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FulfillmentAddress"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "FulfillmentAddressReview": {
+        "type": "object",
+        "required": [
+          "commandId",
+          "revision",
+          "action",
+          "address",
+          "reason",
+          "recordedAt"
+        ],
+        "properties": {
+          "commandId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "action": {
+            "type": "string"
+          },
+          "address": {
+            "$ref": "#/components/schemas/FulfillmentAddress"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "recordedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "additionalProperties": false
+      },
+      "FulfillmentOrderRow": {
+        "type": "object",
+        "required": [
+          "orderId",
+          "revision",
+          "providerStatus",
+          "addressState",
+          "pickup",
+          "review",
+          "shortage",
+          "nextAction",
+          "shippingMethod",
+          "paymentStatus"
+        ],
+        "properties": {
+          "orderId": {
+            "type": "string"
+          },
+          "revision": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "providerStatus": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "addressState": {
+            "type": "string"
+          },
+          "pickup": {
+            "type": "boolean"
+          },
+          "review": {
+            "type": "boolean"
+          },
+          "shortage": {
+            "type": "integer"
+          },
+          "nextAction": {
+            "type": "string"
+          },
+          "shippingMethod": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "paymentStatus": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "FulfillmentQueueCounts": {
+        "type": "object",
+        "required": [
+          "all",
+          "ready",
+          "review",
+          "shortage",
+          "pickup",
+          "closed"
+        ],
+        "properties": {
+          "all": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "ready": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "review": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "shortage": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "pickup": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "closed": {
+            "type": "integer",
+            "format": "int32"
+          }
+        },
+        "additionalProperties": false
+      },
+      "FulfillmentQueue": {
+        "type": "object",
+        "required": [
+          "filter",
+          "counts",
+          "orders",
+          "nextBefore"
+        ],
+        "properties": {
+          "filter": {
+            "type": "string"
+          },
+          "counts": {
+            "$ref": "#/components/schemas/FulfillmentQueueCounts"
+          },
+          "orders": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FulfillmentOrderRow"
+            }
+          },
+          "nextBefore": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "FulfillmentOrderEvent": {
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "revision",
+          "outcome",
+          "recordedAt",
+          "address",
+          "reason"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "revision": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "outcome": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "recordedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "address": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FulfillmentAddress"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "FulfillmentSourcePosition": {
+        "type": "object",
+        "required": [
+          "positionId",
+          "purchaseId",
+          "deliveryId",
+          "locationId",
+          "locationCode",
+          "quantity"
+        ],
+        "properties": {
+          "positionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "purchaseId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "deliveryId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "locationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "locationCode": {
+            "type": "string"
+          },
+          "quantity": {
+            "type": "integer",
+            "format": "int32"
+          }
+        },
+        "additionalProperties": false
+      },
+      "FulfillmentOrderLine": {
+        "type": "object",
+        "required": [
+          "inventoryId",
+          "itemNumber",
+          "itemType",
+          "colorId",
+          "condition",
+          "completeness",
+          "description",
+          "unitPrice",
+          "currencyCode",
+          "quantity",
+          "reserved",
+          "shortfall",
+          "reason",
+          "sources"
+        ],
+        "properties": {
+          "inventoryId": {
+            "type": "string"
+          },
+          "itemNumber": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "itemType": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "colorId": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "condition": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "completeness": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "unitPrice": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "currencyCode": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "quantity": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "reserved": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "shortfall": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FulfillmentSourcePosition"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "FulfillmentOrderDetail": {
+        "type": "object",
+        "required": [
+          "order",
+          "terms",
+          "originalAddress",
+          "effectiveAddress",
+          "addressReview",
+          "cost",
+          "lines",
+          "timeline",
+          "nextEventBefore"
+        ],
+        "properties": {
+          "order": {
+            "$ref": "#/components/schemas/FulfillmentOrderRow"
+          },
+          "terms": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FulfillmentTerms"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "originalAddress": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FulfillmentAddress"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "effectiveAddress": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FulfillmentAddress"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "addressReview": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FulfillmentAddressReview"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cost": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OrderCost"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FulfillmentOrderLine"
+            }
+          },
+          "timeline": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FulfillmentOrderEvent"
+            }
+          },
+          "nextEventBefore": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "FulfillmentRefundCommand": {
+        "type": "object",
+        "required": [
+          "commandId",
+          "orderId",
+          "expectedRevision",
+          "expectedSequence",
+          "status",
+          "evidence"
+        ],
+        "properties": {
+          "commandId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "orderId": {
+            "type": "string"
+          },
+          "expectedRevision": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "expectedSequence": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "status": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": "string"
+          },
+          "externalReference": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "amount": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "currency": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "FulfillmentRefundReview": {
+        "type": "object",
+        "required": [
+          "sequence",
+          "status",
+          "evidence",
+          "externalReference",
+          "amount",
+          "currency",
+          "recordedAt"
+        ],
+        "properties": {
+          "sequence": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "status": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": "string"
+          },
+          "externalReference": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "amount": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "currency": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "recordedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "additionalProperties": false
+      },
+      "FulfillmentRefundPage": {
+        "type": "object",
+        "required": [
+          "reviews"
+        ],
+        "properties": {
+          "reviews": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FulfillmentRefundReview"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "FulfillmentClosureCommand": {
+        "type": "object",
+        "required": [
+          "commandId",
+          "orderId",
+          "originalKind",
+          "clientDigest",
+          "reason"
+        ],
+        "properties": {
+          "commandId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "orderId": {
+            "type": "string"
+          },
+          "originalKind": {
+            "type": "string"
+          },
+          "clientDigest": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ShippingDocumentCommand": {
+        "type": "object",
+        "required": [
+          "commandId",
+          "orderId",
+          "expectedRevision",
+          "kind",
+          "format"
+        ],
+        "properties": {
+          "commandId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "orderId": {
+            "type": "string"
+          },
+          "expectedRevision": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "format": {
+            "type": "string"
+          },
+          "parcelId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "expectedPackVersion": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "expectedAddressReviewId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "expectedPickBasis": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "ParcelPostageCommand": {
+        "type": "object",
+        "required": [
+          "commandId",
+          "orderId",
+          "expectedRevision",
+          "parcelId",
+          "expectedPackVersion",
+          "destinationConfirmed"
+        ],
+        "properties": {
+          "commandId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "orderId": {
+            "type": "string"
+          },
+          "expectedRevision": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "parcelId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "expectedPackVersion": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "expectedAddressReviewId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "destinationConfirmed": {
+            "type": "boolean"
+          },
+          "existingPostageId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "carrier": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "service": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "purchaseReference": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "actualCost": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "currency": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "trackingNumber": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "labelPdf": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "contentEncoding": "base64"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ShippingDocumentRow": {
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "format",
+          "parcelId",
+          "orderRevision",
+          "packVersion",
+          "issuedAt",
+          "digest",
+          "postageId",
+          "carrier",
+          "service",
+          "purchaseReference",
+          "actualCost",
+          "currency",
+          "trackingNumber",
+          "labelAvailable"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "format": {
+            "type": "string"
+          },
+          "parcelId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "orderRevision": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "packVersion": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "issuedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "digest": {
+            "type": "string"
+          },
+          "postageId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "carrier": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "service": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "purchaseReference": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "actualCost": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "currency": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "trackingNumber": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "labelAvailable": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ShippingLine": {
+        "type": "object",
+        "required": [
+          "lotId",
+          "bin",
+          "item",
+          "name",
+          "color",
+          "condition",
+          "quantity",
+          "positionId",
+          "variantDetails"
+        ],
+        "properties": {
+          "lotId": {
+            "type": "string"
+          },
+          "bin": {
+            "type": "string"
+          },
+          "item": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "color": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "condition": {
+            "type": "string"
+          },
+          "quantity": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "positionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "variantDetails": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "FulfillmentShippingPage": {
+        "type": "object",
+        "required": [
+          "orderId",
+          "revision",
+          "addressState",
+          "addressReviewId",
+          "shippingEligible",
+          "destination",
+          "pickBasis",
+          "pickLines",
+          "parcels",
+          "documents",
+          "nextBefore"
+        ],
+        "properties": {
+          "orderId": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "addressState": {
+            "type": "string"
+          },
+          "addressReviewId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "shippingEligible": {
+            "type": "boolean"
+          },
+          "destination": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FulfillmentAddress"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pickBasis": {
+            "type": "string"
+          },
+          "pickLines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ShippingLine"
+            }
+          },
+          "parcels": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FulfillmentParcel"
+            }
+          },
+          "documents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ShippingDocumentRow"
+            }
+          },
+          "nextBefore": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false
+      },
+      "FulfillmentDispatchRow": {
+        "type": "object",
+        "required": [
+          "id",
+          "handoffId",
+          "parcelId",
+          "kind",
+          "state",
+          "version",
+          "reason",
+          "trackingNumber",
+          "observedTracking",
+          "observedStatus",
+          "notice",
+          "reviewBasis",
+          "canApproveCurrent",
+          "canRetry"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "handoffId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "parcelId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "trackingNumber": {
+            "type": "string"
+          },
+          "observedTracking": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "observedStatus": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "notice": {
+            "type": "string"
+          },
+          "reviewBasis": {
+            "type": "string"
+          },
+          "canApproveCurrent": {
+            "type": "boolean"
+          },
+          "canRetry": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "FulfillmentDispatchCommand": {
+        "type": "object",
+        "required": [
+          "commandId",
+          "orderId",
+          "stepId",
+          "expectedVersion",
+          "action",
+          "reason",
+          "expectedBasis"
+        ],
+        "properties": {
+          "commandId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "orderId": {
+            "type": "string"
+          },
+          "stepId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "expectedVersion": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "action": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "expectedBasis": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "FulfillmentDispatchEvent": {
+        "type": "object",
+        "required": [
+          "stepId",
+          "version",
+          "state",
+          "reason",
+          "observedTracking",
+          "observedStatus",
+          "httpStatus",
+          "notice",
+          "operatorReason",
+          "recordedAt",
+          "approvalCommandId",
+          "approvedOrderRevision",
+          "approvedBasis",
+          "approvedBy"
+        ],
+        "properties": {
+          "stepId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "state": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "observedTracking": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "observedStatus": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "httpStatus": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "notice": {
+            "type": "string"
+          },
+          "operatorReason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "recordedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "approvalCommandId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "approvedOrderRevision": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "approvedBasis": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "approvedBy": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "FulfillmentDispatchPage": {
+        "type": "object",
+        "required": [
+          "steps",
+          "events"
+        ],
+        "properties": {
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FulfillmentDispatchRow"
+            }
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FulfillmentDispatchEvent"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "FulfillmentPickSource": {
+        "type": "object",
+        "required": [
+          "inventoryId",
+          "positionId",
+          "locationId",
+          "binCode",
+          "itemNumber",
+          "colorId",
+          "condition",
+          "quantity",
+          "deliveryId",
+          "purchaseId",
+          "catalogId",
+          "catalogRevision",
+          "itemName",
+          "shortQuantity",
+          "variantDetails"
+        ],
+        "properties": {
+          "inventoryId": {
+            "type": "string"
+          },
+          "positionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "locationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "binCode": {
+            "type": "string"
+          },
+          "itemNumber": {
+            "type": "string"
+          },
+          "colorId": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "condition": {
+            "type": "string"
+          },
+          "quantity": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "deliveryId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "purchaseId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "catalogId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "catalogRevision": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "itemName": {
+            "type": "string"
+          },
+          "shortQuantity": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "variantDetails": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "FulfillmentBalance": {
+        "type": "object",
+        "required": [
+          "pickId",
+          "inventoryId",
+          "positionId",
+          "deliveryId",
+          "purchaseId",
+          "binCode",
+          "itemNumber",
+          "colorId",
+          "condition",
+          "itemName",
+          "toteCode",
+          "parcelId",
+          "parcelLabel",
+          "state",
+          "quantity",
+          "variantDetails"
+        ],
+        "properties": {
+          "pickId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "inventoryId": {
+            "type": "string"
+          },
+          "positionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "deliveryId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "purchaseId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "binCode": {
+            "type": "string"
+          },
+          "itemNumber": {
+            "type": "string"
+          },
+          "colorId": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "condition": {
+            "type": "string"
+          },
+          "itemName": {
+            "type": "string"
+          },
+          "toteCode": {
+            "type": "string"
+          },
+          "parcelId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "parcelLabel": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "type": "string"
+          },
+          "quantity": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "variantDetails": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "FulfillmentParcel": {
+        "type": "object",
+        "required": [
+          "id",
+          "label",
+          "toteCode",
+          "packVersion",
+          "packedQuantity",
+          "handoffEventId"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "label": {
+            "type": "string"
+          },
+          "toteCode": {
+            "type": "string"
+          },
+          "packVersion": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "packedQuantity": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "handoffEventId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false
+      },
+      "FulfillmentHistory": {
+        "type": "object",
+        "required": [
+          "id",
+          "commandId",
+          "version",
+          "orderRevision",
+          "action",
+          "inventoryId",
+          "positionId",
+          "parcelId",
+          "toteCode",
+          "reason",
+          "evidence",
+          "recordedAt",
+          "observedCondition"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "commandId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "orderRevision": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "action": {
+            "type": "string"
+          },
+          "inventoryId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "positionId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "parcelId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "toteCode": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "evidence": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "recordedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "observedCondition": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "FulfillmentCost": {
+        "type": "object",
+        "required": [
+          "eventId",
+          "pickId",
+          "positionId",
+          "deliveryId",
+          "purchaseId",
+          "parcelId",
+          "action",
+          "currency",
+          "quantity",
+          "itemCostMinor"
+        ],
+        "properties": {
+          "eventId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "pickId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "positionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "deliveryId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "purchaseId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "parcelId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "action": {
+            "type": "string"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "quantity": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "itemCostMinor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          }
+        },
+        "additionalProperties": false
+      },
+      "FulfillmentAmendment": {
+        "type": "object",
+        "required": [
+          "inventoryId",
+          "excessQuantity"
+        ],
+        "properties": {
+          "inventoryId": {
+            "type": "string"
+          },
+          "excessQuantity": {
+            "type": "integer",
+            "format": "int32"
+          }
+        },
+        "additionalProperties": false
+      },
+      "FulfillmentRestockReview": {
+        "type": "object",
+        "required": [
+          "inventoryId",
+          "orderRevision",
+          "cause",
+          "requestId",
+          "observationId",
+          "state",
+          "observedAt",
+          "remoteScope",
+          "observedQuantity",
+          "backedQuantity"
+        ],
+        "properties": {
+          "inventoryId": {
+            "type": "string"
+          },
+          "orderRevision": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "cause": {
+            "type": "string"
+          },
+          "requestId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "observationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "state": {
+            "type": "string"
+          },
+          "observedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "remoteScope": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "observedQuantity": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "backedQuantity": {
+            "type": "integer",
+            "format": "int32"
+          }
+        },
+        "additionalProperties": false
+      },
+      "FulfillmentCustodyPage": {
+        "type": "object",
+        "required": [
+          "orderId",
+          "orderRevision",
+          "version",
+          "providerStatus",
+          "current",
+          "sources",
+          "balances",
+          "parcels",
+          "events",
+          "costs",
+          "restockReviews",
+          "amendments"
+        ],
+        "properties": {
+          "orderId": {
+            "type": "string"
+          },
+          "orderRevision": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "providerStatus": {
+            "type": "string"
+          },
+          "current": {
+            "type": "boolean"
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FulfillmentPickSource"
+            }
+          },
+          "balances": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FulfillmentBalance"
+            }
+          },
+          "parcels": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FulfillmentParcel"
+            }
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FulfillmentHistory"
+            }
+          },
+          "costs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FulfillmentCost"
+            }
+          },
+          "restockReviews": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FulfillmentRestockReview"
+            }
+          },
+          "amendments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FulfillmentAmendment"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "FulfillmentCommand": {
+        "type": "object",
+        "required": [
+          "commandId",
+          "expectedOrderRevision",
+          "expectedVersion",
+          "action"
+        ],
+        "properties": {
+          "commandId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "expectedOrderRevision": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "expectedVersion": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "action": {
+            "type": "string"
+          },
+          "inventoryId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "positionId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "destinationLocationId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "pickId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "toteCode": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "parcelId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "parcelLabel": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "quantity": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "binCode": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "itemNumber": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "colorId": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "condition": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "evidence": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sourceState": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "inspection": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "FulfillmentReceipt": {
+        "type": "object",
+        "properties": {
+          "commandId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "entityId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          },
+          "kind": {
+            "type": "string",
+            "pattern": "^fulfillment-"
+          },
+          "correlationId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "commandId",
+          "entityId",
+          "revision",
+          "kind",
+          "correlationId"
+        ],
+        "additionalProperties": false
+      },
+      "FulfilledLayer": {
+        "type": "object",
+        "required": [
+          "outsideBinQuantity",
+          "buyerCustodyQuantity",
+          "recoveryQuantity",
+          "netShippedQuantity",
+          "netShippedItemCostMinor"
+        ],
+        "properties": {
+          "outsideBinQuantity": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "buyerCustodyQuantity": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "recoveryQuantity": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "netShippedQuantity": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "netShippedItemCostMinor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          }
+        },
+        "additionalProperties": false
       }
     },
     "securitySchemes": {

@@ -39,6 +39,28 @@ public sealed class SimulatedOrderRevisionTests
     }
 
     [Fact]
+    public void CapturesOnlyFulfillmentShippingAndPaymentTerms()
+    {
+        var bytes = Envelope(1, 0, """
+          {"order_id":9007199254740993,"status":"PAID","total_count":0,"unique_count":0,
+           "buyer_name":"Private username","buyer_email":"private@example.invalid",
+           "shipping":{"method":"Training parcel","address":{"name":{"full":"Training Recipient"},"full":"1 Fictional Road\nSample Town","country_code":"US"}},
+           "payment":{"method":"Training payment","currency_code":"USD","status":"Received","date_paid":"2026-01-05T12:05:00Z","transaction_id":"Private reference"}}
+          """);
+        var terms = SimulatedOrderDetailClient.DecodeHeader(bytes, OrderId).Header.Terms!;
+        Assert.True(terms.Address.Usable());
+        Assert.Equal("1 Fictional Road\nSample Town", terms.Address.Full);
+        Assert.Equal("Training parcel", terms.ShippingMethod);
+        Assert.Equal("Received", terms.PaymentStatus);
+        Assert.DoesNotContain("Private", JsonSerializer.Serialize(terms, Wire.Json));
+        var missing = SimulatedOrderDetailClient.DecodeHeader(HeaderBytes(1,0,0,0),OrderId).Header.Terms!;
+        Assert.False(missing.Address.Usable());
+        Assert.Null(missing.PaymentStatus);
+        var malformed = Encoding.UTF8.GetString(bytes).Replace("2026-01-05T12:05:00Z","unknown");
+        Assert.Throws<OrderPayloadFault>(() => SimulatedOrderDetailClient.DecodeHeader(Encoding.UTF8.GetBytes(malformed), OrderId));
+    }
+
+    [Fact]
     public void ComparesReorderingIndependentlyOfMembershipAndAmountFormatting()
     {
         var current = Revision(Candidate(2, 2, $"[[{LotA}],[{LotB}]]"));

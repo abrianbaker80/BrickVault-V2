@@ -12,7 +12,8 @@ internal sealed record StockPositionTimelineEvent(string Kind, Guid Id, Guid Com
     string? RelatedLocationCode, Guid? ObservationId, Guid? CaseId, Guid? PostingId, Guid? HoldId, string? HoldPurpose,
     Guid? OfferId, int? LedgerQuantityAtWitness,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? QuarantineDelta = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? TransformationId = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? TransformationId = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? FulfillmentOrderId = null);
 internal sealed record StockPositionTimeline(string Scope, DateTime AsOf, bool Complete, bool HasUndatedEvents, Guid PositionId,
     Guid PurchaseId, Guid OriginPlacementId, Guid DeliveryId, LocationRow Location,
     string? NextAfter, IReadOnlyList<StockPositionTimelineEvent> Events, StockRegisterRow Position,
@@ -122,16 +123,27 @@ internal sealed class StockPositionTimelines(NpgsqlDataSource db)
             FROM brickvault.draft_backing_withdrawals w JOIN scope_positions s ON s.id=w.position_id
 
             UNION ALL
+            SELECT s.id,'fulfillment-'||e.kind,e.id,e.command_id,e.recorded_at,sum(m.quantity)::integer,
+                sum(CASE WHEN m.from_state='bin' THEN -m.quantity WHEN m.to_state IN ('bin','quarantine')
+                    AND m.from_state<>'quarantine' THEN m.quantity ELSE 0 END)::integer,0,0,
+                p.location_id,e.bin_code,e.reason,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL
+            FROM scope_positions s JOIN brickvault.fulfillment_movements m ON coalesce(m.returned_position_id,m.position_id)=s.id
+            JOIN brickvault.fulfillment_events e ON e.id=m.event_id AND e.kind IN ('pick','recover','return','inspect','handoff')
+            JOIN brickvault.placement_positions p ON p.id=s.id GROUP BY s.id,p.location_id,e.id
+
+            UNION ALL
             SELECT b.placement_id,'offer-backing',o.id,o.command_id,NULL,b.quantity,0,0,b.quantity,
                 p.location_id,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,o.id,NULL
             FROM brickvault.offer_backing b JOIN brickvault.offers o ON o.id=b.offer_id
             JOIN brickvault.placement_positions p ON p.id=b.placement_id
             JOIN scope_positions s ON s.id=b.placement_id
         ), events AS (
-            SELECT f.*,COALESCE(origin.purchase_revision,c.revision) AS purchase_revision,c.correlation_id,COALESCE(f.evidence_time,a.occurred_at) AS occurred_at
+            SELECT f.*,COALESCE(custody.revision,origin.purchase_revision,c.revision) AS purchase_revision,c.correlation_id,COALESCE(f.evidence_time,a.occurred_at) AS occurred_at
             FROM facts f JOIN brickvault.commands c ON c.command_id=f.command_id
             LEFT JOIN brickvault.offer_backing origin ON f.kind='offer-backing'
                 AND origin.offer_id=f.offer_id AND origin.placement_id=f.position_id
+            LEFT JOIN brickvault.placement_positions p ON p.id=f.position_id
+            LEFT JOIN brickvault.fulfillment_bin_revisions custody ON f.kind LIKE 'fulfillment-%' AND custody.event_id=f.id AND custody.purchase_id=p.purchase_id
             LEFT JOIN brickvault.audit a ON a.command_id=f.command_id
         )
         """;
@@ -201,20 +213,21 @@ internal sealed class StockPositionTimelines(NpgsqlDataSource db)
                     ORDER BY opening.expected_purchase_revision DESC LIMIT 1
                 ) ELSE e.case_id END,
                 e.posting_id,e.hold_id,e.hold_purpose,e.offer_id,e.ledger_at_witness,e.purchase_revision,e.position_id,
-                CASE WHEN output.disposition='retained' THEN output.quantity WHEN recovery.id IS NOT NULL
+                CASE WHEN e.kind LIKE 'fulfillment-%' THEN (SELECT sum(CASE WHEN m.to_state='quarantine' THEN quantity WHEN m.from_state='quarantine' THEN -quantity ELSE 0 END)::integer FROM brickvault.fulfillment_movements m WHERE m.event_id=e.id AND coalesce(m.returned_position_id,m.position_id)=e.position_id) WHEN output.disposition='retained' THEN output.quantity WHEN recovery.id IS NOT NULL
                     THEN CASE WHEN e.position_id=recovery.result_position_id THEN recovery.quarantine_quantity ELSE 0 END END,
-                CASE WHEN e.kind='part-out' THEN e.id ELSE output.part_out_id END
+                CASE WHEN e.kind='part-out' THEN e.id ELSE output.part_out_id END,fulfillment.order_id::text
             FROM (
                 SELECT * FROM events
                 WHERE $2::integer IS NULL OR (purchase_revision,kind COLLATE "C",id,position_id)<($2,$3::text COLLATE "C",$4::uuid,$5::uuid)
                 ORDER BY purchase_revision DESC,kind COLLATE "C" DESC,id DESC,position_id DESC LIMIT $6
             ) e LEFT JOIN brickvault.stock_loss_recoveries recovery ON e.kind='stock-loss-recovery' AND recovery.id=e.id
+            LEFT JOIN brickvault.fulfillment_events fulfillment ON e.kind LIKE 'fulfillment-%' AND fulfillment.id=e.id
             LEFT JOIN brickvault.stock_part_out_outputs output ON e.kind='part-out-output' AND output.delivery_id=e.id
             ORDER BY e.purchase_revision DESC,e.kind COLLATE "C" DESC,e.id DESC,e.position_id DESC
             """, r => new StockTimelineAtPosition(r.GetGuid(23), new StockPositionTimelineEvent(r.GetString(0),r.GetGuid(1),r.GetGuid(2),r.GetGuid(3),r.GetInt32(22),Optional<DateTime>(r,4),
                 r.GetInt32(5),r.GetInt32(6),r.GetInt32(7),r.GetInt32(8),r.GetGuid(9),Text(r,10),Text(r,11),
                 Optional<Guid>(r,12),Optional<Guid>(r,13),Text(r,14),Optional<Guid>(r,15),Optional<Guid>(r,16),
-                Optional<Guid>(r,17),Optional<Guid>(r,18),Text(r,19),Optional<Guid>(r,20),Optional<int>(r,21),Optional<int>(r,24),Optional<Guid>(r,25))),
+                Optional<Guid>(r,17),Optional<Guid>(r,18),Text(r,19),Optional<Guid>(r,20),Optional<int>(r,21),Optional<int>(r,24),Optional<Guid>(r,25),Text(r,26))),
             token, scope, Nullable(NpgsqlDbType.Integer,revision), Nullable(NpgsqlDbType.Text,kind),
             Nullable(NpgsqlDbType.Uuid,eventId), Nullable(NpgsqlDbType.Uuid,positionId), limit);
 
@@ -230,7 +243,7 @@ internal sealed class StockPositionTimelines(NpgsqlDataSource db)
         if (parts.Length != 3 || !Guid.TryParseExact(parts[0],"N",out var scope) || scope != positionId ||
             parts[1] is not ("putaway" or "transfer-in" or "transfer-out" or "count" or "hold" or "hold-release" or
             "stock-loss" or "offer-backing" or "quarantine" or "quarantine-release" or "offer-withdrawal" or "shortage-closure" or "stock-loss-recovery"
-            or "part-out" or "part-out-output" or "set-inspection") ||
+            or "part-out" or "part-out-output" or "set-inspection" or "fulfillment-pick" or "fulfillment-recover" or "fulfillment-return" or "fulfillment-inspect" or "fulfillment-handoff") ||
             !Guid.TryParseExact(parts[2],"N",out var id)) throw InvalidCursor();
         await using var anchor = Query(connection, tx, ScopedEvents(false) + "\n" + """
             SELECT purchase_revision FROM events WHERE kind=$2 AND id=$3

@@ -69,7 +69,31 @@ internal sealed partial class SimulatedOrderDetailClient(int port, MarketplaceAd
         return new(version, batches, new(status, total, lots, date,
             new(Currency(cost), Amount(cost, "subtotal"), Amount(cost, Present(cost, "grandtotal") ? "grandtotal" : "grand_total"),
                 Amount(cost, "shipping"), Amount(cost, "insurance"), Amount(cost, "etc1"), Amount(cost, "etc2"),
-                Amount(cost, "credit"), Amount(cost, "coupon"))));
+                Amount(cost, "credit"), Amount(cost, "coupon")), ReadFulfillmentTerms(data)));
+    }
+
+    private static FulfillmentTerms ReadFulfillmentTerms(JsonElement data)
+    {
+        var shipping = OptionalObject(data, "shipping");
+        var address = OptionalObject(shipping, "address");
+        var name = OptionalObject(address, "name");
+        var payment = OptionalObject(data, "payment");
+        var paidAt = OptionalText(payment, "date_paid", 64);
+        if (paidAt is not null && (!DatePattern().IsMatch(paidAt) ||
+            !DateTimeOffset.TryParse(paidAt, CultureInfo.InvariantCulture, DateTimeStyles.None, out _))) throw Invalid();
+        // Keep the provider's multiline text intact, including incomplete addresses for operator review.
+        // Buyer account details, email, arbitrary notes and account/payment identifiers are outside this record.
+        return new(OptionalText(shipping, "method", 256, true),
+            new(OptionalText(name, "full", 256, true), OptionalText(address, "full", 2048, true),
+                OptionalText(address, "country_code", 16, true)),
+            OptionalText(payment, "method", 256, true), OptionalText(payment, "status", 64, true),
+            Currency(payment), paidAt);
+    }
+
+    private static JsonElement OptionalObject(JsonElement parent, string name)
+    {
+        var value = Field(parent, name);
+        return value.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null or JsonValueKind.Object ? value : throw Invalid();
     }
 
     internal static OrderReadResult DecodeItems(byte[] bytes, long orderId, OrderHeaderResponse header)

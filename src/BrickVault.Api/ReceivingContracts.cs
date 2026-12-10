@@ -164,13 +164,21 @@ internal sealed record LayerPartOut(Guid? ParentTransformationId, Guid? SourceDe
         "Update Workbench to see transformed stock and its original receipt layers.");
 }
 
+internal sealed record FulfilledLayer(int OutsideBinQuantity, int BuyerCustodyQuantity, int RecoveryQuantity,
+    int NetShippedQuantity, int? NetShippedItemCostMinor)
+{
+    internal static FulfilledLayer? Read(Npgsql.NpgsqlDataReader row, int first) => row.IsDBNull(first) ? null :
+        new(row.GetInt32(first),row.GetInt32(first+1),row.GetInt32(first+2),row.GetInt32(first+3),Database.Optional<int>(row,first+4));
+}
+
 internal sealed record LossDeliveryRow(Guid Id, string Reference, int Quantity, Guid? CatalogId, int? CatalogRevision,
     int? ItemCostMinor, int IntakeQuantity, IReadOnlyList<PlacementRow> Placements, int LostQuantity,
     int? AllocatedLostItemCostMinor, int? RemainingItemCostMinor,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? QuarantinedQuantity = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DeliveryRecoveryTotals? RecoveryTotals = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] LayerPartOut? PartOut = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SetContents? SetContents = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SetContents? SetContents = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] FulfilledLayer? Fulfillment = null);
 internal sealed record LossPurchaseRow(Guid Id, int Revision, string Reference, string Source, string Currency,
     int OrderedQuantity, int? PendingChargeMinor, IReadOnlyList<LossDeliveryRow> Deliveries,
     IReadOnlyList<OfferRow> Offers, StockBalances Balances,

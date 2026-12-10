@@ -25,10 +25,10 @@ button:disabled { opacity: .55; cursor: default }
 .brand { display: flex; align-items: center; gap: 6px; padding: 0 1px 27px; font-size: 23px; letter-spacing: -1.4px; line-height: 1 }
 .brand b { font-weight: 720 }
 .brand img { object-fit: contain }
-nav { display: grid; gap: 5px; padding-top: 19px; border-top: 1px solid #48524c }
-nav a { text-decoration: none; display: flex; align-items: center; gap: 10px; color: #dce3da; padding: 10px 12px; border-radius: 6px; font-size: 13px; font-weight: 550 }
-nav a:hover { background: #35433a; color: #fff }
-nav a[aria-current] { color: #fff3b3; background: #424a36; box-shadow: inset 3px 0 #e7c859 }
+.rail nav { display: grid; gap: 5px; padding-top: 19px; border-top: 1px solid #48524c }
+.rail nav a { text-decoration: none; display: flex; align-items: center; gap: 10px; color: #dce3da; padding: 10px 12px; border-radius: 6px; font-size: 13px; font-weight: 550 }
+.rail nav a:hover { background: #35433a; color: #fff }
+.rail nav a[aria-current] { color: #fff3b3; background: #424a36; box-shadow: inset 3px 0 #e7c859 }
 .icon, .icon svg { width: 18px; height: 18px }
 .rail-tail { margin-top: auto; padding: 14px 8px 0; border-top: 1px solid #48524c; font-size: 12px; color: #c7d0c8 }
 .stage { min-width: 0 }
@@ -151,9 +151,9 @@ dialog .panel-head { flex-wrap: nowrap; overflow-wrap: anywhere }
   .rail { position: static; height: auto; display: grid; grid-template-columns: 1fr auto; gap: 0; padding: 0 10px }
   .brand { padding: 7px 0 }
   .brand img { height: 30px; width: 32px }
-  nav { grid-column: 1/-1; grid-row: 2; display: flex; gap: 3px; padding: 0 0 3px; border: 0; flex-wrap: wrap }
-  nav a { font-size: 12px; padding: 8px; gap: 6px }
-  nav a[aria-current] { box-shadow: inset 0 -2px #e7c859 }
+  .rail nav { grid-column: 1/-1; grid-row: 2; display: flex; gap: 3px; padding: 0 0 3px; border: 0; flex-wrap: wrap }
+  .rail nav a { font-size: 12px; padding: 8px; gap: 6px }
+  .rail nav a[aria-current] { box-shadow: inset 0 -2px #e7c859 }
   .rail-tail { margin: 0; grid-column: 2; grid-row: 1; align-self: center; padding: 5px; border: 0 }
   .utility { min-height: 43px }
   main { padding-top: 18px }
