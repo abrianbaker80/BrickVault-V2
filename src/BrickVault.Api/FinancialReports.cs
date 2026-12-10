@@ -63,9 +63,18 @@ internal sealed partial class FinancialReports(NpgsqlDataSource db)
         await using var clock = Query(connection,tx,"SELECT transaction_timestamp()");
         var asOf = (DateTime)(await clock.ExecuteScalarAsync(token))!;
         var facts = await OrderFacts(connection,tx,start,end,token);
-        var ids = facts.Where(f=>f.OrderId is not null).Select(f=>long.Parse(f.OrderId!,CultureInfo.InvariantCulture)).Distinct().ToArray();
-        var commercial = ids.Length == 0 ? [] : await OrderTerms(connection,tx,end,token,ids);
+        long[] FactOrders() => facts.Where(f=>f.OrderId is not null)
+            .Select(f=>long.Parse(f.OrderId!,CultureInfo.InvariantCulture)).Distinct().ToArray();
+        // A statement can confirm a coupon today while its own cash evidence
+        // belongs to the statement's earlier effective period.
+        var observed = await Rows(connection,tx,"""
+            SELECT DISTINCT order_id FROM brickvault.financial_settlement_entries
+            WHERE kind='pass-through' AND amount>0 AND recorded_at >= $1 AND recorded_at < $2
+            """,r=>r.GetInt64(0),token,start,end);
+        var candidates = FactOrders().Union(observed).ToArray();
+        var commercial = candidates.Length == 0 ? [] : await OrderTerms(connection,tx,end,token,candidates);
         facts.AddRange(commercial.Where(row=>row.OccurredAt>=start));
+        var ids = FactOrders();
         var coverage = await Coverage(connection,tx,ids,end,token);
         return (asOf,facts,ids,OrderTotals(facts,coverage,commercial),commercial);
     }

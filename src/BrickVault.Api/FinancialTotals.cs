@@ -63,6 +63,8 @@ internal sealed partial class FinancialReports
     {
         var states = coverage.ToDictionary(row => (row.OrderId,row.Currency));
         var terms = commercial.ToLookup(row=>(row.OrderId,row.Currency));
+        var confirmedCoupons = commercial.Where(f=>f.Kind=="discount-confirmed")
+            .Select(f=>f.EvidenceId).ToHashSet();
         var result = new List<FinancialOrderTotal>();
         foreach (var group in facts.Where(f => f.OrderId is not null).GroupBy(f => (OrderId:f.OrderId!, f.Currency)))
         {
@@ -84,7 +86,8 @@ internal sealed partial class FinancialReports
             if (operating && state?.Handed == true && (orderTerms.Length==0 ||
                 orderTerms.Any(f => f.Kind is "seller-shipping" or "discount" or "order-line-reconciliation" && !f.Amount.HasValue)))
                 missing.Add("order-terms");
-            if (orderTerms.Any(f => f.Kind == "discount" && f.Amount is not null and not 0 && f.Basis != "realized"))
+            if (orderTerms.Any(f => f.Kind == "discount" && f.Amount is not null and not 0 && f.Basis != "realized" &&
+                !confirmedCoupons.Contains(f.EvidenceId)))
                 missing.Add("discount-treatment");
             if (orderTerms.Any(f=>f.Kind=="order-gross-reconciliation" && f.Amount!=0))
                 missing.Add("order-gross-reconciliation");
@@ -138,7 +141,8 @@ internal sealed partial class FinancialReports
             .OrderByDescending(f=>f.OccurredAt).ThenByDescending(f=>f.OrderRevision).ToLookup(f=>f.OrderId);
         foreach (var fact in shared)
         {
-            bool Available(DateTime time) => fact.AllocateBefore is { } cutoff ? time<cutoff : time<=fact.OccurredAt;
+            bool Available(DateTime time) => fact.AllocateBefore is { } cutoff ? time<cutoff :
+                time<=(fact.MerchandiseThrough ?? fact.OccurredAt);
             var lines = byOrder[fact.OrderId].Where(line=>Available(line.OccurredAt)).ToArray();
             var proof = reconciliations[fact.OrderId].FirstOrDefault(row=>Available(row.OccurredAt));
             var weights = lines.Where(line => line.Amount > 0).GroupBy(line => line.PurchaseId!.Value)
@@ -164,7 +168,7 @@ internal sealed partial class FinancialReports
             {
                 result.Add(fact with { Basis="allocated", PurchaseId=weights[index].PurchaseId, Amount=amounts[index],
                     Evidence=$"Share of same-currency merchandise reconciled at {proof.OccurredAt:O}",
-                    ExternalReference=fact.EvidenceId.ToString() });
+                    ExternalReference=fact.ExternalReference ?? fact.EvidenceId.ToString() });
             }
         }
         return result;

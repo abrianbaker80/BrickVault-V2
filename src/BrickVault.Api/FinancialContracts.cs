@@ -8,6 +8,7 @@ internal sealed record FinancialFact(
     int? RecordedMinor = null, string? AmountPrecision = null)
 {
     internal DateTime? AllocateBefore { get; init; }
+    internal DateTime? MerchandiseThrough { get; init; }
 }
 
 internal sealed record FinancialOrderTotal(

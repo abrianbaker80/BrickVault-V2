@@ -87,7 +87,7 @@ def seed_purchases(client, first_units=4):
     return purchases, unknown, offer
 
 
-def import_order(instance, client, offer):
+def import_order(instance, client, offer, *, gross="96.74"):
     store = PublicationStore()
     lot = provider_lot(DEMAND_LOT,DEMAND_SET,"Fictional mixed trains",BOXED,6,"19.5000","Y")
     with store.lock:
@@ -99,7 +99,7 @@ def import_order(instance, client, offer):
     orders = SimulatedOrders()
     orders.record(int(ORDER),filed=False)
     orders.financial_ordered_at = datetime.now(timezone.utc)
-    place_order(instance,orders,version=1,quantity=5,subtotal="97.50",shipping="1.25",coupon="2.01",gross="96.74")
+    place_order(instance,orders,version=1,quantity=5,subtotal="97.50",shipping="1.25",coupon="2.01",gross=gross)
     return orders
 
 

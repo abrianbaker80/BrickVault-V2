@@ -42,9 +42,11 @@ def run_project(lab, project, port, browser, run_tests, *, include_recovery=Fals
         qualify_pricing(lab, port, browser, run_tests, include_recovery=include_recovery)
         return
     if project == "financials":
+        from verify_coupon_confirmation import qualify_coupon_confirmation
         from verify_financial_reports import qualify_financial_reports
         from verify_receipt_precision import qualify_receipt_precision
         qualify_financial_reports(lab, port, browser, run_tests, include_recovery=include_recovery)
+        qualify_coupon_confirmation(lab, port, browser)
         qualify_receipt_precision(lab, port, browser)
         return
     if project == "fulfillment-orders":
