@@ -36,13 +36,13 @@ def seed_pick_stock(instance, client):
         assert observe(instance, port, str(uuid4()))["status"] == "complete"
     compared = selection(client, str(DEMAND_LOT), offer)
     client.call(LOTS + "/bind", "POST", command(compared, offer, FULL_SET), expected=(200, 201))
-    return purchase, delivery
+    return purchase, delivery, catalog, bins[0]
 
 
 def qualify_custody(instance, browser, prepare_parcel, *, before_pick=None, after_handoff=None, restock_store=None,
                     qualify_additional_shipments=None, additional_only=False):
     client = signed_in(browser, instance)
-    purchase, delivery = seed_pick_stock(instance, client)
+    purchase, delivery, catalog, first_bin = seed_pick_stock(instance, client)
     orders = SimulatedOrders()
     ordered = datetime.now(timezone.utc)
     for order in (71060, 71061):
@@ -109,6 +109,14 @@ def qualify_custody(instance, browser, prepare_parcel, *, before_pick=None, afte
                     quantity=1, toteCode=tote)
 
     def run_additional_shipments():
+        def spare_status_stock():
+            purchase = write(client, "receiving/purchases", 0, reference="TRAIN-STATUS-FENCE", source="Fictional supplier",
+                             currency="USD", orderedQuantity=2, pendingChargeMinor=None)["entityId"]
+            receipt = write(client, "receiving/deliveries", 1, purchaseId=purchase, catalogId=catalog, quantity=2,
+                            reference="Two identified trains for status timing", itemCostMinor=800,
+                            setContents=FULL_SET)["entityId"]
+            write(client, "receiving/putaway", 2, purchaseId=purchase, deliveryId=receipt, catalogId=catalog,
+                  locationId=first_bin, confirmedLocationCode="PICK-A01", quantity=2, setContents=FULL_SET)
         def ship_one(order, prepare, before_single_handoff=None, *, new_quantity=1):
             if new_quantity is not None:
                 submit(order,1,new_quantity)
@@ -126,7 +134,7 @@ def qualify_custody(instance, browser, prepare_parcel, *, before_pick=None, afte
             receipt=send(order,handoff)
             assert send(order,handoff)==receipt
             return tracking
-        qualify_additional_shipments(client,ship_one,submit)
+        qualify_additional_shipments(client,ship_one,submit,spare_status_stock)
 
     if additional_only:
         assert qualify_additional_shipments

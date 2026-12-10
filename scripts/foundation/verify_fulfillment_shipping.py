@@ -293,7 +293,7 @@ def qualify_shipping_workbench(lab, port, browser_type, run_tests, *, include_re
             decide(second,"inspect")
             result = wait(client,order,lambda rows:tracking_state(rows,tracking[1])["state"] == "confirmed"
                           and status(rows)["reason"] == "order_requires_review")
-            # A legitimate local amendment changed the first parcelâ€™s status authority. A second
+            # A legitimate local amendment changed the first parcelÃ¢â‚¬â„¢s status authority. A second
             # amendment that the collector has not seen must still block a freshly approved send.
             initial = status(result["steps"])
             assert initial["canApproveCurrent"] and not initial["canRetry"]
@@ -374,7 +374,7 @@ def qualify_shipping_workbench(lab, port, browser_type, run_tests, *, include_re
                 run_tests(instance,"fulfillment-dispatch-complete")
                 assert order_writes() == expected_writes
             operator(instance, "disable-publication")
-        def additional_shipments(client, ship_one, submit):
+        def additional_shipments(client, ship_one, submit, spare_status_stock):
             operator(instance, "configure-publication", "--simulator-port", str(sim))
             def complete_for(parcels):
                 return lambda rows: len(rows) == parcels+2 and all(row["state"]=="confirmed" for row in rows)
@@ -530,6 +530,7 @@ def qualify_shipping_workbench(lab, port, browser_type, run_tests, *, include_re
             assert client.call("fulfillment/orders/71065/dispatch")["steps"]==[]
             assert client.call("fulfillment/orders/71065/custody")["sources"]==[]
             assert not remote_writes(71065)
+            spare_status_stock()
             order_id=71066
             applied,release=store.defer_status_reply(order_id)
             tracking_number=ship_one(order_id,prepare_parcel)
