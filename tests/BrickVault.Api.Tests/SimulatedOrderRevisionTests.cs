@@ -102,7 +102,10 @@ public sealed class SimulatedOrderRevisionTests
             json["meta"]!["simulator_order_token"]=marker;
             return Encoding.UTF8.GetBytes(json.ToJsonString());
         }
-        var header=SimulatedOrderDetailClient.DecodeHeader(Stamp(HeaderBytes(3,2,5,2),store,token),OrderId);
+        var unverified=Assert.Throws<OrderPayloadFault>(()=>SimulatedOrderDetailClient.DecodeHeader(HeaderBytes(99,2,5,2),OrderId,store));
+        Assert.Equal("shipment-store-unverified",unverified.Reason);
+        Assert.Null(unverified.ObservedRevision);
+        var header=SimulatedOrderDetailClient.DecodeHeader(Stamp(HeaderBytes(3,2,5,2),store,token),OrderId,store);
         var items=Envelope(3,2,$"[[{LotA}],[{LotB}]]");
         Assert.Equal("PAID",header.Header.Status);
         Assert.NotNull(SimulatedOrderDetailClient.DecodeItems(Stamp(items,store,token),OrderId,header,store).Snapshot);

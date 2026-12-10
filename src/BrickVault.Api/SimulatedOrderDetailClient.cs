@@ -25,32 +25,33 @@ internal sealed partial class SimulatedOrderDetailClient(int port, MarketplaceAd
         if(headerFailure=="simulator_identity_unverified")return new(null,"coherence","shipment-store-unverified");
         if (headerBytes is null) return new(null, "header", headerFailure);
         OrderHeaderResponse header;
-        try { header = DecodeHeader(headerBytes, orderId); }
+        try { header = DecodeHeader(headerBytes, orderId,requiredStore); }
         catch (OrderPayloadFault fault)
         {
+            if(fault.Reason=="shipment-store-unverified")return new(null,"coherence",fault.Reason);
             if (fault.ObservedRevision is int observed) await recordHeader(observed, token);
             return new(null, "header", fault.Reason, fault.ObservedRevision);
         }
 
         await recordHeader(header.SimulatorRevision, token);
-        if(requiredStore.HasValue && header.Store?.StoreId!=requiredStore)
-            return new(null,"coherence","shipment-store-unverified",header.SimulatorRevision);
         var (itemBytes, itemFailure) = await client.Read(path + "/items", MarketplaceCallKind.Order, token,requiredStore);
         if(itemFailure=="simulator_identity_unverified")return new(null,"coherence","shipment-store-unverified",header.SimulatorRevision);
         if (itemBytes is null) return new(null, "items", itemFailure, header.SimulatorRevision);
         return DecodeItems(itemBytes, orderId, header,requiredStore);
     }
 
-    internal static OrderHeaderResponse DecodeHeader(byte[] bytes, long orderId)
+    internal static OrderHeaderResponse DecodeHeader(byte[] bytes, long orderId,Guid? requiredStore=null)
     {
         int? observed = null;
         try
         {
             using var json = Parse(bytes);
             var (version, meta, data) = Envelope(json.RootElement, orderId);
+            var provenance=StoreRead(meta);
+            if(requiredStore.HasValue && provenance?.StoreId!=requiredStore)throw new OrderPayloadFault("shipment-store-unverified");
             if (DataId(data, "order_id") != orderId) throw new OrderPayloadFault("mismatched-order");
             observed = version;
-            var header=DecodeHeaderData(data, version, Integer(meta, "simulator_batch_count")) with {Store=StoreRead(meta)};
+            var header=DecodeHeaderData(data, version, Integer(meta, "simulator_batch_count")) with {Store=provenance};
             if(header.Header.Status!="SHIPPED" || header.Store is not {} store ||
                 !data.TryGetProperty("shipping",out var shipping) || shipping.ValueKind!=JsonValueKind.Object ||
                 !shipping.TryGetProperty("tracking_no",out var tracking) || tracking.ValueKind!=JsonValueKind.String ||
