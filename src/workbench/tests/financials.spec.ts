@@ -1,6 +1,15 @@
 import { expect } from '@playwright/test'
 import { signIn } from './bin-fixture'
 import { test } from './trusted'
+import { addFinancialAmounts, displayFinancialAmount } from '../src/financialAmounts'
+
+test('displays and sums exact decimal report amounts', () => {
+  const total = addFinancialAmounts('9007199254740993.12000008', '-0.00000011')
+  expect(displayFinancialAmount(total, 'USD')).toBe('USD 9,007,199,254,740,993.11999997')
+  expect(addFinancialAmounts('-0.25', '0.25')).toBe('0.00')
+  expect(displayFinancialAmount('0.0000', 'CAD')).toBe('CAD 0')
+  expect(displayFinancialAmount(null, 'CAD')).toBe('Unknown')
+})
 
 test('reads financial evidence and saves an observed settlement in the signed-in Workbench', async ({ page }) => {
   await page.goto('/#financials')

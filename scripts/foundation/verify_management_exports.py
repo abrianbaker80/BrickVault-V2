@@ -31,6 +31,9 @@ def download(client, scope, **dates):
     rows = list(csv.DictReader(StringIO(body, newline="")))
     assert rows and all(row["scope"] == scope and None not in row for row in rows)
     assert len({r["snapshot_utc"] for r in rows}) == 1 and rows[0]["snapshot_utc"].endswith("Z")
+    assert all(row["currency_minor_digits"] == ("2" if row["currency"] in ("USD","CAD","EUR") else "0")
+               for row in rows if row["currency"] in ("USD","CAD","EUR","JPY"))
+    assert all(row["currency_minor_digits"] == "" for row in rows if not row["currency"])
     assert all(r["effective_from_utc"]==str(dates.get("from","")) and r["effective_through_utc"]==str(dates.get("through","")) for r in rows)
     details = [r for r in rows if r["row_type"]=="detail"]
     for currency in {r["currency"] for r in rows}:
@@ -70,6 +73,30 @@ def verify_order_export(client, from_date, through_date, report):
                 assert Decimal(row[field])==Decimal(str(expected)), (field,row["order_id"])
 
 
+def verify_receipt_export(client, report):
+    fields = {
+        "original_item_basis_minor": "originalItemCost",
+        "remaining_item_basis_minor": "remainingItemCost",
+        "remaining_landed_adjustment_minor": "remainingLandedAdjustment",
+        "lost_landed_adjustment_minor": "knownLostAdjustment",
+        "unallocated_transform_adjustment_minor": "unallocatedTransformAdjustment",
+    }
+    receipts = {item["deliveryId"]: item for item in report["inventory"]}
+    rows = download(client, "receipt-layers")
+    assert len(rows) == len(receipts)
+    for row in rows:
+        item = receipts.pop(row["delivery_id"])
+        assert row["currency"] == item["currency"] and row["purchase_id"] == item["purchaseId"]
+        assert int(row["on_hand_units"]) == item["openQuantity"]
+        assert (row["landed_coverage_complete"] == "true") == item["landedCoverageComplete"]
+        factor = 10 ** int(row["currency_minor_digits"])
+        for column, prop in fields.items():
+            if item[prop] is None:
+                assert row[column] == "", (prop, row["delivery_id"])
+            else:
+                assert Decimal(row[column]) == Decimal(str(item[prop])) * factor, (prop, row["delivery_id"])
+
+
 def qualify_exports(instance,browser,run_tests):
     client = signed_in(browser,instance)
     command, receipt, loose, loose_offer = record_examples(client,signed_in(browser,instance))
@@ -103,5 +130,16 @@ def qualify_exports(instance,browser,run_tests):
     for r in layers.values():
         assert int(r["on_hand_units"])==sum(int(r[k]) for k in ("bin_units","unplaced_units","recovery_custody_units","buyer_custody_units"))
     assert download(client,"orders",**{"from":"2026-01-01","through":"2026-12-31"})==[]
+    # A later catalog edit cannot relabel an older receipt or republish newly restricted material.
+    assert all(r["catalog_details_available"]=="true" and r["item_number"]=="LAB-TRAIN" for r in layers.values())
+    client.call("catalog","POST",dict(commandId=str(uuid4()),id=command["catalogId"],expectedRevision=1,
+                itemType="set",itemNumber="REVISED-TRAIN",variant="other",name="Revised training reference",
+                colorId=None,colorState="not-applicable",condition="used",completeness="complete",
+                source="Training review",license="restricted",mapping="confirmed"),expected=(200,201))
+    for scope, count in (("offers",len(offers)),("offer-backing",len(sources)),("receipt-layers",len(layers)),("positions",len(positions))):
+        rows=download(client,scope)
+        assert len(rows)==count
+        assert all(r["catalog_id"]==command["catalogId"] and r["catalog_revision"]=="1" and
+                   r["catalog_details_available"]=="false" and r["item_number"]==r["variant"]=="" for r in rows)
     run_tests(instance,"management-exports")
     print("Dated scoped CSVs reconciled pooled offers, purchase layers, bins, unknown and zero amounts by currency.",flush=True)

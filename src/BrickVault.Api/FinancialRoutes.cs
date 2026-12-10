@@ -1,7 +1,26 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
+
 namespace BrickVault.Api;
 
 internal static class FinancialRoutes
 {
+    // A JSON number would lose significant digits when decoded by a browser. Quantities
+    // and revisions stay numeric, while report money round-trips as exact decimal text.
+    internal static readonly JsonSerializerOptions ReportJson = new(Wire.Json)
+    {
+        TypeInfoResolver = new DefaultJsonTypeInfoResolver
+        {
+            Modifiers = { type =>
+            {
+                foreach (var property in type.Properties)
+                    if (property.PropertyType == typeof(decimal) || property.PropertyType == typeof(decimal?))
+                        property.NumberHandling = JsonNumberHandling.WriteAsString;
+            } }
+        }
+    };
+
     internal static void Map(RouteGroupBuilder api, FinancialReports reports,
         Func<HttpContext, Func<FinancialSettlementCommand, Guid, CancellationToken, Task<Receipt>>,
             CancellationToken, Task<Receipt>> save,
@@ -10,10 +29,10 @@ internal static class FinancialRoutes
         Func<HttpContext, Func<FinancialInvoiceClosureCommand, Guid, CancellationToken, Task<Receipt>>,
             CancellationToken, Task<Receipt>> saveAllocationClosure)
     {
-        api.MapGet("/financials", (DateOnly from, DateOnly through, HttpContext context, CancellationToken token) =>
+        api.MapGet("/financials", async (DateOnly from, DateOnly through, HttpContext context, CancellationToken token) =>
         {
             ((Session)context.Items[typeof(Session)]!).RequireWorkspace(context.Request.Headers);
-            return reports.Read(from, through, token);
+            return Results.Json(await reports.Read(from, through, token), ReportJson);
         });
         api.MapPost("/financials/settlement", (HttpContext context, CancellationToken token) =>
             save(context, reports.RecordSettlement, token));

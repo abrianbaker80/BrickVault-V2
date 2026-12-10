@@ -55,6 +55,7 @@ function url(selected: string, dates?: {from: string; through: string}) {
 <style scoped>
 .exports-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 21rem), 1fr)); gap: 1rem; align-items: start }
 .form-body p { margin: 0 }
+.form-body a { justify-self: start; color: var(--ink); font-weight: 600; text-underline-offset: 3px }
 .export-dates { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); gap: .75rem }
-.export-units { color: var(--muted); font-size: .875rem }
+.export-units { margin-top: .75rem; color: var(--muted); font-size: .875rem }
 </style>

@@ -556,6 +556,20 @@ def qualify_staged_upgrade(lab, port, source_version):
                 require(inst.sql(f"""SELECT quantity=4 AND description='Original box only'{price_check}
                     FROM brickvault.sim_inventory_lots WHERE sweep_id='{previous_sweep}' AND inventory_id=41563""",
                     role="bv_api") == "t", "Historical lot terms or its unobserved price changed during upgrade.")
+            if source_version == 30 and inst is candidate:
+                # Version 32 gives the demand worker receipt order without granting financial evidence access.
+                tables = [table for table in SCHEMA_FACTS[32] if table not in SCHEMA_FACTS[30]]
+                names = ",".join("'brickvault." + table + "'" for table in tables)
+                require(inst.sql(f"""
+                    SELECT bool_and(has_table_privilege('bv_api',name,'INSERT')
+                        AND NOT has_table_privilege('bv_api',name,'UPDATE,DELETE,TRUNCATE')
+                        AND NOT has_table_privilege('bv_worker',name,'INSERT,UPDATE,DELETE,TRUNCATE'))
+                        AND has_table_privilege('bv_worker','brickvault.financial_receipt_fifo','SELECT')
+                        AND NOT has_table_privilege('bv_worker','brickvault.financial_settlement_entries','SELECT')
+                        AND NOT has_table_privilege('bv_worker','brickvault.financial_invoice_allocations','SELECT')
+                        AND NOT has_table_privilege('bv_worker','brickvault.financial_invoice_allocation_closures','SELECT')
+                    FROM unnest(ARRAY[{names}]) AS entries(name)
+                    """) == "t", "The M6 migration changed append-only evidence or worker access.")
             if inst is candidate and source_version >= 3:
                 offer_currency = "IQD" if source_version >= 16 else basis
                 was_verified = "true" if source_version >= 16 else "false"

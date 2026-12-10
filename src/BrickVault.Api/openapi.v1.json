@@ -5,6 +5,62 @@
     "version": "1.0.0"
   },
   "paths": {
+    "/api/v1/financials/invoice-allocation-closures": {
+      "post": {
+        "operationId": "closeFinancialAllocation",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FinancialAllocationCommandReceipt"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FinancialInvoiceClosureCommand"
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/marketplace/publication": {
       "get": {
         "operationId": "listSimulatorPublication",
@@ -8274,6 +8330,27 @@
   },
   "components": {
     "schemas": {
+      "FinancialInvoiceClosureCommand": {
+        "type": "object",
+        "properties": {
+          "commandId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "clientDigest": {
+            "type": "string"
+          },
+          "inspectionEvidence": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "commandId",
+          "clientDigest",
+          "inspectionEvidence"
+        ],
+        "additionalProperties": false
+      },
       "FinancialAllocationCommandReceipt": {
         "type": "object",
         "properties": {
@@ -8293,7 +8370,8 @@
           "kind": {
             "type": "string",
             "enum": [
-              "financial-invoice-allocation"
+              "financial-invoice-allocation",
+              "financial-invoice-allocation-closed"
             ]
           },
           "correlationId": {
@@ -8440,9 +8518,10 @@
           },
           "amount": {
             "type": [
-              "number",
+              "string",
               "null"
-            ]
+            ],
+            "pattern": "^-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?$"
           },
           "evidenceId": {
             "type": "string",
@@ -8562,57 +8641,66 @@
           },
           "knownMerchandise": {
             "type": [
-              "number",
+              "string",
               "null"
-            ]
+            ],
+            "pattern": "^-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?$"
           },
           "knownSellerRevenue": {
             "type": [
-              "number",
+              "string",
               "null"
-            ]
+            ],
+            "pattern": "^-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?$"
           },
           "knownDiscount": {
             "type": [
-              "number",
+              "string",
               "null"
-            ]
+            ],
+            "pattern": "^-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?$"
           },
           "knownFees": {
             "type": [
-              "number",
+              "string",
               "null"
-            ]
+            ],
+            "pattern": "^-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?$"
           },
           "knownPostage": {
             "type": [
-              "number",
+              "string",
               "null"
-            ]
+            ],
+            "pattern": "^-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?$"
           },
           "knownRefund": {
             "type": [
-              "number",
+              "string",
               "null"
-            ]
+            ],
+            "pattern": "^-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?$"
           },
           "knownCostOfGoods": {
             "type": [
-              "number",
+              "string",
               "null"
-            ]
+            ],
+            "pattern": "^-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?$"
           },
           "knownPassThrough": {
             "type": [
-              "number",
+              "string",
               "null"
-            ]
+            ],
+            "pattern": "^-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?$"
           },
           "knownContribution": {
             "type": [
-              "number",
+              "string",
               "null"
-            ]
+            ],
+            "pattern": "^-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?$"
           },
           "shippedQuantity": {
             "type": "integer",
@@ -8671,33 +8759,38 @@
           },
           "knownMerchandise": {
             "type": [
-              "number",
+              "string",
               "null"
-            ]
+            ],
+            "pattern": "^-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?$"
           },
           "knownDiscount": {
             "type": [
-              "number",
+              "string",
               "null"
-            ]
+            ],
+            "pattern": "^-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?$"
           },
           "knownFees": {
             "type": [
-              "number",
+              "string",
               "null"
-            ]
+            ],
+            "pattern": "^-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?$"
           },
           "knownCostOfGoods": {
             "type": [
-              "number",
+              "string",
               "null"
-            ]
+            ],
+            "pattern": "^-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?$"
           },
           "knownContribution": {
             "type": [
-              "number",
+              "string",
               "null"
-            ]
+            ],
+            "pattern": "^-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?$"
           },
           "shippedQuantity": {
             "type": "integer",
@@ -8745,57 +8838,66 @@
           },
           "knownMerchandise": {
             "type": [
-              "number",
+              "string",
               "null"
-            ]
+            ],
+            "pattern": "^-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?$"
           },
           "knownSellerRevenue": {
             "type": [
-              "number",
+              "string",
               "null"
-            ]
+            ],
+            "pattern": "^-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?$"
           },
           "knownDiscount": {
             "type": [
-              "number",
+              "string",
               "null"
-            ]
+            ],
+            "pattern": "^-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?$"
           },
           "knownFees": {
             "type": [
-              "number",
+              "string",
               "null"
-            ]
+            ],
+            "pattern": "^-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?$"
           },
           "knownPostage": {
             "type": [
-              "number",
+              "string",
               "null"
-            ]
+            ],
+            "pattern": "^-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?$"
           },
           "knownRefund": {
             "type": [
-              "number",
+              "string",
               "null"
-            ]
+            ],
+            "pattern": "^-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?$"
           },
           "knownCostOfGoods": {
             "type": [
-              "number",
+              "string",
               "null"
-            ]
+            ],
+            "pattern": "^-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?$"
           },
           "knownPassThrough": {
             "type": [
-              "number",
+              "string",
               "null"
-            ]
+            ],
+            "pattern": "^-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?$"
           },
           "knownContribution": {
             "type": [
-              "number",
+              "string",
               "null"
-            ]
+            ],
+            "pattern": "^-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?$"
           },
           "incompleteOrderCount": {
             "type": "integer",
@@ -8844,33 +8946,38 @@
           },
           "originalItemCost": {
             "type": [
-              "number",
+              "string",
               "null"
-            ]
+            ],
+            "pattern": "^-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?$"
           },
           "remainingItemCost": {
             "type": [
-              "number",
+              "string",
               "null"
-            ]
+            ],
+            "pattern": "^-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?$"
           },
           "remainingLandedAdjustment": {
             "type": [
-              "number",
+              "string",
               "null"
-            ]
+            ],
+            "pattern": "^-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?$"
           },
           "knownLostAdjustment": {
             "type": [
-              "number",
+              "string",
               "null"
-            ]
+            ],
+            "pattern": "^-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?$"
           },
           "unallocatedTransformAdjustment": {
             "type": [
-              "number",
+              "string",
               "null"
-            ]
+            ],
+            "pattern": "^-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?$"
           },
           "landedCoverageComplete": {
             "type": "boolean"
@@ -8908,9 +9015,10 @@
           },
           "askingValue": {
             "type": [
-              "number",
+              "string",
               "null"
-            ]
+            ],
+            "pattern": "^-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?$"
           },
           "quantity": {
             "type": "integer",

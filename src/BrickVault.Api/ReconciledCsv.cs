@@ -38,7 +38,7 @@ internal sealed class ReconciledCsv
 
     internal Task Header(CancellationToken token) =>
         Write(["row_type", "scope", "snapshot_utc", "effective_from_utc", "effective_through_utc", "currency",
-            "row_count", .. columns], token);
+            "currency_minor_digits", "row_count", .. columns], token);
 
     internal async Task Detail(string? currency, object?[] values, CancellationToken token)
     {
@@ -72,7 +72,8 @@ internal sealed class ReconciledCsv
     }
 
     private Task Row(string kind, string currency, long? count, object?[] values, CancellationToken token) =>
-        Write([kind, scope, asOf, from, through, currency, count, .. values], token);
+        Write([kind, scope, asOf, from, through, currency, currency.Length == 0 ? null : OfferPriceScale.Digits(currency),
+            count, .. values], token);
 
     private Task Write(object?[] values, CancellationToken token) =>
         writer.WriteLineAsync(string.Join(',', values.Select(Cell)).AsMemory(), token);

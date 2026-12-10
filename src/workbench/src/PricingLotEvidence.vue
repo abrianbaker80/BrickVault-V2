@@ -3,7 +3,7 @@ import type { PricingLot } from './pricingApi'
 import { time, label } from './presentation'
 import { priceText, pricingGuideName, pricingPublicationLink, pricingReason } from './pricingPresentation'
 
-defineProps<{ row: PricingLot; asOf: string }>()
+defineProps<{ row: PricingLot; asOf: string; atPreview?: boolean }>()
 function age(at: string, asOf: string) {
   const minutes = Math.max(0, Math.floor((Date.parse(asOf) - Date.parse(at)) / 60000))
   if (minutes < 1) return 'less than a minute ago'
@@ -17,7 +17,7 @@ function age(at: string, asOf: string) {
   <dl class="prices">
     <div><dt>Original offer</dt><dd>{{ priceText(row.originalOffer) }}</dd></div>
     <div>
-      <dt>Observed listing price</dt><dd>{{ priceText(row.observed?.price) }}</dd>
+      <dt>{{ atPreview ? 'Observed at preview' : 'Observed listing price' }}</dt><dd>{{ priceText(row.observed?.price) }}</dd>
       <dd v-if="row.observed"><time :datetime="row.observed.observedAt">{{ time(row.observed.observedAt) }}</time> · {{ label(row.observed.source) }}</dd>
     </div>
     <div>
@@ -30,7 +30,7 @@ function age(at: string, asOf: string) {
       </template>
     </div>
     <div>
-      <dt>Confirmed listing price</dt><dd>{{ priceText(row.confirmed?.price) }}</dd>
+      <dt>{{ atPreview ? 'Last confirmed before preview' : 'Confirmed listing price' }}</dt><dd>{{ priceText(row.confirmed?.price) }}</dd>
       <dd v-if="row.confirmed">
         <a :href="pricingPublicationLink(row.confirmed.intentId)">Publication revision {{ row.confirmed.revision }}</a>
         · <time :datetime="row.confirmed.confirmedAt">{{ time(row.confirmed.confirmedAt) }}</time>

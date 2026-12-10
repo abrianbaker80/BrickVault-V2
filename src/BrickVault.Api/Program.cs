@@ -501,7 +501,8 @@ try
     });
     PricingRoutes.Map(api, new Pricing(db));
     FinancialRoutes.Map(api, new FinancialReports(db),
-        (context, write, ct) => Save(context, write, ct), (context, write, ct) => Save(context, write, ct));
+        (context, write, ct) => Save(context, write, ct), (context, write, ct) => Save(context, write, ct),
+        (context, write, ct) => Save(context, write, ct));
     var managementExports = new ManagementExports(db);
     api.MapGet("/financial-exports/{scope}", (string scope, Guid? workspaceId, DateOnly? from, DateOnly? through,
         HttpContext http, CancellationToken ct) =>

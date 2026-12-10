@@ -3,6 +3,7 @@ import { computed, ref, shallowRef, watch } from 'vue'
 import { ContractFailure, explain, read } from './api'
 import FinancialInvoiceAllocation from './FinancialInvoiceAllocation.vue'
 import FinancialSettlement from './FinancialSettlement.vue'
+import { addFinancialAmounts, displayFinancialAmount as money } from './financialAmounts'
 import type { components } from './schema'
 import * as valid from './validators.cjs'
 
@@ -28,14 +29,14 @@ const exportLink = computed(() => report.value && '/api/v1/financial-exports/ord
 }))
 const evidence = computed(() => (report.value?.facts ?? []).filter(row => selection.value === '' || row.orderId === selection.value))
 const residuals = computed(() => {
-  const grouped = new Map<string, { count: number; amount: number | null }>()
+  const grouped = new Map<string, { count: number; amount: string | null }>()
   for (const row of report.value?.facts ?? []) {
     const batchWide = panel.value === 'batches' && row.basis === 'allocated' && row.deliveryId === null
     if (row.basis !== 'unallocated' && !batchWide) continue
     const currency = row.currency || 'Unknown'
     const group = grouped.get(currency) ?? { count: 0, amount: null }
     group.count++
-    if (row.amount !== null) group.amount = (group.amount ?? 0) + row.amount
+    if (row.amount !== null) group.amount = addFinancialAmounts(group.amount ?? '0', row.amount)
     grouped.set(currency,group)
   }
   return [...grouped.entries()]
@@ -43,8 +44,6 @@ const residuals = computed(() => {
 const layerRows = computed(() => panel.value === 'purchases' ? report.value?.purchaseTotals : report.value?.batchTotals)
 const word = (key: string) => key.replaceAll('-', ' ')
 const date = (value: string) => new Date(value).toISOString().replace('T',' ').slice(0,16) + ' UTC'
-const money = (amount: number | null, currency: string | null) => amount === null ? 'Unknown' : (currency ? currency + ' ' : '') +
-  new Intl.NumberFormat('en-US',{ minimumFractionDigits: 0, maximumFractionDigits: 6 }).format(amount)
 const filterOrders = (orderId: string) => { selection.value = orderId; panel.value = 'evidence' }
 
 watch([() => props.workspaceId, () => props.refreshKey, range, refresh], async (_, __, cleanup) => {
@@ -166,7 +165,7 @@ watch([() => props.workspaceId, () => props.refreshKey, range, refresh], async (
               <td>{{ money(row.remainingItemCost,row.currency) }}</td><td>{{ money(row.remainingLandedAdjustment,row.currency) }}</td>
               <td>
                 <span v-if="!row.landedCoverageComplete">Landed coverage incomplete</span>
-                <small v-if="row.knownLostAdjustment">Assigned to lost units · {{ money(row.knownLostAdjustment,row.currency) }}</small>
+                <small v-if="row.knownLostAdjustment !== null">Assigned to lost units · {{ money(row.knownLostAdjustment,row.currency) }}</small>
                 <small v-if="row.unallocatedTransformAdjustment !== null">Transformation allocation pending · {{ money(row.unallocatedTransformAdjustment,row.currency) }}</small>
                 <small v-if="row.sourceDeliveryId">Source {{ row.sourceDeliveryId }}</small>
               </td>

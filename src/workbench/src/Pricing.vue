@@ -385,8 +385,8 @@ function send() {
               <h3><a :href="pricingLotLink(line.bindingId)">{{ pricingLotName(line.snapshot) }}</a></h3>
               <strong v-if="line.state !== 'preview'">{{ label(line.state) }}</strong>
             </div>
-            <PricingLotEvidence :row="line.snapshot" :as-of="batch.createdAt" />
-            <p v-if="line.reason">{{ pricingReason(line.reason) }}</p>
+            <PricingLotEvidence :row="line.snapshot" :as-of="batch.createdAt" at-preview />
+            <p v-if="line.reason && !line.snapshot.reasons.includes(line.reason)">{{ pricingReason(line.reason) }}</p>
             <p v-if="line.confirmation">
               Confirmed price {{ priceText(line.confirmation.price) }} · revision {{ line.confirmation.revision }}
               · <time :datetime="line.confirmation.confirmedAt">{{ time(line.confirmation.confirmedAt) }}</time>

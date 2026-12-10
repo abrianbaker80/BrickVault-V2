@@ -61,6 +61,7 @@ test('reviews dated price evidence and recovers the same exact pricing approval 
   await expect(exact.getByRole('heading', { name: 'Pricing batch progress' })).toBeVisible()
   await expect(selected.filter({ hasText: 'LAB-PRICE-OMITTED' })).toContainText('Confirmed price USD 5.01', { timeout: 30000 })
   await expect(selected.filter({ hasText: 'LAB-PRICE-LOCKED' })).toContainText('Blocked')
+  await expect(selected.filter({ hasText: 'LAB-PRICE-OMITTED' })).toContainText('Last confirmed before preview')
   expect(approvals).toEqual([approvals[0], approvals[0]])
   await expect(page.getByRole('link', { name: /Review publication request for lot/ })).toHaveCount(1)
 

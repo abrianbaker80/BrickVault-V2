@@ -10,7 +10,7 @@ Select lots and choose **Preview selected prices**. Check each row and enter a r
 
 ## Reconcile a purchase or order
 
-Open **Profitability**, set the inclusive UTC dates and choose **Apply dates**. Open an order to trace its merchandise, discounts, fees, postage, refunds and cost of goods in each currency. Seller revenue, pass-through amounts, known contribution and missing evidence have separate fields. A zero fee supported by an external statement counts as known. An absent fee leaves the result incomplete.
+Open **Profitability**, set the inclusive UTC dates and choose **Apply dates**. The order CSV link uses the dates of the displayed report. Open an order to trace its merchandise, discounts, fees, postage, refunds and cost of goods in each currency. Seller revenue, pass-through amounts, known contribution and missing evidence have separate fields. A zero fee supported by an external statement counts as known. An absent fee leaves the result incomplete.
 
 Identifiable units carry the cost of their source receipt at carrier handoff. When units in the same bin are genuinely indistinguishable, choose **Indistinguishable mixed-bin stock · FIFO** during picking and record what you observed. The cost assignment uses an eligible receipt and keeps that evidence. An inspected return restores the applicable original basis.
 
@@ -30,7 +30,9 @@ Open **Data exports** and select the required records.
 | Bin positions | One occupied physical position | Trace the bin, receipt, backing, holds, reservations and quarantine. Some columns refer to the same units. |
 | Order financials | One order and currency with activity during the chosen dates | Open that order and date range in Profitability. An incomplete order has a missing-evidence field and an empty realized-profit cell. |
 
-Use `detail` rows for analysis. For each currency, sum each additive column and compare it with its `known_total`. Count empty detail cells and compare with `missing_count`. Zero is a recorded number. An empty amount means the file has no numeric value for that field. Unit prices and IDs have no sum. A file with no records contains controls showing a zero row count. Stock monetary columns ending in `_minor` use the recorded currency scale. Order financial amounts use decimal currency units.
+Use `detail` rows for analysis. For each currency, sum each additive column and compare it with its `known_total`. Count empty detail cells and compare with `missing_count`. Zero is a recorded number. An empty amount means the file has no numeric value for that field. Unit prices and IDs have no sum. A file with no records contains controls showing a zero row count. Stock monetary columns ending in `_minor` use integer minor units. For the row currency, `currency_minor_digits` gives the number of decimal places. For example, 1250 minor units with two decimal places means 12.50. A simulator price carries its own confirmed currency. Order financial amounts use decimal currency units.
+
+Stock exports retain the local identifiers and quantities if the catalog revision changes or its rights restrict export. In that case `catalog_details_available` is false and the catalog description fields stay empty.
 
 Each stock file carries its own database snapshot time. If stock activity continues between downloads, account for intervening changes when comparing the files. Order exports and the Profitability screen use the same calculations.
 

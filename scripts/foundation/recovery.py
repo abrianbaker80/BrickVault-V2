@@ -101,7 +101,9 @@ SCHEMA_FACTS[31] = SCHEMA_FACTS[30] + (
     "pricing_commands", "pricing_rules", "pricing_controls", "pricing_guide_attempts", "pricing_guide_results",
     "pricing_batches", "pricing_batch_lines", "pricing_batch_sends", "pricing_line_outcomes",
 )
-SCHEMA_FACTS[32] = SCHEMA_FACTS[31] + ("financial_settlement_entries", "financial_invoice_allocations")
+SCHEMA_FACTS[32] = SCHEMA_FACTS[31] + (
+    "financial_settlement_entries", "financial_invoice_allocations", "financial_invoice_allocation_closures",
+)
 
 
 # Only the stopped-copy upgrade uses these column introductions to reconstruct
