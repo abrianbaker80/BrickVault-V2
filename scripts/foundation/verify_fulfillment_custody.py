@@ -47,13 +47,15 @@ def qualify_custody(instance, browser, prepare_parcel, *, before_pick=None, afte
     for order in (71060, 71061):
         orders.record(order, filed=False)
 
-    def submit(order, version, quantity, status="PAID", *, payment_status=None, address_text=None, expected=None):
+    def submit(order, version, quantity, status="PAID", *, payment_status=None, address_text=None, description=None, expected=None):
         header, items = demand_sale(ordered, quantity=max(1, quantity), revision=version, status=status)
         header["data"].update(order_id=order, unique_count=int(quantity > 0), total_count=quantity)
         if payment_status:
             header["data"]["payment"]["status"]=payment_status
         if address_text:
             header["data"]["shipping"]["address"]["full"]=address_text
+        if description:
+            items["data"][0][0]["description"]=description
         for doc in (header, items):
             doc["meta"].update(simulator_order_id=order, simulator_batch_count=int(quantity > 0))
         if not quantity:

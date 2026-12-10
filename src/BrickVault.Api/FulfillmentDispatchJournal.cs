@@ -61,8 +61,8 @@ internal sealed partial class Publication
             WHERE t.order_id=$1 ORDER BY t.parcel_id,s.kind DESC
             """,r=>{
                 var s=MapDelivery(r);
-                return new FulfillmentDispatchRow(s.Id,r.GetGuid(18),r.GetGuid(19),s.Kind,s.State,s.Version,s.Reason,s.Tracking,
-                    r.IsDBNull(20)?null:r.GetString(20),r.IsDBNull(21)?null:r.GetString(21),r.GetString(22),s.ReviewBasis,s.CanApproveCurrent,s.CanRetry);
+                return new FulfillmentDispatchRow(s.Id,r.GetGuid(19),r.GetGuid(20),s.Kind,s.State,s.Version,s.Reason,s.Tracking,
+                    r.IsDBNull(21)?null:r.GetString(21),r.IsDBNull(22)?null:r.GetString(22),r.GetString(23),s.ReviewBasis,s.CanApproveCurrent,s.CanRetry);
             },ct,id);
         var events=await Rows(c,tx,"""
             SELECT e.step_id,e.version,e.state,e.reason,e.observed_tracking,e.observed_status,e.http_status,e.notice,

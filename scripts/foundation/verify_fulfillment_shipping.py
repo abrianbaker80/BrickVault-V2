@@ -104,6 +104,9 @@ def qualify_shipping_workbench(lab, port, browser_type, run_tests, *, include_re
                        format="A4", parcelId=None, expectedPackVersion=None, expectedAddressReviewId=None, expectedPickBasis=page["pickBasis"])
             client.call("fulfillment/documents", "POST", {**cmd, "expectedPickBasis":"outdated"}, expected=409)
             receipt = client.call("fulfillment/documents", "POST", cmd)
+            if run_tests:
+                for _ in range(22):
+                    client.call("fulfillment/documents", "POST", {**cmd, "commandId": str(uuid4())})
             document_path=route + "documents/" + receipt["entityId"] + "/print"
             for query in ("", "?workspaceId="+str(uuid4())):
                 assert client.call(document_path+query,expected=409)["code"]=="workspace_mismatch"
@@ -162,6 +165,18 @@ def qualify_shipping_workbench(lab, port, browser_type, run_tests, *, include_re
                 with store.lock:
                     meta, items = store.shipping_documents[order]
                     meta["simulator_revision"] = items["meta"]["simulator_revision"] = version
+            def check_address(revision):
+                detail=client.call(f"fulfillment/orders/{order}")
+                assert detail["order"]["addressState"]=="changed"
+                client.call("fulfillment/address-reviews","POST",dict(commandId=str(uuid4()),orderId=str(order),revision=revision,
+                            expectedReviewId=None,action="approve",address=None,reason="Compared the amended fictional destination to carrier evidence"))
+            def reject_partial_approval():
+                row=tracking_state(client.call(f"fulfillment/orders/{order}/dispatch")["steps"],tracking[0])
+                assert not row["canApproveCurrent"] and not row["canRetry"]
+                cmd=dict(commandId=str(uuid4()),orderId=str(order),stepId=row["id"],expectedVersion=row["version"],expectedBasis=row["reviewBasis"],
+                         action="approve-current",reason="An incompatible handed parcel must remain blocked")
+                assert client.call("fulfillment/dispatch-reviews","POST",cmd,expected=409)["code"]=="dispatch_review_required"
+                assert not writes(store)
             if index == 0:
                 amend(order,2,2,expected=("unchanged",1))
                 remote_version(1)
@@ -177,19 +192,31 @@ def qualify_shipping_workbench(lab, port, browser_type, run_tests, *, include_re
                 result = wait(client,order,lambda rows:tracking_state(rows,tracking[0])["reason"]=="drained_without_requested_value")
                 first=tracking_state(result["steps"],tracking[0])
                 assert first["canRetry"] and not first["canApproveCurrent"]
-                store.inject("drop")
-                decide(first,"retry")
-                result = wait(client,order,lambda rows:tracking_state(rows,tracking[0])["state"] == "confirmed")
-                assert tracking_state(result["steps"],tracking[0])["reason"] == "observed_converged"
-                assert status(result["steps"])["state"] == "pending" and len(writes(store)) == 1
-                assert store.shipping_orders[order]["status"] == "PAID"
-                amend(order,3,2,payment_status="Settled on review",expected=("accepted",2))
+                # The first parcel is with the carrier. The second is packed in the warehouse.
+                amend(order,3,2,description="Different used train without original packaging",expected=("accepted",2))
+                reject_partial_approval()
                 if browser_job:
-                    deadline=monotonic()+65
-                    while not marker.with_suffix(".checked").exists():
-                        if browser_job.done(): browser_job.result()
-                        if monotonic()>deadline: raise AssertionError("Browser did not check the amended refund draft")
-                        sleep(.2)
+                    browser_job.result(timeout=75)
+                amend(order,4,2,address_text="Different fictional destination",expected=("accepted",3))
+                check_address(3)
+                reject_partial_approval()
+                amend(order,5,2,payment_status="Settled on review",expected=("accepted",4))
+                check_address(4)
+                current=client.call(f"fulfillment/orders/{order}/dispatch")
+                decide(tracking_state(current["steps"],tracking[0]),"inspect")
+                result=wait(client,order,lambda rows:tracking_state(rows,tracking[0])["reason"]=="drained_without_requested_value")
+                first=tracking_state(result["steps"],tracking[0])
+                assert first["canApproveCurrent"] and not first["canRetry"] and first["observedTracking"]==""
+                assert status(result["steps"])["state"]=="pending" and not status(result["steps"])["canApproveCurrent"]
+                parcels=client.call(f"fulfillment/orders/{order}/custody")["parcels"]
+                assert len(parcels)==2 and sum(p["handoffEventId"] is not None for p in parcels)==1 and sum(p["packedQuantity"] for p in parcels)==1
+                store.inject("drop")
+                partial=decide(first,"approve-current","Verified the handed parcel and its original destination against the amended order")
+                result=wait(client,order,lambda rows:tracking_state(rows,tracking[0])["state"]=="confirmed")
+                assert tracking_state(result["steps"],tracking[0])["reason"]=="observed_converged"
+                assert status(result["steps"])["state"]=="pending" and len(writes(store))==1 and store.shipping_orders[order]["status"]=="PAID"
+                assert any(e["approvalCommandId"]==partial["commandId"] and e["approvedOrderRevision"]==4
+                           and e["approvedBasis"]==first["reviewBasis"] for e in result["events"])
                 return
             result = wait(client,order,lambda rows:tracking_state(rows,tracking[1])["state"] == "review")
             second = tracking_state(result["steps"],tracking[1])
@@ -203,15 +230,12 @@ def qualify_shipping_workbench(lab, port, browser_type, run_tests, *, include_re
             with store.lock:
                 address = store.shipping_orders[order]["shipping"]["address"]
                 address["full"] = "Changed fictional destination"
-            remote_version(4)
-            original_approval=decide(initial,"approve-current","Verified handed-off parcels against order revision two")
+            remote_version(6)
+            original_approval=decide(initial,"approve-current","Verified both handoffs against the first reviewed manifest")
             result = wait(client,order,lambda rows:status(rows)["reason"] == "remote_order_changed")
             assert len(writes(store)) == 1
-            amend(order,4,2,payment_status="Settled on review",address_text="Changed fictional destination",expected=("accepted",3))
-            detail=client.call(f"fulfillment/orders/{order}")
-            assert detail["order"]["addressState"]=="changed"
-            client.call("fulfillment/address-reviews","POST",dict(commandId=str(uuid4()),orderId=str(order),revision=3,
-                        expectedReviewId=None,action="approve",address=None,reason="Compared amended fictional destination to carrier evidence"))
+            amend(order,6,2,payment_status="Settled on review",address_text="Changed fictional destination",expected=("accepted",5))
+            check_address(5)
             result=client.call(f"fulfillment/orders/{order}/dispatch")
             decide(status(result["steps"]),"inspect")
             result = wait(client,order,lambda rows:status(rows)["reason"] == "drained_without_requested_value")
@@ -222,16 +246,15 @@ def qualify_shipping_workbench(lab, port, browser_type, run_tests, *, include_re
             assert client.call("fulfillment/dispatch-reviews","POST",stale,expected=409)["code"]=="dispatch_review_stale"
             assert client.call("fulfillment/dispatch-reviews","POST",{**stale,"action":"retry","expectedBasis":amended["reviewBasis"]},
                                expected=409)["code"]=="dispatch_review_required"
-            if browser_job:
-                marker.with_suffix(".approve").touch()
-                browser_job.result(timeout=75)
+            if run_tests:
+                run_tests(instance,"fulfillment-dispatch-review")
             else:
-                decide(amended,"approve-current","Verified handed-off parcels against order revision three")
+                decide(amended,"approve-current","Verified both handoffs against the collected destination amendment")
             result = wait(client,order,lambda rows:status(rows)["state"] == "rejected")
-            approvals=sorted((e for e in result["events"] if e["approvalCommandId"]),key=lambda e:e["approvedOrderRevision"])
+            approvals=sorted((e for e in result["events"] if e["approvalCommandId"] and e["stepId"]==initial["id"]),key=lambda e:e["approvedOrderRevision"])
             assert [(e["approvedOrderRevision"],e["approvedBasis"],e["approvedBy"],e["operatorReason"]) for e in approvals]==[
-                (2,initial["reviewBasis"],"operator","Verified handed-off parcels against order revision two"),
-                (3,amended["reviewBasis"],"operator","Verified handed-off parcels against order revision three")]
+                (4,initial["reviewBasis"],"operator","Verified both handoffs against the first reviewed manifest"),
+                (5,amended["reviewBasis"],"operator","Verified both handoffs against the collected destination amendment")]
             assert approvals[0]["approvalCommandId"]==original_approval["commandId"] and approvals[0]["approvalCommandId"]!=approvals[1]["approvalCommandId"]
             assert tracking_state(result["steps"],tracking[1])["state"] == "retained"
             assert status(result["steps"])["reason"] == "provider_rejected" and len(writes(store)) == 2
@@ -251,7 +274,7 @@ def qualify_shipping_workbench(lab, port, browser_type, run_tests, *, include_re
               AND NOT has_column_privilege('bv_worker','brickvault.fulfillment_dispatch_events','operator_reason','INSERT')
               AND NOT has_any_column_privilege('bv_api','brickvault.fulfillment_dispatch_approvals','UPDATE')
               AND NOT has_table_privilege('bv_api','brickvault.fulfillment_dispatch_approvals','DELETE,TRUNCATE')
-              AND (SELECT count(*)=2 FROM brickvault.fulfillment_dispatch_approvals)
+              AND (SELECT count(*)=3 FROM brickvault.fulfillment_dispatch_approvals)
             """)=="t"
         client = browser_type(instance)
         client.login((instance.path / "owner-login.txt").read_text().splitlines()[1])
@@ -279,7 +302,7 @@ def qualify_shipping_workbench(lab, port, browser_type, run_tests, *, include_re
             archive = lab / "fulfillment-shipping-keys" / "fulfillment-checkpoint.age"
             latest = Instance(instance.path)
             point = backup(latest,archive)
-            recovered_db = "bv_m5_fulfillment_recovered"
+            recovered_db = "bv_m2_fulfillment_recovered"
             proof = restore(latest,archive,archive.parent/(latest.config["id"]+".agekey"),recovered_db)
             assert proof["facts"] == point["facts"]
             stop(latest)

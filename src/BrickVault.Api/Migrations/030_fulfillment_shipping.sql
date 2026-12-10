@@ -161,21 +161,40 @@ SELECT h.handoff_id,h.order_id,h.parcel_id,po.tracking_number,q.revision,
     q.contents_trusted AND q.address_state IN ('original','approved') AND NOT q.pickup
         AND q.revision=d.revision AND q.review_id IS NOT DISTINCT FROM d.address_review_id AS current_basis,
     q.provider_status AS local_status,
-    NOT EXISTS(
-        SELECT 1 FROM (
-            SELECT (ln->>'inventoryId')::bigint AS inventory_id,(ln->>'quantity')::integer AS required
-            FROM jsonb_array_elements(r.evidence->'lines') AS ln
-        ) obligation FULL JOIN (
-            SELECT u.inventory_id,sum(u.quantity) AS dispatched FROM brickvault.fulfillment_movements u
-            JOIN brickvault.fulfillment_handoff_shipping sh ON sh.handoff_id=u.event_id
-            WHERE sh.order_id=h.order_id AND u.to_state='shipped' GROUP BY u.inventory_id
-        ) actual USING(inventory_id) WHERE obligation.required IS DISTINCT FROM actual.dispatched
-    ) AND jsonb_array_length(r.evidence->'lines')>0 AS order_complete
+    manifest.complete AS order_complete,
+    manifest.compatible_subset AND coalesce(
+      (CASE q.address_state WHEN 'approved' THEN q.approved_address WHEN 'original' THEN q.current_address END)
+        = coalesce(used_review.address,used_terms.terms->'address'),false) AS tracking_eligible
 FROM brickvault.fulfillment_handoff_shipping h
 JOIN brickvault.fulfillment_shipping_documents d ON d.id=h.document_id
 JOIN brickvault.fulfillment_postage po ON po.id=d.postage_id
 JOIN brickvault.fulfillment_order_queue q ON q.order_id=h.order_id
 JOIN brickvault.sim_order_revisions r ON r.order_id=q.order_id AND r.revision=q.revision
+JOIN brickvault.fulfillment_order_terms used_terms ON used_terms.order_id=d.order_id AND used_terms.revision=d.revision
+LEFT JOIN brickvault.fulfillment_address_reviews used_review ON used_review.command_id=d.address_review_id
+CROSS JOIN LATERAL (
+    WITH ordered AS (
+        SELECT (line->>'inventoryId')::bigint inventory_id,line FROM jsonb_array_elements(r.evidence->'lines') line
+    ), handed AS (
+        SELECT u.inventory_id,u.quantity,original.line FROM brickvault.fulfillment_movements u
+        JOIN brickvault.fulfillment_handoff_shipping sh ON sh.handoff_id=u.event_id
+        JOIN brickvault.fulfillment_events picked ON picked.id=u.pick_id
+        JOIN brickvault.sim_order_revisions accepted ON accepted.order_id=picked.order_id AND accepted.revision=picked.order_revision
+        LEFT JOIN LATERAL (SELECT line FROM jsonb_array_elements(accepted.evidence->'lines') line
+            WHERE (line->>'inventoryId')::bigint=u.inventory_id) original ON true
+        WHERE sh.order_id=h.order_id AND u.to_state='shipped'
+    ), compared AS (
+        SELECT (o.line->>'quantity')::integer required,sum(u.quantity) shipped,
+            bool_and(u.line IS NOT NULL AND o.line IS NOT NULL AND
+                u.line-ARRAY['quantity','batch','line','unitPrice','currencyCode']=
+                o.line-ARRAY['quantity','batch','line','unitPrice','currencyCode']) identity_matches
+        FROM ordered o FULL JOIN handed u USING(inventory_id)
+        GROUP BY coalesce(o.inventory_id,u.inventory_id),o.line
+    )
+    SELECT coalesce(bool_and(coalesce(shipped=required AND identity_matches,false)),false) complete,
+        coalesce(bool_and(coalesce(shipped<=required AND identity_matches,false)) FILTER(WHERE shipped>0),false) compatible_subset
+    FROM compared
+) manifest
 CROSS JOIN LATERAL (SELECT encode(sha256(convert_to(concat_ws('/',
     q.order_id,q.revision,coalesce(q.review_id::text,'original'),
     (SELECT max(v.revision) FROM brickvault.fulfillment_events v WHERE v.order_id=h.order_id),

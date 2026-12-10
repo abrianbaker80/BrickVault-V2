@@ -34,19 +34,29 @@ const carrier = ref(''), service = ref(''), purchase = ref(''), cost = ref(''), 
 const file = shallowRef<File>()
 const upload = ref<HTMLInputElement>()
 const checked = ref(false)
-const existing = ref('')
-const previousPostage = computed(() => documents.value.filter(d => d.postageId && d.parcelId === parcelId.value)
-  .filter((d, i, list) => list.findIndex(row => row.postageId === d.postageId) === i))
+type PostageRecord = Shipping['documents'][number]
+const selectedPostage = shallowRef<PostageRecord>()
+const previousPostage = computed(() => {
+  const rows = documents.value.filter(d => d.postageId && d.parcelId === parcelId.value)
+  const selected = selectedPostage.value
+  if (selected?.parcelId === parcelId.value && !rows.some(d => d.postageId === selected.postageId)) rows.push(selected)
+  return rows.filter((d, i) => rows.findIndex(row => row.postageId === d.postageId) === i)
+})
+const existing = computed({
+  get: () => selectedPostage.value?.postageId ?? '',
+  set: (id: string) => {
+    selectedPostage.value = previousPostage.value.find(d => d.postageId === id)
+    checked.value = false
+  }
+})
+let selectAfterSave = false
 function resetPostage() {
-  checked.value = false; existing.value = ''; carrier.value = ''; service.value = ''; purchase.value = ''; cost.value = ''
+  selectedPostage.value = documents.value.find(d => d.parcelId === parcelId.value && d.postageId)
+  checked.value = false; carrier.value = ''; service.value = ''; purchase.value = ''; cost.value = ''; currency.value = 'USD'
   tracking.value = ''; file.value = undefined
   if (upload.value) upload.value.value = ''
 }
-watch(parcelId, resetPostage)
-watch(() => [parcelId.value, previousPostage.value[0]?.postageId] as const, ([,latest]) => {
-  existing.value = latest ?? ''
-  checked.value = false
-})
+watch([parcelId, () => page.value?.revision, () => parcel.value?.packVersion, () => page.value?.addressReviewId], resetPostage)
 function failure(e: unknown) { error.value = explain(e); emit('failure', e) }
 watch([() => props.refreshKey, revision], async (_, __, cleanup) => {
   let active = true
@@ -64,6 +74,7 @@ watch([() => props.refreshKey, revision], async (_, __, cleanup) => {
     page.value = shipping; dispatch.value = steps; refunds.value = returns
     documents.value = shipping.documents; cursor.value = shipping.nextBefore
     if (!activeParcels.value.some(p => p.id === parcelId.value)) parcelId.value = activeParcels.value[0]?.id ?? ''
+    if (selectAfterSave) { resetPostage(); selectAfterSave = false }
   } catch(e) { if (active) { page.value = undefined; failure(e) } }
   finally { if (active) loading.value = false }
 }, { immediate: true })
@@ -82,7 +93,7 @@ async function save(path: string, kind: string, body: object) {
   try {
     await submit('fulfillment/' + path, 'fulfillment-' + kind, body)
     notice.value = 'Saved to order ' + props.orderId + '.'
-    if (kind === 'postage') resetPostage()
+    if (kind === 'postage') selectAfterSave = true
     revision.value++
   } catch(e) { failure(e) }
 }

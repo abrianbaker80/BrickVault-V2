@@ -18,23 +18,24 @@ internal sealed partial class Publication
 {
     private sealed record DeliveryStep(Guid Id,long Order,string Kind,string State,int Version,string Reason,Guid? Store,
         string? Generation,string Tracking,bool Current,bool Complete,string LocalStatus,bool TrackingReady,string? WitnessedTracking,
-        int OrderRevision,string ReviewBasis,bool Eligible,int ProviderRevision)
+        int OrderRevision,string ReviewBasis,bool Eligible,int ProviderRevision,bool TrackingEligible)
     {
-        public bool CanApproveCurrent => State=="review" && !Current && Eligible && Complete && LocalStatus is "PAID" or "PACKED" &&
-            Reason is "order_requires_review" or "drained_without_requested_value" && (Kind=="tracking" || TrackingReady);
+        public bool CanApproveCurrent => State=="review" && !Current && Eligible && LocalStatus is "PAID" or "PACKED" &&
+            Reason is "order_requires_review" or "drained_without_requested_value" &&
+            (Kind=="tracking" ? TrackingEligible && WitnessedTracking=="" : Complete && TrackingReady);
         public bool CanRetry => Current && (State=="rejected" || State=="review" && Reason is "drained_without_requested_value" or "restored_authority");
     }
     private sealed record RemoteOrder(string Status,string Tracking);
     private const string DeliveryColumns="""
         s.id,t.order_id,s.kind,s.state,s.version,s.reason,s.store_id,s.generation,t.tracking_number,
-            t.eligible AND (EXISTS(SELECT FROM brickvault.fulfillment_dispatch_approvals a WHERE a.step_id=s.id
+            t.eligible AND (s.kind<>'tracking' OR t.tracking_eligible) AND (EXISTS(SELECT FROM brickvault.fulfillment_dispatch_approvals a WHERE a.step_id=s.id
                 AND a.order_id=t.order_id AND a.order_revision=t.revision AND a.manifest_basis=t.basis)
                 OR CASE WHEN s.kind='status' THEN t.all_documents_current ELSE t.current_basis END),
             t.order_complete,t.local_status,NOT EXISTS(SELECT 1 FROM brickvault.fulfillment_dispatch_steps k
                 JOIN brickvault.fulfillment_dispatch_targets v ON v.handoff_id=k.handoff_id
                 WHERE v.order_id=t.order_id AND k.kind='tracking' AND k.state NOT IN ('confirmed','retained')),
             (SELECT e.observed_tracking FROM brickvault.fulfillment_dispatch_events e WHERE e.step_id=s.id
-                AND e.observed_tracking IS NOT NULL ORDER BY version DESC LIMIT 1),t.revision,t.basis,t.eligible,t.provider_revision
+                AND e.observed_tracking IS NOT NULL ORDER BY version DESC LIMIT 1),t.revision,t.basis,t.eligible,t.provider_revision,t.tracking_eligible
         """;
     private const string DeliveryFrom="""
         FROM brickvault.fulfillment_dispatch_steps s JOIN brickvault.fulfillment_dispatch_targets t ON t.handoff_id=s.handoff_id
@@ -183,7 +184,7 @@ internal sealed partial class Publication
     }
     private static DeliveryStep MapDelivery(NpgsqlDataReader r)=>new(r.GetGuid(0),r.GetInt64(1),r.GetString(2),r.GetString(3),r.GetInt32(4),
         r.GetString(5),Optional<Guid>(r,6),r.IsDBNull(7)?null:r.GetString(7),r.GetString(8),r.GetBoolean(9),r.GetBoolean(10),
-        r.GetString(11),r.GetBoolean(12),r.IsDBNull(13)?null:r.GetString(13),r.GetInt32(14),r.GetString(15),r.GetBoolean(16),r.GetInt32(17));
+        r.GetString(11),r.GetBoolean(12),r.IsDBNull(13)?null:r.GetString(13),r.GetInt32(14),r.GetString(15),r.GetBoolean(16),r.GetInt32(17),r.GetBoolean(18));
     private static async Task<bool> KnownTracking(NpgsqlConnection c,long order,string value,CancellationToken ct)
     {
         await using var get=Query(c,null,"SELECT EXISTS(SELECT 1 FROM brickvault.fulfillment_dispatch_targets WHERE order_id=$1 AND tracking_number=$2)",order,value);
