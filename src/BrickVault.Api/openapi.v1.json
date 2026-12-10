@@ -1548,6 +1548,7 @@
               }
             },
             "headers": {
+              "X-BrickVault-Invoice-Allocation": {"description":"The server understood signed invoice component allocations.","schema":{"type":"string","enum":["1"]}},
               "X-BrickVault-Fulfillment-Stock": {"description":"Negotiated fulfillment custody projection","schema":{"type":"string","enum":["1"]}},
               "X-BrickVault-Pooled-Offers": {
                 "description": "The server understood the requested pooled-offer contract.",
@@ -1595,6 +1596,7 @@
         },
         "description": "Read a complete receiving snapshot, including all positions backing each offer after transfers. Use holds=true to read active build holds in the balances. Use losses=true for a snapshot with original receipt, posted loss and remaining basis quantities.",
         "parameters": [
+          {"name":"X-BrickVault-Invoice-Allocation","in":"header","required":false,"schema":{"type":"string","enum":["1"]},"description":"Request applied portions of itemized supplier charges in a loss-aware receiving snapshot."},
           {"name":"X-BrickVault-Fulfillment-Stock","in":"header","required":false,"schema":{"type":"string","enum":["1"]}},
           {
             "name": "holds",
@@ -20830,6 +20832,7 @@
               "unclassified"
             ]
           },
+          "allocatedMinor": {"type":"integer","format":"int32","minimum":-100000000,"maximum":100000000},
           "amountMinor": {
             "type": [
               "integer",

@@ -369,7 +369,8 @@ try
     api.MapGet("/receiving/current", async (HttpContext c, CancellationToken ct) =>
         c.Request.Query["losses"] == "true"
             ? (object)await receiving.LossSnapshot(ct, c.Request.Query["quarantine"] == "true", c.Request.Query["recoveries"] == "true",
-                c.Request.Query["partOuts"] == "true", PooledOffers.Supported(c.Request, receiving: true), PurchaseInvoices.Negotiate(c))
+                c.Request.Query["partOuts"] == "true", PooledOffers.Supported(c.Request, receiving: true), PurchaseInvoices.Negotiate(c),
+                PurchaseInvoices.NegotiateAllocation(c))
             : await receiving.CurrentSnapshot(c.Request.Query["holds"] == "true", ct)).WithSetDetails().WithPoolProof(receiving: true).WithOfferPrices().WithFulfillmentStock();
     api.MapGet("/receiving/bins/{locationId:guid}/positions/{positionId:guid}/holds",
         (Guid locationId, Guid positionId, Guid? after, int? limit, Guid? commandId, bool? quarantine, bool? buyerDemand, CancellationToken ct) =>
