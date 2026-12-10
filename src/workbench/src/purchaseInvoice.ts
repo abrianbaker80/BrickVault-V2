@@ -30,6 +30,7 @@ export function validInvoice(purchase: Purchase, allocationSupported: boolean) {
   const components = invoice.components.map(componentValue)
   const remaining = components.slice()
   for (const [index,row] of invoice.components.entries()) {
+    if (row.effectiveDate !== undefined && (!allocationSupported || row.componentKind === 'unclassified')) return false
     if (row.allocatedMinor === undefined) continue
     const amount = components[index]
     if (!allocationSupported || row.componentKind === 'unclassified' || amount === null ||

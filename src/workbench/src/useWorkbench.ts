@@ -337,7 +337,7 @@ export function useWorkbench(page: Ref<string>) {
             throw new ContractFailure()
           const entry = purchase.invoice.components.find(row => row.commandId === body.commandId)
           if (entry && (entry.revision !== body.expectedRevision + 1 || entry.componentKind !== body.componentKind ||
-              entry.amountMinor !== body.amountMinor || entry.source !== body.source)) throw new ContractFailure()
+              entry.amountMinor !== body.amountMinor || entry.source !== body.source || entry.effectiveDate !== body.effectiveDate)) throw new ContractFailure()
           // A delayed original can still commit against the revision in this snapshot.
           if (!entry && purchase.revision <= body.expectedRevision) {
             error.value = 'The retry was too large. The original invoice entry is still pending. Retry this same command to confirm it.'
