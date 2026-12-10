@@ -30,6 +30,7 @@ const title = ref<HTMLElement>()
 const order = ref(''), tote = ref(''), bin = ref(''), item = ref(''), color = ref(''), condition = ref('')
 const quantity = ref<number | null>(null), parcelChoice = ref(''), label = ref(''), reason = ref(''), evidence = ref('')
 const inspection = ref(''), message = ref('')
+const mixed = ref(false)
 const quarantineIntake = computed(() => props.target.action === 'return' ||
   (props.target.action === 'recover' && inspection.value === 'quarantine'))
 watch(quarantineIntake, allowed => {
@@ -88,7 +89,8 @@ function confirm() {
   const fields = { ...base, inventoryId:row.inventoryId, positionId:row.positionId, toteCode:tote.value, itemNumber:item.value,
     colorId:row.colorId, condition:condition.value, quantity:quantity.value }
   if ('source' in target) {
-    emit('confirm', { ...fields, binCode:bin.value, ...(action === 'short' ? { reason:note.reason } : {}) })
+    emit('confirm', { ...fields, binCode:bin.value, ...(action === 'short' ? { reason:note.reason } : {}),
+      ...(action === 'pick' && mixed.value ? { basisMode:'fifo', evidence:note.evidence } : {}) })
     return
   }
   if (!('balance' in target)) return
@@ -152,7 +154,12 @@ function confirm() {
             <option value="quarantine">Quarantine, further inspection required</option>
           </select></label>
           <label v-if="!['pick','pack'].includes(target.action)">Reason<input v-model="reason" required maxlength="500"></label>
-          <label v-if="!['pick','pack','short'].includes(target.action)">Observed evidence<input v-model="evidence" required maxlength="500"></label>
+          <label v-if="target.action === 'pick'">Receipt identity
+            <select v-model="mixed"><option :value="false">Physically identified receipt</option><option :value="true">Indistinguishable mixed-bin stock · FIFO</option></select>
+          </label>
+          <label v-if="!['pick','pack','short'].includes(target.action) || (target.action === 'pick' && mixed)">
+            Observed evidence<input v-model="evidence" required maxlength="500">
+          </label>
         </div>
         <p v-if="message" role="alert" class="warning">{{ message }}</p>
         <button class="primary" type="submit">{{ custodyActions[target.action] }}</button>

@@ -26,7 +26,7 @@ export function useFulfillmentCommand(props: Context) {
         if (!key?.startsWith(prefix())) continue
         const item: Saved = JSON.parse(localStorage.getItem(key)!)
         if (!idPattern.test(item.id) || key !== prefix() + item.id ||
-            !/^fulfillment-(custody|postage|document|dispatch|address|refund)$/.test(item.kind) ||
+            !/^(fulfillment-(custody|postage|document|dispatch|address|refund)|financial-settlement)$/.test(item.kind) ||
             !/^[a-f0-9]{64}$/.test(item.digest)) throw new Error('Unreadable fulfillment journal.')
         found.push(item)
       }

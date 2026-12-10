@@ -44,10 +44,40 @@ internal sealed partial class FulfillmentCustody
             await Event(c,tx,order,cmd,eid,token,qty);
             return;
         }
+        if (cmd.BasisMode == "fifo") await ConfirmMixedPick(c,tx,order,cmd,lot,position,line.Offer,token);
         await Event(c,tx,order,cmd,eid,token,-Math.Min(line.Short,qty));
         var converted=Math.Min(qty,line.FromOffer);
         await Move(c,tx,order.Id,eid,eid,lot,position,line.Offer,tote,null,"bin","picked",qty,converted,token);
         await CustomerDemand.PickAllocation(c,tx,order.Id,lot,position,qty,converted,token);
+    }
+
+    private static async Task ConfirmMixedPick(NpgsqlConnection c,NpgsqlTransaction tx,OrderState order,
+        FulfillmentCommand cmd,long lot,Guid position,Guid offer,CancellationToken token)
+    {
+        Required(cmd.Evidence,500);
+        // The operator witnesses indistinguishability. The ledger chooses the oldest eligible
+        // receipt at this exact bin, with a persisted journal tie-breaker across purchases.
+        await using var oldest = Query(c,tx,"""
+            SELECT p.position_id
+            FROM brickvault.fulfillment_pick_plan p
+            JOIN brickvault.current_placement_stock source ON source.id=p.position_id
+            JOIN brickvault.financial_receipt_fifo receipt ON receipt.delivery_id=source.delivery_id
+            JOIN brickvault.current_placement_stock selected ON selected.id=$3 AND selected.location_id=source.location_id
+            WHERE p.order_id=$1 AND p.inventory_id=$2 AND p.quantity>0
+              AND (EXISTS(SELECT FROM brickvault.offer_backing left_behind
+                JOIN brickvault.current_placement_stock peer ON peer.id=left_behind.placement_id
+                WHERE left_behind.offer_id=$4 AND peer.location_id=selected.location_id AND peer.quantity>0
+                    AND peer.delivery_id<>selected.delivery_id)
+                OR EXISTS(SELECT FROM brickvault.fulfillment_movements prior
+                    JOIN brickvault.fulfillment_events pick ON pick.id=prior.event_id
+                    JOIN brickvault.current_placement_stock peer ON peer.id=prior.position_id
+                    WHERE prior.order_id=$1 AND prior.inventory_id=$2 AND prior.offer_id=$4
+                        AND prior.to_state='picked' AND pick.basis_mode='fifo'
+                        AND peer.location_id=selected.location_id AND peer.delivery_id<>selected.delivery_id))
+            ORDER BY receipt.acquired_at,source.delivery_id,p.position_id LIMIT 1
+            """,order.Id,lot,position,offer);
+        if (await oldest.ExecuteScalarAsync(token) is not Guid first || first != position)
+            throw Blocked("For indistinguishable stock, confirm mixed-bin evidence and pick the oldest eligible receipt in this bin first.");
     }
 
     private static async Task MoveCustody(NpgsqlConnection c,NpgsqlTransaction tx,OrderState order,FulfillmentCommand cmd,Guid eid,CancellationToken token)

@@ -1,0 +1,124 @@
+using System.Data;
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Npgsql;
+using static BrickVault.Api.Database;
+using static BrickVault.Api.FinancialMoney;
+
+namespace BrickVault.Api;
+
+internal sealed partial class FinancialReports(NpgsqlDataSource db)
+{
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    private static string? String(NpgsqlDataReader row, int index) => row.IsDBNull(index) ? null : row.GetString(index);
+    private static DateTime Utc(DateOnly day) => day.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
+    private static string Id(long id) => id.ToString(CultureInfo.InvariantCulture);
+
+    internal static (DateTime Start, DateTime End) Range(DateOnly from, DateOnly through)
+    {
+        if (from.Year < 1900 || through == DateOnly.MaxValue || through < from || through.DayNumber-from.DayNumber > 365)
+            throw new Fault(400, "financial_date_range", "Choose an inclusive UTC date range of up to 366 days.");
+        return (Utc(from), Utc(through.AddDays(1)));
+    }
+
+    internal async Task<FinancialReport> Read(DateOnly from, DateOnly through, CancellationToken token)
+    {
+        var (start, end) = Range(from, through);
+        await using var connection = await db.OpenConnectionAsync(token);
+        await using var tx = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
+        await Migration.CheckWithin(connection, tx, token);
+        var (asOf,facts,orderIds,orders,commercial) = await ReadOrders(connection,tx,start,end,token);
+        var attributed = await AllocateShared(connection, tx, facts, commercial,orderIds, end, token);
+        var (purchases, batches) = LayerTotals(facts, attributed, orders);
+        var totals = CurrencyTotals(orders);
+        facts.AddRange(attributed);
+        facts.AddRange(await PurchaseFacts(connection, tx, start, end, token));
+        var inventory = await Inventory(connection, tx, token);
+        var estimates = await Estimates(connection, tx, token);
+        var contexts = await Contexts(connection, tx, orderIds, token);
+        var invoices = await InvoiceCandidates(connection,tx,token);
+        await tx.CommitAsync(token);
+        return new(from, through, asOf, facts.OrderBy(f => f.OccurredAt).ThenBy(f => f.EvidenceId).ThenBy(f => f.Kind).ToArray(),
+            orders, purchases, batches, totals, inventory, estimates, contexts,invoices);
+    }
+
+    internal async Task<(DateTime AsOf,IReadOnlyList<FinancialOrderTotal> OrderTotals)> ReadOrderTotals(
+        DateOnly from, DateOnly through, CancellationToken token)
+    {
+        var (start,end) = Range(from,through);
+        await using var connection = await db.OpenConnectionAsync(token);
+        await using var tx = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead,token);
+        await Migration.CheckWithin(connection,tx,token);
+        var (asOf,_,_,totals,_) = await ReadOrders(connection,tx,start,end,token);
+        await tx.CommitAsync(token);
+        return (asOf,totals);
+    }
+
+    private static async Task<(DateTime AsOf,List<FinancialFact> Facts,long[] OrderIds,List<FinancialOrderTotal> Totals,
+        List<FinancialFact> Commercial)> ReadOrders(NpgsqlConnection connection,NpgsqlTransaction tx,DateTime start,
+            DateTime end,CancellationToken token)
+    {
+        await using var clock = Query(connection,tx,"SELECT transaction_timestamp()");
+        var asOf = (DateTime)(await clock.ExecuteScalarAsync(token))!;
+        var facts = await OrderFacts(connection,tx,start,end,token);
+        var ids = facts.Where(f=>f.OrderId is not null).Select(f=>long.Parse(f.OrderId!,CultureInfo.InvariantCulture)).Distinct().ToArray();
+        var commercial = ids.Length == 0 ? [] : await OrderTerms(connection,tx,end,token,ids);
+        facts.AddRange(commercial.Where(row=>row.OccurredAt>=start));
+        var coverage = await Coverage(connection,tx,ids,end,token);
+        return (asOf,facts,ids,OrderTotals(facts,coverage,commercial),commercial);
+    }
+
+    internal async Task<Receipt> RecordSettlement(FinancialSettlementCommand cmd, Guid correlation, CancellationToken token)
+    {
+        if (cmd.CommandId == Guid.Empty || cmd.ExpectedRevision < 1 || !long.TryParse(cmd.OrderId, NumberStyles.None,
+                CultureInfo.InvariantCulture, out var order) || order < 1 || Id(order) != cmd.OrderId ||
+            cmd.Kind is not ("marketplace-fee" or "payment-fee" or "seller-other" or "other-expense" or "pass-through") ||
+            cmd.Currency is null || !Regex.IsMatch(cmd.Currency, "\\A[A-Z]{3}\\z") ||
+            cmd.Amount < 0 || cmd.Amount >= 1000000000m || decimal.Round(cmd.Amount,4) != cmd.Amount ||
+            cmd.EffectiveDate.Year < 1900 || cmd.EffectiveDate > DateOnly.FromDateTime(DateTime.UtcNow) ||
+            !Text(cmd.ExternalReference, 160) || !Text(cmd.Evidence, 500))
+            throw Fault.Invalid();
+
+        var digest = SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(cmd, Json));
+        await using var connection = await db.OpenConnectionAsync(token);
+        await using var tx = await connection.BeginTransactionAsync(token);
+        await Migration.CheckWithin(connection, tx, token);
+        if (await CommandJournal.Replay(connection, tx, cmd.CommandId, digest, token) is { } replay) return replay;
+        await using (var guard = Query(connection, tx, "SELECT pg_advisory_xact_lock(471139,65)"))
+            await guard.ExecuteNonQueryAsync(token);
+        await using var insert = Query(connection, tx, """
+            INSERT INTO brickvault.financial_settlement_entries
+              (id,order_id,revision,kind,currency,amount,effective_date,external_reference,evidence)
+            SELECT $1,q.order_id,q.revision,$4,$5,round($6,4),$7,$8,$9
+            FROM brickvault.fulfillment_order_queue q
+            WHERE q.order_id=$2 AND q.revision=$3 AND q.contents_trusted
+            """, cmd.CommandId, order, cmd.ExpectedRevision, cmd.Kind, cmd.Currency, cmd.Amount,
+            cmd.EffectiveDate, cmd.ExternalReference, cmd.Evidence);
+        try
+        {
+            if (await insert.ExecuteNonQueryAsync(token) != 1)
+                throw new Fault(409, "financial_order_changed", "Reload the order evidence and check the settlement entry again.");
+        }
+        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation)
+        {
+            throw new Fault(409, "financial_reference_already_recorded", "This external reference already has a receipt for that entry type.");
+        }
+        var receipt = new Receipt(cmd.CommandId, cmd.CommandId, 1, "financial-settlement", correlation);
+        await CommandJournal.Append(connection, tx, receipt, digest, null, token);
+        await tx.CommitAsync(token);
+        return receipt;
+    }
+
+    private static bool Text(string? value, int length) =>
+        value is { Length: > 0 } && value.Length <= length && value == value.Trim() && !value.Any(char.IsControl);
+
+    private static Task<List<FinancialOrderContext>> Contexts(NpgsqlConnection connection, NpgsqlTransaction tx,
+        long[] orders, CancellationToken token) => Rows(connection, tx, """
+        SELECT q.order_id,q.revision,EXISTS(SELECT FROM brickvault.fulfillment_events e
+            WHERE e.order_id=q.order_id AND e.kind='handoff')
+        FROM brickvault.fulfillment_order_queue q WHERE q.order_id=ANY($1::bigint[]) AND q.revision IS NOT NULL
+        ORDER BY q.order_id DESC
+        """, r => new FinancialOrderContext(Id(r.GetInt64(0)), r.GetInt32(1), r.GetBoolean(2)), token, orders);
+}

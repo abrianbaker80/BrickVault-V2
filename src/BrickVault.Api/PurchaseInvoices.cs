@@ -20,7 +20,8 @@ internal sealed record InvoiceComponentCommand : PurchaseChange
 }
 
 internal sealed record InvoiceComponentRow(Guid Id, Guid CommandId, Guid CorrelationId, int Revision,
-    DateTime RecordedAt, string ComponentKind, int? AmountMinor, string Source);
+    DateTime RecordedAt, string ComponentKind, int? AmountMinor, string Source,
+    [property: JsonIgnore] long? ResidualMinor = null);
 
 internal sealed record PurchaseInvoice(IReadOnlyList<InvoiceComponentRow> Components, string? KnownNetMinor,
     string? UnappliedMinor, int UnknownReceiptCount, int UnknownComponentCount)
@@ -28,12 +29,16 @@ internal sealed record PurchaseInvoice(IReadOnlyList<InvoiceComponentRow> Compon
     internal static PurchaseInvoice From(IReadOnlyList<InvoiceComponentRow> components,
         IReadOnlyList<LossDeliveryRow> supplier, long? knownItemCost)
     {
+        long? recorded = null;
         long? unapplied = null;
         foreach (var row in components)
+        {
             if (row.AmountMinor is int amount)
-                unapplied = unapplied.GetValueOrDefault() + (row.ComponentKind == "discount" ? -amount : amount);
-        long? net = knownItemCost.HasValue || unapplied.HasValue
-            ? knownItemCost.GetValueOrDefault() + unapplied.GetValueOrDefault() : null;
+                recorded = recorded.GetValueOrDefault() + (row.ComponentKind == "discount" ? -amount : amount);
+            if (row.ResidualMinor is long residual) unapplied = unapplied.GetValueOrDefault() + residual;
+        }
+        long? net = knownItemCost.HasValue || recorded.HasValue
+            ? knownItemCost.GetValueOrDefault() + recorded.GetValueOrDefault() : null;
         return new(components, net?.ToString(CultureInfo.InvariantCulture), unapplied?.ToString(CultureInfo.InvariantCulture),
             supplier.Count(row => !row.ItemCostMinor.HasValue), components.Count(row => !row.AmountMinor.HasValue));
     }
@@ -64,16 +69,18 @@ internal static class PurchaseInvoices
         }
         var rows = await Rows(connection, tx, """
             SELECT i.purchase_id,i.id,i.command_id,c.correlation_id,c.revision,a.occurred_at,
-                i.component_kind,i.amount_minor,i.source
+                i.component_kind,i.amount_minor,i.source,r.residual_minor
             FROM (
                 SELECT purchase_id,id,command_id,component_kind,amount_minor,source FROM brickvault.purchase_invoice_components
                 UNION ALL
                 SELECT id,id,command_id,'unclassified',pending_charge_minor,source FROM brickvault.purchases
                 WHERE pending_charge_minor IS NOT NULL
             ) i JOIN brickvault.commands c USING(command_id) JOIN brickvault.audit a USING(command_id)
+            JOIN brickvault.financial_invoice_residuals r ON r.id=i.id
             ORDER BY i.purchase_id,c.revision
             """, r => (PurchaseId: r.GetGuid(0), Row: new InvoiceComponentRow(r.GetGuid(1), r.GetGuid(2),
-                r.GetGuid(3), r.GetInt32(4), r.GetDateTime(5), r.GetString(6), Optional<int>(r,7), r.GetString(8))), token);
+                r.GetGuid(3), r.GetInt32(4), r.GetDateTime(5), r.GetString(6), Optional<int>(r,7), r.GetString(8),
+                Optional<long>(r,9))), token);
         return rows.ToLookup(entry => entry.PurchaseId, entry => entry.Row);
     }
 }

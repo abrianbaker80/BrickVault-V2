@@ -1,0 +1,230 @@
+<script setup lang="ts">
+import { computed, ref, shallowRef, watch } from 'vue'
+import { ContractFailure, explain, read } from './api'
+import FinancialInvoiceAllocation from './FinancialInvoiceAllocation.vue'
+import FinancialSettlement from './FinancialSettlement.vue'
+import type { components } from './schema'
+import * as valid from './validators.cjs'
+
+const props = defineProps<{ workspaceId: string; csrf: string; enabled: boolean; refreshKey: number }>()
+const emit = defineEmits<{ failure: [unknown] }>()
+type Report = components['schemas']['FinancialReport']
+const periods = { orders: 'Orders', purchases: 'Purchases', batches: 'Batches', valuation: 'Inventory', evidence: 'Evidence' } as const
+const panel = ref<keyof typeof periods>('orders')
+const today = new Date().toISOString().slice(0,10)
+const start = new Date()
+start.setUTCDate(start.getUTCDate()-29)
+const from = ref(start.toISOString().slice(0,10))
+const through = ref(today)
+const range = shallowRef({ from: from.value, through: through.value })
+const report = shallowRef<Report>()
+const error = ref('')
+const loading = ref(false)
+const selection = ref('')
+const refresh = ref(0)
+const scope = computed(() => report.value?.orders.find(row => row.orderId === selection.value))
+const exportLink = computed(() => report.value && '/api/v1/financial-exports/orders?' + new URLSearchParams({
+  workspaceId: props.workspaceId, from: report.value.from, through: report.value.through
+}))
+const evidence = computed(() => (report.value?.facts ?? []).filter(row => selection.value === '' || row.orderId === selection.value))
+const residuals = computed(() => {
+  const grouped = new Map<string, { count: number; amount: number | null }>()
+  for (const row of report.value?.facts ?? []) {
+    const batchWide = panel.value === 'batches' && row.basis === 'allocated' && row.deliveryId === null
+    if (row.basis !== 'unallocated' && !batchWide) continue
+    const currency = row.currency || 'Unknown'
+    const group = grouped.get(currency) ?? { count: 0, amount: null }
+    group.count++
+    if (row.amount !== null) group.amount = (group.amount ?? 0) + row.amount
+    grouped.set(currency,group)
+  }
+  return [...grouped.entries()]
+})
+const layerRows = computed(() => panel.value === 'purchases' ? report.value?.purchaseTotals : report.value?.batchTotals)
+const word = (key: string) => key.replaceAll('-', ' ')
+const date = (value: string) => new Date(value).toISOString().replace('T',' ').slice(0,16) + ' UTC'
+const money = (amount: number | null, currency: string | null) => amount === null ? 'Unknown' : (currency ? currency + ' ' : '') +
+  new Intl.NumberFormat('en-US',{ minimumFractionDigits: 0, maximumFractionDigits: 6 }).format(amount)
+const filterOrders = (orderId: string) => { selection.value = orderId; panel.value = 'evidence' }
+
+watch([() => props.workspaceId, () => props.refreshKey, range, refresh], async (_, __, cleanup) => {
+  let active = true
+  cleanup(() => { active = false })
+  error.value = ''; loading.value = true
+  const requested = range.value
+  try {
+    const next = await read('financials?' + new URLSearchParams(requested), valid.FinancialReport,
+      { headers: { 'X-Workspace-Id': props.workspaceId } })
+    if (next.from !== requested.from || next.through !== requested.through) throw new ContractFailure()
+    if (active) {
+      report.value = next
+      if (selection.value && !next.orders.some(item => item.orderId === selection.value)) selection.value = ''
+    }
+  } catch (reason) {
+    if (active) { report.value = undefined; error.value = explain(reason); emit('failure',reason) }
+  } finally { if (active) loading.value = false }
+}, { immediate: true })
+</script>
+
+<template>
+  <div class="financials">
+    <section class="panel">
+      <header class="panel-head"><h2>Profit and cost basis</h2><a v-if="exportLink && !loading" :href="exportLink">Export period CSV</a></header>
+      <form class="finance-controls" aria-label="Financial reporting period" @submit.prevent="range = { from, through }">
+        <label>From <input v-model="from" type="date" required></label>
+        <label>Through <input v-model="through" type="date" :min="from" required></label>
+        <button type="submit" :disabled="loading">Apply dates</button>
+      </form>
+      <p v-if="loading" class="finance-note" role="status">Reading financial evidence…</p>
+      <p v-if="error" class="finance-note warning" role="alert">{{ error }} <button @click="++refresh">Retry</button></p>
+      <p v-if="report" class="finance-note">Inclusive UTC event dates · {{ report.from }} to {{ report.through }}. Inventory is current at {{ date(report.asOf) }}.</p>
+    </section>
+
+    <template v-if="report && !loading">
+      <nav class="finance-tabs" aria-label="Financial views">
+        <button v-for="(label,key) in periods" :key="key" :aria-pressed="panel === key" @click="panel = key">{{ label }}</button>
+      </nav>
+      <section v-if="panel === 'orders'" class="panel">
+        <header class="panel-head"><h2>Realized order results</h2></header>
+        <div v-if="report.totals.length" class="finance-cards">
+          <div v-for="total in report.totals" :key="total.currency || 'unknown'">
+            <small>{{ total.currency || 'Currency unknown' }} · Known contribution</small>
+            <strong>{{ money(total.knownContribution,total.currency) }}</strong>
+            <span>{{ total.incompleteOrderCount }} order rows with missing evidence</span>
+          </div>
+        </div>
+        <div class="finance-table" v-if="report.orderTotals.length">
+          <table>
+            <caption class="sr-only">Realized financial totals by order and currency</caption>
+            <thead><tr><th scope="col">Order</th><th scope="col">Seller revenue</th><th scope="col">Discount</th><th scope="col">Fees</th>
+              <th scope="col">Postage</th><th scope="col">Refund</th><th scope="col">COGS</th><th scope="col">Pass-through</th><th scope="col">Known contribution</th><th scope="col">Coverage</th></tr></thead>
+            <tbody>
+              <tr v-for="row in report.orderTotals" :key="row.orderId + row.currency">
+                <th scope="row"><button type="button" @click="filterOrders(row.orderId)">Order {{ row.orderId }}</button><small>{{ row.currency ?? 'Currency unknown' }}</small></th>
+                <td>{{ money(row.knownSellerRevenue,row.currency) }}</td><td>{{ money(row.knownDiscount,row.currency) }}</td>
+                <td>{{ money(row.knownFees,row.currency) }}</td><td>{{ money(row.knownPostage,row.currency) }}</td>
+                <td>{{ money(row.knownRefund,row.currency) }}</td><td>{{ money(row.knownCostOfGoods,row.currency) }}</td>
+                <td>{{ money(row.knownPassThrough,row.currency) }}</td><td>{{ money(row.knownContribution,row.currency) }}</td>
+                <td>{{ row.knownBasisQuantity }}/{{ row.shippedQuantity }} handed units with item basis
+                  <small v-if="row.returnedQuantity">{{ row.returnedQuantity }} returned</small>
+                  <small v-if="row.missing.length">{{ row.missing.map(word).join(', ') }}</small></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p v-else class="finance-note">No realized order evidence in this period.</p>
+      </section>
+
+      <section v-if="panel === 'purchases' || panel === 'batches'" class="panel">
+        <header class="panel-head"><h2>Realized {{ panel === 'purchases' ? 'purchase' : 'batch' }} results</h2></header>
+        <p class="finance-note">Order-level amounts without a qualifying allocation appear in order evidence.</p>
+        <div v-if="residuals.length" class="finance-note">
+          <h3>Unattributed amounts</h3>
+          <p v-for="[currency,entry] in residuals" :key="currency">
+            {{ money(entry.amount,currency) }} · {{ entry.count }} evidence entries
+          </p>
+          <button type="button" @click="selection = ''; panel = 'evidence'">Review unassigned evidence</button>
+        </div>
+        <div v-if="layerRows?.length" class="finance-table">
+          <table>
+            <thead><tr><th scope="col">{{ panel === 'purchases' ? 'Purchase' : 'Receipt batch' }}</th>
+              <th scope="col">Merchandise</th><th scope="col">Discount</th><th scope="col">Fees</th>
+              <th scope="col">COGS</th><th scope="col">Known contribution</th><th scope="col">Coverage</th></tr></thead>
+            <tbody><tr v-for="row in layerRows" :key="row.purchaseId + row.deliveryId + row.currency">
+              <th scope="row">{{ row.deliveryId || row.purchaseId }}</th>
+              <td>{{ money(row.knownMerchandise,row.currency) }}</td><td>{{ money(row.knownDiscount,row.currency) }}</td>
+              <td>{{ money(row.knownFees,row.currency) }}</td><td>{{ money(row.knownCostOfGoods,row.currency) }}</td>
+              <td>{{ money(row.knownContribution,row.currency) }}</td>
+              <td>{{ row.knownBasisQuantity }}/{{ row.shippedQuantity }} handed units with item basis
+                <small v-if="row.missing.length">{{ row.missing.map(word).join(', ') }}</small></td>
+            </tr></tbody>
+          </table>
+        </div>
+        <p v-else class="finance-note">No attributable activity in this period.</p>
+      </section>
+
+      <FinancialInvoiceAllocation v-if="panel === 'purchases'"
+        :workspace-id="workspaceId" :csrf="csrf" :enabled="enabled" :invoices="report.invoiceCandidates"
+        @saved="++refresh" @failure="emit('failure',$event)" />
+
+      <section v-if="panel === 'valuation'" class="panel">
+        <header class="panel-head"><h2>Inventory basis and asking value</h2></header>
+        <div class="finance-cards" v-if="report.estimates.length">
+          <div v-for="row in report.estimates" :key="row.currency">
+            <small>{{ row.currency }} · Backed asking value estimate</small>
+            <strong>{{ money(row.askingValue,row.currency) }}</strong>
+            <span>{{ row.quantity }} backed units · {{ row.unverifiedQuantity }} with unverified price precision</span>
+          </div>
+        </div>
+        <div v-if="report.inventory.length" class="finance-table">
+          <table>
+            <thead><tr><th scope="col">Receipt batch</th><th scope="col">Open units</th><th scope="col">Original item cost</th>
+              <th scope="col">Remaining item cost</th><th scope="col">Landed adjustment</th><th scope="col">Basis review</th></tr></thead>
+            <tbody><tr v-for="row in report.inventory" :key="row.deliveryId">
+              <th scope="row">{{ row.reference }}<small>{{ row.deliveryId }}</small></th>
+              <td>{{ row.openQuantity }} of {{ row.originalQuantity }}</td><td>{{ money(row.originalItemCost,row.currency) }}</td>
+              <td>{{ money(row.remainingItemCost,row.currency) }}</td><td>{{ money(row.remainingLandedAdjustment,row.currency) }}</td>
+              <td>
+                <span v-if="!row.landedCoverageComplete">Landed coverage incomplete</span>
+                <small v-if="row.knownLostAdjustment">Assigned to lost units · {{ money(row.knownLostAdjustment,row.currency) }}</small>
+                <small v-if="row.unallocatedTransformAdjustment !== null">Transformation allocation pending · {{ money(row.unallocatedTransformAdjustment,row.currency) }}</small>
+                <small v-if="row.sourceDeliveryId">Source {{ row.sourceDeliveryId }}</small>
+              </td>
+            </tr></tbody>
+          </table>
+        </div>
+        <p v-else class="finance-note">No inventory receipts recorded.</p>
+      </section>
+
+      <section v-if="panel === 'evidence'" class="panel">
+        <header class="panel-head"><h2>Financial evidence</h2>
+          <label>Order <select v-model="selection"><option value="">All records</option>
+            <option v-for="row in report.orders" :key="row.orderId" :value="row.orderId">{{ row.orderId }}</option></select></label>
+        </header>
+        <details v-if="scope" class="finance-note">
+          <summary>Record observed settlement for order {{ scope.orderId }}</summary>
+          <FinancialSettlement :key="workspaceId + scope.orderId" :workspace-id="workspaceId" :csrf="csrf"
+            :enabled="enabled" :order-id="scope.orderId" :revision="scope.revision" :date="today"
+            @saved="++refresh" @failure="emit('failure',$event)" />
+        </details>
+        <div v-if="evidence.length" class="finance-table">
+          <table>
+            <thead><tr><th scope="col">Date and basis</th><th scope="col">Entry</th><th scope="col">Amount</th>
+              <th scope="col">Source evidence</th><th scope="col">Related records</th></tr></thead>
+            <tbody><tr v-for="(row,index) in evidence" :key="row.evidenceId + row.kind + index">
+              <td>{{ date(row.occurredAt) }}<small>{{ word(row.dateBasis) }}</small></td>
+              <th scope="row">{{ word(row.kind) }}<small>{{ word(row.basis) }}</small></th>
+              <td>{{ money(row.amount,row.currency) }}</td>
+              <td>{{ row.evidence }}<small>{{ row.externalReference }}</small><small>{{ row.evidenceId }}</small></td>
+              <td><a v-if="row.orderId" :href="'#fulfillment/' + row.orderId">Order {{ row.orderId }}</a>
+                <small v-if="row.orderRevision">Revision {{ row.orderRevision }}</small>
+                <small v-if="row.purchaseId">Purchase {{ row.purchaseId }}</small>
+                <small v-if="row.deliveryId">Batch {{ row.deliveryId }}</small>
+                <small v-if="row.parcelId">Parcel {{ row.parcelId }}</small>
+                <small v-if="row.inventoryId">Lot {{ row.inventoryId }}</small>
+                <small v-if="row.quantity !== null">{{ row.quantity }} units</small><small v-if="row.slots">Slots {{ row.slots }}</small></td>
+            </tr></tbody>
+          </table>
+        </div>
+        <p v-else class="finance-note">No financial evidence in this period.</p>
+      </section>
+    </template>
+  </div>
+</template>
+
+<style scoped>
+.financials {display:grid;gap:16px;min-width:0}
+.finance-controls,.finance-tabs {display:flex;flex-wrap:wrap;align-items:end;gap:8px}
+.finance-controls,.finance-note {padding:12px 16px;margin:0}
+.finance-tabs button[aria-pressed=true] {border-color:#225737;color:#17422a;background:#e7f1ea}
+.finance-cards {display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;padding:12px 16px}
+.finance-cards div {display:grid;gap:4px;border:1px solid var(--line);padding:12px}
+.finance-cards strong {font-size:1.35rem}
+.finance-table {overflow-x:auto}
+.finance-table table {width:100%;border-collapse:collapse;text-align:start;font-size:.88rem}
+.finance-table td,.finance-table th {padding:10px 12px;vertical-align:top;border-top:1px solid var(--line);text-align:start}
+.finance-table td {font-variant-numeric:tabular-nums}
+.finance-table small {display:block;overflow-wrap:anywhere;font-weight:400}
+.finance-note summary {cursor:pointer}
+.sr-only {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+</style>

@@ -1,0 +1,192 @@
+using System.Text.Json;
+using Npgsql;
+using static BrickVault.Api.Database;
+using static BrickVault.Api.FinancialMoney;
+
+namespace BrickVault.Api;
+
+internal sealed partial class FinancialReports
+{
+    private const string CustodyColumns = """
+        m.id,m.order_id,m.order_revision,m.purchase_id,m.delivery_id,m.position_id,m.parcel_id,m.inventory_id,
+        m.offer_id,m.currency,m.recorded_at,m.quantity,m.basis_slots::text,m.shipped,m.item_cost_minor,
+        line->>'unitPrice',line->>'currencyCode',m.basis_mode,m.fifo_evidence
+        """;
+
+    private const string CustodySource = """
+        FROM brickvault.financial_custody m
+        JOIN brickvault.sim_order_revisions r ON r.order_id=m.order_id AND r.revision=m.order_revision
+        LEFT JOIN LATERAL (SELECT line FROM jsonb_array_elements(r.evidence->'lines') line
+            WHERE line->>'inventoryId'=m.inventory_id::text) matched ON m.shipped
+        """;
+
+    private sealed record CustodyAmounts(FinancialFact Basis, FinancialFact? Merchandise);
+
+    private static CustodyAmounts CustodyRow(NpgsqlDataReader r)
+    {
+        var shipped = r.GetBoolean(13);
+        var currency = r.GetString(9);
+        var quantity = r.GetInt32(11);
+        var fact = new FinancialFact(shipped ? "cost-of-goods" : "cost-of-goods-return", "realized",
+            r.GetDateTime(10), shipped ? "carrier-handoff" : "physical-return", currency,
+            (shipped ? -1 : 1) * Receipt(Optional<int>(r,14), currency),
+            r.GetGuid(0), String(r,17) == "fifo"
+                ? "Mixed-bin FIFO receipt assignment · "+String(r,18) : "Identified receipt layer and assigned original slots",
+            OrderId: Id(r.GetInt64(1)),
+            OrderRevision: r.GetInt32(2), PurchaseId: r.GetGuid(3), DeliveryId: r.GetGuid(4),
+            PositionId: r.GetGuid(5), ParcelId: r.GetGuid(6), InventoryId: Id(r.GetInt64(7)), OfferId: r.GetGuid(8),
+            Quantity: quantity, Slots: r.GetString(12));
+        var price = Parse(String(r,15));
+        var sellingCurrency = String(r,16);
+        return new(fact, !shipped ? null : fact with
+        {
+            Kind = "merchandise",
+            Currency = sellingCurrency,
+            Amount = sellingCurrency is not null ? Extended(price,quantity) : null,
+            Evidence = "Accepted order line at carrier handoff × handed quantity",
+        });
+    }
+
+    private static async Task<List<FinancialFact>> OrderFacts(NpgsqlConnection c, NpgsqlTransaction tx, DateTime start,
+        DateTime end, CancellationToken token)
+    {
+        var movements = await Rows(c, tx, "SELECT "+CustodyColumns+" "+CustodySource+
+            " WHERE m.recorded_at >= $1 AND m.recorded_at < $2", CustodyRow, token, start, end);
+        var facts = new List<FinancialFact>();
+        foreach (var movement in movements)
+        {
+            facts.Add(movement.Basis);
+            if (movement.Merchandise is { } line) facts.Add(line);
+        }
+        facts.AddRange(await Rows(c, tx, """
+            SELECT a.id,a.allocation_id,a.order_id,a.order_revision,a.purchase_id,a.delivery_id,a.position_id,
+                a.parcel_id,a.inventory_id,a.offer_id,a.currency,a.recorded_at,a.basis_slots::text,a.amount_minor,
+                a.recorded_at=m.recorded_at,i.component_kind
+            FROM brickvault.financial_custody_adjustments a
+            JOIN brickvault.financial_invoice_components i ON i.id=a.component_id
+            JOIN brickvault.financial_custody m ON m.id=a.id
+            WHERE a.recorded_at >= $1 AND a.recorded_at < $2
+            """, r => new FinancialFact("landed-cost-adjustment", "realized", r.GetDateTime(11),
+                r.GetBoolean(14) ? "custody-event" : "invoice-adjustment", r.GetString(10),
+                Receipt(Optional<long>(r,13), r.GetString(10)), r.GetGuid(1),
+                "Supplier "+r.GetString(15)+" applied to original receipt slots", r.GetGuid(0).ToString(),
+                Id(r.GetInt64(2)), r.GetInt32(3), r.GetGuid(4), r.GetGuid(5), r.GetGuid(6),
+                r.GetGuid(7), Id(r.GetInt64(8)), r.GetGuid(9), Slots: r.GetString(12)), token, start, end));
+        facts.AddRange(await Rows(c, tx, """
+            SELECT e.id,e.order_id,e.order_revision,e.recorded_at,e.parcel_id,p.id,p.currency,p.actual_cost
+            FROM brickvault.fulfillment_events e
+            LEFT JOIN brickvault.fulfillment_handoff_shipping h ON h.handoff_id=e.id
+            LEFT JOIN brickvault.fulfillment_shipping_documents d ON d.id=h.document_id
+            LEFT JOIN brickvault.fulfillment_postage p ON p.id=d.postage_id
+            WHERE e.kind='handoff' AND e.recorded_at >= $1 AND e.recorded_at < $2
+            """, r => new FinancialFact("postage", "realized", r.GetDateTime(3), "carrier-handoff", String(r,6),
+                -Optional<decimal>(r,7), Optional<Guid>(r,5) ?? r.GetGuid(0), "Carrier purchase attached to handed parcel",
+                OrderId: Id(r.GetInt64(1)), OrderRevision: r.GetInt32(2), ParcelId: r.GetGuid(4)), token, start, end));
+        facts.AddRange(await Rows(c, tx, """
+            SELECT id,order_id,revision,recorded_at,currency,amount,external_reference,evidence,status
+            FROM brickvault.fulfillment_refund_reviews
+            WHERE recorded_at >= $1 AND recorded_at < $2 AND status IN ('observed','no-refund')
+            """, r => new FinancialFact("refund", r.GetString(8) == "observed" ? "realized" : "coverage",
+                r.GetDateTime(3), "refund-observed", String(r,4), -Optional<decimal>(r,5), r.GetGuid(0),
+                r.GetString(7), String(r,6), Id(r.GetInt64(1)), r.GetInt32(2)), token, start, end));
+        facts.AddRange(await Rows(c, tx, """
+            SELECT id,order_id,revision,effective_date,currency,amount,external_reference,evidence,kind
+            FROM brickvault.financial_settlement_entries WHERE effective_date >= $1 AND effective_date < $2
+            """, r => new FinancialFact(r.GetString(8), r.GetString(8) == "pass-through" ? "pass-through" : "realized",
+                Utc(r.GetFieldValue<DateOnly>(3)), "settlement-effective", r.GetString(4),
+                r.GetDecimal(5) * (Fee(r.GetString(8)) ? -1 : 1), r.GetGuid(0), r.GetString(7),
+                r.GetString(6), Id(r.GetInt64(1)), r.GetInt32(2)), token,
+                DateOnly.FromDateTime(start), DateOnly.FromDateTime(end)));
+        return facts;
+    }
+
+    private sealed record Commercial(Guid Id, long Order, int Revision, DateTime At, OrderCost Cost,
+        decimal? PastLines, bool LineCoverage);
+
+    private static async Task<List<FinancialFact>> OrderTerms(NpgsqlConnection c, NpgsqlTransaction tx,
+        DateTime end,CancellationToken token,long[] orderIds)
+    {
+        var events = await Rows(c, tx, """
+            SELECT e.id,e.order_id,e.order_revision,e.recorded_at,r.evidence->'cost',comparison.revenue::text,comparison.prices_known
+            FROM brickvault.fulfillment_events e
+            JOIN brickvault.sim_order_revisions r ON r.order_id=e.order_id AND r.revision=e.order_revision
+            CROSS JOIN LATERAL (
+                WITH lines AS (
+                    SELECT (line->>'inventoryId')::bigint inventory_id,(line->>'quantity')::int needed
+                    FROM jsonb_array_elements(r.evidence->'lines') line
+                ), moves AS (
+                    SELECT m.inventory_id,m.quantity,observed.line
+                    FROM brickvault.financial_custody m
+                    JOIN brickvault.sim_order_revisions used ON used.order_id=m.order_id AND used.revision=m.order_revision
+                    LEFT JOIN LATERAL(SELECT line FROM jsonb_array_elements(used.evidence->'lines') line
+                        WHERE line->>'inventoryId'=m.inventory_id::text) observed ON true
+                    WHERE m.order_id=e.order_id AND m.shipped AND m.custody_revision<=e.revision
+                ), amounts AS (
+                    SELECT inventory_id,sum(quantity) sent,sum(quantity*(line->>'unitPrice')::numeric) revenue,
+                        bool_and(coalesce((line->>'unitPrice')::numeric>=0 AND line->>'currencyCode'=r.evidence->'cost'->>'currencyCode',false)) known
+                    FROM moves GROUP BY inventory_id
+                )
+                SELECT bool_and(coalesce(needed=sent,false)) complete,sum(revenue) revenue,
+                    coalesce(bool_and(known),false) prices_known
+                FROM lines FULL JOIN amounts USING(inventory_id)
+            ) comparison
+            WHERE e.kind='handoff' AND e.recorded_at<$1 AND e.order_id=ANY($2) AND comparison.complete
+            ORDER BY e.order_id,e.revision
+            """, r => new Commercial(r.GetGuid(0), r.GetInt64(1), r.GetInt32(2), r.GetDateTime(3),
+                JsonSerializer.Deserialize<OrderCost>(r.GetString(4),Json)!, Parse(String(r,5)), r.GetBoolean(6)),
+                token,end,orderIds);
+        var facts = new List<FinancialFact>();
+        var recognized = new Dictionary<(long Order,string Kind),(string? Currency,decimal Amount)>();
+        foreach (var row in events)
+        {
+            var cost = row.Cost;
+            var subtotal = Parse(cost.Subtotal);
+            var coversLines = row.LineCoverage && subtotal.HasValue && subtotal == row.PastLines;
+            var context = new FinancialFact("order-subtotal", "observed", row.At, "complete-handoff", cost.CurrencyCode, subtotal,
+                row.Id, "Accepted order header at complete handoff", OrderId: Id(row.Order), OrderRevision: row.Revision);
+            facts.Add(context);
+            void Add(string kind, decimal? amount, string basis = "observed", string? evidence = null) =>
+                facts.Add(context with { Kind = kind, Amount = amount, Basis = basis, Evidence = evidence ?? context.Evidence });
+            void Recognize(string kind, decimal? amount, bool supported, string evidence)
+            {
+                if (amount is not { } current || !supported || cost.CurrencyCode is null)
+                {
+                    Add(kind,amount,"observed",evidence);
+                    return;
+                }
+                if (recognized.TryGetValue((row.Order,kind),out var earlier))
+                {
+                    if (earlier.Currency != cost.CurrencyCode) { Add(kind,amount,"observed","Order currency changed at a later handoff"); return; }
+                    if (earlier.Amount != current)
+                        Add(kind,current-earlier.Amount,"realized","Difference from the already recognized complete-handoff terms");
+                }
+                else Add(kind,current,"realized",evidence);
+                recognized[(row.Order,kind)] = (cost.CurrencyCode,current);
+            }
+            Add("order-grand-total", Parse(cost.GrandTotal));
+            var shipping = Parse(cost.Shipping);
+            Recognize("seller-shipping",shipping,true,"Seller shipping in the accepted order header");
+            var coupon = Parse(cost.Coupon);
+            var credit = Parse(cost.Credit);
+            var insurance = Parse(cost.Insurance);
+            var other1 = Parse(cost.Etc1);
+            var other2 = Parse(cost.Etc2);
+            var gross = Parse(cost.GrandTotal);
+            var rest = subtotal + (shipping ?? 0) + (insurance ?? 0) + (other1 ?? 0) + (other2 ?? 0);
+            var couponMagnitude = coupon.HasValue ? Math.Abs(coupon.Value) : (decimal?)null;
+            var creditMagnitude = credit.HasValue ? Math.Abs(credit.Value) : (decimal?)null;
+            var reconciles = coversLines && gross.HasValue && gross == rest - (couponMagnitude ?? 0) - (creditMagnitude ?? 0);
+            Recognize("discount", reconciles || coupon == 0 ? -couponMagnitude : coupon,reconciles || coupon == 0,
+                reconciles ? "Observed coupon reconciles to line subtotal and order gross" : "Observed coupon; amount included in subtotal or order gross is unresolved");
+            Add("order-credit", credit, "observed", "Observed order credit; settlement treatment needs evidence");
+            Add("order-insurance", insurance);
+            Add("order-other-1", other1);
+            Add("order-other-2", other2);
+            Add("order-line-reconciliation", coversLines ? 0 : null, "coverage",
+                coversLines ? "Accepted subtotal agrees with all handed line revenue" : "Subtotal and handed line revenue do not reconcile");
+        }
+        return facts;
+    }
+
+    private static bool Fee(string kind) => kind is "marketplace-fee" or "payment-fee" or "other-expense";
+}

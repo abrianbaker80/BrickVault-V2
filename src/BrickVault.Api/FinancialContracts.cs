@@ -1,0 +1,50 @@
+namespace BrickVault.Api;
+
+internal sealed record FinancialFact(
+    string Kind, string Basis, DateTime OccurredAt, string DateBasis, string? Currency, decimal? Amount,
+    Guid EvidenceId, string Evidence, string? ExternalReference = null, string? OrderId = null,
+    int? OrderRevision = null, Guid? PurchaseId = null, Guid? DeliveryId = null, Guid? PositionId = null,
+    Guid? ParcelId = null, string? InventoryId = null, Guid? OfferId = null, int? Quantity = null, string? Slots = null);
+
+internal sealed record FinancialOrderTotal(
+    string OrderId, string? Currency, decimal? KnownMerchandise, decimal? KnownSellerRevenue, decimal? KnownDiscount,
+    decimal? KnownFees, decimal? KnownPostage, decimal? KnownRefund, decimal? KnownCostOfGoods, decimal? KnownPassThrough,
+    decimal? KnownContribution, int ShippedQuantity, int ReturnedQuantity, int KnownBasisQuantity, IReadOnlyList<string> Missing);
+
+internal sealed record FinancialLayerTotal(
+    Guid PurchaseId, Guid? DeliveryId, string Currency, decimal? KnownMerchandise, decimal? KnownDiscount,
+    decimal? KnownFees, decimal? KnownCostOfGoods, decimal? KnownContribution, int ShippedQuantity,
+    int ReturnedQuantity, int KnownBasisQuantity, IReadOnlyList<string> Missing);
+
+internal sealed record FinancialCurrencyTotal(
+    string? Currency, decimal? KnownMerchandise, decimal? KnownSellerRevenue, decimal? KnownDiscount, decimal? KnownFees,
+    decimal? KnownPostage, decimal? KnownRefund, decimal? KnownCostOfGoods, decimal? KnownPassThrough,
+    decimal? KnownContribution, int IncompleteOrderCount);
+
+internal sealed record FinancialInventoryPosition(
+    Guid PurchaseId, Guid DeliveryId, string Reference, string Currency, int OriginalQuantity, int OpenQuantity,
+    decimal? OriginalItemCost, decimal? RemainingItemCost, decimal? RemainingLandedAdjustment, decimal? KnownLostAdjustment,
+    decimal? UnallocatedTransformAdjustment, bool LandedCoverageComplete, Guid? SourceDeliveryId);
+
+internal sealed record FinancialEstimate(string Currency, decimal? AskingValue, int Quantity, int UnverifiedQuantity);
+internal sealed record FinancialOrderContext(string OrderId, int Revision, bool HandedOff);
+internal sealed record FinancialAllocationReceipt(Guid DeliveryId, string Reference, int Quantity);
+internal sealed record FinancialInvoiceCandidate(
+    Guid Id, Guid PurchaseId, int PurchaseRevision, string Kind, string Currency, int ResidualMinor,
+    string Source, IReadOnlyList<FinancialAllocationReceipt> Receipts);
+
+internal sealed record FinancialReport(
+    DateOnly From, DateOnly Through, DateTime AsOf, IReadOnlyList<FinancialFact> Facts,
+    IReadOnlyList<FinancialOrderTotal> OrderTotals, IReadOnlyList<FinancialLayerTotal> PurchaseTotals,
+    IReadOnlyList<FinancialLayerTotal> BatchTotals, IReadOnlyList<FinancialCurrencyTotal> Totals,
+    IReadOnlyList<FinancialInventoryPosition> Inventory, IReadOnlyList<FinancialEstimate> Estimates,
+    IReadOnlyList<FinancialOrderContext> Orders, IReadOnlyList<FinancialInvoiceCandidate> InvoiceCandidates);
+
+internal sealed record FinancialSettlementCommand(Guid CommandId, string OrderId, int ExpectedRevision, string Kind,
+    string Currency, [property:System.Text.Json.Serialization.JsonRequired] decimal Amount,
+    DateOnly EffectiveDate, string ExternalReference, string Evidence);
+
+internal sealed record FinancialInvoiceCommand(Guid CommandId, Guid ComponentId, Guid DeliveryId, int ExpectedPurchaseRevision,
+    int AmountMinor, string Evidence);
+
+internal sealed record FinancialInvoiceClosureCommand(Guid CommandId, string ClientDigest, string InspectionEvidence);

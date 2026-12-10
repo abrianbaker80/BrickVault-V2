@@ -137,5 +137,13 @@ public sealed class InvoiceComponentTests
         await Save(Freight(empty.EntityId, 2) with { AmountMinor = 0 });
         var zero = Assert.IsType<PurchaseInvoice>((await Read(empty.EntityId)).Invoice);
         Assert.Equal(("0", "0", 1), (zero.KnownNetMinor, zero.UnappliedMinor, zero.UnknownComponentCount));
+
+        var single = await Save(purchase with { CommandId = Guid.NewGuid(), Reference = key + "-single-receipt" });
+        await Save(delivery with { CommandId = Guid.NewGuid(), PurchaseId = single.EntityId, ExpectedRevision = 1, Quantity = 2 });
+        await Save(Freight(single.EntityId, 2));
+        var applied = Assert.IsType<PurchaseInvoice>((await Read(single.EntityId)).Invoice);
+        Assert.Equal(("2648", "23"), (applied.KnownNetMinor, applied.UnappliedMinor));
+        Assert.Equal(["unclassified","freight"],applied.Components.Select(row=>row.ComponentKind));
+        Assert.Equal([(int?)23,125],applied.Components.Select(row=>row.AmountMinor));
     }
 }
