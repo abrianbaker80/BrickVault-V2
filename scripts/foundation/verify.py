@@ -74,7 +74,7 @@ class Browser:
             ),
         )
 
-    def call(self, path, method="GET", data=None, headers=None, expected=200, *, price_scale=True):
+    def call(self, path, method="GET", data=None, headers=None, expected=200, *, price_scale=True, receipt_precision=True):
         h = {"Accept": "application/json"}
         if method != "GET":
             h["Origin"] = self.s.origin
@@ -83,6 +83,8 @@ class Browser:
             h["X-Workspace-Id"] = self.lineage
             if price_scale:
                 h["X-BrickVault-Price-Scale"] = "1"
+                if receipt_precision:
+                    h["X-BrickVault-Receipt-Precision"] = "1"
         if data is not None:
             h["Content-Type"] = "application/json"
         req = urllib.request.Request(

@@ -62,7 +62,7 @@ def check_stock(client, old, verified, zero, child):
     for layer, precision in ((delivery, UNKNOWN), (child, UNKNOWN), (verified[1], "verified"), (zero[1], "invariant-zero")):
         path = f"inventory/receipt-lots/{layer}?partOuts=true"
         assert client.call(path, headers=PRECISION)["itemCostPrecision"] == precision
-    assert client.call(CURRENT, headers=M5, expected=426)["code"] == "receipt_precision_client_upgrade_required"
+    assert client.call(CURRENT, headers=M5, expected=426, receipt_precision=False)["code"] == "receipt_precision_client_upgrade_required"
     assert client.call(f"inventory/receipt-lots/{delivery}?partOuts=true", headers=M5, expected=426)["code"] == "receipt_precision_client_upgrade_required"
     rows = {i["delivery_id"]:i for i in download(client, "receipt-layers")}
     assert rows[delivery]["recorded_item_cost_minor"] == "10"
@@ -132,7 +132,7 @@ def qualify_receipt_precision(lab, port, browser_type):
         location = write(client,"locations",0,code="PRECISION-BIN",name="Fictional mixed shelf")["entityId"]
         usd = receive(client, catalog, location, "USD", "USD", 1, 100, mark=True)
         zero = receive(client, catalog, location, "ZERO", "HUF", 1, 0, old=True)
-        m5 = {p["id"]:p for p in client.call(CURRENT, headers=M5)["purchases"]}
+        m5 = {p["id"]:p for p in client.call(CURRENT, headers=M5, receipt_precision=False)["purchases"]}
         for purchase in (usd, zero):
             assert "pendingChargePrecision" not in m5[purchase[0]]
             assert "itemCostPrecision" not in m5[purchase[0]]["deliveries"][0]
