@@ -303,14 +303,15 @@ def qualify_financial_reports(lab, port, browser_type, run_tests, *, include_rec
 
         if run_tests:
             run_tests(instance,"financials")
-            final = report(client,yesterday,today)
-            verify_order_export(client,yesterday,today,final)
 
         # Clear the unattributed supplier amount against the separately marked,
         # unshipped layer to isolate the gross control from basis coverage.
+        final = report(client,yesterday,today)
+        if run_tests: verify_order_export(client,yesterday,today,final)
         remaining = next(row for row in final["invoiceCandidates"] if row["id"]==freight)
         last_allocation = {**allocation,"commandId":str(uuid4()),"deliveryId":unknown,
-                           "amountMinor":remaining["residualMinor"],"evidence":"Verified charge for the remaining original carton"}
+                           "expectedPurchaseRevision":remaining["purchaseRevision"],"amountMinor":remaining["residualMinor"],
+                           "evidence":"Verified charge for the remaining original carton"}
         client.call(ALLOCATIONS,"POST",last_allocation)
         final = report(client,yesterday,today)
         assert usd_order(final)["missing"]==[]
