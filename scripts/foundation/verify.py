@@ -1093,7 +1093,7 @@ def verify(port, *, profile="routine", projects=()):
         lab = Path(tmp)
         for source_version in range(2, CURRENT_SCHEMA):
             qualify_staged_upgrade(lab, port, source_version)
-        for project in ("fulfillment-orders", "fulfillment-custody", "fulfillment-shipping"):
+        for project in ("fulfillment-orders", "fulfillment-custody", "fulfillment-shipping", "pricing", "financials", "management-exports"):
             run_project(lab, project, port, Browser, run_workbench_tests, include_recovery=include_recovery)
         from verify_pooled_offers import qualify_set_workspace
         qualify_set_workspace(lab, port, init, Browser, run_workbench_tests, poll, include_recovery=include_recovery)

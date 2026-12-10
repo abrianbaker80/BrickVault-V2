@@ -7443,10 +7443,2826 @@
           }
         ]
       }
+    },
+    "/api/v1/financials/invoice-allocations/{commandId}": {
+      "get": {
+        "operationId": "readFinancialAllocationReceipt",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FinancialAllocationCommandReceipt"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "commandId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/financials/invoice-allocations": {
+      "post": {
+        "operationId": "recordFinancialAllocation",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FinancialAllocationCommandReceipt"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FinancialInvoiceCommand"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/financials": {
+      "get": {
+        "operationId": "readFinancialReport",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FinancialReport"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "through",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/financials/settlement": {
+      "post": {
+        "operationId": "recordFinancialSettlement",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FulfillmentReceipt"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FinancialSettlementCommand"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pricing": {
+      "get": {
+        "operationId": "listPricingLots",
+        "parameters": [
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PricingPage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pricing/lots/{bindingId}": {
+      "get": {
+        "operationId": "getPricingLotHistory",
+        "parameters": [
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "bindingId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PricingLotHistory"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pricing/rules": {
+      "get": {
+        "operationId": "listPricingRuleVersions",
+        "parameters": [
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "currency",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Z]{3}$"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PricingRuleHistory"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "savePricingRule",
+        "parameters": [
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PricingRuleCommand"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PricingRule"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pricing/lots/{bindingId}/controls": {
+      "post": {
+        "operationId": "savePricingControl",
+        "parameters": [
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "bindingId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PricingControlCommand"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PricingControl"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pricing/lots/{bindingId}/refresh": {
+      "post": {
+        "operationId": "refreshPricingGuide",
+        "parameters": [
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "bindingId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PricingRefreshCommand"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PricingGuideAttempt"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pricing/batches": {
+      "post": {
+        "operationId": "previewPricingBatch",
+        "parameters": [
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PricingPreviewCommand"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PricingBatch"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pricing/batches/{batchId}": {
+      "get": {
+        "operationId": "getPricingBatch",
+        "parameters": [
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "batchId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PricingBatch"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pricing/batches/{batchId}/send": {
+      "post": {
+        "operationId": "sendPricingBatch",
+        "parameters": [
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "batchId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PricingSendCommand"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PricingBatch"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/financial-exports/{scope}": {
+      "get": {
+        "operationId": "downloadManagementExport",
+        "description": "Download current stock or inclusive UTC-effective order facts. Each CSV includes its snapshot, per-currency known totals and missing counts.",
+        "responses": {
+          "200": {
+            "description": "CSV attachment",
+            "content": {
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "offers",
+                "offer-backing",
+                "receipt-layers",
+                "positions",
+                "orders"
+              ]
+            }
+          },
+          {
+            "name": "workspaceId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "through",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          }
+        ]
+      }
     }
   },
   "components": {
     "schemas": {
+      "FinancialAllocationCommandReceipt": {
+        "type": "object",
+        "properties": {
+          "commandId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "entityId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "financial-invoice-allocation"
+            ]
+          },
+          "correlationId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "commandId",
+          "entityId",
+          "revision",
+          "kind",
+          "correlationId"
+        ],
+        "additionalProperties": false
+      },
+      "FinancialInvoiceCommand": {
+        "type": "object",
+        "properties": {
+          "commandId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "componentId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "deliveryId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "expectedPurchaseRevision": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "amountMinor": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "evidence": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "commandId",
+          "componentId",
+          "deliveryId",
+          "expectedPurchaseRevision",
+          "amountMinor",
+          "evidence"
+        ],
+        "additionalProperties": false
+      },
+      "FinancialInvoiceCandidate": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "purchaseId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "purchaseRevision": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "residualMinor": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "source": {
+            "type": "string"
+          },
+          "receipts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FinancialAllocationReceipt"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "purchaseId",
+          "purchaseRevision",
+          "kind",
+          "currency",
+          "residualMinor",
+          "source",
+          "receipts"
+        ],
+        "additionalProperties": false
+      },
+      "FinancialAllocationReceipt": {
+        "type": "object",
+        "properties": {
+          "deliveryId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "reference": {
+            "type": "string"
+          },
+          "quantity": {
+            "type": "integer",
+            "format": "int32"
+          }
+        },
+        "required": [
+          "deliveryId",
+          "reference",
+          "quantity"
+        ],
+        "additionalProperties": false
+      },
+      "FinancialFact": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "basis": {
+            "type": "string"
+          },
+          "occurredAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "dateBasis": {
+            "type": "string"
+          },
+          "currency": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "amount": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "evidenceId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "evidence": {
+            "type": "string"
+          },
+          "externalReference": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "orderId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "orderRevision": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "purchaseId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "deliveryId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "positionId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "parcelId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "inventoryId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "offerId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "quantity": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "slots": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "basis",
+          "occurredAt",
+          "dateBasis",
+          "currency",
+          "amount",
+          "evidenceId",
+          "evidence",
+          "externalReference",
+          "orderId",
+          "orderRevision",
+          "purchaseId",
+          "deliveryId",
+          "positionId",
+          "parcelId",
+          "inventoryId",
+          "offerId",
+          "quantity",
+          "slots"
+        ],
+        "additionalProperties": false
+      },
+      "FinancialOrderTotal": {
+        "type": "object",
+        "properties": {
+          "orderId": {
+            "type": "string"
+          },
+          "currency": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "knownMerchandise": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "knownSellerRevenue": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "knownDiscount": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "knownFees": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "knownPostage": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "knownRefund": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "knownCostOfGoods": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "knownPassThrough": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "knownContribution": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "shippedQuantity": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "returnedQuantity": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "knownBasisQuantity": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "missing": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "orderId",
+          "currency",
+          "knownMerchandise",
+          "knownSellerRevenue",
+          "knownDiscount",
+          "knownFees",
+          "knownPostage",
+          "knownRefund",
+          "knownCostOfGoods",
+          "knownPassThrough",
+          "knownContribution",
+          "shippedQuantity",
+          "returnedQuantity",
+          "knownBasisQuantity",
+          "missing"
+        ],
+        "additionalProperties": false
+      },
+      "FinancialLayerTotal": {
+        "type": "object",
+        "properties": {
+          "purchaseId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "deliveryId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "knownMerchandise": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "knownDiscount": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "knownFees": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "knownCostOfGoods": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "knownContribution": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "shippedQuantity": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "returnedQuantity": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "knownBasisQuantity": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "missing": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "purchaseId",
+          "deliveryId",
+          "currency",
+          "knownMerchandise",
+          "knownDiscount",
+          "knownFees",
+          "knownCostOfGoods",
+          "knownContribution",
+          "shippedQuantity",
+          "returnedQuantity",
+          "knownBasisQuantity",
+          "missing"
+        ],
+        "additionalProperties": false
+      },
+      "FinancialCurrencyTotal": {
+        "type": "object",
+        "properties": {
+          "currency": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "knownMerchandise": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "knownSellerRevenue": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "knownDiscount": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "knownFees": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "knownPostage": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "knownRefund": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "knownCostOfGoods": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "knownPassThrough": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "knownContribution": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "incompleteOrderCount": {
+            "type": "integer",
+            "format": "int32"
+          }
+        },
+        "required": [
+          "currency",
+          "knownMerchandise",
+          "knownSellerRevenue",
+          "knownDiscount",
+          "knownFees",
+          "knownPostage",
+          "knownRefund",
+          "knownCostOfGoods",
+          "knownPassThrough",
+          "knownContribution",
+          "incompleteOrderCount"
+        ],
+        "additionalProperties": false
+      },
+      "FinancialInventoryPosition": {
+        "type": "object",
+        "properties": {
+          "purchaseId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "deliveryId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "reference": {
+            "type": "string"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "originalQuantity": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "openQuantity": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "originalItemCost": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "remainingItemCost": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "remainingLandedAdjustment": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "knownLostAdjustment": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "unallocatedTransformAdjustment": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "landedCoverageComplete": {
+            "type": "boolean"
+          },
+          "sourceDeliveryId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "purchaseId",
+          "deliveryId",
+          "reference",
+          "currency",
+          "originalQuantity",
+          "openQuantity",
+          "originalItemCost",
+          "remainingItemCost",
+          "remainingLandedAdjustment",
+          "knownLostAdjustment",
+          "unallocatedTransformAdjustment",
+          "landedCoverageComplete",
+          "sourceDeliveryId"
+        ],
+        "additionalProperties": false
+      },
+      "FinancialEstimate": {
+        "type": "object",
+        "properties": {
+          "currency": {
+            "type": "string"
+          },
+          "askingValue": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "quantity": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "unverifiedQuantity": {
+            "type": "integer",
+            "format": "int32"
+          }
+        },
+        "required": [
+          "currency",
+          "askingValue",
+          "quantity",
+          "unverifiedQuantity"
+        ],
+        "additionalProperties": false
+      },
+      "FinancialOrderContext": {
+        "type": "object",
+        "properties": {
+          "orderId": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "handedOff": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "orderId",
+          "revision",
+          "handedOff"
+        ],
+        "additionalProperties": false
+      },
+      "FinancialReport": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "string",
+            "format": "date"
+          },
+          "through": {
+            "type": "string",
+            "format": "date"
+          },
+          "asOf": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "facts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FinancialFact"
+            }
+          },
+          "orderTotals": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FinancialOrderTotal"
+            }
+          },
+          "purchaseTotals": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FinancialLayerTotal"
+            }
+          },
+          "batchTotals": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FinancialLayerTotal"
+            }
+          },
+          "totals": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FinancialCurrencyTotal"
+            }
+          },
+          "inventory": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FinancialInventoryPosition"
+            }
+          },
+          "estimates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FinancialEstimate"
+            }
+          },
+          "orders": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FinancialOrderContext"
+            }
+          },
+          "invoiceCandidates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FinancialInvoiceCandidate"
+            }
+          }
+        },
+        "required": [
+          "from",
+          "through",
+          "asOf",
+          "facts",
+          "orderTotals",
+          "purchaseTotals",
+          "batchTotals",
+          "totals",
+          "inventory",
+          "estimates",
+          "orders",
+          "invoiceCandidates"
+        ],
+        "additionalProperties": false
+      },
+      "FinancialSettlementCommand": {
+        "type": "object",
+        "properties": {
+          "commandId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "orderId": {
+            "type": "string"
+          },
+          "expectedRevision": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "amount": {
+            "type": "number"
+          },
+          "effectiveDate": {
+            "type": "string",
+            "format": "date"
+          },
+          "externalReference": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "commandId",
+          "orderId",
+          "expectedRevision",
+          "kind",
+          "currency",
+          "amount",
+          "effectiveDate",
+          "externalReference",
+          "evidence"
+        ],
+        "additionalProperties": false
+      },
+      "PricingMoney": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "currency",
+          "scale",
+          "minor"
+        ],
+        "properties": {
+          "currency": {
+            "type": "string",
+            "pattern": "^[A-Z]{3}$"
+          },
+          "scale": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4
+          },
+          "minor": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          }
+        },
+        "description": "Integer minor units in the stated currency. Existing recorded offers and observed simulator amounts retain their original currencies."
+      },
+      "PricingRuleCommand": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "commandId",
+          "currency",
+          "expectedRevision",
+          "guideType",
+          "statistic",
+          "multiplierBasisPoints",
+          "maxAgeHours",
+          "reason"
+        ],
+        "properties": {
+          "commandId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "currency": {
+            "type": "string",
+            "pattern": "^[A-Z]{3}$"
+          },
+          "expectedRevision": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "guideType": {
+            "type": "string",
+            "enum": [
+              "sold",
+              "stock"
+            ]
+          },
+          "statistic": {
+            "type": "string",
+            "enum": [
+              "minimum",
+              "maximum",
+              "average",
+              "quantity-weighted"
+            ]
+          },
+          "multiplierBasisPoints": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100000
+          },
+          "maxAgeHours": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8760
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        }
+      },
+      "PricingRule": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "currency",
+          "revision",
+          "guideType",
+          "statistic",
+          "multiplierBasisPoints",
+          "maxAgeHours",
+          "rounding",
+          "reason",
+          "recordedAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "currency": {
+            "type": "string",
+            "pattern": "^[A-Z]{3}$"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "guideType": {
+            "type": "string",
+            "enum": [
+              "sold",
+              "stock"
+            ]
+          },
+          "statistic": {
+            "type": "string",
+            "enum": [
+              "minimum",
+              "maximum",
+              "average",
+              "quantity-weighted"
+            ]
+          },
+          "multiplierBasisPoints": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100000
+          },
+          "maxAgeHours": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8760
+          },
+          "rounding": {
+            "type": "string",
+            "enum": [
+              "half-away-from-zero"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "recordedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "PricingRuleHistory": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/PricingRule"
+        },
+        "maxItems": 50
+      },
+      "PricingControlCommand": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "commandId",
+          "expectedRevision",
+          "overrideMinor",
+          "locked",
+          "reason"
+        ],
+        "properties": {
+          "commandId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "expectedRevision": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "overrideMinor": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2147483647
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "locked": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        }
+      },
+      "PricingControl": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "bindingId",
+          "revision",
+          "override",
+          "locked",
+          "reason",
+          "recordedAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "bindingId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "override": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PricingMoney"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "locked": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "recordedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "PricingLotIdentity": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "bindingId",
+          "offerId",
+          "inventoryId",
+          "itemType",
+          "itemNumber",
+          "condition",
+          "colorId",
+          "completeness",
+          "setContents",
+          "currency",
+          "scale"
+        ],
+        "properties": {
+          "bindingId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "offerId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "inventoryId": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "itemType": {
+            "type": "string"
+          },
+          "itemNumber": {
+            "type": "string"
+          },
+          "condition": {
+            "type": "string",
+            "enum": [
+              "N",
+              "U"
+            ]
+          },
+          "colorId": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "completeness": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "setContents": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SetContents"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "currency": {
+            "type": "string",
+            "pattern": "^[A-Z]{3}$"
+          },
+          "scale": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4
+          }
+        }
+      },
+      "PricingGuideScope": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "source",
+          "itemType",
+          "itemNumber",
+          "condition",
+          "colorId",
+          "guideType",
+          "currency",
+          "coverage"
+        ],
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "bricklink-simulator"
+            ]
+          },
+          "itemType": {
+            "type": "string"
+          },
+          "itemNumber": {
+            "type": "string"
+          },
+          "condition": {
+            "type": "string",
+            "enum": [
+              "N",
+              "U"
+            ]
+          },
+          "colorId": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "guideType": {
+            "type": "string",
+            "enum": [
+              "sold",
+              "stock"
+            ]
+          },
+          "currency": {
+            "type": "string",
+            "pattern": "^[A-Z]{3}$"
+          },
+          "coverage": {
+            "type": "string",
+            "enum": [
+              "item-condition-color",
+              "set-completeness-box-instructions-unspecified"
+            ]
+          }
+        }
+      },
+      "PricingGuideEvidence": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "minimum",
+          "maximum",
+          "average",
+          "quantityWeighted",
+          "sampleCount",
+          "quantity"
+        ],
+        "properties": {
+          "minimum": {
+            "type": "string",
+            "pattern": "^([0-9]+(\\.[0-9]*)?|\\.[0-9]+)$",
+            "maxLength": 20
+          },
+          "maximum": {
+            "type": "string",
+            "pattern": "^([0-9]+(\\.[0-9]*)?|\\.[0-9]+)$",
+            "maxLength": 20
+          },
+          "average": {
+            "type": "string",
+            "pattern": "^([0-9]+(\\.[0-9]*)?|\\.[0-9]+)$",
+            "maxLength": 20
+          },
+          "quantityWeighted": {
+            "type": "string",
+            "pattern": "^([0-9]+(\\.[0-9]*)?|\\.[0-9]+)$",
+            "maxLength": 20
+          },
+          "sampleCount": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "quantity": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          }
+        }
+      },
+      "PricingGuideAttempt": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "bindingId",
+          "ruleId",
+          "scope",
+          "status",
+          "evidence",
+          "failure",
+          "attemptedAt",
+          "finishedAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "bindingId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "ruleId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/PricingGuideScope"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "attempted",
+              "observed",
+              "unavailable",
+              "failed",
+              "interrupted"
+            ]
+          },
+          "evidence": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PricingGuideEvidence"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "failure": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "attemptedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "finishedAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "PricingRefreshCommand": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "commandId",
+          "ruleId"
+        ],
+        "properties": {
+          "commandId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "ruleId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "PricingObservation": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "price",
+          "observedAt",
+          "source"
+        ],
+        "properties": {
+          "price": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PricingMoney"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "observedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "publication-read",
+              "inventory-sweep",
+              "binding-observation"
+            ]
+          }
+        }
+      },
+      "PricingConfirmation": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "price",
+          "intentId",
+          "attemptId",
+          "revision",
+          "confirmedAt"
+        ],
+        "properties": {
+          "price": {
+            "$ref": "#/components/schemas/PricingMoney"
+          },
+          "intentId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "attemptId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "confirmedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "PricingRecommendation": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "price",
+          "source",
+          "decisionId",
+          "guideAttemptId",
+          "validUntil",
+          "inputValue"
+        ],
+        "properties": {
+          "price": {
+            "$ref": "#/components/schemas/PricingMoney"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "manual-override",
+              "guide-rule"
+            ]
+          },
+          "decisionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "guideAttemptId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "validUntil": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "inputValue": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^([0-9]+(\\.[0-9]*)?|\\.[0-9]+)$",
+                "maxLength": 20
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "PricingLot": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "lot",
+          "current",
+          "originalOffer",
+          "control",
+          "rule",
+          "lastGuideAttempt",
+          "lastKnownGuide",
+          "recommendation",
+          "observed",
+          "confirmed",
+          "locations",
+          "reasons"
+        ],
+        "properties": {
+          "lot": {
+            "$ref": "#/components/schemas/PricingLotIdentity"
+          },
+          "current": {
+            "type": "boolean"
+          },
+          "originalOffer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PricingMoney"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "control": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PricingControl"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rule": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PricingRule"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "lastGuideAttempt": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PricingGuideAttempt"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "lastKnownGuide": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PricingGuideAttempt"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "recommendation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PricingRecommendation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "observed": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PricingObservation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "confirmed": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PricingConfirmation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "locations": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "reasons": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "PricingPreviewCommand": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "commandId",
+          "bindingIds"
+        ],
+        "properties": {
+          "commandId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "bindingIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "minItems": 1,
+            "maxItems": 50,
+            "uniqueItems": true
+          }
+        }
+      },
+      "PricingSendCommand": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "commandId",
+          "token",
+          "reason"
+        ],
+        "properties": {
+          "commandId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "token": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        }
+      },
+      "PricingLine": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "bindingId",
+          "snapshot",
+          "state",
+          "reason",
+          "intentId",
+          "publicationRevision",
+          "attemptId",
+          "confirmation"
+        ],
+        "properties": {
+          "bindingId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "snapshot": {
+            "$ref": "#/components/schemas/PricingLot"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "preview",
+              "blocked",
+              "queued",
+              "dispatching",
+              "confirmed",
+              "rejected",
+              "uncertain",
+              "observed-converged",
+              "superseded",
+              "cancelled"
+            ]
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "intentId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "publicationRevision": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2147483647
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "attemptId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "confirmation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PricingConfirmation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "PricingBatchSummary": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "createdAt",
+          "selectedCount",
+          "sentAt",
+          "authorizedCount",
+          "confirmedCount"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "selectedCount": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50
+          },
+          "sentAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "authorizedCount": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 50
+          },
+          "confirmedCount": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 50
+          }
+        }
+      },
+      "PricingBatch": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "token",
+          "createdAt",
+          "sendCommandId",
+          "sentAt",
+          "sendReason",
+          "lines"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "token": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "sendCommandId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sentAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sendReason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PricingLine"
+            },
+            "minItems": 1,
+            "maxItems": 50
+          }
+        }
+      },
+      "PricingPage": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "asOf",
+          "rules",
+          "lots",
+          "nextAfter",
+          "recentBatches"
+        ],
+        "properties": {
+          "asOf": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "rules": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PricingRule"
+            }
+          },
+          "lots": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PricingLot"
+            },
+            "maxItems": 50
+          },
+          "nextAfter": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "recentBatches": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PricingBatchSummary"
+            },
+            "maxItems": 25
+          }
+        }
+      },
+      "PricingHistoryEvent": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "recordedAt",
+          "kind",
+          "control",
+          "guide",
+          "batchLine"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "recordedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "control",
+              "guide",
+              "batch"
+            ]
+          },
+          "control": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PricingControl"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "guide": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PricingGuideAttempt"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "batchLine": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PricingLine"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "PricingLotHistory": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "asOf",
+          "lot",
+          "events",
+          "nextBefore"
+        ],
+        "properties": {
+          "asOf": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "lot": {
+            "$ref": "#/components/schemas/PricingLot"
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PricingHistoryEvent"
+            },
+            "maxItems": 50
+          },
+          "nextBefore": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
       "PublicationTier": {
         "type": "object",
         "required": [
@@ -21917,6 +24733,16 @@
           "action"
         ],
         "properties": {
+          "basisMode": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "fifo",
+              null
+            ]
+          },
           "commandId": {
             "type": "string",
             "format": "uuid"
@@ -22055,7 +24881,7 @@
           },
           "kind": {
             "type": "string",
-            "pattern": "^fulfillment-"
+            "pattern": "^(fulfillment-|financial-settlement$)"
           },
           "correlationId": {
             "type": "string",

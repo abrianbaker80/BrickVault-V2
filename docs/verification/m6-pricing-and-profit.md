@@ -1,0 +1,39 @@
+# Pricing, profit and exports
+
+## Review or change a price
+
+Open **Pricing**. Under **Currency pricing rules**, choose the currency, sold or current-stock guide, statistic, multiplier and maximum age. Save a reason with each rule version. A lot shows its original offer price, latest observed listing price, proposed price and last price confirmed by publication readback. Each amount carries its own currency.
+
+Open a lot and choose **Refresh price guide**. Check the sample size, quantity and date. A failed refresh retains the last successful observation and its age. A set's box, instructions and completeness can affect comparability. The published guide groups records by item, condition, color, guide type and currency. An operator can record a manual price or lock a lot. [BrickLink price-guide resource](https://static.bricklink.com/alpha/default/api_wiki.html#get-price-guide)
+
+Select lots and choose **Preview selected prices**. Check each row and enter a reason before choosing **Authorize selected prices**. The batch retains the selected offers, decision revisions and proposed amounts. Reopen it to see which lots reached the simulator, which were confirmed by readback and which need another review. Follow an uncertain attempt into **Publication** to inspect the store evidence.
+
+## Reconcile a purchase or order
+
+Open **Profitability**, set the inclusive UTC dates and choose **Apply dates**. Open an order to trace its merchandise, discounts, fees, postage, refunds and cost of goods in each currency. Seller revenue, pass-through amounts, known contribution and missing evidence have separate fields. A zero fee supported by an external statement counts as known. An absent fee leaves the result incomplete.
+
+Identifiable units carry the cost of their source receipt at carrier handoff. When units in the same bin are genuinely indistinguishable, choose **Indistinguishable mixed-bin stock · FIFO** during picking and record what you observed. The cost assignment uses an eligible receipt and keeps that evidence. An inspected return restores the applicable original basis.
+
+A late supplier charge or discount has a dated record of its own. For example, if four of ten identical units have shipped, an additional ten dollars of freight assigns four dollars to sold cost and six dollars to remaining stock. Purchase shares of shared order fees and discounts follow merchandise sales within the same currency. Review unmatched entries and unclassified charges before treating a result as complete. [Cost decisions](../architecture/DECISIONS.md)
+
+**Inventory** shows remaining receipt basis and estimated asking value at the current snapshot time. The report date range selects financial activity by its stated event date.
+
+## Reconcile a CSV
+
+Open **Data exports** and select the required records.
+
+| File | One detail row represents | How to trace it |
+|---|---|---|
+| Sale offers | One local offer | The draft price and backed units give the known draft value. A confirmed simulator price has its own currency, time, publication request and attempt. |
+| Offer backing | One contribution to an offer from a position | Join its offer ID to Sale offers and its delivery and position IDs to Receipt layers and Bin positions. |
+| Receipt layers | One original receipt or part-out output | Trace purchase, parent transformation, unplaced units, custody, shipments, remaining item basis and landed adjustments. |
+| Bin positions | One occupied physical position | Trace the bin, receipt, backing, holds, reservations and quarantine. Some columns refer to the same units. |
+| Order financials | One order and currency with activity during the chosen dates | Open that order and date range in Profitability. An incomplete order has a missing-evidence field and an empty realized-profit cell. |
+
+Use `detail` rows for analysis. For each currency, sum each additive column and compare it with its `known_total`. Count empty detail cells and compare with `missing_count`. Zero is a recorded number. An empty amount means the file has no numeric value for that field. Unit prices and IDs have no sum. A file with no records contains controls showing a zero row count. Stock monetary columns ending in `_minor` use the recorded currency scale. Order financial amounts use decimal currency units.
+
+Each stock file carries its own database snapshot time. If stock activity continues between downloads, account for intervening changes when comparing the files. Order exports and the Profitability screen use the same calculations.
+
+## Qualification
+
+Use `python scripts/foundation/manage.py verify --profile focused --project pricing`, `--project financials` or `--project management-exports` for the affected workflow. Shared changes receive full product verification before merge. The major milestone profile adds recovery checks. Isolated tests use fictional purchases and a loopback BrickLink simulator. [M6 issue and checkpoint evidence](https://github.com/abrianbaker80/BrickVault-V2/issues/88) · [Feature matrix](../architecture/FEATURE_MATRIX.md)

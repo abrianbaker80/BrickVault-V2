@@ -1,5 +1,11 @@
 # Changelog
 
+## M6 pricing and profitability
+
+- Workbench records versioned currency rules, dated price-guide observations, manual prices and locks. An operator can preview selected lots and trace each authorized simulator price change to its publication result.
+- Profitability traces merchandise, landed cost, fees, postage and refunds to dated evidence. It shows known cost coverage, purchase shares, remaining stock and estimates by currency.
+- Data exports provide separate CSVs for offers, backing, receipt layers, bin positions and order financials. Each file includes control totals and missing-value counts. [Pricing, profit and exports](docs/verification/m6-pricing-and-profit.md)
+
 ## M5 order fulfillment
 
 - The Orders workspace shows the next action, shortages, buyer terms and destination changes. Single-order picking records the confirmed bin, item, tote and receipt layer. Packing confirms the parcel contents independently.

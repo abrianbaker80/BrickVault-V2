@@ -7,6 +7,9 @@ import activity from 'lucide-static/icons/clipboard-list.svg?raw'
 import intake from 'lucide-static/icons/package-open.svg?raw'
 import store from 'lucide-static/icons/store.svg?raw'
 import listChecks from 'lucide-static/icons/list-checks.svg?raw'
+import tags from 'lucide-static/icons/tags.svg?raw'
+import chart from 'lucide-static/icons/chart-no-axes-combined.svg?raw'
+import download from 'lucide-static/icons/download.svg?raw'
 import brand from './assets/brand.webp'
 import Register from './Register.vue'
 import Activity from './Activity.vue'
@@ -32,6 +35,9 @@ const CustomerDemand = defineAsyncComponent(() => import('./CustomerDemand.vue')
 const FulfillmentOrders = defineAsyncComponent(() => import('./FulfillmentOrders.vue'))
 const FulfillmentCustody = defineAsyncComponent(() => import('./FulfillmentCustody.vue'))
 const FulfillmentShipping = defineAsyncComponent(() => import('./FulfillmentShipping.vue'))
+const Pricing = defineAsyncComponent(() => import('./Pricing.vue'))
+const Financials = defineAsyncComponent(() => import('./Financials.vue'))
+const ManagementExports = defineAsyncComponent(() => import('./ManagementExports.vue'))
 const pages = {
   fulfillment: { title: 'Orders', icon: listChecks, description: 'Review orders, pick reserved stock and prepare parcels for handoff.' },
   catalog: { title: 'Catalog', icon: boxes, description: 'Inspect item identity, source rights and catalog mappings.' },
@@ -40,6 +46,9 @@ const pages = {
   receiving: { title: 'Receiving', icon: intake, description: 'Receive deliveries, confirm bin counts and prepare unpublished offers.' },
   observations: { title: 'BrickLink inventory', icon: store, description: 'Review lot observations from the simulated BrickLink store.' },
   'order-discovery': { title: 'Order discovery', icon: listChecks, description: 'Review received order IDs discovered in the simulated BrickLink store.' },
+  pricing: { title: 'Pricing', icon: tags, description: 'Review market observations, price rules and the selected lots in each price change.' },
+  financials: { title: 'Profitability', icon: chart, description: 'Reconcile merchandise, expenses and receipt-layer costs by currency and effective date.' },
+  exports: { title: 'Data exports', icon: download, description: 'Download reconcilable stock and order records as CSV.' },
   activity: { title: 'Activity', icon: activity, description: 'Trace recorded changes and check background work.' }
 }
 type Page = keyof typeof pages
@@ -51,6 +60,8 @@ const route = () => {
   if (hash === 'locations' || hash.startsWith('locations/')) return 'locations'
   if (hash === 'observations' || hash.startsWith('observations/')) return 'observations'
   if (hash === 'order-discovery' || hash.startsWith('order-discovery/')) return 'order-discovery'
+  if (hash === 'pricing' || hash.startsWith('pricing/')) return 'pricing'
+  if (hash === 'financials' || hash === 'exports') return hash
   return hash === 'activity' ? hash : 'catalog'
 }
 const page = ref<Page>(route())
@@ -239,7 +250,14 @@ function openForm() {
                 <small>Command {{ item.commandId }}</small></div>
             </li></ul>
           </section>
-          <template v-if="page === 'fulfillment'">
+          <Pricing v-if="page === 'pricing'" :key="session.workspaceId" :workspace-id="session.workspaceId"
+            :batch-id="hash.startsWith('#pricing/batches/') ? hash.slice('#pricing/batches/'.length) : undefined"
+            :binding-id="hash.startsWith('#pricing/lots/') ? hash.slice('#pricing/lots/'.length) : undefined"
+            :csrf="session.csrfToken" :enabled="canCreate" :refresh-key="ownershipRefresh" @failure="expired" />
+          <Financials v-else-if="page === 'financials'" :key="session.workspaceId" :workspace-id="session.workspaceId"
+            :csrf="session.csrfToken" :enabled="canCreate" :refresh-key="ownershipRefresh" @failure="expired" />
+          <ManagementExports v-else-if="page === 'exports'" :key="session.workspaceId" :workspace-id="session.workspaceId" />
+          <template v-else-if="page === 'fulfillment'">
             <FulfillmentCustody v-if="fulfillmentRoute?.[2] === 'custody'" :key="session.workspaceId + hash"
               :workspace-id="session.workspaceId" :order-id="fulfillmentRoute[1]" :enabled="canCreate" :refresh-key="ownershipRefresh" :csrf="session.csrfToken" @failure="expired" />
             <FulfillmentShipping v-else-if="fulfillmentRoute?.[2] === 'shipping'" :key="session.workspaceId + hash"

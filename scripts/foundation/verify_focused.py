@@ -37,6 +37,14 @@ def seed_order_collection_hold(client):
 def run_project(lab, project, port, browser, run_tests, *, include_recovery=False):
     from verify_lot_ownership import qualify_lot_workspace, signed_in
 
+    if project == "pricing":
+        from verify_pricing import qualify_pricing
+        qualify_pricing(lab, port, browser, run_tests, include_recovery=include_recovery)
+        return
+    if project == "financials":
+        from verify_financial_reports import qualify_financial_reports
+        qualify_financial_reports(lab, port, browser, run_tests, include_recovery=include_recovery)
+        return
     if project == "fulfillment-orders":
         from verify_fulfillment_orders import qualify_fulfillment_orders
         qualify_fulfillment_orders(lab, port, browser, run_tests)
@@ -69,6 +77,10 @@ def run_project(lab, project, port, browser, run_tests, *, include_recovery=Fals
         return
 
     with isolated_instance(lab, project, port) as instance:
+        if project == "management-exports":
+            from verify_management_exports import qualify_exports
+            qualify_exports(instance, browser, run_tests)
+            return
         if project == "set-stock":
             run_tests(instance, project)
             return

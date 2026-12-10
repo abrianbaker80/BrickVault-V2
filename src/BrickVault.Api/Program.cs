@@ -499,6 +499,22 @@ try
         if (!supportsInvoices && diagnostic.Kind == "invoice-component") throw PurchaseInvoices.Upgrade();
         return diagnostic;
     });
+    PricingRoutes.Map(api, new Pricing(db));
+    FinancialRoutes.Map(api, new FinancialReports(db),
+        (context, write, ct) => Save(context, write, ct), (context, write, ct) => Save(context, write, ct));
+    var managementExports = new ManagementExports(db);
+    api.MapGet("/financial-exports/{scope}", (string scope, Guid? workspaceId, DateOnly? from, DateOnly? through,
+        HttpContext http, CancellationToken ct) =>
+    {
+        var session = (Session)http.Items[typeof(Session)]!;
+        if (workspaceId != session.WorkspaceId)
+            throw new Fault(409,"workspace_mismatch","Open the export from its original workspace.");
+        if (http.Request.Headers.ContainsKey("X-Workspace-Id")) session.RequireWorkspace(http.Request.Headers);
+        foreach (var field in http.Request.Query)
+            if (field.Value.Count != 1 || field.Key is not ("workspaceId" or "from" or "through"))
+                throw new Fault(400,"invalid_export_scope","Use the export controls to select the scope and dates.");
+        return managementExports.Download(scope,from,through,ct);
+    });
     api.MapGet("/export", async (HttpContext c, CancellationToken ct) =>
     {
         if (c.Request.Query.Count != 1 || c.Request.Query["scope"].Count != 1 || c.Request.Query["scope"][0] != "reference")
