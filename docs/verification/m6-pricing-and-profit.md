@@ -10,7 +10,7 @@ Select lots and choose **Preview selected prices**. Check each row and enter a r
 
 ## Reconcile a purchase or order
 
-Open **Profitability**, set the inclusive UTC dates and choose **Apply dates**. The order CSV link uses the dates of the displayed report. Open an order to trace its merchandise, discounts, fees, postage, refunds and cost of goods in each currency. Seller revenue, pass-through amounts, known contribution and missing evidence have separate fields. A zero fee supported by an external statement counts as known. An absent fee leaves the result incomplete.
+Open **Profitability**, set the inclusive UTC dates and choose **Apply dates**. The order CSV link uses the dates of the displayed report. Open an order to trace its merchandise, discounts, fees, postage, refunds and cost of goods in each currency. Seller revenue, pass-through amounts, known contribution and missing evidence have separate fields. A zero fee supported by an external statement counts as known. An absent fee leaves the result incomplete. A recorded fee proves the observed entry. Use the original statement to check whether all fees were entered. Purchases and Batches show unmatched order and supplier amounts separately, with a link to each group of supporting entries.
 
 Identifiable units carry the cost of their source receipt at carrier handoff. When units in the same bin are genuinely indistinguishable, choose **Indistinguishable mixed-bin stock · FIFO** during picking and record what you observed. The cost assignment uses an eligible receipt and keeps that evidence. An inspected return restores the applicable original basis.
 

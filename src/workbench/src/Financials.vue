@@ -27,24 +27,41 @@ const scope = computed(() => report.value?.orders.find(row => row.orderId === se
 const exportLink = computed(() => report.value && '/api/v1/financial-exports/orders?' + new URLSearchParams({
   workspaceId: props.workspaceId, from: report.value.from, through: report.value.through
 }))
-const evidence = computed(() => (report.value?.facts ?? []).filter(row => selection.value === '' || row.orderId === selection.value))
+type Fact = Report['facts'][number]
+type UnassignedGroup = { source: string; currency: string | null; count: number; unknown: number; amount: string | null }
+const groupFilter = ref<{ key: string; batches: boolean }>()
+const groupKey = (row: Fact) => (row.orderId === null ? 'Supplier' : 'Order') + '|' + (row.currency ?? '')
+function unassigned(row: Fact, batches: boolean) {
+  return row.basis === 'unallocated' || (batches && row.basis === 'allocated' && row.deliveryId === null)
+}
+const evidence = computed(() => (report.value?.facts ?? []).filter(row => {
+  const group = groupFilter.value
+  if (group) return unassigned(row, group.batches) && groupKey(row) === group.key
+  return selection.value === '' || row.orderId === selection.value
+}))
+function inspectGroup(key: string) {
+  groupFilter.value = { key, batches: panel.value === 'batches' }
+  selection.value = ''
+  panel.value = 'evidence'
+}
 const residuals = computed(() => {
-  const grouped = new Map<string, { count: number; amount: string | null }>()
+  const grouped = new Map<string, UnassignedGroup>()
   for (const row of report.value?.facts ?? []) {
-    const batchWide = panel.value === 'batches' && row.basis === 'allocated' && row.deliveryId === null
-    if (row.basis !== 'unallocated' && !batchWide) continue
-    const currency = row.currency || 'Unknown'
-    const group = grouped.get(currency) ?? { count: 0, amount: null }
+    if (!unassigned(row, panel.value === 'batches')) continue
+    const key = groupKey(row)
+    const group = grouped.get(key) ?? { source: row.orderId === null ? 'Supplier' : 'Order',
+      currency: row.currency, count: 0, unknown: 0, amount: null }
     group.count++
-    if (row.amount !== null) group.amount = addFinancialAmounts(group.amount ?? '0', row.amount)
-    grouped.set(currency,group)
+    if (row.amount === null) group.unknown++
+    else group.amount = addFinancialAmounts(group.amount ?? '0', row.amount)
+    grouped.set(key, group)
   }
   return [...grouped.entries()]
 })
 const layerRows = computed(() => panel.value === 'purchases' ? report.value?.purchaseTotals : report.value?.batchTotals)
 const word = (key: string) => key.replaceAll('-', ' ')
 const date = (value: string) => new Date(value).toISOString().replace('T',' ').slice(0,16) + ' UTC'
-const filterOrders = (orderId: string) => { selection.value = orderId; panel.value = 'evidence' }
+const filterOrders = (orderId: string) => { groupFilter.value = undefined; selection.value = orderId; panel.value = 'evidence' }
 
 watch([() => props.workspaceId, () => props.refreshKey, range, refresh], async (_, __, cleanup) => {
   let active = true
@@ -119,10 +136,10 @@ watch([() => props.workspaceId, () => props.refreshKey, range, refresh], async (
         <p class="finance-note">Order-level amounts without a qualifying allocation appear in order evidence.</p>
         <div v-if="residuals.length" class="finance-note">
           <h3>Unattributed amounts</h3>
-          <p v-for="[currency,entry] in residuals" :key="currency">
-            {{ money(entry.amount,currency) }} · {{ entry.count }} evidence entries
+          <p v-for="[key,entry] in residuals" :key="key">
+            <button type="button" @click="inspectGroup(key)">{{ entry.source }} · {{ entry.currency || 'Currency unknown' }}</button>
+            Known amount {{ money(entry.amount,entry.currency) }} · {{ entry.count }} entries · {{ entry.unknown }} with unknown amounts
           </p>
-          <button type="button" @click="selection = ''; panel = 'evidence'">Review unassigned evidence</button>
         </div>
         <div v-if="layerRows?.length" class="finance-table">
           <table>
@@ -177,7 +194,8 @@ watch([() => props.workspaceId, () => props.refreshKey, range, refresh], async (
 
       <section v-if="panel === 'evidence'" class="panel">
         <header class="panel-head"><h2>Financial evidence</h2>
-          <label>Order <select v-model="selection"><option value="">All records</option>
+          <button v-if="groupFilter" type="button" @click="groupFilter = undefined">Show all evidence</button>
+          <label v-else>Order <select v-model="selection"><option value="">All records</option>
             <option v-for="row in report.orders" :key="row.orderId" :value="row.orderId">{{ row.orderId }}</option></select></label>
         </header>
         <details v-if="scope" class="finance-note">

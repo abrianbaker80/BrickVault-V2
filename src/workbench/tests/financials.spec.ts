@@ -11,7 +11,7 @@ test('displays and sums exact decimal report amounts', () => {
   expect(displayFinancialAmount(null, 'CAD')).toBe('Unknown')
 })
 
-test('reads financial evidence and saves an observed settlement in the signed-in Workbench', async ({ page }) => {
+test('reads financial evidence and saves an observed settlement in the signed-in Workbench', async ({ page }, info) => {
   await page.goto('/#financials')
   await signIn(page)
   const result = page.getByRole('table', { name: 'Realized financial totals by order and currency' })
@@ -19,6 +19,7 @@ test('reads financial evidence and saves an observed settlement in the signed-in
   await expect(order).toBeVisible()
   await expect(result.getByText('USD 71.44', { exact: true })).toBeVisible()
   await expect(result.getByText('CAD 7', { exact: true })).toBeVisible()
+  await page.screenshot({path:info.outputPath('financials-orders-desktop.png')})
   await order.click()
   await expect(page.getByText('Mixed-bin FIFO receipt assignment', { exact: false }).first()).toBeVisible()
 
@@ -71,4 +72,5 @@ test('reads financial evidence and saves an observed settlement in the signed-in
   await expect(page.getByRole('heading', { name: 'Inventory basis and asking value' })).toBeVisible()
   await expect(page.getByText('Backed asking value estimate', { exact: false }).first()).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(460)
+  await page.screenshot({path:info.outputPath('financials-inventory-mobile.png')})
 })
