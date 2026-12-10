@@ -14,9 +14,10 @@ from verify_part_outs import output, source_fields
 from verify_pooled_offers import CAPABILITIES, CURRENT, FULL_SET
 
 
-M5 = {**CAPABILITIES, "X-BrickVault-Invoice-Components": "1", "X-BrickVault-Invoice-Allocation": "1",
+M5 = {**CAPABILITIES, "X-BrickVault-Invoice-Components": "1",
       "X-BrickVault-Fulfillment-Stock": "1"}
-PRECISION = {**M5, "X-BrickVault-Receipt-Precision": "1"}
+ALLOCATION = {**M5, "X-BrickVault-Invoice-Allocation": "1"}
+PRECISION = {**ALLOCATION, "X-BrickVault-Receipt-Precision": "1"}
 UNKNOWN = "precision-unknown"
 
 
@@ -62,8 +63,8 @@ def check_stock(client, old, verified, zero, child):
     for layer, precision in ((delivery, UNKNOWN), (child, UNKNOWN), (verified[1], "verified"), (zero[1], "invariant-zero")):
         path = f"inventory/receipt-lots/{layer}?partOuts=true"
         assert client.call(path, headers=PRECISION)["itemCostPrecision"] == precision
-    assert client.call(CURRENT, headers=M5, expected=426, receipt_precision=False)["code"] == "receipt_precision_client_upgrade_required"
-    assert client.call(f"inventory/receipt-lots/{delivery}?partOuts=true", headers=M5, expected=426)["code"] == "receipt_precision_client_upgrade_required"
+    assert client.call(CURRENT, headers=ALLOCATION, expected=426, receipt_precision=False)["code"] == "receipt_precision_client_upgrade_required"
+    assert client.call(f"inventory/receipt-lots/{delivery}?partOuts=true", headers=M5, expected=426, receipt_precision=False)["code"] == "receipt_precision_client_upgrade_required"
     rows = {i["delivery_id"]:i for i in download(client, "receipt-layers")}
     assert rows[delivery]["recorded_item_cost_minor"] == "10"
     assert rows[delivery]["item_cost_precision"] == UNKNOWN
