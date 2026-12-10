@@ -58,18 +58,25 @@ internal sealed partial class CustomerDemand(NpgsqlDataSource db)
         var current = (await Demands(connection, tx, orderId, token)).ToDictionary(line => line.InventoryId);
         var firstUncertain = await FirstUncertainRevision(connection, tx, orderId, order.Revision, token);
         var custodyUncertain = firstUncertain.HasValue;
+        var locallyShipped = trusted && !custodyUncertain && order.Status=="SHIPPED";
         var ownership = trusted && !custodyUncertain && OpenStatus(order.Status)
             ? (await LotOwnership.OrderLines(connection, tx, orderId, order, order.Lines, token, useSavedResolution: false))
                 .ToDictionary(line => line.InventoryId)
             : [];
-        var history = !trusted || custodyUncertain || (!OpenStatus(order.Status) && order.Status != "CANCELLED")
+        var history = !trusted || custodyUncertain || (!locallyShipped && !OpenStatus(order.Status) && order.Status != "CANCELLED")
             ? await HistoricalLines(connection, tx, orderId, order.Revision, HistoryStart(order.Revision, firstUncertain), token) : [];
         var plans = new List<DemandPlan>();
         foreach (var incoming in order.Lines)
         {
             var inventoryId = long.Parse(incoming.InventoryId, CultureInfo.InvariantCulture);
-            plans.Add(Plan(inventoryId, incoming.Quantity, current.GetValueOrDefault(inventoryId),
-                ownership.GetValueOrDefault(incoming.InventoryId), history.GetValueOrDefault(inventoryId), order.Status, trusted, custodyUncertain));
+            var previous=current.GetValueOrDefault(inventoryId);
+            // Handoff already consumed the stock. Keep the original commitment and let its
+            // recorded shipment cover it; a later increase can reserve only the remainder.
+            if(locallyShipped && previous is {State:"active",BindingId:not null} && previous.Quantity==incoming.Quantity)
+                plans.Add(new(inventoryId,incoming.Quantity,incoming.Quantity,previous.BindingId,"active",null,previous));
+            else
+                plans.Add(Plan(inventoryId, incoming.Quantity, previous,
+                    ownership.GetValueOrDefault(incoming.InventoryId), history.GetValueOrDefault(inventoryId), order.Status, trusted, custodyUncertain));
         }
         var present = plans.Select(plan => plan.Lot).ToHashSet();
         foreach (var missing in current.Keys.Concat(history.Keys).Distinct().Where(id => !present.Contains(id)))

@@ -55,7 +55,7 @@ internal sealed class SimulatedStoreClient : IDisposable
             if (body is not null)
             {
                 request.Content = new ByteArrayContent(body);
-                request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+                if (body.Length>0) request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
             }
             using var response = await client.SendAsync(request, token);
             var status = (int)response.StatusCode;
@@ -75,7 +75,10 @@ internal sealed class SimulatedStoreClient : IDisposable
             };
             return new(true, status, bytes, failure) { RetryAfter = retry };
         }
-        catch (HttpRequestException) { return new(true, null, null, "unavailable"); }
+        catch (HttpRequestException error)
+        {
+            return new MarketplaceHttpResult(true,null,null,"unavailable") {ResponseEnded=error.HttpRequestError==HttpRequestError.ResponseEnded};
+        }
         catch (OperationCanceledException) when (!token.IsCancellationRequested) { return new(true, null, null, "unavailable"); }
     }
 

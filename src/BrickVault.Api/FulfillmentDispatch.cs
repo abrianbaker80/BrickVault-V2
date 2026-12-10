@@ -143,7 +143,9 @@ internal sealed partial class Publication
         if(!TargetIsEnabled(port,out var currentStore) || currentStore!=store) return;
         if(!await ClaimDelivery(c,step,store,remote,ct)) return;
         var claimed=step with {Version=step.Version+1,State="sending"};
-        var body=notice ? null : tracking ? JsonSerializer.SerializeToUtf8Bytes(new{shipping=new{tracking_no=step.ExpectedTracking}}) :
+        // A null HttpContent permits HttpClient to replay a POST after an empty response.
+        // An explicitly zero-length payload preserves the bodyless wire shape and a single attempt.
+        var body=notice ? Array.Empty<byte>() : tracking ? JsonSerializer.SerializeToUtf8Bytes(new{shipping=new{tracking_no=step.ExpectedTracking}}) :
             JsonSerializer.SerializeToUtf8Bytes(new{field="status",value="SHIPPED"});
         using var writer = new SimulatedStoreClient(port,new MarketplaceAdmission(db));
         var sent=await writer.Send(notice?HttpMethod.Post:HttpMethod.Put,tracking?path:path+(notice?"/drive_thru":"/status"),body,MarketplaceCallKind.Background,ct,store,preflight.Token);
@@ -153,7 +155,11 @@ internal sealed partial class Publication
         if(sent.StatusCode is 400 or 401 or 403 or 404 or 409 or 412 or 422 && code==sent.StatusCode)
         {await Record(c,claimed,"rejected","provider_rejected",store,remote,sent.StatusCode,null,ct);return;}
         var acknowledged=sent.Failure is null && sent.StatusCode==200 && code==200 && ValidAcknowledgment(sent,step);
-        await Record(c,claimed,"verify",acknowledged?"write_acknowledged":"write_outcome_unknown",store,null,sent.StatusCode,null,ct);
+        // Only an established connection that ended before its response can corroborate
+        // a lost status acknowledgment at intake. A connect failure cannot.
+        var reason=acknowledged ? "write_acknowledged" :
+            step.Kind=="status" && !sent.ResponseEnded ? "status_attempt_unverified" : "write_outcome_unknown";
+        await Record(c,claimed,"verify",reason,store,null,sent.StatusCode,null,ct);
     }
 
     private static bool ValidAcknowledgment(MarketplaceHttpResult sent,DeliveryStep step)

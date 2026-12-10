@@ -151,7 +151,10 @@ internal sealed partial class CustomerDemand
         int revision, CancellationToken token)
     {
         await using var cmd = Query(connection, tx, """
-            SELECT min(revision) FROM brickvault.sim_order_revisions WHERE order_id=$1 AND revision<$2 AND status<>ALL($3::text[])
+            SELECT min(r.revision) FROM brickvault.sim_order_revisions r
+            WHERE r.order_id=$1 AND r.revision<=$2 AND r.status<>ALL($3::text[])
+                AND NOT (r.status='SHIPPED' AND EXISTS(SELECT FROM brickvault.fulfillment_shipped_revisions p
+                    WHERE p.order_id=r.order_id AND p.revision=r.revision))
             """, orderId, revision, SafeCustodyStatuses);
         return await cmd.ExecuteScalarAsync(token) as int?;
     }

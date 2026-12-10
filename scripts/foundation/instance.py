@@ -527,6 +527,8 @@ class Instance:
                         brickvault.fulfillment_dispatch_targets TO bv_worker;
                     GRANT UPDATE(state,version,reason,store_id,generation,notice,next_check) ON brickvault.fulfillment_dispatch_steps TO bv_api,bv_worker;
                     GRANT INSERT ON brickvault.fulfillment_dispatch_approvals TO bv_api;
+                    GRANT SELECT(order_id,revision) ON brickvault.fulfillment_shipped_revisions TO bv_worker;
+                    GRANT EXECUTE ON FUNCTION brickvault.witness_local_shipment(bigint,integer,uuid,text,text) TO bv_worker;
                     GRANT SELECT(step_id,order_id,order_revision,manifest_basis) ON brickvault.fulfillment_dispatch_approvals TO bv_worker;
                     GRANT INSERT ON brickvault.fulfillment_dispatch_events TO bv_api;
                     GRANT INSERT(step_id,version,state,reason,store_id,observed_tracking,observed_status,observed_drive_thru,evidence_order_revision,evidence_basis,http_status,notice)

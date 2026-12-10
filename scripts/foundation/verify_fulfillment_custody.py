@@ -48,9 +48,14 @@ def qualify_custody(instance, browser, prepare_parcel, *, before_pick=None, afte
     for order in (71060, 71061):
         orders.record(order, filed=False)
 
-    def submit(order, version, quantity, status="PAID", *, payment_status=None, address_text=None, description=None, expected=None):
+    def submit(order, version, quantity, status="PAID", *, payment_status=None, address_text=None, description=None,
+               expected=None, notified=None, shipped_evidence=None):
+        if order not in orders.filed:
+            orders.record(order,filed=False)
         header, items = demand_sale(ordered, quantity=max(1, quantity), revision=version, status=status)
         header["data"].update(order_id=order, unique_count=int(quantity > 0), total_count=quantity)
+        if notified is not None:
+            header["data"]["sent_drive_thru"]=notified
         if payment_status:
             header["data"]["payment"]["status"]=payment_status
         if address_text:
@@ -62,11 +67,24 @@ def qualify_custody(instance, browser, prepare_parcel, *, before_pick=None, afte
         if not quantity:
             items["data"] = []
         orders.set_documents(order, header, items)
-        if restock_store:
+        if restock_store and shipped_evidence != "different-store":
             restock_store[0].set_shipping_documents(header, items)
         with running_simulator(orders) as port:
             assert scan(instance, port, str(uuid4()))["status"] == "complete"
-            result = collect(instance, port, order_id=order)
+            if shipped_evidence == "commissioned":
+                result = collect(instance, restock_store[1], order_id=order)
+            elif shipped_evidence == "different-store":
+                commissioned = restock_store[0]
+                with commissioned.lock:
+                    actual = commissioned.shipping_orders[order]
+                    header["data"]["shipping"]["tracking_no"] = actual["shipping"]["tracking_no"]
+                    header["data"]["sent_drive_thru"] = actual["sent_drive_thru"]
+                foreign = PublicationStore()
+                foreign.set_shipping_documents(header,items)
+                with simulator(foreign) as other_port:
+                    result = collect(instance, other_port, order_id=order)
+            else:
+                result = collect(instance, port, order_id=order)
             assert (result["status"], result["revision"]) == (expected or ("accepted", version)), result
 
     def path(order):
@@ -242,13 +260,12 @@ def qualify_custody(instance, browser, prepare_parcel, *, before_pick=None, afte
     if qualify_additional_shipments:
         def ship_one(order, prepare, before_single_handoff=None, *, new_quantity=1):
             if new_quantity is not None:
-                orders.record(order,filed=False)
                 submit(order,1,new_quantity)
             source=current(order)["sources"][0]
             selection=pick_fields(source,f"TOTE-{order}")
             pick=send(order,request(order,"pick",**selection))
             parcel_id=str(uuid4())
-            parcel_label=f"PARCEL-{order}"
+            parcel_label=f"PARCEL-{order}-{parcel_id.replace('-', '')}"
             send(order,request(order,"pack",**selection,pickId=pick["entityId"],parcelId=parcel_id,parcelLabel=parcel_label))
             tracking=prepare(client,order,parcel_id)
             if before_single_handoff:

@@ -183,7 +183,7 @@ SELECT h.handoff_id,h.order_id,h.parcel_id,po.tracking_number,q.revision,
     coalesce((SELECT max(a.simulator_revision) FROM brickvault.sim_order_read_attempts a
         WHERE a.order_id=q.order_id AND a.revision=q.revision AND a.status IN ('accepted','unchanged')),r.simulator_revision) AS provider_revision,
     q.contents_trusted AND q.address_state IN ('original','approved') AND NOT q.pickup AS eligible,
-    evidence.basis,
+    evidence.basis,evidence.prior_revision_basis,
     NOT EXISTS(SELECT FROM brickvault.fulfillment_handoff_shipping prior
         JOIN brickvault.fulfillment_shipping_documents doc ON doc.id=prior.document_id
         WHERE prior.order_id=h.order_id AND (doc.revision<>q.revision OR doc.address_review_id IS DISTINCT FROM q.review_id))
@@ -251,11 +251,58 @@ CROSS JOIN LATERAL (
         coalesce(bool_and(coalesce(shipped<=required AND identity_matches,false)) FILTER(WHERE shipped>0),false) compatible_subset
     FROM compared
 ) manifest
-CROSS JOIN LATERAL (SELECT encode(sha256(convert_to(concat_ws('/',
-    q.order_id,q.revision,coalesce(q.review_id::text,'original'),
-    (SELECT max(v.revision) FROM brickvault.fulfillment_events v WHERE v.order_id=h.order_id),
-    (SELECT string_agg(x.handoff_id::text,',' ORDER BY x.handoff_id)
-        FROM brickvault.fulfillment_handoff_shipping x WHERE x.order_id=h.order_id)), 'UTF8')),'hex') basis) evidence;
+CROSS JOIN LATERAL (
+    SELECT (SELECT max(v.revision) FROM brickvault.fulfillment_events v WHERE v.order_id=h.order_id) custody_revision,
+        (SELECT string_agg(x.handoff_id::text,',' ORDER BY x.handoff_id)
+            FROM brickvault.fulfillment_handoff_shipping x WHERE x.order_id=h.order_id) handoffs
+) scope
+CROSS JOIN LATERAL (
+    SELECT max(digest) FILTER(WHERE revision=q.revision) basis,max(digest) FILTER(WHERE revision=q.revision-1) prior_revision_basis
+    FROM (SELECT v.revision,encode(sha256(convert_to(concat_ws('/',q.order_id,v.revision,coalesce(q.review_id::text,'original'),
+        scope.custody_revision,scope.handoffs),'UTF8')),'hex') digest FROM (VALUES(q.revision),(q.revision-1)) v(revision)) fingerprints
+) evidence;
+
+-- A SHIPPED intake is safe for buyer demand only when this very collection witnessed
+-- the same store and handed manifest as an earlier acknowledged write or a lost response on a connected local status request.
+CREATE TABLE brickvault.fulfillment_shipped_revisions (
+    order_id bigint NOT NULL,revision integer NOT NULL,store_id uuid NOT NULL,provider_token text NOT NULL,
+    tracking text NOT NULL CHECK(length(tracking)>0),status_event_id uuid NOT NULL REFERENCES brickvault.fulfillment_dispatch_events(event_id),
+    confirmed_event_id uuid REFERENCES brickvault.fulfillment_dispatch_events(event_id),
+    PRIMARY KEY(order_id,revision),FOREIGN KEY(order_id,revision) REFERENCES brickvault.sim_order_revisions(order_id,revision),
+    CHECK(provider_token ~ '^[a-f0-9]{64}$')
+);
+CREATE FUNCTION brickvault.witness_local_shipment(target_order bigint,target_revision integer,observed_store uuid,
+    observed_tracking text,provider_token text) RETURNS void
+LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog AS $$
+    INSERT INTO brickvault.fulfillment_shipped_revisions(order_id,revision,store_id,provider_token,tracking,status_event_id,confirmed_event_id)
+    SELECT r.order_id,r.revision,$3,$5,$4,outcome.event_id,readback.event_id
+    FROM brickvault.sim_order_revisions r JOIN brickvault.sim_order_read_requests req ON req.id=r.request_id
+    JOIN brickvault.sim_order_read_attempts intake ON intake.request_id=req.id AND intake.status='accepted' AND intake.revision=r.revision
+    JOIN brickvault.fulfillment_order_terms terms ON terms.order_id=r.order_id AND terms.revision=r.revision
+    JOIN brickvault.fulfillment_order_terms prior ON prior.order_id=r.order_id AND prior.revision=r.revision-1 AND prior.terms_digest=terms.terms_digest
+    JOIN brickvault.fulfillment_dispatch_targets t ON t.order_id=r.order_id AND t.revision=r.revision
+    JOIN brickvault.fulfillment_dispatch_steps status ON status.handoff_id=t.handoff_id AND status.kind='status'
+    -- Use the latest attempt. A prepared-but-never-sent claim, definite rejection,
+    -- transport connection failure, or superseding decision cannot borrow an older send.
+    JOIN LATERAL(SELECT c.* FROM brickvault.fulfillment_dispatch_events c WHERE c.step_id=status.id
+        AND c.reason='wire_claimed' AND c.recorded_at<req.started_at ORDER BY c.version DESC LIMIT 1) claim
+        ON claim.store_id=$3 AND claim.evidence_order_revision=r.revision-1 AND claim.evidence_basis=t.prior_revision_basis
+        AND claim.observed_tracking=$4 AND claim.observed_status IN ('PAID','PACKED')
+    JOIN brickvault.fulfillment_dispatch_events outcome ON outcome.step_id=status.id AND outcome.version=claim.version+1
+        AND outcome.store_id=$3 AND outcome.evidence_order_revision=claim.evidence_order_revision
+        AND outcome.evidence_basis=claim.evidence_basis AND outcome.recorded_at<req.started_at
+        AND (outcome.reason='write_acknowledged' AND outcome.http_status=200 OR
+             outcome.reason='write_outcome_unknown' AND outcome.http_status IS NULL)
+    LEFT JOIN LATERAL(SELECT e.* FROM brickvault.fulfillment_dispatch_events e WHERE e.step_id=status.id
+        AND e.version>outcome.version AND e.recorded_at<req.started_at ORDER BY e.version DESC LIMIT 1) readback ON true
+    WHERE r.order_id=$1 AND r.revision=$2 AND r.status='SHIPPED'
+        AND r.xmin=pg_current_xact_id()::xid AND t.eligible AND t.order_complete AND t.all_confirmed
+        AND t.full_tracking=$4
+        AND (readback.event_id IS NULL OR (readback.version=outcome.version+1 AND readback.state='confirmed'
+            AND readback.evidence_basis=claim.evidence_basis AND readback.evidence_order_revision=claim.evidence_order_revision
+            AND readback.store_id=$3 AND readback.observed_status='SHIPPED' AND readback.observed_tracking=$4));
+$$;
+REVOKE ALL ON FUNCTION brickvault.witness_local_shipment(bigint,integer,uuid,text,text) FROM PUBLIC;
 
 CREATE VIEW brickvault.fulfillment_work_queue AS
 SELECT q.*,action.work_action,

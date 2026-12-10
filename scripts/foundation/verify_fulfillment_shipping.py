@@ -143,11 +143,11 @@ def qualify_shipping_workbench(lab, port, browser_type, run_tests, *, include_re
                         raise AssertionError("Timed out waiting for the browser refund draft.")
                     sleep(.2)
 
-        def wait(client, order, predicate):
+        def wait(client, order, predicate, *, journal_matches=None):
             deadline = monotonic() + 65
             while True:
                 evidence = client.call(f"fulfillment/orders/{order}/dispatch")
-                if predicate(evidence["steps"]):
+                if predicate(evidence["steps"]) and (journal_matches is None or journal_matches(evidence["events"])):
                     return evidence
                 if monotonic() >= deadline:
                     raise AssertionError([(r["kind"],r["state"],r["reason"]) for r in evidence["steps"]])
@@ -381,6 +381,13 @@ def qualify_shipping_workbench(lab, port, browser_type, run_tests, *, include_re
             def shared(result, kind):
                 step,=[row for row in result["steps"] if row["kind"]==kind]
                 return step
+            def assert_queue(order, provider_status, action, queue):
+                identifier=str(order)
+                row=client.call(f"fulfillment/orders/{order}")["order"]
+                assert (row["providerStatus"],row["nextAction"])==(provider_status,action),row
+                for choice in ("ready","review","closed"):
+                    entries=client.call(f"fulfillment/orders?filter={choice}")["orders"]
+                    assert (identifier in [entry["orderId"] for entry in entries])==(choice==queue)
             def remote_writes(order):
                 return [row for row in writes(store) if row[1].startswith(f"/api/store/v1/orders/{order}")]
             def approve(step, order):
@@ -389,8 +396,18 @@ def qualify_shipping_workbench(lab, port, browser_type, run_tests, *, include_re
                           reason="I verified the new physical handoff against every parcel in the amended fictional order")
                 assert client.call("fulfillment/dispatch-reviews","POST",body)==client.call("fulfillment/dispatch-reviews","POST",body)
 
+            def assert_lost_status(order,result):
+                status_step=shared(result,"status")
+                assert status_step["reason"]=="observed_converged" and status_step["observedStatus"]=="SHIPPED"
+                unknown,=[e for e in result["events"] if e["stepId"]==status_step["id"] and e["reason"]=="write_outcome_unknown"]
+                assert unknown["httpStatus"] is None
+                with store.lock:
+                    lost,=[e for e in store.shipping_wire if e["orderId"]==order and e["method"]=="PUT" and e["action"]=="status"]
+                assert lost["httpStatus"] is None and lost["body"]=={"field":"status","value":"SHIPPED"}
+            store.inject_shipping(71062,"status","drop")
             single=ship_one(71062,prepare_parcel)
             result=wait(client,71062,complete_for(1))
+            assert_lost_status(71062,result)
             notice,=[row for row in result["steps"] if row["kind"]=="drive-thru"]
             assert notice["notice"]=="provider_marked_sent" and notice["observedDriveThru"] is True
             accepted,=[e for e in result["events"] if e["stepId"]==notice["id"] and e["notice"]=="provider_accepted"]
@@ -404,12 +421,18 @@ def qualify_shipping_workbench(lab, port, browser_type, run_tests, *, include_re
             original_notice_event=next(e for e in result["events"] if e["stepId"]==notice["id"] and e["state"]=="confirmed")
             assert original_status_event["evidenceOrderRevision"]==1
 
-            submit(71062,2,1,"SHIPPED")
-            recollected=wait(client,71062,complete_for(1))
+            submit(71062,2,1,"SHIPPED",shipped_evidence="commissioned")
+            recollected=wait(client,71062,complete_for(1),journal_matches=lambda events:any(
+                e["stepId"]==original_status["id"] and e["state"]=="confirmed" and e["evidenceOrderRevision"]==2
+                for e in events))
             assert shared(recollected,"status")["id"]==original_status["id"]
             assert remote_writes(71062)==original_writes
+            assert_queue(71062,"SHIPPED","closed","closed")
 
             submit(71062,3,2,"PAID")
+            assert_queue(71062,"PAID","pick","ready")
+            sources=client.call("fulfillment/orders/71062/custody")["sources"]
+            assert sources and sum(source["quantity"] for source in sources)==1
             reopening=client.call("fulfillment/orders/71062/dispatch")
             waiting=shared(reopening,"status")
             assert waiting["id"]==original_status["id"] and waiting["state"]=="pending"
@@ -431,6 +454,43 @@ def qualify_shipping_workbench(lab, port, browser_type, run_tests, *, include_re
             assert remote_writes(71062)==original_writes+[
                 ("PUT",single_prefix,{"shipping":{"tracking_no":amended}}),
                 ("PUT",single_prefix+"/status",{"field":"status","value":"SHIPPED"})]
+            reopened_writes=remote_writes(71062)
+            submit(71062,4,2,"SHIPPED",shipped_evidence="commissioned")
+            wait(client,71062,complete_for(2),journal_matches=lambda events:any(
+                e["stepId"]==final_status["id"] and e["state"]=="confirmed" and e["evidenceOrderRevision"]==4
+                for e in events))
+            assert_queue(71062,"SHIPPED","closed","closed")
+            assert remote_writes(71062)==reopened_writes
+
+            common="SHARED-TRAINING-TRACK"
+            def same_tracking(station,order,parcel):
+                return prepare_parcel(station,order,parcel,tracking_number=common)
+            ship_one(71064,same_tracking,new_quantity=2)
+            partial=wait(client,71064,lambda rows:any(row["kind"]=="tracking" and row["state"]=="confirmed" for row in rows))
+            assert shared(partial,"status")["state"]=="pending" and shared(partial,"drive-thru")["state"]=="pending"
+            shared_prefix="/api/store/v1/orders/71064"
+            assert remote_writes(71064)==[("PUT",shared_prefix,{"shipping":{"tracking_no":common}})]
+            store.inject_shipping(71064,"status","drop")
+            ship_one(71064,same_tracking,new_quantity=None)
+            shared_order=wait(client,71064,complete_for(2))
+            assert_lost_status(71064,shared_order)
+            a,b=[r for r in shared_order["steps"] if r["kind"]=="tracking"]
+            assert a["parcelId"]!=b["parcelId"] and a["handoffId"]!=b["handoffId"]
+            assert all((r["trackingNumber"],r["expectedTracking"],r["observedTracking"])==(common,common,common) for r in (a,b))
+            assert b["reason"]=="observed_converged"
+            labels=[d for d in client.call("fulfillment/orders/71064/shipping")["documents"] if d["postageId"]]
+            assert len(labels)==2 and len({d["postageId"] for d in labels})==2
+            assert {d["parcelId"] for d in labels}=={a["parcelId"],b["parcelId"]}
+            assert all(d["trackingNumber"]==common for d in labels)
+            assert [path for _,path,_ in remote_writes(71064)]==[shared_prefix,shared_prefix+"/status",shared_prefix+"/drive_thru"]
+            assert_drive_thru_wire(store,71064,common)
+            before_foreign=remote_writes(71064)
+            submit(71064,2,2,"SHIPPED",shipped_evidence="different-store")
+            submit(71064,3,3,"PAID")
+            foreign_order=client.call("fulfillment/orders/71064")["order"]
+            assert foreign_order["review"] and foreign_order["nextAction"] not in ("pick","closed")
+            assert client.call("fulfillment/orders/71064/custody")["sources"]==[]
+            assert remote_writes(71064)==before_foreign
 
             def externally_marked(tracking_number):
                 # This represents an authoritative provider state that pre-dates the station handoff.
@@ -444,23 +504,13 @@ def qualify_shipping_workbench(lab, port, browser_type, run_tests, *, include_re
             notice,=[row for row in already["steps"] if row["kind"]=="drive-thru"]
             assert notice["notice"]=="provider_marked_sent" and notice["observedDriveThru"] is True
             assert not remote_writes(71063)
+            assert remote_writes(71064)==before_foreign
 
-            common="SHARED-TRAINING-TRACK"
-            def same_tracking(station,order,parcel):
-                return prepare_parcel(station,order,parcel,tracking_number=common)
-            ship_one(71064,same_tracking,new_quantity=2)
-            partial=wait(client,71064,lambda rows:any(row["kind"]=="tracking" and row["state"]=="confirmed" for row in rows))
-            assert shared(partial,"status")["state"]=="pending" and shared(partial,"drive-thru")["state"]=="pending"
-            shared_prefix="/api/store/v1/orders/71064"
-            assert remote_writes(71064)==[("PUT",shared_prefix,{"shipping":{"tracking_no":common}})]
-            ship_one(71064,same_tracking,new_quantity=None)
-            shared_order=wait(client,71064,complete_for(2))
-            a,b=[r for r in shared_order["steps"] if r["kind"]=="tracking"]
-            assert a["parcelId"]!=b["parcelId"] and a["handoffId"]!=b["handoffId"]
-            assert all((r["trackingNumber"],r["expectedTracking"],r["observedTracking"])==(common,common,common) for r in (a,b))
-            assert b["reason"]=="observed_converged"
-            assert [path for _,path,_ in remote_writes(71064)]==[shared_prefix,shared_prefix+"/status",shared_prefix+"/drive_thru"]
-            assert_drive_thru_wire(store,71064,common)
+            submit(71065,1,1,"SHIPPED",notified=True)
+            assert_queue(71065,"SHIPPED","review-handoff","review")
+            assert client.call("fulfillment/orders/71065/dispatch")["steps"]==[]
+            assert client.call("fulfillment/orders/71065/custody")["sources"]==[]
+            assert not remote_writes(71065)
             operator(instance,"disable-publication")
 
         qualify_custody(instance,browser_type,prepare,before_pick=before_pick,after_handoff=handed,
@@ -473,7 +523,7 @@ def qualify_shipping_workbench(lab, port, browser_type, run_tests, *, include_re
               AND NOT has_column_privilege('bv_worker','brickvault.fulfillment_dispatch_events','operator_reason','INSERT')
               AND NOT has_any_column_privilege('bv_api','brickvault.fulfillment_dispatch_approvals','UPDATE')
               AND NOT has_table_privilege('bv_api','brickvault.fulfillment_dispatch_approvals','DELETE,TRUNCATE')
-              AND (SELECT count(*)=3 FROM brickvault.fulfillment_dispatch_approvals)
+              AND (SELECT count(*)=3 FROM brickvault.fulfillment_dispatch_approvals WHERE order_id=71060)
             """)=="t"
         client = browser_type(instance)
         client.login((instance.path / "owner-login.txt").read_text().splitlines()[1])
@@ -498,7 +548,7 @@ def qualify_shipping_workbench(lab, port, browser_type, run_tests, *, include_re
             from verify_publication_restore import denied
             views = ["shipping","custody","refunds","dispatch"]
             original = {view: client.call(route+view) for view in views}
-            second_orders = {number: client.call(f"fulfillment/orders/{number}/dispatch") for number in (71062,71063,71064)}
+            second_orders = {number: client.call(f"fulfillment/orders/{number}/dispatch") for number in (71062,71063,71064,71065)}
             archive = lab / "fulfillment-shipping-keys" / "fulfillment-checkpoint.age"
             latest = Instance(instance.path)
             point = backup(latest,archive)

@@ -30,8 +30,10 @@ internal sealed record OrderSnapshot(int SimulatorRevision, int BatchCount, Orde
         return value == "-0" ? "0" : value;
     }
 }
+internal sealed record OrderStoreRead(Guid StoreId,string Token);
+internal sealed record ShipmentRead(OrderStoreRead Store,string Tracking);
 internal sealed record OrderReadResult(OrderSnapshot? Snapshot, string? Stage, string? Reason,
-    int? HeaderSimulatorRevision = null, int? ItemsSimulatorRevision = null)
+    int? HeaderSimulatorRevision = null, int? ItemsSimulatorRevision = null, ShipmentRead? Shipment = null)
 {
     internal int? SimulatorRevision => HeaderSimulatorRevision is int header && ItemsSimulatorRevision is int items
         ? Math.Max(header, items) : HeaderSimulatorRevision ?? ItemsSimulatorRevision;

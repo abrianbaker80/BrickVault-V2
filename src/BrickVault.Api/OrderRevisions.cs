@@ -267,6 +267,14 @@ internal sealed class OrderRevisions(NpgsqlDataSource db)
             Nullable(NpgsqlDbType.Integer, result.SimulatorRevision), Nullable(NpgsqlDbType.Integer, ordinal),
             Nullable(NpgsqlDbType.Integer, result.HeaderSimulatorRevision), Nullable(NpgsqlDbType.Integer, result.ItemsSimulatorRevision));
         await outcome.ExecuteNonQueryAsync(token);
+        if (state=="accepted" && ordinal is int shipped && current is not null && result.Shipment is {} witness &&
+            result.Snapshot is { Header.Status:"SHIPPED" } incoming &&
+            (incoming with {Header=incoming.Header with {Status=current.Status}}).Matches(current))
+        {
+            await using var capture=Query(connection,tx,"SELECT brickvault.witness_local_shipment($1,$2,$3,$4,$5)",
+                orderId,shipped,witness.Store.StoreId,witness.Tracking,witness.Store.Token);
+            await capture.ExecuteNonQueryAsync(token);
+        }
         if (state == "accepted" || (state == "unchanged" && ordinal is int acceptedRevision &&
             await CustomerDemand.NeedsRevalidation(connection, tx, orderId, acceptedRevision, token)))
         {
