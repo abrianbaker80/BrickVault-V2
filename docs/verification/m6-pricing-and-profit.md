@@ -41,3 +41,7 @@ Each stock file carries its own database snapshot time. If stock activity contin
 ## Qualification
 
 Use `python scripts/foundation/manage.py verify --profile focused --project pricing`, `--project financials` or `--project management-exports` for the affected workflow. Shared changes receive full product verification before merge. The major milestone profile adds recovery checks. Isolated tests use fictional purchases and a loopback BrickLink simulator. [M6 issue and checkpoint evidence](https://github.com/abrianbaker80/BrickVault-V2/issues/88) · [Feature matrix](../architecture/FEATURE_MATRIX.md)
+
+The [protected M6 release](https://github.com/abrianbaker80/BrickVault-V2/commit/bbdf7701160416d3894ca5d952a1e8021a6ccc1a) passed the [full Linux product suite](https://github.com/abrianbaker80/BrickVault-V2/actions/runs/48659548604), [major milestone recovery drill](https://github.com/abrianbaker80/BrickVault-V2/actions/runs/48659536754) and [post-merge startup and sign-in](https://github.com/abrianbaker80/BrickVault-V2/actions/runs/48665894710). Authenticated checks on the private development server verified the schema-32 upgrade, historical receipt costs and five CSV downloads.
+
+Google Drive and OneDrive each returned the signed receipt and matching encrypted backup for the same post-release checkpoint. [M6 checkpoint](https://github.com/abrianbaker80/BrickVault-V2/issues/88#issuecomment-7603489086)

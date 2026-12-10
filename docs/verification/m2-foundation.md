@@ -98,15 +98,19 @@ On the private guest, use the systemd stop and start procedure below and run `su
 
 Give the guest a stable private DNS or mDNS name and permit the HTTPS port from authorized workstations in its firewall. Restrict administration to the management network. Install nftables from the signed guest package repository. Install the pinned tools, reviewed Linux release and repository scripts under `/opt/brickvault-v2` as root. Generate the age identity on the recovery workstation. Deliver only its public recipient to the guest.
 
+Choose three consecutive ports for HTTPS, the loopback API and PostgreSQL. Check the guest's automatic source-port range and current reservations with `sysctl net.ipv4.ip_local_port_range net.ipv4.ip_local_reserved_ports`. For a new installation, choose ports outside that range.
+
+If an existing installation uses ports within the range, merge its three ports into the existing `net.ipv4.ip_local_reserved_ports` setting in the guest's persistent sysctl configuration under `/etc/sysctl.d/`. Assigning this setting replaces the entire list, so preserve every existing reservation and range. Apply the merged setting, verify the active value and the effective boot configuration, then check the three listeners and sign in after starting Workbench. This keeps ordinary outbound connections from occupying a service port while Workbench is stopped for an upgrade.
+
 The hosted installer creates a locked-password system user and group with a private home and a shell for the controller's restricted SSH capture key. Stock Ubuntu 24.04 reserves non-root UIDs and GIDs 1–999 for system accounts. When a regular user's last login session ends, systemd-logind can remove the shared memory still in use by PostgreSQL. Run the installer before initializing a new instance. The Workbench service also checks its identity before starting PostgreSQL. [PostgreSQL 18 kernel resources, section 18.4.2](https://www.postgresql.org/docs/18/kernel-resources.html)
 
-Run these commands in a Linux shell after setting `WORKBENCH_ORIGIN` to the canonical HTTPS origin (including port 49480) and `PUBLIC_RECIPIENT` to the age public recipient. Keep the administrator's code and release files read-only to the service account.
+Run these commands in a Linux shell after setting `WORKBENCH_PORT` to the selected HTTPS port, `WORKBENCH_ORIGIN` to the canonical HTTPS origin including that port, and `PUBLIC_RECIPIENT` to the age public recipient. Keep the administrator's code and release files read-only to the service account.
 
 ```sh
 cd /opt/brickvault-v2
 sudo python3 scripts/foundation/guest_account.py install
 sudo -H -u brickvault python3 scripts/foundation/manage.py init \
-  --state /var/lib/brickvault-v2/instance --port 49480 \
+  --state /var/lib/brickvault-v2/instance --port "$WORKBENCH_PORT" \
   --lan-origin "$WORKBENCH_ORIGIN" --recipient "$PUBLIC_RECIPIENT"
 sudo install -m 0644 scripts/foundation/systemd/brickvault-egress.service scripts/foundation/systemd/brickvault-workbench.service /etc/systemd/system/
 sudo systemctl daemon-reload
