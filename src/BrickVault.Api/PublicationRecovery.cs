@@ -5,7 +5,7 @@ namespace BrickVault.Api;
 
 internal sealed partial class Publication
 {
-    private static string? RestoreGeneration => Environment.GetEnvironmentVariable("BV_PUBLICATION_GENERATION");
+    internal static string? RestoreGeneration => Environment.GetEnvironmentVariable("BV_PUBLICATION_GENERATION");
     private sealed record StoreCheckpoint(Guid StoreId, long ReceivedWrites);
 
     private static async Task<StoreCheckpoint> ReadStoreCheckpoint(SimulatedStoreClient simulator, CancellationToken token,

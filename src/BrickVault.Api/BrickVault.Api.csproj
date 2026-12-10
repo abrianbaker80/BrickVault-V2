@@ -12,5 +12,6 @@
     <EmbeddedResource Include="Migrations/*.sql" />
     <EmbeddedResource Include="openapi.v1.json" />
     <EmbeddedResource Include="legacy-offer-price-currencies.json" />
+    <EmbeddedResource Include="offer-currency-scales.json" />
   </ItemGroup>
 </Project>

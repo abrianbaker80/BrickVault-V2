@@ -10,12 +10,22 @@ internal static class OfferPriceScale
     // Intersection of numeric ISO 4217 List One (2026-09-17) scales and the retained
     // formatter in Firefox 159, Chrome 157 and Edge 159. Unknown codes require a marked client.
     private static readonly FrozenSet<string> LegacyCurrencies = ReadCurrencies();
+    private static readonly FrozenDictionary<string, int> Scales = ReadScales();
     private static FrozenSet<string> ReadCurrencies()
     {
         using var data = typeof(OfferPriceScale).Assembly.GetManifestResourceStream(
             "BrickVault.Api.legacy-offer-price-currencies.json")!;
         return JsonSerializer.Deserialize<string[]>(data)!.ToFrozenSet(StringComparer.Ordinal);
     }
+
+    private static FrozenDictionary<string, int> ReadScales()
+    {
+        using var data = typeof(OfferPriceScale).Assembly.GetManifestResourceStream("BrickVault.Api.offer-currency-scales.json")!;
+        return JsonSerializer.Deserialize<Dictionary<string, int>>(data)!.ToFrozenDictionary(StringComparer.Ordinal);
+    }
+
+    // Same recorded-minor-unit convention as the offer entry and inspection workflow.
+    internal static int Digits(string currency) => Scales.GetValueOrDefault(currency, 2);
 
     internal static bool Supported(IHeaderDictionary headers) =>
         headers[Header] is { Count: 1 } value && value[0] == "1";
