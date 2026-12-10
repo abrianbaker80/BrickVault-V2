@@ -166,7 +166,7 @@ CROSS JOIN LATERAL (
     SELECT sum(brickvault.basis_slot_amount(p.slots,l.slot_denominator,l.slot_amount)) AS amount,
         coalesce(bool_and(l.slot_amount IS NOT NULL),true) AND NOT EXISTS(
             SELECT FROM brickvault.financial_invoice_residuals i WHERE i.purchase_id=p.purchase_id
-                AND (i.residual_minor IS NULL OR i.residual_minor<>0 OR i.component_kind='unclassified')) AS complete
+                AND (i.residual_minor IS NULL OR i.residual_minor<>0)) AS complete
     FROM brickvault.financial_cost_layers l WHERE l.delivery_id=p.delivery_id
 ) totals;
 
@@ -192,7 +192,7 @@ CROSS JOIN LATERAL (
         sum(brickvault.basis_slot_amount(slots.lost_slots,l.slot_denominator,l.slot_amount)) lost,
         coalesce(bool_and(l.slot_amount IS NOT NULL),true) AND NOT EXISTS (
             SELECT FROM brickvault.financial_invoice_residuals i WHERE i.purchase_id=d.purchase_id
-               AND (i.component_kind='unclassified' OR i.residual_minor IS NULL OR i.residual_minor<>0)) complete
+               AND (i.residual_minor IS NULL OR i.residual_minor<>0)) complete
     FROM brickvault.financial_cost_layers l WHERE l.delivery_id=d.id
 ) adjustment
 CROSS JOIN LATERAL (SELECT sum(a.unresolved_minor)::bigint amount FROM brickvault.financial_transform_adjustments a

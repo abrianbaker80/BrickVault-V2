@@ -117,6 +117,18 @@ test('signed invoice totals format without rounding even above the JavaScript sa
   expect(money('-9007199254740993','JPY')).toMatch(/-JPY\s*9,007,199,254,740,993/)
 })
 
+test('complete single receipt allocates documented freight without changing the original invoice', async ({page}) => {
+  const f = await fixture(page)
+  await page.goto('/#receiving/' + f.paid.purchaseId)
+  const panel = page.getByRole('region',{name:'Purchase invoice'})
+  await startEntry(panel,'freight','1.20','Single-receipt freight confirmation')
+  await panel.getByRole('button',{name:'Save invoice entry'}).click()
+  await expect(panel.locator('dd')).toHaveText([/USD\s*13\.54/,/USD\s*0\.00/])
+  const [purchase] = await purchases(page,[f.paid.purchaseId])
+  expect(purchase.invoice!.components).toMatchObject([{amountMinor:120,allocatedMinor:120}])
+  expect(purchase.deliveries[0].itemCostMinor).toBe(1234)
+})
+
 for (const delayedCommits of [true, false]) {
   test('a size-rejected invoice retry ' + (delayedCommits ? 'keeps a delayed original pending' : 'releases a superseded revision'), async ({page}) => {
     const f = await fixture(page)

@@ -16,7 +16,7 @@ export function componentValue(row: Component) {
 
 // On complete reads verify the signed subtotals against the original supplier receipts and invoice entries.
 // Derived stock layers carry costs forward from those receipts.
-export function validInvoice(purchase: Purchase) {
+export function validInvoice(purchase: Purchase, allocationSupported: boolean) {
   const invoice = purchase.invoice
   if (!invoice) return false
   const original = invoice.components.filter(row => row.componentKind === 'unclassified')
@@ -28,11 +28,19 @@ export function validInvoice(purchase: Purchase) {
       invoice.components.some(row => row.revision > purchase.revision)) return false
   const receipts = purchase.deliveries.map(delivery => delivery.itemCostMinor)
   const components = invoice.components.map(componentValue)
+  const remaining = components.slice()
+  for (const [index,row] of invoice.components.entries()) {
+    if (row.allocatedMinor === undefined) continue
+    const amount = components[index]
+    if (!allocationSupported || row.componentKind === 'unclassified' || amount === null ||
+        Math.sign(row.allocatedMinor) !== Math.sign(amount) || Math.abs(row.allocatedMinor) > Math.abs(amount)) return false
+    remaining[index] = amount - row.allocatedMinor
+  }
   const known = (amounts: (number | null)[]) => {
     const values = amounts.filter(value => value !== null)
     return values.length ? values.reduce((sum, value) => sum + BigInt(value), 0n).toString() : null
   }
   return invoice.unknownReceiptCount === receipts.filter(value => value === null).length &&
     invoice.unknownComponentCount === components.filter(value => value === null).length &&
-    invoice.knownNetMinor === known([...receipts, ...components]) && invoice.unappliedMinor === known(components)
+    invoice.knownNetMinor === known([...receipts, ...components]) && invoice.unappliedMinor === known(remaining)
 }

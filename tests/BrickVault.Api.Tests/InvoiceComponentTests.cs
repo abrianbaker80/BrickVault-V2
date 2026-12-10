@@ -145,5 +145,6 @@ public sealed class InvoiceComponentTests
         Assert.Equal(("2648", "23"), (applied.KnownNetMinor, applied.UnappliedMinor));
         Assert.Equal(["unclassified","freight"],applied.Components.Select(row=>row.ComponentKind));
         Assert.Equal([(int?)23,125],applied.Components.Select(row=>row.AmountMinor));
+        Assert.Equal([(int?)null,125],applied.Components.Select(row=>row.AllocatedMinor));
     }
 }

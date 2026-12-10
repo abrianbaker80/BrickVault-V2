@@ -181,7 +181,8 @@ def qualify_financial_reports(lab, port, browser_type, run_tests, *, include_rec
         assert (dec(partial["knownMerchandise"]),partial["shippedQuantity"],partial["knownFees"])==(Decimal("39"),2,None)
         assert "marketplace-fee" in partial["missing"] and partial["knownDiscount"] is None
 
-        headers = {**CAPABILITIES,"X-BrickVault-Invoice-Components":"1","X-BrickVault-Fulfillment-Stock":"1"}
+        prior_client = {**CAPABILITIES,"X-BrickVault-Invoice-Components":"1","X-BrickVault-Fulfillment-Stock":"1"}
+        headers = {**prior_client,"X-BrickVault-Invoice-Allocation":"1"}
         def purchase_revision(purchase):
             return next(p["revision"] for p in client.call(CURRENT,headers=headers)["purchases"] if p["id"]==purchase)
         def invoice(purchase, minor, name):
@@ -190,6 +191,7 @@ def qualify_financial_reports(lab, port, browser_type, run_tests, *, include_rec
             return result["entityId"]
         invoice(first[0],401,"Fictional late freight after first carrier handoff")
         interim = report(client,today,today)
+        assert client.call(CURRENT,headers=prior_client,expected=426)["code"]=="invoice_allocation_client_upgrade_required"
         invoice_snapshot = client.call(CURRENT,headers=headers)
         assert next(p for p in invoice_snapshot["purchases"] if p["id"]==first[0])["invoice"]["unappliedMinor"]=="0"
         late, = [row for row in interim["facts"] if row["kind"]=="landed-cost-adjustment"]

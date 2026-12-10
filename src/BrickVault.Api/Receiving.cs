@@ -196,14 +196,15 @@ internal sealed class Receiving(NpgsqlDataSource db)
                     d.ItemCostMinor, d.IntakeQuantity, d.Placements,d.SetContents)).ToList(), p.Offers, p.Balances)).ToList());
 
     public async Task<LossReceivingWorkspace> LossSnapshot(CancellationToken token, bool quarantine = false,
-        bool recoveries = false, bool partOuts = false, bool pooledOffers = false, bool invoiceComponents = false)
+        bool recoveries = false, bool partOuts = false, bool pooledOffers = false, bool invoiceComponents = false,
+        bool invoiceAllocations = true)
     {
         await using var connection = await db.OpenConnectionAsync(token);
         await using var tx = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
         await Migration.CheckWithin(connection, tx, token);
         await using var clock = Query(connection, tx, "SELECT transaction_timestamp()");
         var asOf = (DateTime)(await clock.ExecuteScalarAsync(token))!;
-        var invoices = await PurchaseInvoices.Read(connection, tx, invoiceComponents, token);
+        var invoices = await PurchaseInvoices.Read(connection, tx, invoiceComponents, invoiceAllocations, token);
 
         var purchases = await Rows(connection, tx, """
             SELECT id,revision,reference,source,currency,ordered_quantity,pending_charge_minor
