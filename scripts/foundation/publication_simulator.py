@@ -29,6 +29,7 @@ class PublicationStore:
         self.shipping_faults = {}
         self.unsettled_shipping = set()
         self.paused_shipping_confirmation = set()
+        self.deferred_status_replies = {}
         self.requests = []
         self.next_id = 41601
         self.store_id = str(uuid4())
@@ -50,6 +51,14 @@ class PublicationStore:
     def inject_shipping(self, order_id, action, fault):
         with self.lock:
             self.shipping_faults[(order_id, action)] = fault
+
+    def defer_status_reply(self, order_id):
+        applied, release = Event(), Event()
+        with self.lock:
+            if order_id in self.deferred_status_replies:
+                raise ValueError("A fictional status reply is already deferred for this order.")
+            self.deferred_status_replies[order_id] = (applied, release)
+        return applied, release
 
     def override_shipping_readback(self, order_id, **changes):
         # These fields affect the response only, modelling delayed or incomplete provider reads.
@@ -220,7 +229,13 @@ class PublicationStore:
                     self.orders[False] = [{"order_id": 71991}]
                 if fault == "unknown-id":
                     return self.result(reply[0], {})
-                return reply
+                deferred = self.deferred_status_replies.pop(order_id, None) if action == "status" and reply[0] == 200 else None
+            if deferred is not None:
+                applied, release = deferred
+                applied.set()
+                if not release.wait(15):
+                    return None
+            return reply
         finally:
             with self.lock:
                 self.pending_writes -= 1

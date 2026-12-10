@@ -49,7 +49,7 @@ def qualify_custody(instance, browser, prepare_parcel, *, before_pick=None, afte
         orders.record(order, filed=False)
 
     def submit(order, version, quantity, status="PAID", *, payment_status=None, address_text=None, description=None,
-               expected=None, notified=None, shipped_evidence=None):
+               expected=None, notified=None, shipped_evidence=None, request_id=None):
         if order not in orders.filed:
             orders.record(order,filed=False)
         header, items = demand_sale(ordered, quantity=max(1, quantity), revision=version, status=status)
@@ -70,7 +70,7 @@ def qualify_custody(instance, browser, prepare_parcel, *, before_pick=None, afte
         if restock_store and shipped_evidence != "different-store":
             restock_store[0].set_shipping_documents(header, items)
         if shipped_evidence == "commissioned":
-            result = collect(instance, restock_store[1], order_id=order)
+            result = collect(instance, restock_store[1], request_id, order_id=order)
         elif shipped_evidence == "different-store":
             commissioned = restock_store[0]
             with commissioned.lock:
@@ -80,13 +80,14 @@ def qualify_custody(instance, browser, prepare_parcel, *, before_pick=None, afte
             foreign = PublicationStore()
             foreign.set_shipping_documents(header,items)
             with simulator(foreign) as other_port:
-                result = collect(instance, other_port, order_id=order)
+                result = collect(instance, other_port, request_id, order_id=order)
         else:
             with running_simulator(orders) as port:
                 discovered = scan(instance, port, str(uuid4()))
                 assert discovered["status"] == "complete", discovered
-                result = collect(instance, port, order_id=order)
+                result = collect(instance, port, request_id, order_id=order)
         assert (result["status"], result["revision"]) == (expected or ("accepted", version)), result
+        return result
 
     def path(order):
         return f"fulfillment/orders/{order}/custody"

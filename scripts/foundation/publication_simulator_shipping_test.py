@@ -1,4 +1,5 @@
 """Exercise the fictional dispatch provider over actual loopback HTTP."""
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from http.client import RemoteDisconnected
 import json
@@ -89,6 +90,24 @@ class ShippingWireTests(TestCase):
         with running(self.store) as restarted:
             view,_=self.read(restarted)
             self.assertEqual((view["shipping"]["tracking_no"],view["sent_drive_thru"]),(full,True))
+
+    def test_deferred_status_is_visible_before_reply(self):
+        with running(self.store) as origin, ThreadPoolExecutor(max_workers=1) as executor:
+            _, token=self.read(origin)
+            self.assertEqual(self.tracking(origin,"TRACK-ONE",token)[0],200)
+            _, token=self.read(origin)
+            applied, release=self.store.defer_status_reply(72101)
+            try:
+                receipt=executor.submit(self.shipped,origin,token)
+                self.assertTrue(applied.wait(3))
+                self.assertFalse(receipt.done())
+                view,_=self.read(origin)
+                self.assertEqual(view["status"],"SHIPPED")
+                status, checkpoint=self.call(origin,"/api/store/v1/simulator/checkpoint")
+                self.assertEqual((status,checkpoint["data"]["pendingWrites"]),(200,1))
+            finally:
+                release.set()
+            self.assertEqual(receipt.result(timeout=3)[0],200)
 
     def test_lost_response_retains_effect_through_stale_and_missing_reads(self):
         with running(self.store) as origin:

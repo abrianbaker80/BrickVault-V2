@@ -143,15 +143,44 @@ internal sealed partial class Publication
         if(step.Generation!=RestoreGeneration || !step.Current || !step.AllowedStatus ||
             !notice && remote.Status is not ("PAID" or "PACKED"))
         {await Record(c,step,"review",step.Generation!=RestoreGeneration?"restored_authority":"order_requires_review",store,remote,read.StatusCode,null,ct);return;}
+        // A collector timestamps its request before reading the remote state. Keep the
+        // status send and its durable outcome on the same side of that boundary.
+        bool statusWrite=step.Kind=="status";
+        if(statusWrite)
+        {
+            await using var gate=Query(c,null,"SELECT pg_try_advisory_lock(471139,65)");
+            if(await gate.ExecuteScalarAsync(ct) is not true)return;
+        }
+        try
+        {
+            await SendDelivery(c,step,remote,path,preflight.Token,port,store,ct);
+        }
+        finally
+        {
+            if(statusWrite)
+            {
+                await using var release=Query(c,null,"SELECT pg_advisory_unlock(471139,65)");
+                await release.ExecuteNonQueryAsync(CancellationToken.None);
+            }
+        }
+    }
+
+    private async Task SendDelivery(NpgsqlConnection c,DeliveryStep step,RemoteOrder remote,string path,string orderToken,
+        int port,Guid store,CancellationToken ct)
+    {
+        bool tracking=step.Kind=="tracking",notice=step.Kind=="drive-thru";
         if(!TargetIsEnabled(port,out var currentStore) || currentStore!=store) return;
         if(!await ClaimDelivery(c,step,store,remote,ct)) return;
+        // Finish an admitted status attempt and its journal even on graceful worker shutdown.
+        // The HTTP timeout still bounds the call while this connection owns collector admission.
+        if(step.Kind=="status")ct=CancellationToken.None;
         var claimed=step with {Version=step.Version+1,State="sending"};
         // A null HttpContent permits HttpClient to replay a POST after an empty response.
         // An explicitly zero-length payload preserves the bodyless wire shape and a single attempt.
         var body=notice ? Array.Empty<byte>() : tracking ? JsonSerializer.SerializeToUtf8Bytes(new{shipping=new{tracking_no=step.ExpectedTracking}}) :
             JsonSerializer.SerializeToUtf8Bytes(new{field="status",value="SHIPPED"});
         using var writer = new SimulatedStoreClient(port,new MarketplaceAdmission(db));
-        var sent=await writer.Send(notice?HttpMethod.Post:HttpMethod.Put,tracking?path:path+(notice?"/drive_thru":"/status"),body,MarketplaceCallKind.Background,ct,store,preflight.Token);
+        var sent=await writer.Send(notice?HttpMethod.Post:HttpMethod.Put,tracking?path:path+(notice?"/drive_thru":"/status"),body,MarketplaceCallKind.Background,ct,store,orderToken);
         if(!sent.Sent)
         {await Record(c,claimed,"pending","write_not_admitted",store,remote,null,null,ct,15);return;}
         int? code=MetaCode(sent.Bytes);

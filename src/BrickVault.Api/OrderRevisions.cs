@@ -151,7 +151,13 @@ internal sealed class OrderRevisions(NpgsqlDataSource db)
     {
         var replay = await Start(connection, orderId, requestId, lane, token);
         if (replay is not null) return replay;
-        var result = await simulator.Read(orderId, (version, ct) => RecordHeader(connection, requestId, version, ct), token);
+        // The collector owns the order lock across this lookup, both reads, and the
+        // verdict. A durably witnessed shipment binds every later amendment to its store.
+        await using var source=Query(connection,null,"""
+            SELECT store_id FROM brickvault.fulfillment_shipped_revisions WHERE order_id=$1 ORDER BY revision LIMIT 1
+            """,orderId);
+        var requiredStore=await source.ExecuteScalarAsync(token) as Guid?;
+        var result = await simulator.Read(orderId, (version, ct) => RecordHeader(connection, requestId, version, ct), token,requiredStore);
         return await Finish(connection, orderId, requestId, result, token);
     }
 
@@ -217,7 +223,7 @@ internal sealed class OrderRevisions(NpgsqlDataSource db)
         var current = await Revision(connection, tx, orderId, null, token);
         var (observed, coherent) = (await Rows(connection, tx, """
             SELECT max(simulator_revision),max(simulator_revision) FILTER (WHERE status IN ('accepted','unchanged'))
-            FROM brickvault.sim_order_read_attempts WHERE order_id=$1
+            FROM brickvault.sim_order_read_attempts WHERE order_id=$1 AND reason IS DISTINCT FROM 'shipment-store-unverified'
             """, row => (Optional<int>(row, 0), Optional<int>(row, 1)), token, orderId)).Single();
         var (state, reason, stage) = Decide(result, current, observed, coherent);
         var ordinal = current?.Revision;

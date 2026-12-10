@@ -91,6 +91,31 @@ public sealed class SimulatedOrderRevisionTests
     }
 
     [Fact]
+    public void AmendmentsToWitnessedOrdersRequireMatchingStoreAndSnapshotOnBothResources()
+    {
+        var store=Guid.NewGuid();
+        var token=new string('a',64);
+        static byte[] Stamp(byte[] document,Guid id,string marker)
+        {
+            var json=System.Text.Json.Nodes.JsonNode.Parse(document)!;
+            json["meta"]!["simulator_id"]=id.ToString();
+            json["meta"]!["simulator_order_token"]=marker;
+            return Encoding.UTF8.GetBytes(json.ToJsonString());
+        }
+        var header=SimulatedOrderDetailClient.DecodeHeader(Stamp(HeaderBytes(3,2,5,2),store,token),OrderId);
+        var items=Envelope(3,2,$"[[{LotA}],[{LotB}]]");
+        Assert.Equal("PAID",header.Header.Status);
+        Assert.NotNull(SimulatedOrderDetailClient.DecodeItems(Stamp(items,store,token),OrderId,header,store).Snapshot);
+        foreach(var invalid in new[]{items,Stamp(items,Guid.NewGuid(),token),Stamp(items,store,new string('b',64))})
+        {
+            var result=SimulatedOrderDetailClient.DecodeItems(invalid,OrderId,header,store);
+            Assert.Null(result.Snapshot);
+            Assert.Equal(("coherence","shipment-store-unverified"),(result.Stage,result.Reason));
+        }
+        Assert.NotNull(SimulatedOrderDetailClient.DecodeItems(items,OrderId,header).Snapshot);
+    }
+
+    [Fact]
     public void IncompleteReadFencesOlderSnapshotEvenWithoutAnAcceptedRevision()
     {
         var failedAtFour = new OrderReadResult(null, "items", "http-error", 4);

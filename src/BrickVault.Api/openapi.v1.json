@@ -18468,6 +18468,7 @@
               "count-mismatch",
               "ambiguous-lot",
               "revision-conflict",
+              "shipment-store-unverified",
               "older-revision",
               "admission-budget",
               "admission-policy-review",

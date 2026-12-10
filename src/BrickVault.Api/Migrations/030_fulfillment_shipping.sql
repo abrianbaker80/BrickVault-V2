@@ -1,3 +1,14 @@
+ALTER TABLE brickvault.sim_order_read_attempts DROP CONSTRAINT sim_order_read_attempts_verdict;
+ALTER TABLE brickvault.sim_order_read_attempts ADD CONSTRAINT sim_order_read_attempts_verdict CHECK (CASE status
+    WHEN 'accepted' THEN reason IS NULL AND stage IS NULL AND revision IS NOT NULL
+    WHEN 'unchanged' THEN reason IS NULL AND stage IS NULL AND revision IS NOT NULL
+    WHEN 'stale' THEN reason IS NOT DISTINCT FROM 'older-revision' AND stage IS NOT DISTINCT FROM 'coherence'
+    WHEN 'interrupted' THEN reason IS NOT DISTINCT FROM 'interrupted' AND stage IS NULL AND items_simulator_revision IS NULL
+    WHEN 'deferred' THEN stage IN ('header','items') AND reason IS NOT NULL AND reason IN
+        ('admission-budget','admission-policy-review','admission-cooldown','admission-busy','throttled','maintenance') AND items_simulator_revision IS NULL
+    ELSE stage IS NOT NULL AND reason IS NOT NULL AND reason IN ('http-error','unavailable','invalid-response','mismatched-order',
+        'incoherent-revision','incomplete-batches','count-mismatch','ambiguous-lot','revision-conflict','shipment-store-unverified') END);
+
 CREATE TABLE brickvault.fulfillment_command_closures (
     command_id uuid PRIMARY KEY REFERENCES brickvault.commands(command_id) DEFERRABLE INITIALLY DEFERRED,
     order_id bigint NOT NULL,

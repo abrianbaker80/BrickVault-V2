@@ -293,7 +293,7 @@ def qualify_shipping_workbench(lab, port, browser_type, run_tests, *, include_re
             decide(second,"inspect")
             result = wait(client,order,lambda rows:tracking_state(rows,tracking[1])["state"] == "confirmed"
                           and status(rows)["reason"] == "order_requires_review")
-            # A legitimate local amendment changed the first parcel’s status authority. A second
+            # A legitimate local amendment changed the first parcelâ€™s status authority. A second
             # amendment that the collector has not seen must still block a freshly approved send.
             initial = status(result["steps"])
             assert initial["canApproveCurrent"] and not initial["canRetry"]
@@ -443,7 +443,12 @@ def qualify_shipping_workbench(lab, port, browser_type, run_tests, *, include_re
             assert remote_writes(71062)==original_writes
             assert_queue(71062,"SHIPPED","closed","closed")
 
-            submit(71062,3,2,"PAID")
+            foreign_paid=submit(71062,3,2,"PAID",shipped_evidence="different-store",expected=("review",2))
+            assert (foreign_paid["reason"],foreign_paid["stage"])==("shipment-store-unverified","coherence")
+            assert_queue(71062,"SHIPPED","review-contents","review")
+            assert client.call("fulfillment/orders/71062/custody")["sources"]==[]
+            assert remote_writes(71062)==original_writes
+            submit(71062,3,2,"PAID",shipped_evidence="commissioned")
             assert_queue(71062,"PAID","pick","ready")
             sources=client.call("fulfillment/orders/71062/custody")["sources"]
             assert sources and sum(source["quantity"] for source in sources)==1
@@ -525,6 +530,43 @@ def qualify_shipping_workbench(lab, port, browser_type, run_tests, *, include_re
             assert client.call("fulfillment/orders/71065/dispatch")["steps"]==[]
             assert client.call("fulfillment/orders/71065/custody")["sources"]==[]
             assert not remote_writes(71065)
+            order_id=71066
+            applied,release=store.defer_status_reply(order_id)
+            tracking_number=ship_one(order_id,prepare_parcel)
+            request_id=str(uuid4())
+            try:
+                assert applied.wait(45), "The provider never applied the deferred status PUT."
+                with store.lock:
+                    assert store.shipping_orders[order_id]["status"]=="SHIPPED"
+                # The collector must wait on the real status-outcome fence.  Its
+                # intake cannot publish a permanent unverified successor mid-ACK.
+                collected=executor.submit(submit,order_id,2,1,"SHIPPED",
+                                          shipped_evidence="commissioned",request_id=request_id)
+                until=monotonic()+7
+                while monotonic()<until:
+                    if instance.sql("SELECT EXISTS(SELECT FROM pg_locks WHERE locktype='advisory' AND objid=65 AND NOT granted)")=="t":
+                        break
+                    assert not collected.done(), "Collection completed before the status reply."
+                    sleep(0.1)
+                else:
+                    raise AssertionError("No collector waited for the status outcome.")
+                assert instance.sql(f"SELECT NOT EXISTS(SELECT FROM brickvault.sim_order_read_requests WHERE id='{request_id}')")=="t"
+                assert len(remote_writes(order_id))==2
+            finally:
+                release.set()
+            collected.result(timeout=45)
+            settled=wait(client,order_id,complete_for(1))
+            assert shared(settled,"drive-thru")["notice"]=="provider_marked_sent"
+            assert_queue(order_id,"SHIPPED","closed","closed")
+            assert_drive_thru_wire(store,order_id,tracking_number)
+            assert instance.sql(f"""
+                SELECT count(*)=1 AND bool_and(e.reason='write_acknowledged' AND e.recorded_at<q.started_at)
+                FROM brickvault.fulfillment_shipped_revisions r
+                JOIN brickvault.fulfillment_dispatch_events e ON e.event_id=r.status_event_id
+                JOIN brickvault.sim_order_revisions o USING(order_id,revision)
+                JOIN brickvault.sim_order_read_requests q ON q.id=o.request_id
+                WHERE q.id='{request_id}' AND r.order_id={order_id} AND r.revision=2
+            """)=="t"
             operator(instance,"disable-publication")
 
         qualify_custody(instance,browser_type,prepare,before_pick=before_pick,after_handoff=handed,
