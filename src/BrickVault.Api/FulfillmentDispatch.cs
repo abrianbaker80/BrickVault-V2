@@ -33,18 +33,21 @@ internal sealed partial class Publication
     }
     private sealed record RemoteOrder(string Status,string Tracking,bool? SentDriveThru);
     private const string DeliveryColumns="""
-        s.id,t.order_id,s.kind,s.state,s.version,s.reason,s.store_id,s.generation,t.tracking_number,
+        s.id,t.order_id,s.kind,s.state,s.version,s.reason,coalesce(s.store_id,order_status.store_id),s.generation,t.tracking_number,
             t.eligible AND (s.kind<>'tracking' OR t.tracking_eligible) AND
             (EXISTS(SELECT FROM brickvault.fulfillment_dispatch_approvals a
                 JOIN brickvault.fulfillment_dispatch_steps approved ON approved.id=a.step_id
                 WHERE (approved.id=s.id OR (s.kind='drive-thru' AND approved.kind='status' AND approved.handoff_id=s.handoff_id))
                     AND a.order_id=t.order_id AND a.order_revision=t.revision AND a.manifest_basis=t.basis)
-                OR CASE WHEN s.kind='tracking' THEN t.current_basis ELSE t.all_documents_current END),
+                OR CASE WHEN s.kind='tracking' THEN t.current_basis ELSE t.all_documents_current END
+                OR (s.kind='drive-thru' AND t.witnessed_shipment_store=order_status.store_id) IS TRUE),
             t.order_complete,t.local_status,t.all_confirmed,last_read.observed_tracking,t.revision,t.basis,t.eligible,t.provider_revision,t.tracking_eligible,
             CASE WHEN s.kind='tracking' THEN t.prefix ELSE t.full_tracking END,t.predecessor,t.prior_confirmed,t.status_confirmed,last_read.observed_drive_thru,t.notice_seen_sent
         """;
     private const string DeliveryFrom="""
         FROM brickvault.fulfillment_dispatch_steps s JOIN brickvault.fulfillment_dispatch_targets t ON t.handoff_id=s.handoff_id
+        LEFT JOIN brickvault.fulfillment_dispatch_steps order_status ON s.kind='drive-thru'
+            AND order_status.handoff_id=s.handoff_id AND order_status.kind='status'
         LEFT JOIN LATERAL (SELECT e.observed_tracking,e.observed_status,e.observed_drive_thru FROM brickvault.fulfillment_dispatch_events e
             WHERE e.step_id=s.id AND e.observed_status IS NOT NULL ORDER BY version DESC LIMIT 1) last_read ON true
         """;

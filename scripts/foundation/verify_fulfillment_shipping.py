@@ -83,7 +83,7 @@ def assert_drive_thru_wire(store, order_id, expected_tracking, *, lost_response=
                for row in after)
 
 
-def qualify_shipping_workbench(lab, port, browser_type, run_tests, *, include_recovery=False):
+def qualify_shipping_workbench(lab, port, browser_type, run_tests, *, include_recovery=False, additional_only=False):
     from concurrent.futures import ThreadPoolExecutor
     from unittest.mock import patch
     from time import monotonic, sleep
@@ -404,8 +404,21 @@ def qualify_shipping_workbench(lab, port, browser_type, run_tests, *, include_re
                 with store.lock:
                     lost,=[e for e in store.shipping_wire if e["orderId"]==order and e["method"]=="PUT" and e["action"]=="status"]
                 assert lost["httpStatus"] is None and lost["body"]=={"field":"status","value":"SHIPPED"}
-            store.inject_shipping(71062,"status","drop")
+            store.inject_shipping(71062,"status","drop-status-and-hold-confirmation" if additional_only else "drop")
             single=ship_one(71062,prepare_parcel)
+            if additional_only:
+                blind=wait(client,71062,lambda rows:any(r["kind"]=="status" and r["reason"]=="write_outcome_unknown" for r in rows))
+                assert shared(blind,"drive-thru")["state"]=="pending"
+                assert not any(r["kind"]=="status" and r["state"]=="confirmed" for r in blind["steps"])
+                submit(71062,2,1,"SHIPPED",shipped_evidence="commissioned")
+                assert instance.sql("""
+                    SELECT count(*)=1 AND bool_and(s.confirmed_event_id IS NULL AND e.reason='write_outcome_unknown')
+                    FROM brickvault.fulfillment_shipped_revisions s
+                    JOIN brickvault.fulfillment_dispatch_events e ON e.event_id=s.status_event_id
+                    WHERE s.order_id=71062 AND s.revision=2
+                """)=="t"
+                assert len(remote_writes(71062))==2
+                store.release_shipping_confirmation(71062)
             result=wait(client,71062,complete_for(1))
             assert_lost_status(71062,result)
             notice,=[row for row in result["steps"] if row["kind"]=="drive-thru"]
@@ -419,13 +432,14 @@ def qualify_shipping_workbench(lab, port, browser_type, run_tests, *, include_re
             original_status=shared(result,"status")
             original_status_event=next(e for e in result["events"] if e["stepId"]==original_status["id"] and e["state"]=="confirmed")
             original_notice_event=next(e for e in result["events"] if e["stepId"]==notice["id"] and e["state"]=="confirmed")
-            assert original_status_event["evidenceOrderRevision"]==1
+            assert original_status_event["evidenceOrderRevision"]==(2 if additional_only else 1)
 
-            submit(71062,2,1,"SHIPPED",shipped_evidence="commissioned")
-            recollected=wait(client,71062,complete_for(1),journal_matches=lambda events:any(
-                e["stepId"]==original_status["id"] and e["state"]=="confirmed" and e["evidenceOrderRevision"]==2
-                for e in events))
-            assert shared(recollected,"status")["id"]==original_status["id"]
+            if not additional_only:
+                submit(71062,2,1,"SHIPPED",shipped_evidence="commissioned")
+                recollected=wait(client,71062,complete_for(1),journal_matches=lambda events:any(
+                    e["stepId"]==original_status["id"] and e["state"]=="confirmed" and e["evidenceOrderRevision"]==2
+                    for e in events))
+                assert shared(recollected,"status")["id"]==original_status["id"]
             assert remote_writes(71062)==original_writes
             assert_queue(71062,"SHIPPED","closed","closed")
 
@@ -514,7 +528,11 @@ def qualify_shipping_workbench(lab, port, browser_type, run_tests, *, include_re
             operator(instance,"disable-publication")
 
         qualify_custody(instance,browser_type,prepare,before_pick=before_pick,after_handoff=handed,
-                        restock_store=(store,sim),qualify_additional_shipments=additional_shipments)
+                        restock_store=(store,sim),qualify_additional_shipments=additional_shipments,
+                        additional_only=additional_only)
+        if additional_only:
+            print("Commissioned intake-first SHIPPED, reopened work, shared tracking and foreign dispatch holds passed.", flush=True)
+            return
         assert instance.sql("""
             SELECT has_table_privilege('bv_api','brickvault.fulfillment_dispatch_approvals','INSERT')
               AND NOT has_any_column_privilege('bv_worker','brickvault.fulfillment_dispatch_approvals','INSERT,UPDATE')

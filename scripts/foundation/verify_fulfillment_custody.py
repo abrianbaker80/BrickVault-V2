@@ -40,7 +40,7 @@ def seed_pick_stock(instance, client):
 
 
 def qualify_custody(instance, browser, prepare_parcel, *, before_pick=None, after_handoff=None, restock_store=None,
-                    qualify_additional_shipments=None):
+                    qualify_additional_shipments=None, additional_only=False):
     client = signed_in(browser, instance)
     purchase, delivery = seed_pick_stock(instance, client)
     orders = SimulatedOrders()
@@ -69,23 +69,24 @@ def qualify_custody(instance, browser, prepare_parcel, *, before_pick=None, afte
         orders.set_documents(order, header, items)
         if restock_store and shipped_evidence != "different-store":
             restock_store[0].set_shipping_documents(header, items)
-        with running_simulator(orders) as port:
-            assert scan(instance, port, str(uuid4()))["status"] == "complete"
-            if shipped_evidence == "commissioned":
-                result = collect(instance, restock_store[1], order_id=order)
-            elif shipped_evidence == "different-store":
-                commissioned = restock_store[0]
-                with commissioned.lock:
-                    actual = commissioned.shipping_orders[order]
-                    header["data"]["shipping"]["tracking_no"] = actual["shipping"]["tracking_no"]
-                    header["data"]["sent_drive_thru"] = actual["sent_drive_thru"]
-                foreign = PublicationStore()
-                foreign.set_shipping_documents(header,items)
-                with simulator(foreign) as other_port:
-                    result = collect(instance, other_port, order_id=order)
-            else:
+        if shipped_evidence == "commissioned":
+            result = collect(instance, restock_store[1], order_id=order)
+        elif shipped_evidence == "different-store":
+            commissioned = restock_store[0]
+            with commissioned.lock:
+                actual = commissioned.shipping_orders[order]
+                header["data"]["shipping"]["tracking_no"] = actual["shipping"]["tracking_no"]
+                header["data"]["sent_drive_thru"] = actual["sent_drive_thru"]
+            foreign = PublicationStore()
+            foreign.set_shipping_documents(header,items)
+            with simulator(foreign) as other_port:
+                result = collect(instance, other_port, order_id=order)
+        else:
+            with running_simulator(orders) as port:
+                discovered = scan(instance, port, str(uuid4()))
+                assert discovered["status"] == "complete", discovered
                 result = collect(instance, port, order_id=order)
-            assert (result["status"], result["revision"]) == (expected or ("accepted", version)), result
+        assert (result["status"], result["revision"]) == (expected or ("accepted", version)), result
 
     def path(order):
         return f"fulfillment/orders/{order}/custody"
@@ -105,6 +106,31 @@ def qualify_custody(instance, browser, prepare_parcel, *, before_pick=None, afte
         return dict(inventoryId=source["inventoryId"], positionId=source["positionId"], binCode=source["binCode"],
                     itemNumber=source["itemNumber"], colorId=source["colorId"], condition=source["condition"],
                     quantity=1, toteCode=tote)
+
+    def run_additional_shipments():
+        def ship_one(order, prepare, before_single_handoff=None, *, new_quantity=1):
+            if new_quantity is not None:
+                submit(order,1,new_quantity)
+            source=current(order)["sources"][0]
+            selection=pick_fields(source,f"TOTE-{order}")
+            pick=send(order,request(order,"pick",**selection))
+            parcel_id=str(uuid4())
+            parcel_label=f"PARCEL-{order}-{parcel_id.replace('-', '')}"
+            send(order,request(order,"pack",**selection,pickId=pick["entityId"],parcelId=parcel_id,parcelLabel=parcel_label))
+            tracking=prepare(client,order,parcel_id)
+            if before_single_handoff:
+                before_single_handoff(tracking)
+            handoff=request(order,"handoff",parcelId=parcel_id,parcelLabel=parcel_label,toteCode=selection["toteCode"],
+                            reason="Fictional carrier collection",evidence="Witnessed one prepared training parcel")
+            receipt=send(order,handoff)
+            assert send(order,handoff)==receipt
+            return tracking
+        qualify_additional_shipments(client,ship_one,submit)
+
+    if additional_only:
+        assert qualify_additional_shipments
+        run_additional_shipments()
+        return
 
     submit(71060, 1, 2)
     submit(71061, 1, 1)
@@ -258,22 +284,5 @@ def qualify_custody(instance, browser, prepare_parcel, *, before_pick=None, afte
         assert all(r["state"] == "missing" and r["observedQuantity"] is None for r in current(71061)["restockReviews"])
     assert store.received_writes == previous_writes and balance()[0] == 5
     if qualify_additional_shipments:
-        def ship_one(order, prepare, before_single_handoff=None, *, new_quantity=1):
-            if new_quantity is not None:
-                submit(order,1,new_quantity)
-            source=current(order)["sources"][0]
-            selection=pick_fields(source,f"TOTE-{order}")
-            pick=send(order,request(order,"pick",**selection))
-            parcel_id=str(uuid4())
-            parcel_label=f"PARCEL-{order}-{parcel_id.replace('-', '')}"
-            send(order,request(order,"pack",**selection,pickId=pick["entityId"],parcelId=parcel_id,parcelLabel=parcel_label))
-            tracking=prepare(client,order,parcel_id)
-            if before_single_handoff:
-                before_single_handoff(tracking)
-            handoff=request(order,"handoff",parcelId=parcel_id,parcelLabel=parcel_label,toteCode=selection["toteCode"],
-                            reason="Fictional carrier collection",evidence="Witnessed one prepared training parcel")
-            receipt=send(order,handoff)
-            assert send(order,handoff)==receipt
-            return tracking
-        qualify_additional_shipments(client,ship_one,submit)
+        run_additional_shipments()
     print("Two-bin pick, named tote, shortage, restart, packed partial parcels, handoff, COGS, cancellation and return passed.", flush=True)

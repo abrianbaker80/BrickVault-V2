@@ -28,6 +28,7 @@ class PublicationStore:
         self.shipping_wire = []
         self.shipping_faults = {}
         self.unsettled_shipping = set()
+        self.paused_shipping_confirmation = set()
         self.requests = []
         self.next_id = 41601
         self.store_id = str(uuid4())
@@ -56,6 +57,10 @@ class PublicationStore:
             self.shipping_readbacks[order_id] = changes
             if not changes:
                 self.unsettled_shipping.discard(order_id)
+
+    def release_shipping_confirmation(self, order_id):
+        with self.lock:
+            self.paused_shipping_confirmation.discard(order_id)
 
     @staticmethod
     def result(code, data=None):
@@ -163,6 +168,9 @@ class PublicationStore:
             if method == "GET":
                 if expected_store is not None and expected_store != self.store_id:
                     return self.result(412)
+                if expected_store is not None and order_id in self.paused_shipping_confirmation:
+                    # Withhold this confirmation without signalling a store-wide maintenance window.
+                    return self.result(404)
                 status, document = self.read(path)
                 document["meta"]["simulator_id"] = self.store_id
                 return status, document
@@ -196,7 +204,9 @@ class PublicationStore:
                     reply = self.write(method, path, body, fault)
                 except (KeyError, ValueError, TypeError):
                     return self.result(422)
-                if fault == "drop" or fault == "drop-drive-thru-with-stale-readback":
+                if fault in ("drop", "drop-drive-thru-with-stale-readback", "drop-status-and-hold-confirmation"):
+                    if fault == "drop-status-and-hold-confirmation" and reply[0] == 200:
+                        self.paused_shipping_confirmation.add(order_id)
                     if fault == "drop-drive-thru-with-stale-readback" and reply[0] == 200:
                         self.shipping_readbacks[order_id] = {"sent_drive_thru": False}
                         self.unsettled_shipping.add(order_id)

@@ -177,6 +177,15 @@ CREATE TRIGGER qualify_status_for_destination AFTER INSERT ON brickvault.fulfill
 CREATE TRIGGER qualify_status_for_parcel AFTER INSERT ON brickvault.fulfillment_events FOR EACH ROW WHEN(NEW.kind='handoff')
     EXECUTE FUNCTION brickvault.requalify_shipment_status();
 
+-- A SHIPPED intake is safe for buyer demand only when this very collection witnessed
+-- the same store and handed manifest as an earlier acknowledged write or a lost response on a connected local status request.
+CREATE TABLE brickvault.fulfillment_shipped_revisions (
+    order_id bigint NOT NULL,revision integer NOT NULL,store_id uuid NOT NULL,provider_token text NOT NULL,
+    tracking text NOT NULL CHECK(length(tracking)>0),status_event_id uuid NOT NULL REFERENCES brickvault.fulfillment_dispatch_events(event_id),
+    confirmed_event_id uuid REFERENCES brickvault.fulfillment_dispatch_events(event_id),
+    PRIMARY KEY(order_id,revision),FOREIGN KEY(order_id,revision) REFERENCES brickvault.sim_order_revisions(order_id,revision),
+    CHECK(provider_token ~ '^[a-f0-9]{64}$')
+);
 -- Limit the marketplace worker to the facts authorized by an actual parcel handoff.
 CREATE VIEW brickvault.fulfillment_dispatch_targets AS
 SELECT h.handoff_id,h.order_id,h.parcel_id,po.tracking_number,q.revision,
@@ -200,7 +209,11 @@ SELECT h.handoff_id,h.order_id,h.parcel_id,po.tracking_number,q.revision,
     EXISTS(SELECT FROM brickvault.fulfillment_dispatch_steps step
         JOIN brickvault.fulfillment_handoff_shipping shipped ON shipped.handoff_id=step.handoff_id
         JOIN brickvault.fulfillment_dispatch_events fact ON fact.step_id=step.id
-        WHERE shipped.order_id=h.order_id AND fact.observed_drive_thru IS TRUE) AS notice_seen_sent
+        WHERE shipped.order_id=h.order_id AND fact.observed_drive_thru IS TRUE) AS notice_seen_sent,
+    (SELECT w.store_id FROM brickvault.fulfillment_shipped_revisions w
+        JOIN brickvault.fulfillment_dispatch_events sent ON sent.event_id=w.status_event_id
+        WHERE w.order_id=q.order_id AND w.revision=q.revision AND w.tracking=tracking.full_tracking
+          AND sent.evidence_basis=evidence.prior_revision_basis) AS witnessed_shipment_store
 FROM brickvault.fulfillment_handoff_shipping h
 JOIN brickvault.fulfillment_shipping_documents d ON d.id=h.document_id
 JOIN brickvault.fulfillment_postage po ON po.id=d.postage_id
@@ -262,15 +275,6 @@ CROSS JOIN LATERAL (
         scope.custody_revision,scope.handoffs),'UTF8')),'hex') digest FROM (VALUES(q.revision),(q.revision-1)) v(revision)) fingerprints
 ) evidence;
 
--- A SHIPPED intake is safe for buyer demand only when this very collection witnessed
--- the same store and handed manifest as an earlier acknowledged write or a lost response on a connected local status request.
-CREATE TABLE brickvault.fulfillment_shipped_revisions (
-    order_id bigint NOT NULL,revision integer NOT NULL,store_id uuid NOT NULL,provider_token text NOT NULL,
-    tracking text NOT NULL CHECK(length(tracking)>0),status_event_id uuid NOT NULL REFERENCES brickvault.fulfillment_dispatch_events(event_id),
-    confirmed_event_id uuid REFERENCES brickvault.fulfillment_dispatch_events(event_id),
-    PRIMARY KEY(order_id,revision),FOREIGN KEY(order_id,revision) REFERENCES brickvault.sim_order_revisions(order_id,revision),
-    CHECK(provider_token ~ '^[a-f0-9]{64}$')
-);
 CREATE FUNCTION brickvault.witness_local_shipment(target_order bigint,target_revision integer,observed_store uuid,
     observed_tracking text,provider_token text) RETURNS void
 LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog AS $$
