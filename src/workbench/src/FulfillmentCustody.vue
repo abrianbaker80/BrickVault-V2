@@ -72,7 +72,7 @@ function confirmed(id: string) {
         <header class="panel-head"><h2>Order {{ orderId }} custody</h2><span>{{ page.providerStatus }}</span></header>
         <div class="body">
           <strong>{{ actionLabels[detail.order.nextAction] ?? detail.order.nextAction }}</strong>
-          <p>{{ totalRemaining }} remaining in bins · Order revision {{ page.orderRevision }} · Custody version {{ page.version }}</p>
+          <p>{{ totalRemaining }} reserved in bins · Order revision {{ page.orderRevision }} · Custody version {{ page.version }}</p>
           <p v-if="detail.order.pickup" class="warning">Local pickup requires operator review.</p>
           <p v-if="!page.current" class="warning">Review the current order contents and buyer reservations before picking or packing.</p>
         </div>
@@ -95,8 +95,8 @@ function confirmed(id: string) {
           </div>
         </article>
       </section>
-      <section class="panel" aria-label="Stock in custody">
-        <header class="panel-head"><h2>Stock in custody</h2></header>
+      <section class="panel" aria-label="Stock custody and handoff">
+        <header class="panel-head"><h2>Stock custody and handoff</h2></header>
         <p v-if="!page.balances.length" class="empty">No units in totes, parcels or recovery.</p>
         <article class="body" v-for="b in page.balances" :key="[b.pickId,b.state,b.parcelId].join('.')">
           <h3>{{ balanceStates[b.state] ?? b.state }} · {{ b.quantity }} {{ b.itemName }}</h3>
@@ -118,7 +118,7 @@ function confirmed(id: string) {
         <p v-if="!page.parcels.length" class="empty">No parcels recorded.</p>
         <article class="body" v-for="p in page.parcels" :key="p.id">
           <h3>{{ p.label }} · {{ p.handoffEventId ? 'Handed to carrier' : 'On hand' }}</h3>
-          <p>Tote {{ p.toteCode }} · {{ p.packedQuantity }} packed on hand · Pack version {{ p.packVersion }}</p>
+          <p>Tote {{ p.toteCode }} · {{ p.packedQuantity }} {{ p.handoffEventId ? 'on the handoff manifest' : 'packed on hand' }} · Pack version {{ p.packVersion }}</p>
           <div class="buttons"><a :href="route+'/shipping'">Shipping documents and postage</a>
             <button v-if="!p.handoffEventId && p.packedQuantity && !selected" :disabled="!canWrite || !canPickPack"
               @click="selected={action:'handoff',parcel:p}">Record carrier handoff</button></div>

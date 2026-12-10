@@ -21,7 +21,7 @@ test('resumes a lost pick receipt and packs verified split-bin stock into one pa
   await signIn(page)
   const plan = page.getByRole('region',{name:'Pick by bin'})
   const form = page.getByRole('region',{name:'Custody confirmation'})
-  const stock = page.getByRole('region',{name:'Stock in custody'})
+  const stock = page.getByRole('region',{name:'Stock custody and handoff'})
   const pending = page.getByRole('region',{name:'Pending fulfillment command'})
   const first = plan.getByRole('article').filter({hasText:'PICK-A01'})
   const second = plan.getByRole('article').filter({hasText:'PICK-B01'})
@@ -97,9 +97,11 @@ test('records a physical handoff, quarantines a received return, and inspects it
   await page.goto('/#fulfillment/'+number+'/custody')
   await signIn(page)
   const parcels = page.getByRole('region',{name:'Parcels',exact:true})
-  const stock = page.getByRole('region',{name:'Stock in custody'})
+  const stock = page.getByRole('region',{name:'Stock custody and handoff'})
   const form = page.getByRole('region',{name:'Custody confirmation'})
   const cost = page.getByRole('region',{name:'Item cost movements'})
+  const handedParcel = parcels.getByRole('article').filter({has:page.getByRole('heading',{name:new RegExp(carton)})})
+  await expect(handedParcel).toContainText('1 packed on hand')
   const row = stock.getByRole('article').first()
   const bin = (await row.innerText()).match(/Bin (PICK-[AB]01)/)?.[1]
   expect(bin).toBeTruthy()
@@ -110,7 +112,9 @@ test('records a physical handoff, quarantines a received return, and inspects it
   await form.getByLabel('Reason').fill('Fictional carrier collected parcel')
   await form.getByLabel('Observed evidence').fill('Training collection receipt')
   await form.getByRole('button',{name:'Record carrier handoff'}).click()
-  await expect(parcels).toContainText('Handed to carrier')
+  await expect(handedParcel.getByRole('heading')).toHaveText(carton+' · Handed to carrier')
+  await expect(handedParcel).toContainText('1 on the handoff manifest')
+  await expect(handedParcel).not.toContainText('packed on hand')
   await expect(cost.getByRole('listitem')).toHaveCount(1)
   await row.getByRole('button',{name:'Receive return'}).click()
   await form.getByLabel('Return destination').selectOption({label:'Another registered bin'})
@@ -135,13 +139,17 @@ test('records a physical handoff, quarantines a received return, and inspects it
   await form.getByLabel('Observed evidence').fill('Fictional train inspected at its recorded return bin')
   await form.getByRole('button',{name:'Inspect returned stock'}).click()
   await expect(stock).toContainText('No units in totes, parcels or recovery.')
+  await page.reload()
+  await expect(handedParcel).toContainText('1 on the handoff manifest')
+  await expect(handedParcel.getByRole('link',{name:'Shipping documents and postage'})).toHaveAttribute('href',
+    '#fulfillment/'+number+'/shipping')
 })
 
 test('inspects a canceled packed parcel and records physical recovery to its original bin', async ({ page }) => {
   const number = '71067', carton = 'PARCEL-' + number, toteCode = 'TOTE-' + number
   await page.goto('/#fulfillment/'+number+'/custody')
   await signIn(page)
-  const stock = page.getByRole('region',{name:'Stock in custody'})
+  const stock = page.getByRole('region',{name:'Stock custody and handoff'})
   const row = stock.getByRole('article').filter({hasText:'Awaiting recovery'})
   const bin = (await row.innerText()).match(/Bin (PICK-[AB]01)/)?.[1]
   expect(bin).toBeTruthy()
