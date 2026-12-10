@@ -178,10 +178,12 @@ watch([() => props.workspaceId, () => props.refreshKey, range, refresh], async (
               <th scope="col">Remaining item cost</th><th scope="col">Landed adjustment</th><th scope="col">Basis review</th></tr></thead>
             <tbody><tr v-for="row in report.inventory" :key="row.deliveryId">
               <th scope="row">{{ row.reference }}<small>{{ row.deliveryId }}</small></th>
-              <td>{{ row.openQuantity }} of {{ row.originalQuantity }}</td><td>{{ money(row.originalItemCost,row.currency) }}</td>
+              <td>{{ row.openQuantity }} of {{ row.originalQuantity }}</td><td>{{ money(row.originalItemCost,row.currency) }}
+                <small v-if="row.itemCostPrecision === 'precision-unknown'">{{ row.recordedItemCostMinor }} recorded units · precision unknown</small></td>
               <td>{{ money(row.remainingItemCost,row.currency) }}</td><td>{{ money(row.remainingLandedAdjustment,row.currency) }}</td>
               <td>
-                <span v-if="!row.landedCoverageComplete">Landed coverage incomplete</span>
+                <span>{{ row.knownBasisQuantity }}/{{ row.openQuantity }} open units with item basis</span>
+                <small v-if="!row.landedCoverageComplete">Landed coverage incomplete</small>
                 <small v-if="row.knownLostAdjustment !== null">Assigned to lost units · {{ money(row.knownLostAdjustment,row.currency) }}</small>
                 <small v-if="row.unallocatedTransformAdjustment !== null">Transformation allocation pending · {{ money(row.unallocatedTransformAdjustment,row.currency) }}</small>
                 <small v-if="row.sourceDeliveryId">Source {{ row.sourceDeliveryId }}</small>
@@ -211,7 +213,8 @@ watch([() => props.workspaceId, () => props.refreshKey, range, refresh], async (
             <tbody><tr v-for="(row,index) in evidence" :key="row.evidenceId + row.kind + index">
               <td>{{ date(row.occurredAt) }}<small>{{ word(row.dateBasis) }}</small></td>
               <th scope="row">{{ word(row.kind) }}<small>{{ word(row.basis) }}</small></th>
-              <td>{{ money(row.amount,row.currency) }}</td>
+              <td>{{ money(row.amount,row.currency) }}
+                <small v-if="row.amountPrecision === 'precision-unknown'">{{ row.recordedMinor }} recorded units · precision unknown</small></td>
               <td>{{ row.evidence }}<small>{{ row.externalReference }}</small><small>{{ row.evidenceId }}</small></td>
               <td><a v-if="row.orderId" :href="'#fulfillment/' + row.orderId">Order {{ row.orderId }}</a>
                 <small v-if="row.orderRevision">Revision {{ row.orderRevision }}</small>

@@ -1,4 +1,5 @@
 import type { Purchase } from './api'
+import { knownReceiptCost } from './receiving'
 
 type Invoice = NonNullable<Purchase['invoice']>
 type Component = Invoice['components'][number]
@@ -26,8 +27,10 @@ export function validInvoice(purchase: Purchase, allocationSupported: boolean) {
   if (new Set(invoice.components.map(row => row.id)).size !== invoice.components.length ||
       new Set(invoice.components.map(row => row.revision)).size !== invoice.components.length ||
       invoice.components.some(row => row.revision > purchase.revision)) return false
-  const receipts = purchase.deliveries.map(delivery => delivery.itemCostMinor)
-  const components = invoice.components.map(componentValue)
+  const receipts = purchase.deliveries.map(delivery =>
+    knownReceiptCost(delivery.itemCostMinor,purchase.currency,delivery.itemCostPrecision) ? delivery.itemCostMinor : null)
+  const components = invoice.components.map(row =>
+    knownReceiptCost(row.amountMinor,purchase.currency,row.amountPrecision) ? componentValue(row) : null)
   const remaining = components.slice()
   for (const [index,row] of invoice.components.entries()) {
     if (row.effectiveDate !== undefined && (!allocationSupported || row.componentKind === 'unclassified')) return false

@@ -36,10 +36,12 @@ internal sealed record PurchaseCommand : ReceivingCommand
     public required string Currency { get; init; }
     public required int OrderedQuantity { get; init; }
     public required int? PendingChargeMinor { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? AmountScaleVersion { get; init; }
 
     protected override bool Valid() => ExpectedRevision == 0 && Text(Reference, 64) && Text(Source, 160) &&
         CurrencyCode(Currency) &&
-        ValidQuantity(OrderedQuantity) && Money(PendingChargeMinor);
+        ValidQuantity(OrderedQuantity) && Money(PendingChargeMinor) && ReceiptPrecision.ValidVersion(AmountScaleVersion, PendingChargeMinor);
 }
 
 internal abstract record PurchaseChange : ReceivingCommand
@@ -57,12 +59,14 @@ internal sealed record DeliveryCommand : PurchaseChange
     public required int Quantity { get; init; }
     public required Guid? CatalogId { get; init; }
     public required int? ItemCostMinor { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? AmountScaleVersion { get; init; }
     [System.Diagnostics.CodeAnalysis.DisallowNull]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public SetContents? SetContents { get; init; }
 
     protected override bool Valid() => ValidParent && Text(Reference, 64) &&
-        ValidQuantity(Quantity) && CatalogId != Guid.Empty && Money(ItemCostMinor);
+        ValidQuantity(Quantity) && CatalogId != Guid.Empty && Money(ItemCostMinor) && ReceiptPrecision.ValidVersion(AmountScaleVersion, ItemCostMinor);
 }
 
 internal sealed record PutawayCommand : PurchaseChange
@@ -114,7 +118,8 @@ internal sealed record PlacementRow(Guid Id, Guid CatalogId, int CatalogRevision
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SetContents? SetContents = null);
 internal sealed record DeliveryRow(Guid Id, string Reference, int Quantity, Guid? CatalogId,
     int? CatalogRevision, int? ItemCostMinor, int IntakeQuantity, IReadOnlyList<PlacementRow> Placements,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SetContents? SetContents = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SetContents? SetContents = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ItemCostPrecision = null);
 internal sealed record OfferRow(Guid Id, Guid CatalogId, int CatalogRevision, string Currency,
     int UnitPriceMinor, IReadOnlyList<BackingRow> Backing, int BackedQuantity, int PublishedQuantity, bool BackingCurrent,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? PriceScaleVerified = null,
@@ -125,7 +130,8 @@ internal sealed record StockBalances(long PhysicalOnHand, long Unavailable, long
     long UnknownCostFreeQuantity, long? KnownItemCostMinor, long? KnownPurchaseComponentsMinor);
 internal sealed record PurchaseRow(Guid Id, int Revision, string Reference, string Source, string Currency,
     int OrderedQuantity, int? PendingChargeMinor, IReadOnlyList<DeliveryRow> Deliveries,
-    IReadOnlyList<OfferRow> Offers, StockBalances Balances);
+    IReadOnlyList<OfferRow> Offers, StockBalances Balances,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PendingChargePrecision = null);
 internal sealed record ReceivingWorkspace(string Scope, DateTime AsOf, bool Complete, IReadOnlyList<PurchaseRow> Purchases);
 
 internal sealed record DeliveryRecoveryTotals(long GrossLostQuantity, long RecoveredQuantity,
@@ -178,12 +184,14 @@ internal sealed record LossDeliveryRow(Guid Id, string Reference, int Quantity, 
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DeliveryRecoveryTotals? RecoveryTotals = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] LayerPartOut? PartOut = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SetContents? SetContents = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] FulfilledLayer? Fulfillment = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] FulfilledLayer? Fulfillment = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ItemCostPrecision = null);
 internal sealed record LossPurchaseRow(Guid Id, int Revision, string Reference, string Source, string Currency,
     int OrderedQuantity, int? PendingChargeMinor, IReadOnlyList<LossDeliveryRow> Deliveries,
     IReadOnlyList<OfferRow> Offers, StockBalances Balances,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<LossDeliveryRow>? DerivedLayers = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PurchaseInvoice? Invoice = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PurchaseInvoice? Invoice = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PendingChargePrecision = null);
 internal sealed record LossReceivingWorkspace(string Scope, DateTime AsOf, bool Complete, IReadOnlyList<LossPurchaseRow> Purchases);
 
 internal sealed record BinStockSnapshot(string Scope, DateTime AsOf, bool Complete, LocationRow Location,

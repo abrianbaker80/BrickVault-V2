@@ -547,7 +547,7 @@ class Instance:
                         brickvault.pricing_line_outcomes TO bv_worker;
                 END IF;
                 IF (SELECT max(version) FROM brickvault.schema_version) >= 32 THEN
-                    GRANT INSERT (effective_date) ON brickvault.purchase_invoice_components TO bv_api;
+                    GRANT INSERT (amount_scale_verified,effective_date) ON brickvault.purchase_invoice_components TO bv_api;
                     GRANT INSERT ON brickvault.financial_settlement_entries,brickvault.financial_invoice_allocations,
                         brickvault.financial_invoice_allocation_closures TO bv_api;
                     GRANT SELECT ON brickvault.financial_receipt_fifo TO bv_worker;

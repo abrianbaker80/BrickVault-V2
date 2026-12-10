@@ -43,35 +43,93 @@ ALTER TABLE brickvault.fulfillment_events ADD COLUMN basis_mode text;
 ALTER TABLE brickvault.fulfillment_events ADD CONSTRAINT fulfillment_fifo_pick_evidence CHECK (
     basis_mode IS NULL OR (basis_mode='fifo' AND kind='pick' AND coalesce(length(btrim(evidence)),0)>0));
 
+-- Older clients could encode the same integer at a different monetary scale.
+-- Keep the integers and record evidence only on the original insert.
+ALTER TABLE brickvault.deliveries ADD COLUMN item_cost_scale_verified boolean NOT NULL DEFAULT false
+    CHECK (NOT item_cost_scale_verified OR item_cost_minor IS NOT NULL);
+ALTER TABLE brickvault.purchases ADD COLUMN pending_charge_scale_verified boolean NOT NULL DEFAULT false
+    CHECK (NOT pending_charge_scale_verified OR pending_charge_minor IS NOT NULL);
+ALTER TABLE brickvault.purchase_invoice_components ADD COLUMN amount_scale_verified boolean NOT NULL DEFAULT false
+    CHECK (NOT amount_scale_verified OR amount_minor IS NOT NULL);
+
+-- Frozen currency compatibility from legacy-offer-price-currencies.json.
+CREATE FUNCTION brickvault.recorded_money_precision(p_currency text,p_minor integer,p_verified boolean)
+RETURNS text LANGUAGE sql IMMUTABLE PARALLEL SAFE SET search_path=pg_catalog AS $$
+    SELECT CASE WHEN p_minor IS NULL THEN 'unrecorded'
+        WHEN p_verified THEN 'verified'
+        WHEN p_minor=0 THEN 'invariant-zero'
+        WHEN p_currency IN (
+        'AED','AMD','AOA','ARS','AUD','AWG','AZN','BAM','BBD','BDT','BHD','BIF',
+        'BMD','BND','BOB','BOV','BRL','BSD','BTN','BWP','BYN','BZD','CAD','CDF',
+        'CHE','CHF','CHW','CLF','CLP','CNY','COU','CRC','CUP','CVE','CZK','DJF',
+        'DKK','DOP','DZD','EGP','ERN','ETB','EUR','FJD','FKP','GBP','GEL','GHS',
+        'GIP','GMD','GNF','GTQ','GYD','HKD','HNL','HTG','ILS','INR','ISK','JMD',
+        'JOD','JPY','KES','KGS','KHR','KMF','KRW','KWD','KYD','KZT','LKR','LRD',
+        'LSL','LYD','MAD','MDL','MKD','MNT','MOP','MRU','MUR','MVR','MWK','MXN',
+        'MXV','MYR','MZN','NAD','NGN','NIO','NOK','NPR','NZD','OMR','PAB','PEN',
+        'PGK','PHP','PLN','PYG','QAR','RON','RUB','RWF','SAR','SBD','SCR','SDG',
+        'SEK','SGD','SHP','SLE','SRD','SSP','STN','SVC','SZL','THB','TJS','TMT',
+        'TND','TOP','TRY','TTD','TWD','TZS','UAH','UGX','USD','USN','UYI','UYU',
+        'UYW','UZS','VED','VES','VND','VUV','WST','XAD','XAF','XCD','XCG','XOF',
+        'XPF','ZAR','ZMW','ZWG'
+        ) THEN 'legacy-compatible'
+        ELSE 'precision-unknown' END
+$$;
+
+-- An output allocation inherits the interpretation of its input ledger. An
+-- ambiguous nonzero ancestor cannot yield known basis even in a zero-cost child.
+CREATE VIEW brickvault.financial_receipt_precision AS
+WITH RECURSIVE lineage AS (
+    SELECT d.id AS delivery_id,d.id AS root_delivery_id,
+        d.item_cost_minor AS raw_item_cost_minor,
+        brickvault.recorded_money_precision(p.currency,d.item_cost_minor,d.item_cost_scale_verified) AS item_cost_precision
+    FROM brickvault.deliveries d JOIN brickvault.purchases p ON p.id=d.purchase_id
+    WHERE NOT EXISTS (SELECT FROM brickvault.stock_part_out_outputs o WHERE o.delivery_id=d.id)
+    UNION ALL
+    SELECT child.id,source.root_delivery_id,child.item_cost_minor,
+        CASE WHEN child.item_cost_minor IS NULL THEN 'unrecorded' ELSE source.item_cost_precision END
+    FROM lineage source JOIN brickvault.stock_part_outs t ON t.source_delivery_id=source.delivery_id
+    JOIN brickvault.stock_part_out_outputs o ON o.part_out_id=t.id JOIN brickvault.deliveries child ON child.id=o.delivery_id
+)
+SELECT *,CASE WHEN item_cost_precision NOT IN ('unrecorded','precision-unknown') THEN raw_item_cost_minor END AS known_item_cost_minor
+FROM lineage;
+
 -- Supplier receipts remain distinct from output layers from part-out.
 CREATE VIEW brickvault.financial_receipt_fifo AS
 SELECT d.id AS delivery_id,a.occurred_at AS acquired_at
 FROM brickvault.deliveries d JOIN brickvault.audit a ON a.command_id=d.command_id;
 
 CREATE VIEW brickvault.financial_supplier_layers AS
-SELECT d.id AS delivery_id,d.purchase_id,d.quantity,d.item_cost_minor,p.currency,p.ordered_quantity,d.catalog_id,
-    a.occurred_at AS original_receipt_at
+SELECT d.id AS delivery_id,d.purchase_id,d.quantity,precision.known_item_cost_minor AS item_cost_minor,p.currency,p.ordered_quantity,d.catalog_id,
+    a.occurred_at AS original_receipt_at,precision.raw_item_cost_minor,precision.item_cost_precision
 FROM brickvault.deliveries d JOIN brickvault.purchases p ON p.id=d.purchase_id
 JOIN brickvault.audit a ON a.command_id=d.command_id
+JOIN brickvault.financial_receipt_precision precision ON precision.delivery_id=d.id
 WHERE NOT EXISTS (SELECT FROM brickvault.stock_part_out_outputs o WHERE o.delivery_id=d.id);
 
 ALTER TABLE brickvault.purchase_invoice_components ADD COLUMN effective_date date;
 
 CREATE VIEW brickvault.financial_invoice_components AS
-SELECT i.id,i.purchase_id,i.currency,i.component_kind,
-    CASE WHEN i.component_kind='discount' THEN -i.amount_minor ELSE i.amount_minor END AS amount_minor,
-    i.source,a.occurred_at AS recorded_at,c.revision,i.effective_date,
-    CASE WHEN i.effective_date IS NULL OR i.effective_date=(a.occurred_at AT TIME ZONE 'UTC')::date
-         THEN a.occurred_at ELSE i.effective_date::timestamp AT TIME ZONE 'UTC' END AS effective_at
-FROM brickvault.purchase_invoice_components i JOIN brickvault.audit a USING(command_id) JOIN brickvault.commands c USING(command_id)
-UNION ALL
-SELECT p.id,p.id,p.currency,'unclassified',p.pending_charge_minor,p.source,a.occurred_at,c.revision,NULL::date,a.occurred_at
-FROM brickvault.purchases p JOIN brickvault.audit a USING(command_id) JOIN brickvault.commands c USING(command_id)
-WHERE p.pending_charge_minor IS NOT NULL;
+SELECT source.id,source.purchase_id,source.currency,source.component_kind,
+    CASE WHEN source.amount_precision NOT IN ('unrecorded','precision-unknown') THEN source.raw_amount_minor END AS amount_minor,
+    source.source,a.occurred_at AS recorded_at,c.revision,source.raw_amount_minor,source.amount_precision,source.effective_date,
+    CASE WHEN source.effective_date IS NULL OR source.effective_date=(a.occurred_at AT TIME ZONE 'UTC')::date
+         THEN a.occurred_at ELSE source.effective_date::timestamp AT TIME ZONE 'UTC' END AS effective_at
+FROM (
+    SELECT i.id,i.purchase_id,i.currency,i.component_kind,
+        CASE WHEN i.component_kind='discount' THEN -i.amount_minor ELSE i.amount_minor END AS raw_amount_minor,
+        i.source,i.command_id,brickvault.recorded_money_precision(i.currency,i.amount_minor,i.amount_scale_verified) AS amount_precision,i.effective_date
+    FROM brickvault.purchase_invoice_components i
+    UNION ALL
+    SELECT p.id,p.id,p.currency,'unclassified',p.pending_charge_minor,p.source,p.command_id,
+        brickvault.recorded_money_precision(p.currency,p.pending_charge_minor,p.pending_charge_scale_verified),NULL::date
+    FROM brickvault.purchases p WHERE p.pending_charge_minor IS NOT NULL
+) source JOIN brickvault.audit a USING(command_id) JOIN brickvault.commands c USING(command_id);
 
 CREATE VIEW brickvault.financial_component_allocations AS
 SELECT x.id AS allocation_id,x.component_id,s.delivery_id,s.purchase_id,s.currency,s.quantity,
-    CASE WHEN i.component_kind='discount' THEN -x.amount_minor ELSE x.amount_minor END AS amount_minor,
+    CASE WHEN i.amount_minor IS NULL THEN NULL
+        WHEN i.component_kind='discount' THEN -x.amount_minor ELSE x.amount_minor END AS amount_minor,
     x.evidence,x.recorded_at,
     CASE WHEN i.effective_date IS NULL THEN x.recorded_at
          ELSE greatest(i.effective_at,s.original_receipt_at) END AS effective_at
@@ -83,6 +141,7 @@ SELECT i.id,i.id,s.delivery_id,s.purchase_id,s.currency,s.quantity,i.amount_mino
     greatest(i.recorded_at,s.original_receipt_at),greatest(i.effective_at,s.original_receipt_at)
 FROM brickvault.financial_invoice_components i JOIN brickvault.financial_supplier_layers s USING(purchase_id)
 WHERE s.quantity=s.ordered_quantity AND s.catalog_id IS NOT NULL AND i.component_kind<>'unclassified'
+    AND i.amount_minor IS NOT NULL
     AND NOT EXISTS(SELECT FROM brickvault.financial_invoice_allocations x WHERE x.component_id=i.id);
 
 CREATE VIEW brickvault.financial_invoice_residuals AS
@@ -113,11 +172,13 @@ CREATE TRIGGER verify_financial_invoice_allocation BEFORE INSERT ON brickvault.f
     FOR EACH ROW EXECUTE FUNCTION brickvault.verify_financial_invoice_allocation();
 
 CREATE VIEW brickvault.financial_transform_weights AS
-SELECT p.id AS transformation_id,p.source_delivery_id,p.basis_slots,p.source_item_cost_minor AS denominator,
+SELECT p.id AS transformation_id,p.source_delivery_id,p.basis_slots,
+    CASE WHEN precision.known_item_cost_minor IS NOT NULL THEN p.source_item_cost_minor END AS denominator,
     p.residual_item_cost_minor,o.delivery_id AS child_delivery_id,o.quantity,o.item_cost_minor AS weight,
     coalesce(sum(o.item_cost_minor) OVER (PARTITION BY p.id ORDER BY o.line_id
         ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING),0) AS preceding_weight
-FROM brickvault.stock_part_outs p JOIN brickvault.stock_part_out_outputs o ON o.part_out_id=p.id;
+FROM brickvault.stock_part_outs p JOIN brickvault.stock_part_out_outputs o ON o.part_out_id=p.id
+JOIN brickvault.financial_receipt_precision precision ON precision.delivery_id=p.source_delivery_id;
 
 -- Child adjustments follow the documented monetary split. An unknown or zero
 -- source denominator keeps the charge with the source transform for review.
@@ -141,12 +202,14 @@ SELECT * FROM layer;
 
 CREATE VIEW brickvault.financial_transform_adjustments AS
 SELECT p.id AS transformation_id,p.source_delivery_id,l.component_id,l.allocation_id,l.purchase_id,l.currency,
-    CASE WHEN p.source_item_cost_minor>0 THEN source.amount -
+    CASE WHEN precision.known_item_cost_minor IS NOT NULL AND p.source_item_cost_minor>0 THEN source.amount -
         source.amount::bigint*(p.source_item_cost_minor-coalesce(p.residual_item_cost_minor,0))/p.source_item_cost_minor
         WHEN source.amount=0 THEN 0 END AS residual_minor,
-    CASE WHEN coalesce(p.source_item_cost_minor,0)=0 AND source.amount<>0 THEN source.amount END AS unresolved_minor,
+    CASE WHEN (precision.known_item_cost_minor IS NULL OR coalesce(p.source_item_cost_minor,0)=0)
+        AND source.amount<>0 THEN source.amount END AS unresolved_minor,
     greatest(a.occurred_at,i.effective_at) AS effective_at
 FROM brickvault.stock_part_outs p JOIN brickvault.financial_cost_layers l ON l.delivery_id=p.source_delivery_id
+JOIN brickvault.financial_receipt_precision precision ON precision.delivery_id=p.source_delivery_id
 JOIN brickvault.audit a ON a.command_id=p.command_id JOIN brickvault.financial_component_allocations i ON i.allocation_id=l.allocation_id
 CROSS JOIN LATERAL (
     SELECT brickvault.basis_slot_amount(p.basis_slots,l.slot_denominator,l.slot_amount) AS amount
@@ -158,14 +221,16 @@ WITH positions AS (
         (sum(p.quantity) OVER (PARTITION BY p.delivery_id ORDER BY p.id)-p.quantity)::integer AS assigned_before
     FROM brickvault.current_placement_stock p WHERE p.quantity>0
 ), slices AS (
-    SELECT p.*,d.item_cost_minor,d.quantity AS delivery_quantity,b.currency,
+    SELECT p.*,precision.known_item_cost_minor AS item_cost_minor,precision.item_cost_precision,d.quantity AS delivery_quantity,b.currency,
         brickvault.slice_basis_slots(brickvault.open_stock_basis_slots(d.id),p.assigned_before,p.quantity) AS slots
     FROM positions p JOIN brickvault.deliveries d ON d.id=p.delivery_id JOIN brickvault.purchases b ON b.id=p.purchase_id
+    JOIN brickvault.financial_receipt_precision precision ON precision.delivery_id=d.id
 )
 SELECT p.position_id,p.delivery_id,p.purchase_id,p.quantity,p.currency,
     CASE WHEN size.quantity=p.quantity THEN brickvault.basis_slot_amount(p.slots,p.delivery_quantity,p.item_cost_minor) END AS basis_minor,
     CASE WHEN size.quantity=p.quantity THEN totals.amount END AS landed_adjustment_minor,
-    size.quantity=p.quantity AND totals.complete AS landed_coverage_complete
+    size.quantity=p.quantity AND totals.complete AS landed_coverage_complete,p.item_cost_precision,
+    CASE WHEN size.quantity=p.quantity AND p.item_cost_minor IS NOT NULL THEN p.quantity ELSE 0 END AS known_basis_units
 FROM slices p
 CROSS JOIN LATERAL (SELECT coalesce(sum(upper(span)-lower(span)),0) quantity FROM unnest(p.slots) span) size
 CROSS JOIN LATERAL (
@@ -178,11 +243,14 @@ CROSS JOIN LATERAL (
 
 CREATE VIEW brickvault.financial_receipt_basis AS
 SELECT d.purchase_id,d.id AS delivery_id,d.reference,p.currency,d.quantity AS original_quantity,
-    d.item_cost_minor AS original_item_cost_minor,basis.open_count AS open_quantity,
-    brickvault.basis_slot_amount(basis.open_slots,d.quantity,d.item_cost_minor) AS remaining_item_cost_minor,
+    precision.known_item_cost_minor AS original_item_cost_minor,basis.open_count AS open_quantity,
+    brickvault.basis_slot_amount(basis.open_slots,d.quantity,precision.known_item_cost_minor) AS remaining_item_cost_minor,
     adjustment.remaining AS remaining_landed_adjustment_minor,adjustment.lost AS known_lost_adjustment_minor,
-    unresolved.amount AS unallocated_transform_adjustment_minor,adjustment.complete AS landed_coverage_complete,parent.source_delivery_id
+    unresolved.amount AS unallocated_transform_adjustment_minor,adjustment.complete AS landed_coverage_complete,parent.source_delivery_id,
+    precision.raw_item_cost_minor,precision.item_cost_precision,precision.root_delivery_id,
+    CASE WHEN precision.known_item_cost_minor IS NOT NULL THEN basis.open_count ELSE 0 END AS known_basis_units
 FROM brickvault.deliveries d JOIN brickvault.purchases p ON p.id=d.purchase_id
+JOIN brickvault.financial_receipt_precision precision ON precision.delivery_id=d.id
 LEFT JOIN brickvault.delivery_part_out_balances parent ON parent.delivery_id=d.id
 CROSS JOIN LATERAL (
     SELECT brickvault.open_stock_basis_slots(d.id) open_slots,
@@ -206,14 +274,16 @@ CROSS JOIN LATERAL (SELECT sum(a.unresolved_minor)::bigint amount FROM brickvaul
 
 CREATE VIEW brickvault.financial_custody AS
 SELECT m.id,m.event_id,m.order_id,m.pick_id,m.inventory_id,m.position_id,m.offer_id,m.parcel_id,
-    p.delivery_id,p.purchase_id,b.currency,m.quantity,m.basis_slots,m.item_cost_minor,
+    p.delivery_id,p.purchase_id,b.currency,m.quantity,m.basis_slots,
+    CASE WHEN precision.known_item_cost_minor IS NOT NULL THEN m.item_cost_minor END AS item_cost_minor,
     e.recorded_at,e.revision AS custody_revision,e.order_revision,
     original.basis_mode,original.evidence AS fifo_evidence,
-    m.to_state='shipped' AS shipped
+    m.to_state='shipped' AS shipped,m.item_cost_minor AS raw_item_cost_minor,precision.item_cost_precision
 FROM brickvault.fulfillment_movements m JOIN brickvault.fulfillment_events e ON e.id=m.event_id
 JOIN brickvault.fulfillment_events original ON original.id=m.pick_id
 JOIN brickvault.current_placement_stock p ON p.id=m.position_id
 JOIN brickvault.purchases b ON b.id=p.purchase_id
+JOIN brickvault.financial_receipt_precision precision ON precision.delivery_id=p.delivery_id
 WHERE m.basis_slots IS NOT NULL;
 
 CREATE VIEW brickvault.financial_custody_adjustments AS

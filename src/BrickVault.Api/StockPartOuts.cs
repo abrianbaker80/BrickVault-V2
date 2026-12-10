@@ -82,7 +82,8 @@ internal sealed record StockPartOutSummary(Guid Id,Guid CommandId,DateTime Recor
 internal sealed record StockPartOutReview(string Scope,DateTime AsOf,bool Complete,StockRegisterRow Position,int PurchaseRevision,
     bool HasOpenShortage,int HeldQuantity,int AvailableQuantity,int RequestedQuantity,bool SelectionAvailable,int? SourceItemCostMinor,
     string Currency,IReadOnlyList<StockPartOutSummary> PartOuts,Guid? NextAfter,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? BuyerReservedQuantity = null) : IBuyerStockProjection;
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? BuyerReservedQuantity = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SourceItemCostPrecision = null) : IBuyerStockProjection;
 internal sealed record StockPartOutOutput(Guid LineId,Guid DeliveryId,Guid PositionId,Guid CommandId,Guid CorrelationId,
     CatalogRow RecordedCatalog,LocationRow Location,string ConfirmedLocationCode,int Quantity,int? ItemCostMinor,
     string Disposition,Guid? QuarantineId,
@@ -91,7 +92,8 @@ internal sealed record StockPartOutEvidence(string Scope,DateTime AsOf,bool Comp
     int Revision,Guid PurchaseId,Guid SourcePositionId,LocationRow SourceLocation,string ConfirmedSourceLocationCode,
     CatalogRow RecordedSourceCatalog,AdjustmentReceiptEvidence Receipt,int Quantity,string Reason,DateTime RecordedAt,
     int? SourceItemCostMinor,int? ResidualItemCostMinor,IReadOnlyList<StockPartOutOutput> Outputs,
-    IReadOnlyList<StockPartOutPhysicalResidual> PhysicalResiduals,string? NextOutputAfter,string? NextResidualAfter);
+    IReadOnlyList<StockPartOutPhysicalResidual> PhysicalResiduals,string? NextOutputAfter,string? NextResidualAfter,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SourceItemCostPrecision = null);
 
 internal sealed class StockPartOuts(NpgsqlDataSource db)
 {
@@ -189,7 +191,8 @@ internal sealed class StockPartOuts(NpgsqlDataSource db)
         return key(rows[^1]);
     }
 
-    public async Task<StockPartOutReview> Review(Guid positionId,int quantity,Guid? after,int limit,CancellationToken token)
+    public async Task<StockPartOutReview> Review(Guid positionId,int quantity,Guid? after,int limit,CancellationToken token,
+        bool priceScaleSupported = false)
     {
         CheckLimit(limit);
         if (quantity is <1 or >1_000_000) throw new Fault(400,"invalid_stock_part_out","Choose a positive source quantity.");
@@ -202,6 +205,10 @@ internal sealed class StockPartOuts(NpgsqlDataSource db)
         if (positions.Count==0) throw new Fault(404,"unknown_position","No stock position has that identifier.");
         var position=positions.Single();
         var layer=position.Position.Layer;
+        await using var precisionRead = Query(connection,tx,
+            "SELECT item_cost_precision FROM brickvault.financial_receipt_precision WHERE delivery_id=$1",layer.DeliveryId);
+        var precision = (string)(await precisionRead.ExecuteScalarAsync(token))!;
+        ReceiptPrecision.RequireClient(priceScaleSupported, layer.Currency, layer.ReceiptItemCostMinor, precision);
         var available=position.Shortage?0:layer.Quantity-position.Held-layer.BackedQuantity-layer.QuarantinedQuantity.GetValueOrDefault();
         var selected=quantity<=available;
         int? basis=null;
@@ -231,11 +238,11 @@ internal sealed class StockPartOuts(NpgsqlDataSource db)
                 Optional<int>(r,5),r.GetInt32(6)),token,positionId,Nullable(NpgsqlDbType.Integer,previous),limit+1);
         return new StockPartOutReview("part-out-review",position.AsOf,true,position.Position,position.Revision,position.Shortage,
             position.Held-position.Buyer,available,quantity,selected,basis,layer.Currency,history,Next(history,limit,row=>row.Id),
-            BuyerStockProjection.Positive(position.Buyer));
+            BuyerStockProjection.Positive(position.Buyer), priceScaleSupported ? precision : null);
     }
 
     public async Task<StockPartOutEvidence> Evidence(Guid sourcePositionId,Guid? partOutId,Guid? commandId,string? outputAfter,int outputLimit,
-        string? residualAfter,int residualLimit,CancellationToken token)
+        string? residualAfter,int residualLimit,CancellationToken token,bool priceScaleSupported = false)
     {
         CheckLimit(outputLimit);
         CheckLimit(residualLimit);
@@ -249,19 +256,22 @@ internal sealed class StockPartOuts(NpgsqlDataSource db)
             SELECT transaction_timestamp(),p.id,p.command_id,c.correlation_id,c.revision,p.purchase_id,
                 loc.id,loc.revision,loc.code,loc.name,p.source_location_code,p.recorded_source_catalog,p.quantity,p.reason,a.occurred_at,
                 p.source_item_cost_minor,p.residual_item_cost_minor,d.id,d.reference,d.quantity,d.item_cost_minor,buy.currency,
-                stock.origin_placement_id,stock.catalog_id,stock.catalog_revision
+                stock.origin_placement_id,stock.catalog_id,stock.catalog_revision,precision.item_cost_precision
             FROM brickvault.stock_part_outs p JOIN brickvault.commands c USING(command_id) JOIN brickvault.audit a USING(command_id)
             JOIN brickvault.locations loc ON loc.id=p.source_location_id JOIN brickvault.purchases buy ON buy.id=p.purchase_id
             JOIN brickvault.deliveries d ON d.id=p.source_delivery_id JOIN brickvault.placement_positions stock ON stock.id=p.source_position_id
+            JOIN brickvault.financial_receipt_precision precision ON precision.delivery_id=p.source_delivery_id
             WHERE p.source_position_id=$1 AND
             """+" "+selector,r=>new StockPartOutEvidence("part-out-receipt",r.GetDateTime(0),true,r.GetGuid(1),r.GetGuid(2),
                 r.GetGuid(3),r.GetInt32(4),r.GetGuid(5),sourcePositionId,new LocationRow(r.GetGuid(6),r.GetInt32(7),r.GetString(8),r.GetString(9)),
                 r.GetString(10),JsonSerializer.Deserialize<CatalogRow>(r.GetString(11),Wire.Json)!,
                 new AdjustmentReceiptEvidence(r.GetGuid(17),r.GetString(18),r.GetInt32(19),Optional<int>(r,20),r.GetString(21),
                     r.GetGuid(22),r.GetGuid(23),r.GetInt32(24)),
-                r.GetInt32(12),r.GetString(13),r.GetDateTime(14),Optional<int>(r,15),Optional<int>(r,16),[],[],null,null),
+                r.GetInt32(12),r.GetString(13),r.GetDateTime(14),Optional<int>(r,15),Optional<int>(r,16),[],[],null,null,r.GetString(25)),
             token,sourcePositionId,(partOutId??commandId)!.Value)).SingleOrDefault() ??
             throw new Fault(404,"unknown_stock_part_out","No part-out receipt matches this source position and identifier.");
+        ReceiptPrecision.RequireClient(priceScaleSupported,evidence.Receipt.Currency,evidence.Receipt.ItemCostMinor,evidence.SourceItemCostPrecision);
+        if (!priceScaleSupported) evidence = evidence with { SourceItemCostPrecision = null };
 
         var outputAnchor=ParseCursor(outputAfter,"out",evidence.Id);
         if (outputAnchor.HasValue)

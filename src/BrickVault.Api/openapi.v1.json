@@ -8604,6 +8604,30 @@
               "string",
               "null"
             ]
+          },
+          "recordedMinor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "amountPrecision": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "verified",
+                  "legacy-compatible",
+                  "invariant-zero",
+                  "precision-unknown",
+                  "unrecorded"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -8625,7 +8649,9 @@
           "inventoryId",
           "offerId",
           "quantity",
-          "slots"
+          "slots",
+          "recordedMinor",
+          "amountPrecision"
         ],
         "additionalProperties": false
       },
@@ -8990,6 +9016,31 @@
               "null"
             ],
             "format": "uuid"
+          },
+          "recordedItemCostMinor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "itemCostPrecision": {
+            "type": "string",
+            "enum": [
+              "verified",
+              "legacy-compatible",
+              "invariant-zero",
+              "precision-unknown",
+              "unrecorded"
+            ]
+          },
+          "basisRootDeliveryId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "knownBasisQuantity": {
+            "type": "integer",
+            "format": "int32"
           }
         },
         "required": [
@@ -9005,7 +9056,11 @@
           "knownLostAdjustment",
           "unallocatedTransformAdjustment",
           "landedCoverageComplete",
-          "sourceDeliveryId"
+          "sourceDeliveryId",
+          "recordedItemCostMinor",
+          "itemCostPrecision",
+          "basisRootDeliveryId",
+          "knownBasisQuantity"
         ],
         "additionalProperties": false
       },
@@ -12069,6 +12124,11 @@
             ],
             "minimum": 0,
             "maximum": 100000000
+          },
+          "amountScaleVersion": {
+            "const": 1,
+            "type": "integer",
+            "description": "Present for a newly entered amount parsed under the current BrickVault currency convention. Requires X-BrickVault-Price-Scale: 1. Replay retains the original body."
           }
         },
         "required": [
@@ -12125,6 +12185,11 @@
           },
           "setContents": {
             "$ref": "#/components/schemas/SetContents"
+          },
+          "amountScaleVersion": {
+            "const": 1,
+            "type": "integer",
+            "description": "Present for a newly entered amount parsed under the current BrickVault currency convention. Requires X-BrickVault-Price-Scale: 1. Replay retains the original body."
           }
         },
         "required": [
@@ -12384,6 +12449,16 @@
           },
           "setContents": {
             "$ref": "#/components/schemas/SetContents"
+          },
+          "itemCostPrecision": {
+            "type": "string",
+            "enum": [
+              "verified",
+              "legacy-compatible",
+              "invariant-zero",
+              "precision-unknown",
+              "unrecorded"
+            ]
           }
         },
         "required": [
@@ -12600,6 +12675,16 @@
           },
           "balances": {
             "$ref": "#/components/schemas/StockBalances"
+          },
+          "pendingChargePrecision": {
+            "type": "string",
+            "enum": [
+              "verified",
+              "legacy-compatible",
+              "invariant-zero",
+              "precision-unknown",
+              "unrecorded"
+            ]
           }
         },
         "required": [
@@ -13284,6 +13369,16 @@
           },
           "balances": {
             "$ref": "#/components/schemas/CurrentStockBalances"
+          },
+          "pendingChargePrecision": {
+            "type": "string",
+            "enum": [
+              "verified",
+              "legacy-compatible",
+              "invariant-zero",
+              "precision-unknown",
+              "unrecorded"
+            ]
           }
         },
         "required": [
@@ -15334,7 +15429,9 @@
       "LossDeliveryRow": {
         "type": "object",
         "properties": {
-          "fulfillment": {"$ref": "#/components/schemas/FulfilledLayer"},
+          "fulfillment": {
+            "$ref": "#/components/schemas/FulfilledLayer"
+          },
           "id": {
             "type": "string",
             "format": "uuid"
@@ -15417,6 +15514,16 @@
           },
           "setContents": {
             "$ref": "#/components/schemas/SetContents"
+          },
+          "itemCostPrecision": {
+            "type": "string",
+            "enum": [
+              "verified",
+              "legacy-compatible",
+              "invariant-zero",
+              "precision-unknown",
+              "unrecorded"
+            ]
           }
         },
         "required": [
@@ -15496,6 +15603,16 @@
           },
           "invoice": {
             "$ref": "#/components/schemas/PurchaseInvoice"
+          },
+          "pendingChargePrecision": {
+            "type": "string",
+            "enum": [
+              "verified",
+              "legacy-compatible",
+              "invariant-zero",
+              "precision-unknown",
+              "unrecorded"
+            ]
           }
         },
         "required": [
@@ -16407,7 +16524,9 @@
       "StockReceiptLot": {
         "type": "object",
         "properties": {
-          "fulfillment": {"$ref": "#/components/schemas/FulfilledLayer"},
+          "fulfillment": {
+            "$ref": "#/components/schemas/FulfilledLayer"
+          },
           "scope": {
             "type": "string",
             "const": "receipt-lot"
@@ -16601,6 +16720,16 @@
           },
           "partOut": {
             "$ref": "#/components/schemas/LayerPartOut"
+          },
+          "itemCostPrecision": {
+            "type": "string",
+            "enum": [
+              "verified",
+              "legacy-compatible",
+              "invariant-zero",
+              "precision-unknown",
+              "unrecorded"
+            ]
           }
         },
         "required": [
@@ -18976,6 +19105,16 @@
           "buyerReservedQuantity": {
             "type": "integer",
             "minimum": 1
+          },
+          "sourceItemCostPrecision": {
+            "type": "string",
+            "enum": [
+              "verified",
+              "legacy-compatible",
+              "invariant-zero",
+              "precision-unknown",
+              "unrecorded"
+            ]
           }
         },
         "required": [
@@ -19197,6 +19336,16 @@
             ],
             "maxLength": 69,
             "pattern": "^res\\.[0-9a-f]{32}\\.[0-9a-f]{32}$"
+          },
+          "sourceItemCostPrecision": {
+            "type": "string",
+            "enum": [
+              "verified",
+              "legacy-compatible",
+              "invariant-zero",
+              "precision-unknown",
+              "unrecorded"
+            ]
           }
         },
         "required": [
@@ -20787,6 +20936,11 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 160
+          },
+          "amountScaleVersion": {
+            "const": 1,
+            "type": "integer",
+            "description": "Present for a newly entered amount parsed under the current BrickVault currency convention. Requires X-BrickVault-Price-Scale: 1. Replay retains the original body."
           }
         },
         "required": [
@@ -20834,7 +20988,12 @@
               "unclassified"
             ]
           },
-          "allocatedMinor": {"type":"integer","format":"int32","minimum":-100000000,"maximum":100000000},
+          "allocatedMinor": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": -100000000,
+            "maximum": 100000000
+          },
           "amountMinor": {
             "type": [
               "integer",
@@ -20847,6 +21006,16 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 160
+          },
+          "amountPrecision": {
+            "type": "string",
+            "enum": [
+              "verified",
+              "legacy-compatible",
+              "invariant-zero",
+              "precision-unknown",
+              "unrecorded"
+            ]
           }
         },
         "required": [

@@ -14,12 +14,15 @@ internal sealed class ManagementExports(NpgsqlDataSource db)
             c.id IS NOT NULL,c.item_type,c.item_number,c.variant,c.color_id,c.color_state,c.condition,c.completeness,
             (o.set_contents & 1) <> 0,(o.set_contents & 2) <> 0,o.unit_price_minor,o.price_scale_verified,
             counts.units,counts.sources,counts.purchases,
-            counts.units::numeric * o.unit_price_minor, confirmed.unit_price_minor, confirmed.currency,
+            CASE WHEN price.precision<>'precision-unknown' THEN counts.units::numeric * o.unit_price_minor END,
+            price.precision, CASE WHEN price.precision='precision-unknown' THEN counts.units ELSE 0 END,
+            confirmed.unit_price_minor, confirmed.currency,
             confirmed.confirmed_at, confirmed.intent_id, confirmed.attempt_id
         FROM brickvault.offers o LEFT JOIN brickvault.catalog c ON c.id=o.catalog_id
             AND c.revision=o.catalog_revision AND c.license IN ('operator-owned','permitted')
         LEFT JOIN brickvault.current_sim_lot_bindings b ON b.offer_id=o.id
         LEFT JOIN brickvault.pricing_confirmed_prices confirmed ON confirmed.binding_id=b.id
+        CROSS JOIN LATERAL (SELECT brickvault.recorded_money_precision(o.currency,o.unit_price_minor,o.price_scale_verified) precision) price
         CROSS JOIN LATERAL (
           SELECT coalesce(sum(a.quantity),0)::bigint units,count(*) sources,count(DISTINCT p.purchase_id) purchases
           FROM brickvault.current_offer_backing a JOIN brickvault.placement_positions p ON p.id=a.placement_id
@@ -30,8 +33,9 @@ internal sealed class ManagementExports(NpgsqlDataSource db)
         ["offer_id","simulator_lot_id","binding_id","origin_purchase_id","catalog_id","catalog_revision",
          "catalog_details_available","item_type","item_number","variant","color_id","color_state","condition","completeness","includes_box","includes_instructions",
          "draft_unit_price_minor","price_scale_recorded","backed_units","source_positions","source_purchases","known_draft_value_minor",
+         "draft_price_precision","unverified_draft_units",
          "confirmed_unit_price_minor","confirmed_currency","confirmed_at_utc","confirmation_intent_id","confirmation_attempt_id"],
-        ["backed_units","known_draft_value_minor"]);
+        ["backed_units","known_draft_value_minor","unverified_draft_units"]);
 
     private static readonly StockExport Backing = new("""
         SELECT o.currency,o.id,b.inventory_id::text,p.purchase_id,p.delivery_id,p.id,p.location_id,l.code,
@@ -53,9 +57,10 @@ internal sealed class ManagementExports(NpgsqlDataSource db)
             coalesce(f.buyer_custody,0),coalesce(f.recovery,0),coalesce(f.dispatched,0),loss.active_lost_quantity,
             po.transformed_out_quantity,
             d.quantity-loss.active_lost_quantity-po.transformed_out_quantity-coalesce(f.dispatched,0),
-            d.item_cost_minor,
+            basis.original_item_cost_minor,
             basis.remaining_item_cost_minor,basis.remaining_landed_adjustment_minor,basis.known_lost_adjustment_minor,
-            basis.unallocated_transform_adjustment_minor,basis.landed_coverage_complete
+            basis.unallocated_transform_adjustment_minor,basis.landed_coverage_complete,
+            basis.raw_item_cost_minor,basis.item_cost_precision,basis.root_delivery_id,basis.known_basis_units
         FROM brickvault.deliveries d JOIN brickvault.purchases buy ON buy.id=d.purchase_id
         LEFT JOIN brickvault.catalog c ON c.id=d.catalog_id AND c.revision=d.catalog_revision AND c.license IN ('operator-owned','permitted')
         LEFT JOIN brickvault.audit a ON a.command_id=d.command_id
@@ -71,10 +76,11 @@ internal sealed class ManagementExports(NpgsqlDataSource db)
          "catalog_revision","catalog_details_available","item_number","variant","received_at_utc","received_layer_units","original_putaway_units","unplaced_units","bin_units",
          "buyer_custody_units","recovery_custody_units","net_shipped_units","net_lost_units","transformed_out_units","on_hand_units",
          "original_item_basis_minor","remaining_item_basis_minor","remaining_landed_adjustment_minor","lost_landed_adjustment_minor",
-         "unallocated_transform_adjustment_minor","landed_coverage_complete"],
+         "unallocated_transform_adjustment_minor","landed_coverage_complete","recorded_item_cost_minor","item_cost_precision",
+         "basis_root_delivery_id","known_basis_units"],
         ["unplaced_units","bin_units","buyer_custody_units","recovery_custody_units","net_shipped_units","net_lost_units",
          "on_hand_units","remaining_item_basis_minor","remaining_landed_adjustment_minor","lost_landed_adjustment_minor",
-         "unallocated_transform_adjustment_minor"]);
+         "unallocated_transform_adjustment_minor","known_basis_units"]);
 
     private static readonly StockExport Positions = new("""
         SELECT buy.currency,p.purchase_id,buy.reference,p.delivery_id,d.reference,p.id,p.origin_placement_id,p.location_id,l.code,
@@ -83,7 +89,7 @@ internal sealed class ManagementExports(NpgsqlDataSource db)
             coalesce((SELECT sum(b.quantity) FROM brickvault.current_offer_backing b WHERE b.placement_id=p.id),0)::bigint,
             coalesce((SELECT sum(h.remaining_quantity) FROM brickvault.current_build_holds h WHERE h.position_id=p.id),0)::bigint,
             coalesce(res.quantity,0),coalesce(q.quantity,0),
-            basis.basis_minor,basis.landed_adjustment_minor,basis.landed_coverage_complete
+            basis.basis_minor,basis.landed_adjustment_minor,basis.landed_coverage_complete,basis.item_cost_precision,basis.known_basis_units
         FROM brickvault.current_placement_stock p JOIN brickvault.purchases buy ON buy.id=p.purchase_id
         JOIN brickvault.deliveries d ON d.id=p.delivery_id JOIN brickvault.locations l ON l.id=p.location_id
         LEFT JOIN brickvault.catalog c ON c.id=p.catalog_id AND c.revision=p.catalog_revision AND c.license IN ('operator-owned','permitted')
@@ -96,8 +102,9 @@ internal sealed class ManagementExports(NpgsqlDataSource db)
         ["purchase_id","purchase_reference","delivery_id","delivery_reference","position_id","origin_placement_id","location_id","location_code",
          "catalog_id","catalog_revision","catalog_details_available","item_type","item_number","variant","color_id","color_state","condition","completeness","includes_box","includes_instructions",
          "bin_units","offer_backed_units","build_hold_units","buyer_reserved_in_bins","quarantined_units",
-         "known_item_basis_minor","known_landed_adjustment_minor","landed_coverage_complete"],
-        ["bin_units","offer_backed_units","build_hold_units","buyer_reserved_in_bins","quarantined_units","known_item_basis_minor","known_landed_adjustment_minor"]);
+         "known_item_basis_minor","known_landed_adjustment_minor","landed_coverage_complete","item_cost_precision","known_basis_units"],
+        ["bin_units","offer_backed_units","build_hold_units","buyer_reserved_in_bins","quarantined_units","known_item_basis_minor",
+         "known_landed_adjustment_minor","known_basis_units"]);
 
     private static readonly string[] OrderAmounts = ["known_merchandise","known_seller_revenue","known_discount","known_fees",
         "known_postage","known_refund","known_cost_of_goods","known_pass_through","known_contribution","realized_profit",

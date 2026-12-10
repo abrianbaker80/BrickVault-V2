@@ -3,7 +3,7 @@ import { computed, nextTick, ref, watch } from 'vue'
 import type { Dispatch, Purchase } from './api'
 import { time } from './presentation'
 import { componentNames, componentValue } from './purchaseInvoice'
-import { legacyPriceCompatible, money, parseMoney, receiptCost } from './receiving'
+import { money, parseMoney, receiptCost } from './receiving'
 
 const props = defineProps<{ purchase: Purchase; workspaceId: string; enabled: boolean; uncertain: boolean; dispatch: Dispatch }>()
 const invoice = computed(() => props.purchase.invoice!)
@@ -18,12 +18,9 @@ const today = () => new Date().toISOString().slice(0,10)
 const issue = ref('')
 const addButton = ref<HTMLButtonElement>()
 const kindSelect = ref<HTMLSelectElement>()
-const hasLegacyPrecision = computed(() => !legacyPriceCompatible(props.purchase.currency) && (
-  props.purchase.deliveries.some(row => row.itemCostMinor) || Boolean(props.purchase.pendingChargeMinor)))
-
-function total(value: string | null, hasRecords: boolean, legacy: boolean) {
+function total(value: string | null, hasRecords: boolean) {
   if (value === null) return hasRecords ? 'Unknown' : 'Unrecorded'
-  return legacy ? receiptCost(value, props.purchase.currency) : money(value, props.purchase.currency)
+  return money(value, props.purchase.currency)
 }
 
 async function open() {
@@ -52,7 +49,8 @@ async function save() {
   const receipt = await props.dispatch({ kind: 'invoice-component', workspaceId: props.workspaceId, body: {
     commandId: crypto.randomUUID(), expectedRevision: baseRevision.value, purchaseId: props.purchase.id,
     currency: props.purchase.currency, componentKind: kind.value, amountMinor, source: evidence,
-    ...(effectiveDate.value ? { effectiveDate: effectiveDate.value } : {})
+    ...(effectiveDate.value ? { effectiveDate: effectiveDate.value } : {}),
+    ...(amountMinor !== null && props.purchase.pendingChargePrecision !== undefined ? { amountScaleVersion: 1 as const } : {})
   } })
   if (receipt) await close()
 }
@@ -63,17 +61,17 @@ async function save() {
       <button ref="addButton" type="button" :disabled="!enabled || baseRevision !== undefined" @click="open">Add invoice entry</button>
     </header>
     <dl class="details finance-details">
-      <dt>Known net invoice amount</dt><dd>{{ total(invoice.knownNetMinor, !!(purchase.deliveries.length || invoice.components.length), hasLegacyPrecision) }}</dd>
-      <dt>Known unapplied amount</dt><dd>{{ total(invoice.unappliedMinor, !!invoice.components.length, !!purchase.pendingChargeMinor) }}</dd>
+      <dt>Known net invoice amount</dt><dd>{{ total(invoice.knownNetMinor, !!(purchase.deliveries.length || invoice.components.length)) }}</dd>
+      <dt>Known unapplied amount</dt><dd>{{ total(invoice.unappliedMinor, !!invoice.components.length) }}</dd>
     </dl>
     <p v-if="invoice.unknownReceiptCount || invoice.unknownComponentCount" class="invoice-note">
       Excluded from known totals · {{ invoice.unknownReceiptCount }} {{ invoice.unknownReceiptCount === 1 ? 'receipt' : 'receipts' }} and
-      {{ invoice.unknownComponentCount }} invoice {{ invoice.unknownComponentCount === 1 ? 'entry' : 'entries' }} with unknown amounts.
+      {{ invoice.unknownComponentCount }} invoice {{ invoice.unknownComponentCount === 1 ? 'entry' : 'entries' }} with unknown amounts or precision.
     </p>
     <ul v-if="invoice.components.length" class="receipt-lines" aria-label="Invoice entries">
       <li v-for="entry in invoice.components" :key="entry.id">
         <div class="receipt-line-head"><strong>{{ componentNames[entry.componentKind] }}</strong>
-          <span>{{ entry.componentKind === 'unclassified' ? receiptCost(entry.amountMinor, purchase.currency) : money(componentValue(entry), purchase.currency) }}</span></div>
+          <span>{{ receiptCost(componentValue(entry), purchase.currency, entry.amountPrecision) }}</span></div>
         <small>{{ entry.source }}</small><small v-if="entry.effectiveDate">Invoice effective date · {{ entry.effectiveDate }}</small><small>Recorded {{ time(entry.recordedAt) }} · Revision {{ entry.revision }}</small>
       </li>
     </ul>

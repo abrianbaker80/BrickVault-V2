@@ -147,6 +147,7 @@ async function save() {
     const result = await props.dispatch({ kind: 'delivery', workspaceId, body: { ...common,
       reference: deliveryReference.value.trim(), quantity: counted.value,
       catalogId: identity.value === 'identified' ? receiptItem.value : null, itemCostMinor,
+      ...(itemCostMinor !== null && props.stock.receiptPrecisionSupported ? { amountScaleVersion: 1 as const } : {}),
       ...(receivingSet.value ? {setContents:inspected.value} : {}) } })
     if (result) { change('putaway'); deliveryId.value = result.entityId }
   } else if (step.value === 'putaway') {
@@ -274,7 +275,7 @@ async function save() {
           </fieldset>
           <fieldset v-if="positions.length" class="backing-list" :disabled="!enabled || stale"><legend>Back from these positions</legend>
             <label v-for="p in positions" :key="p.id"><span><strong>{{ p.locationCode }}</strong> · {{ p.delivery }}<small>{{ p.freeToBackQuantity }} units available to back</small>
-              <small v-if="includeOther">Whole delivery cost {{ receiptCost(p.itemCostMinor,purchase.currency) }}{{ p.itemCostMinor === null ? ' ('+purchase.currency+')' : '' }}</small>
+              <small v-if="includeOther">Whole delivery cost {{ receiptCost(p.itemCostMinor,purchase.currency,p.itemCostPrecision) }}{{ p.itemCostMinor === null ? ' ('+purchase.currency+')' : '' }}</small>
               <small v-if="p.duplicateLabel">Position {{ p.id }}</small></span>
               <input v-model="quantities[p.id]" type="number" inputmode="numeric" min="0" :max="p.freeToBackQuantity" :aria-label="'Back units from ' + p.locationCode + ' · ' + p.delivery + (p.duplicateLabel ? ' · Position ' + p.id : '')" /></label>
           </fieldset>
@@ -288,7 +289,7 @@ async function save() {
                 <legend>{{ source.purchase.reference }}</legend>
                 <label v-for="p in source.positions" :key="p.id"><span><strong>{{ p.locationCode }}</strong> · {{ p.delivery }}
                   <small>{{ p.freeToBackQuantity }} units available to back</small>
-                  <small>Whole delivery cost {{ receiptCost(p.itemCostMinor,source.purchase.currency) }}{{ p.itemCostMinor === null ? ' ('+source.purchase.currency+')' : '' }}</small>
+                  <small>Whole delivery cost {{ receiptCost(p.itemCostMinor,source.purchase.currency,p.itemCostPrecision) }}{{ p.itemCostMinor === null ? ' ('+source.purchase.currency+')' : '' }}</small>
                   <small v-if="p.duplicateLabel">Position {{ p.id }}</small></span>
                   <input type="number" inputmode="numeric" min="0" :max="p.freeToBackQuantity" :value="otherQuantities[p.id] ?? ''"
                     :aria-label="'Back units from ' + source.purchase.reference + ' · ' + p.locationCode + ' · ' + p.delivery + (p.duplicateLabel ? ' · Position ' + p.id : '')"

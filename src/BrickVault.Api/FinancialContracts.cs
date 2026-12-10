@@ -4,7 +4,8 @@ internal sealed record FinancialFact(
     string Kind, string Basis, DateTime OccurredAt, string DateBasis, string? Currency, decimal? Amount,
     Guid EvidenceId, string Evidence, string? ExternalReference = null, string? OrderId = null,
     int? OrderRevision = null, Guid? PurchaseId = null, Guid? DeliveryId = null, Guid? PositionId = null,
-    Guid? ParcelId = null, string? InventoryId = null, Guid? OfferId = null, int? Quantity = null, string? Slots = null)
+    Guid? ParcelId = null, string? InventoryId = null, Guid? OfferId = null, int? Quantity = null, string? Slots = null,
+    int? RecordedMinor = null, string? AmountPrecision = null)
 {
     internal DateTime? AllocateBefore { get; init; }
 }
@@ -27,7 +28,8 @@ internal sealed record FinancialCurrencyTotal(
 internal sealed record FinancialInventoryPosition(
     Guid PurchaseId, Guid DeliveryId, string Reference, string Currency, int OriginalQuantity, int OpenQuantity,
     decimal? OriginalItemCost, decimal? RemainingItemCost, decimal? RemainingLandedAdjustment, decimal? KnownLostAdjustment,
-    decimal? UnallocatedTransformAdjustment, bool LandedCoverageComplete, Guid? SourceDeliveryId);
+    decimal? UnallocatedTransformAdjustment, bool LandedCoverageComplete, Guid? SourceDeliveryId, int? RecordedItemCostMinor,
+    string ItemCostPrecision, Guid BasisRootDeliveryId, int KnownBasisQuantity);
 
 internal sealed record FinancialEstimate(string Currency, decimal? AskingValue, int Quantity, int UnverifiedQuantity);
 internal sealed record FinancialOrderContext(string OrderId, int Revision, bool HandedOff);

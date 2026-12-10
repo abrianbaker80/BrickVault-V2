@@ -9,13 +9,13 @@ from verify_lot_ownership import signed_in
 from verify_pooled_offers import record_examples
 
 ADDITIVE = {
-    "offers": ["backed_units","known_draft_value_minor"],
+    "offers": ["backed_units","known_draft_value_minor","unverified_draft_units"],
     "offer-backing": ["backed_units"],
     "receipt-layers": ["unplaced_units","bin_units","buyer_custody_units","recovery_custody_units","net_shipped_units",
                        "net_lost_units","on_hand_units","remaining_item_basis_minor","remaining_landed_adjustment_minor",
-                       "lost_landed_adjustment_minor","unallocated_transform_adjustment_minor"],
+                       "lost_landed_adjustment_minor","unallocated_transform_adjustment_minor","known_basis_units"],
     "positions": ["bin_units","offer_backed_units","build_hold_units","buyer_reserved_in_bins","quarantined_units",
-                  "known_item_basis_minor","known_landed_adjustment_minor"],
+                  "known_item_basis_minor","known_landed_adjustment_minor","known_basis_units"],
     "orders": ["known_merchandise","known_seller_revenue","known_discount","known_fees","known_postage","known_refund",
                "known_cost_of_goods","known_pass_through","known_contribution","realized_profit","shipped_units",
                "returned_units","known_basis_units"],

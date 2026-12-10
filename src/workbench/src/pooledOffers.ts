@@ -13,7 +13,7 @@ export function backingSummary(pool: Pool) {
 export function purchasePositions(purchase: Purchase) {
   return [...purchase.deliveries, ...(purchase.derivedLayers ?? [])].flatMap(delivery =>
     delivery.placements.map(position => ({ ...position, delivery: delivery.reference,
-      deliveryId: delivery.id, itemCostMinor: delivery.itemCostMinor })))
+      deliveryId: delivery.id, itemCostMinor: delivery.itemCostMinor, itemCostPrecision: delivery.itemCostPrecision })))
 }
 
 export function distinguishPositions(rows: ReturnType<typeof purchasePositions>) {

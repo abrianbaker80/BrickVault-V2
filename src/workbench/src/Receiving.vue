@@ -51,7 +51,8 @@ async function savePurchase() {
   catch (error) { issue.value = (error as Error).message; return }
   const result = await props.dispatch({ kind: 'purchase', workspaceId: props.workspaceId, body: {
     commandId: crypto.randomUUID(), expectedRevision: 0, reference: reference.value.trim(),
-    source: source.value.trim(), currency: iso, orderedQuantity: ordered.value, pendingChargeMinor
+    source: source.value.trim(), currency: iso, orderedQuantity: ordered.value, pendingChargeMinor,
+    ...(pendingChargeMinor !== null && props.stock.receiptPrecisionSupported ? { amountScaleVersion: 1 as const } : {})
   } })
   if (result) select(result.entityId)
 }

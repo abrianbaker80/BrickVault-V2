@@ -10,7 +10,7 @@ internal sealed partial class FinancialReports
     private const string CustodyColumns = """
         m.id,m.order_id,m.order_revision,m.purchase_id,m.delivery_id,m.position_id,m.parcel_id,m.inventory_id,
         m.offer_id,m.currency,m.recorded_at,m.quantity,m.basis_slots::text,m.shipped,m.item_cost_minor,
-        line->>'unitPrice',line->>'currencyCode',m.basis_mode,m.fifo_evidence
+        line->>'unitPrice',line->>'currencyCode',m.basis_mode,m.fifo_evidence,m.raw_item_cost_minor,m.item_cost_precision
         """;
 
     private const string CustodySource = """
@@ -35,7 +35,7 @@ internal sealed partial class FinancialReports
             OrderId: Id(r.GetInt64(1)),
             OrderRevision: r.GetInt32(2), PurchaseId: r.GetGuid(3), DeliveryId: r.GetGuid(4),
             PositionId: r.GetGuid(5), ParcelId: r.GetGuid(6), InventoryId: Id(r.GetInt64(7)), OfferId: r.GetGuid(8),
-            Quantity: quantity, Slots: r.GetString(12));
+            Quantity: quantity, Slots: r.GetString(12), RecordedMinor: Optional<int>(r,19), AmountPrecision: r.GetString(20));
         var price = Parse(String(r,15));
         var sellingCurrency = String(r,16);
         return new(fact, !shipped ? null : fact with
@@ -44,6 +44,8 @@ internal sealed partial class FinancialReports
             Currency = sellingCurrency,
             Amount = sellingCurrency is not null ? Extended(price,quantity) : null,
             Evidence = "Accepted order line at carrier handoff × handed quantity",
+            RecordedMinor = null,
+            AmountPrecision = null,
         });
     }
 
