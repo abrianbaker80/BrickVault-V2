@@ -392,13 +392,24 @@ def migration_test(s):
             and s.sql("SELECT to_regclass('brickvault.sim_marketplace_policy') IS NULL", db) == "t"
             and s.sql(inspect, db) == expected, "A failed admission migration changed the prior database.")
     s.sql("DROP TABLE brickvault.sim_marketplace_calls", db, "bv_migrator")
-    s.migrate(db)
-    s.grants(db)
-    require(s.sql("""SELECT NOT EXISTS (SELECT FROM brickvault.sim_marketplace_calls)
-        AND NOT has_table_privilege('bv_api','brickvault.sim_marketplace_calls','INSERT,UPDATE,DELETE')
-        AND NOT has_table_privilege('bv_worker','brickvault.sim_marketplace_calls','UPDATE,DELETE')
-        AND NOT has_table_privilege('bv_worker','brickvault.sim_marketplace_call_outcomes','UPDATE,DELETE')""", db) == "t",
-        "Admission migration created calls or granted excessive ledger rights.")
+    for version in (30, 31, CURRENT_SCHEMA):
+        s.migrate(db, to=version)
+        s.grants(db)
+        # Starting with schema 31, signed-in guide reads journal their request and outcome.
+        api_append = "true" if version >= 31 else "false"
+        require(s.sql(f"""
+            SELECT NOT EXISTS (SELECT FROM brickvault.sim_marketplace_calls)
+                AND NOT EXISTS (SELECT FROM brickvault.sim_marketplace_call_outcomes)
+                AND bool_and(has_table_privilege('bv_worker', ledger, 'INSERT')
+                    AND has_table_privilege('bv_api', ledger, 'INSERT') = {api_append}
+                    AND has_any_column_privilege('bv_api', ledger, 'INSERT') = {api_append}
+                    AND NOT has_any_column_privilege('bv_api', ledger, 'UPDATE')
+                    AND NOT has_any_column_privilege('bv_worker', ledger, 'UPDATE')
+                    AND NOT has_table_privilege('bv_api', ledger, 'DELETE,TRUNCATE')
+                    AND NOT has_table_privilege('bv_worker', ledger, 'DELETE,TRUNCATE'))
+            FROM unnest(ARRAY['brickvault.sim_marketplace_calls',
+                              'brickvault.sim_marketplace_call_outcomes']) AS ledgers(ledger)
+            """, db) == "t", f"Schema {version} changed admission evidence or its append-only permissions.")
     require(
         s.sql(inspect, db, "bv_api") == expected,
         "Retried upgrade lost the original record.",
