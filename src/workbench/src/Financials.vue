@@ -237,8 +237,17 @@ watch([() => props.workspaceId, () => props.refreshKey, range, refresh], async (
 .finance-cards {display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;padding:12px 16px}
 .finance-cards div {display:grid;gap:4px;border:1px solid var(--line);padding:12px}
 .finance-cards strong {font-size:1.35rem}
-.finance-table {overflow-x:auto}
-.finance-table table {width:100%;border-collapse:collapse;text-align:start;font-size:.88rem}
+.financials .panel-head a {color:var(--ink);font-size:.875rem;font-weight:600;text-underline-offset:3px}
+.finance-table {max-width:100%;overflow-x:auto}
+.finance-table th:first-child {width:auto}
+.finance-table thead th {overflow-wrap:normal}
+.finance-table tbody th {background:transparent;color:var(--ink);text-transform:none;letter-spacing:normal;font-size:inherit}
+.finance-table th[scope=row] {min-width:8rem}
+.finance-table :is(td,th) {word-break:normal}
+.finance-table td {min-width:5rem;overflow-wrap:break-word}
+.finance-table td:last-child {min-width:9rem}
+.finance-table th[scope=row] small {color:var(--muted)}
+.finance-table table {width:100%;table-layout:auto;border-collapse:collapse;text-align:start;font-size:.88rem}
 .finance-table td,.finance-table th {padding:10px 12px;vertical-align:top;border-top:1px solid var(--line);text-align:start}
 .finance-table td {font-variant-numeric:tabular-nums}
 .finance-table small {display:block;overflow-wrap:anywhere;font-weight:400}
