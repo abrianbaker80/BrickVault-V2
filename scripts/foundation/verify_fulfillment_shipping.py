@@ -1,7 +1,7 @@
 """Qualify private immutable shipping documents using the signed-in HTTPS surface."""
 import base64
 import hashlib
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 
 def label_pdf():
@@ -545,7 +545,7 @@ def qualify_shipping_workbench(lab, port, browser_type, run_tests, *, include_re
                                           shipped_evidence="commissioned",request_id=request_id)
                 until=monotonic()+7
                 while monotonic()<until:
-                    if instance.sql("SELECT EXISTS(SELECT FROM pg_locks WHERE locktype='advisory' AND objid=65 AND NOT granted)")=="t":
+                    if instance.sql("SELECT EXISTS(SELECT FROM pg_locks WHERE locktype='advisory' AND classid=471139 AND objid=65 AND NOT granted)")=="t":
                         break
                     assert not collected.done(), "Collection completed before the status reply."
                     sleep(0.1)
@@ -555,7 +555,7 @@ def qualify_shipping_workbench(lab, port, browser_type, run_tests, *, include_re
                 assert len(remote_writes(order_id))==2
             finally:
                 release.set()
-            collected.result(timeout=45)
+            accepted_request_id=str(UUID(collected.result(timeout=45)["id"]))
             settled=wait(client,order_id,complete_for(1))
             assert shared(settled,"drive-thru")["notice"]=="provider_marked_sent"
             assert_queue(order_id,"SHIPPED","closed","closed")
@@ -566,7 +566,7 @@ def qualify_shipping_workbench(lab, port, browser_type, run_tests, *, include_re
                 JOIN brickvault.fulfillment_dispatch_events e ON e.event_id=r.status_event_id
                 JOIN brickvault.sim_order_revisions o USING(order_id,revision)
                 JOIN brickvault.sim_order_read_requests q ON q.id=o.request_id
-                WHERE q.id='{request_id}' AND r.order_id={order_id} AND r.revision=2
+                WHERE q.id='{accepted_request_id}' AND r.order_id={order_id} AND r.revision=2
             """)=="t"
             operator(instance,"disable-publication")
 

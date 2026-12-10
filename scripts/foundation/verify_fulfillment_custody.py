@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from datetime import datetime, timezone
 import json
+from time import monotonic, sleep
 from uuid import uuid4
 
 from inventory_simulator import BOXED, DEMAND_LOT, DEMAND_SET, SimulatedStore, running_simulator
@@ -11,12 +12,33 @@ from runtime import start, stop
 from verify_customer_demand import seed_catalog, write
 from verify_lot_ownership import LOTS, command, selection, signed_in
 from verify_market_observations import observe
-from verify_order_discovery import scan
+from verify_order_discovery import DISCOVERY, scan, sightings
 from verify_order_revisions import collect
 from verify_pooled_offers import CAPABILITIES, FULL_SET
 from publication_simulator import PublicationStore
 from verify_publication import operator, simulator
 from verify_inventory_reconciliation import submit as request_inventory
+
+
+def after_admission_busy(run, is_busy, request_id=None):
+    deadline = monotonic() + 15
+    while True:
+        result = run(request_id or str(uuid4()))
+        if not is_busy(result):
+            return result
+        if monotonic() + 1 > deadline:
+            raise AssertionError(f"Marketplace read remained busy: {result}")
+        # Admission did not send the deferred call. Use the next eligible second
+        # and a fresh request ID because the original attempt is immutable.
+        sleep(1)
+        request_id = None
+
+
+def discovery_was_busy(result):
+    scopes = result["scopes"]
+    return (result["status"] == "incomplete"
+            and any(scope["reason"] == "admission-busy" for scope in scopes)
+            and all(scope["status"] == "read" or scope["reason"] == "admission-busy" for scope in scopes))
 
 
 def seed_pick_stock(instance, client):
@@ -45,13 +67,26 @@ def qualify_custody(instance, browser, prepare_parcel, *, before_pick=None, afte
     purchase, delivery, catalog, first_bin = seed_pick_stock(instance, client)
     orders = SimulatedOrders()
     ordered = datetime.now(timezone.utc)
-    for order in (71060, 71061):
+    custody_orders = () if additional_only else (71060, 71061)
+    dispatch_orders = (71062, 71063, 71064, 71065, 71066) if qualify_additional_shipments else ()
+    for order in (*custody_orders, *dispatch_orders):
         orders.record(order, filed=False)
+    # Discovery establishes durable identity once. Subsequent detail amendments
+    # use that identity through the same real collector, without extra list reads.
+    with running_simulator(orders) as port:
+        discovered = after_admission_busy(lambda key: scan(instance, port, key), discovery_was_busy)
+        assert discovered["status"] == "complete", discovered
+    assert set(sightings(client.call(DISCOVERY))) == {(str(order), filed) for order, filed in orders.filed.items()}
+
+    def read_order(port, order, request_id):
+        return after_admission_busy(
+            lambda key: collect(instance, port, key, order_id=order),
+            lambda result: (result["status"], result["reason"]) == ("deferred", "admission-busy"),
+            request_id,
+        )
 
     def submit(order, version, quantity, status="PAID", *, payment_status=None, address_text=None, description=None,
                expected=None, notified=None, shipped_evidence=None, request_id=None):
-        if order not in orders.filed:
-            orders.record(order,filed=False)
         header, items = demand_sale(ordered, quantity=max(1, quantity), revision=version, status=status)
         header["data"].update(order_id=order, unique_count=int(quantity > 0), total_count=quantity)
         if notified is not None:
@@ -70,7 +105,7 @@ def qualify_custody(instance, browser, prepare_parcel, *, before_pick=None, afte
         if restock_store and shipped_evidence != "different-store":
             restock_store[0].set_shipping_documents(header, items)
         if shipped_evidence == "commissioned":
-            result = collect(instance, restock_store[1], request_id, order_id=order)
+            result = read_order(restock_store[1], order, request_id)
         elif shipped_evidence == "different-store":
             commissioned = restock_store[0]
             with commissioned.lock:
@@ -80,12 +115,10 @@ def qualify_custody(instance, browser, prepare_parcel, *, before_pick=None, afte
             foreign = PublicationStore()
             foreign.set_shipping_documents(header,items)
             with simulator(foreign) as other_port:
-                result = collect(instance, other_port, request_id, order_id=order)
+                result = read_order(other_port, order, request_id)
         else:
             with running_simulator(orders) as port:
-                discovered = scan(instance, port, str(uuid4()))
-                assert discovered["status"] == "complete", discovered
-                result = collect(instance, port, request_id, order_id=order)
+                result = read_order(port, order, request_id)
         assert (result["status"], result["revision"]) == (expected or ("accepted", version)), result
         return result
 
