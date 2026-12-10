@@ -171,6 +171,8 @@ internal sealed class Receiving(NpgsqlDataSource db)
     public async Task<ReceivingWorkspace> CurrentSnapshot(bool acceptHolds, CancellationToken token)
     {
         var snapshot = await LossSnapshot(token, recoveries: true);
+        if (snapshot.Purchases.SelectMany(p => p.Deliveries).Any(d => d.Fulfillment is not null))
+            throw new Fault(426,"fulfillment_client_upgrade_required","Update Workbench to see stock in tote, parcel and carrier custody.");
         if (!acceptHolds && snapshot.Purchases.Any(p => p.Balances.Reserved > 0))
             throw new Fault(426, "receiving_client_upgrade_required",
                 "Active build holds require a newer Workbench. Update Workbench to read the reserved stock and receiving balances.");
@@ -234,13 +236,14 @@ internal sealed class Receiving(NpgsqlDataSource db)
         var deliveries = (await Rows(connection, tx, """
             SELECT d.purchase_id,d.id,d.reference,d.quantity,d.catalog_id,d.catalog_revision,d.item_cost_minor,
                 losses.active_lost_quantity::integer,losses.active_allocated_item_cost_minor::integer,
-                d.item_cost_minor-losses.active_allocated_item_cost_minor::integer-po.transformed_out_item_cost_minor,
+                d.item_cost_minor-losses.active_allocated_item_cost_minor::integer-po.transformed_out_item_cost_minor-coalesce(f.cogs,0),
                 losses.gross_lost_quantity::bigint,losses.recovered_quantity::bigint,
                 losses.gross_allocated_item_cost_minor::text,losses.restored_item_cost_minor::text,
                 po.parent_transformation_id,po.source_delivery_id,po.source_position_id,
-                po.transformed_out_quantity,po.transformed_out_item_cost_minor,d.set_contents
+                po.transformed_out_quantity,po.transformed_out_item_cost_minor,d.set_contents,
+                f.outside_bin,f.buyer_custody,f.recovery,f.dispatched,f.cogs
             FROM brickvault.deliveries d JOIN brickvault.delivery_loss_balances losses ON losses.delivery_id=d.id
-            JOIN brickvault.delivery_part_out_balances po ON po.delivery_id=d.id
+            JOIN brickvault.delivery_part_out_balances po ON po.delivery_id=d.id LEFT JOIN brickvault.fulfillment_delivery_totals f ON f.delivery_id=d.id
             ORDER BY d.reference,d.id
             """, r =>
         {
@@ -249,10 +252,11 @@ internal sealed class Receiving(NpgsqlDataSource db)
             var values = positions.Select(p => p.Value).ToList();
             var lost = r.GetInt32(7);
             var transformed = LayerPartOut.Read(r, 14, partOuts);
-            return (PurchaseId: r.GetGuid(0), Reserved: positions.Sum(p => p.Reserved), Quarantined: positions.Sum(p => p.Quarantined),
+            var fulfillment = FulfilledLayer.Read(r,20);
+            return (PurchaseId: r.GetGuid(0), Reserved: positions.Sum(p => p.Reserved) + (fulfillment?.BuyerCustodyQuantity ?? 0), Quarantined: positions.Sum(p => p.Quarantined) + (fulfillment?.RecoveryQuantity ?? 0),
                 Value: new LossDeliveryRow(r.GetGuid(1), r.GetString(2), quantity, Optional<Guid>(r,4), Optional<int>(r,5),
-                    Optional<int>(r,6), quantity - lost - (transformed?.ConsumedQuantity ?? 0) - values.Sum(p => p.Quantity), values, lost,
-                    Optional<int>(r,8), Optional<int>(r,9), RecoveryTotals: DeliveryRecoveryTotals.Read(r, 10, recoveries), PartOut: transformed, SetContents: SetContents.Read(r,19)));
+                    Optional<int>(r,6), quantity - lost - (transformed?.ConsumedQuantity ?? 0) - values.Sum(p => p.Quantity) - (fulfillment?.OutsideBinQuantity ?? 0) - (fulfillment?.NetShippedQuantity ?? 0), values, lost,
+                    Optional<int>(r,8), Optional<int>(r,9), RecoveryTotals: DeliveryRecoveryTotals.Read(r, 10, recoveries), PartOut: transformed, SetContents: SetContents.Read(r,19), Fulfillment: fulfillment));
         }, token)).ToLookup(r => r.PurchaseId);
         var offers = await ReadOffers(connection, tx, pooledOffers, token);
         return new LossReceivingWorkspace("receiving", asOf, true, purchases.Select(p =>
@@ -310,12 +314,12 @@ internal sealed class Receiving(NpgsqlDataSource db)
     private static StockBalances Balance(IReadOnlyList<LossDeliveryRow> deliveries, IReadOnlyList<LossDeliveryRow> supplier,
         long reserved, long quarantined, long knownBlocked, int? pendingChargeMinor)
     {
-        var onHand = deliveries.Sum(d => (long)d.Quantity - d.LostQuantity - (d.PartOut?.ConsumedQuantity ?? 0));
+        var onHand = deliveries.Sum(d => (long)d.Quantity - d.LostQuantity - (d.PartOut?.ConsumedQuantity ?? 0) - (d.Fulfillment?.NetShippedQuantity ?? 0));
         var unavailable = deliveries.Sum(d => (long)d.IntakeQuantity) + quarantined;
         var free = onHand - unavailable - reserved;
         var backed = deliveries.SelectMany(d => d.Placements).Sum(p => (long)p.BackedQuantity);
         var knownFree = deliveries.Where(d => d.ItemCostMinor.HasValue)
-            .Sum(d => (long)d.Quantity - d.LostQuantity - (d.PartOut?.ConsumedQuantity ?? 0) - d.IntakeQuantity) - knownBlocked;
+            .Sum(d => (long)d.Quantity - d.LostQuantity - (d.PartOut?.ConsumedQuantity ?? 0) - (d.Fulfillment?.NetShippedQuantity ?? 0) - d.IntakeQuantity) - knownBlocked;
         var documentedPurchaseCosts = supplier.Where(d => d.ItemCostMinor.HasValue).ToList();
         long? known = documentedPurchaseCosts.Count == 0 ? null : documentedPurchaseCosts.Sum(d => (long)d.ItemCostMinor!.Value);
         long? components = known.HasValue || pendingChargeMinor.HasValue

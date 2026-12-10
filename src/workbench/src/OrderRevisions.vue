@@ -61,6 +61,7 @@ const reasons: Record<string, string> = {
   'incomplete-batches': 'The returned item batches were incomplete.',
   'count-mismatch': 'The item counts did not match the header.',
   'ambiguous-lot': 'The item evidence could not identify each inventory lot reliably.',
+  'shipment-store-unverified': 'Read this order again from the store that received its shipment. The order and items must identify the same store and version.',
   'revision-conflict': 'The same simulator revision contained conflicting evidence.',
   'older-revision': 'The simulator returned an older revision.',
   interrupted: 'The read was interrupted.'

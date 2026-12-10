@@ -5,7 +5,8 @@ internal sealed record OrderCost(string? CurrencyCode, string? Subtotal, string?
 internal sealed record OrderRevisionLine(string InventoryId, string ItemNumber, string ItemType, int ColorId, int Quantity,
     string Condition, string? Completeness, string? Description, string? UnitPrice, string? CurrencyCode, int Batch, int Line);
 internal sealed record OrderRevisionEvidence(string? DateOrdered, OrderCost Cost, IReadOnlyList<OrderRevisionLine> Lines);
-internal sealed record OrderHeader(string Status, int TotalCount, int UniqueCount, string? DateOrdered, OrderCost Cost);
+internal sealed record OrderHeader(string Status, int TotalCount, int UniqueCount, string? DateOrdered, OrderCost Cost,
+    FulfillmentTerms? Terms = null);
 internal sealed record OrderSnapshot(int SimulatorRevision, int BatchCount, OrderHeader Header, IReadOnlyList<OrderRevisionLine> Lines)
 {
     internal bool Matches(OrderRevision revision) => Header.Status == revision.Status && Header.TotalCount == revision.TotalCount &&
@@ -29,8 +30,10 @@ internal sealed record OrderSnapshot(int SimulatorRevision, int BatchCount, Orde
         return value == "-0" ? "0" : value;
     }
 }
+internal sealed record OrderStoreRead(Guid StoreId,string Token);
+internal sealed record ShipmentRead(OrderStoreRead Store,string Tracking);
 internal sealed record OrderReadResult(OrderSnapshot? Snapshot, string? Stage, string? Reason,
-    int? HeaderSimulatorRevision = null, int? ItemsSimulatorRevision = null)
+    int? HeaderSimulatorRevision = null, int? ItemsSimulatorRevision = null, ShipmentRead? Shipment = null)
 {
     internal int? SimulatorRevision => HeaderSimulatorRevision is int header && ItemsSimulatorRevision is int items
         ? Math.Max(header, items) : HeaderSimulatorRevision ?? ItemsSimulatorRevision;

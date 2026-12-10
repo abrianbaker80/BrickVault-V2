@@ -1,0 +1,197 @@
+<script setup lang="ts">
+import { computed, ref, shallowRef, watch } from 'vue'
+import { explain, read } from './api'
+import type { components } from './schema'
+import * as valid from './validators.cjs'
+import { time } from './presentation'
+import { useFulfillmentCommand } from './useFulfillmentCommand'
+import ShipmentReview from './ShipmentReview.vue'
+import FulfillmentPending from './FulfillmentPending.vue'
+
+type Schema = components['schemas']
+type Shipping = Schema['FulfillmentShippingPage']
+const props = defineProps<{ workspaceId: string; orderId: string; csrf: string; enabled: boolean; refreshKey: number }>()
+const emit = defineEmits<{ failure: [unknown] }>()
+const journal = useFulfillmentCommand(props)
+const { busy, submit, pending, storageError } = journal
+const route = 'fulfillment/orders/' + props.orderId + '/'
+const page = shallowRef<Shipping>()
+const dispatch = shallowRef<Schema['FulfillmentDispatchPage']>()
+const refunds = shallowRef<Schema['FulfillmentRefundPage']>()
+const documents = ref<Shipping['documents']>([])
+const cursor = ref<string | null>()
+const parcelId = ref('')
+const parcel = computed(() => page.value?.parcels.find(p => p.id === parcelId.value))
+const activeParcels = computed(() => page.value?.parcels.filter(p => !p.handoffEventId && p.packedQuantity > 0) ?? [])
+const revision = ref(0)
+const loading = ref(false)
+const moreBusy = ref(false)
+const error = ref('')
+const notice = ref('')
+const ready = computed(() => props.enabled && !!page.value && !busy.value && !loading.value && !pending.value && !storageError.value)
+const paper = ref('Letter')
+const carrier = ref(''), service = ref(''), purchase = ref(''), cost = ref(''), currency = ref('USD'), tracking = ref('')
+const file = shallowRef<File>()
+const upload = ref<HTMLInputElement>()
+const checked = ref(false)
+type PostageRecord = Shipping['documents'][number]
+const selectedPostage = shallowRef<PostageRecord>()
+const previousPostage = computed(() => {
+  const rows = documents.value.filter(d => d.postageId && d.parcelId === parcelId.value)
+  const selected = selectedPostage.value
+  if (selected?.parcelId === parcelId.value && !rows.some(d => d.postageId === selected.postageId)) rows.push(selected)
+  return rows.filter((d, i) => rows.findIndex(row => row.postageId === d.postageId) === i)
+})
+const existing = computed({
+  get: () => selectedPostage.value?.postageId ?? '',
+  set: (id: string) => {
+    selectedPostage.value = previousPostage.value.find(d => d.postageId === id)
+    checked.value = false
+  }
+})
+let selectAfterSave = false
+function resetPostage() {
+  selectedPostage.value = documents.value.find(d => d.parcelId === parcelId.value && d.postageId)
+  checked.value = false; carrier.value = ''; service.value = ''; purchase.value = ''; cost.value = ''; currency.value = 'USD'
+  tracking.value = ''; file.value = undefined
+  if (upload.value) upload.value.value = ''
+}
+watch([parcelId, () => page.value?.revision, () => parcel.value?.packVersion, () => page.value?.addressReviewId], resetPostage)
+function failure(e: unknown) { error.value = explain(e); emit('failure', e) }
+watch([() => props.refreshKey, revision], async (_, __, cleanup) => {
+  let active = true
+  cleanup(() => { active = false })
+  loading.value = true; error.value = ''; checked.value = false
+  try {
+    const headers = { 'X-Workspace-Id': props.workspaceId }
+    const [shipping, steps, returns] = await Promise.all([
+      read(route + 'shipping', valid.FulfillmentShippingPage, { headers }),
+      read(route + 'dispatch', valid.FulfillmentDispatchPage, { headers }),
+      read(route + 'refunds', valid.FulfillmentRefundPage, { headers })
+    ])
+    if (!active) return
+    if (shipping.orderId !== props.orderId) throw new Error('Unexpected shipping order.')
+    page.value = shipping; dispatch.value = steps; refunds.value = returns
+    documents.value = shipping.documents; cursor.value = shipping.nextBefore
+    if (!activeParcels.value.some(p => p.id === parcelId.value)) parcelId.value = activeParcels.value[0]?.id ?? ''
+    if (selectAfterSave) { resetPostage(); selectAfterSave = false }
+  } catch(e) { if (active) { page.value = undefined; failure(e) } }
+  finally { if (active) loading.value = false }
+}, { immediate: true })
+async function more() {
+  if (!cursor.value || moreBusy.value || loading.value) return
+  const from = cursor.value, snapshot = page.value
+  moreBusy.value = true
+  try {
+    const next = await read(route + 'shipping?before=' + from, valid.FulfillmentShippingPage, { headers: { 'X-Workspace-Id': props.workspaceId } })
+    if (snapshot === page.value && from === cursor.value) { documents.value.push(...next.documents); cursor.value = next.nextBefore }
+  } catch(e) { failure(e) } finally { moreBusy.value = false }
+}
+async function save(path: string, kind: string, body: object) {
+  if (!ready.value) return
+  error.value = ''; notice.value = ''
+  try {
+    await submit('fulfillment/' + path, 'fulfillment-' + kind, body)
+    notice.value = 'Saved to order ' + props.orderId + '.'
+    if (kind === 'postage') selectAfterSave = true
+    revision.value++
+  } catch(e) { failure(e) }
+}
+function basis() {
+  return { orderId: props.orderId, expectedRevision: page.value!.revision, parcelId: parcel.value?.id,
+    expectedPackVersion: parcel.value?.packVersion, expectedAddressReviewId: page.value!.addressReviewId }
+}
+function issue(kind: 'pick'|'packing') {
+  const b = basis()
+  return save('documents', 'document', { ...b, kind, format: paper.value, parcelId: kind === 'pick' ? null : b.parcelId,
+    expectedPackVersion: kind === 'pick' ? null : b.expectedPackVersion, expectedPickBasis: kind === 'pick' ? page.value!.pickBasis : null })
+}
+function chooseFile(event: Event) { file.value = (event.target as HTMLInputElement).files?.[0] }
+function pdfBytes(selected: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result).split(',')[1])
+    reader.onerror = () => reject(new Error('Could not read the selected label.'))
+    reader.readAsDataURL(selected)
+  })
+}
+const preparing = ref(false)
+async function postage() {
+  if (!checked.value || !parcel.value || !ready.value || preparing.value) return
+  preparing.value = true
+  const selectedPage = page.value, selectedParcel = parcelId.value, b = basis()
+  try {
+    if (file.value && file.value.size > 8388608) { error.value = 'Choose a PDF label of 8 MiB or less.'; return }
+    const evidence = existing.value ? { existingPostageId: existing.value } : { carrier: carrier.value.trim(), service: service.value.trim(),
+      purchaseReference: purchase.value.trim(), actualCost: Number(cost.value), currency: currency.value.trim(), trackingNumber: tracking.value.trim(),
+      labelPdf: file.value ? await pdfBytes(file.value) : null }
+    if (selectedPage === page.value && selectedParcel === parcelId.value && checked.value)
+      await save('postage','postage',{ ...b, ...evidence, destinationConfirmed: true })
+  } catch(e) { failure(e) } finally { preparing.value = false }
+}
+function confirmed(commandId: string) {
+  notice.value = 'Verified saved request ' + commandId + '.'
+  revision.value++
+}
+const documentUrl = (id: string, view: string) => '/api/v1/' + route + 'documents/' + id + '/' + view + '?workspaceId=' + encodeURIComponent(props.workspaceId)
+</script>
+<template>
+  <div class="shipping">
+    <nav aria-label="Order workflow"><a :href="'#fulfillment/' + orderId">Order details</a> · <a :href="'#fulfillment/' + orderId + '/custody'">Pick and pack</a></nav>
+    <p v-if="loading" role="status">Reading shipment records…</p>
+    <p v-if="notice" class="message" role="status">{{ notice }}</p>
+    <p v-if="error" class="warning" role="alert">{{ error }} <button @click="revision++">Refresh</button></p>
+    <FulfillmentPending :journal="journal" :enabled="enabled" @confirmed="confirmed" @failure="failure" />
+    <template v-if="page">
+      <section class="panel" aria-label="Print documents"><h2>Print documents</h2>
+        <div class="print-options"><label>Paper size<select v-model="paper"><option>Letter</option><option>A4</option></select></label>
+        <label v-if="activeParcels.length">Packed parcel<select v-model="parcelId"><option v-for="p in activeParcels" :key="p.id" :value="p.id">{{ p.label }} · {{ p.packedQuantity }} packed</option></select></label>
+        </div><div class="print-actions">
+          <button v-if="page.pickLines.length" :disabled="!ready" @click="issue('pick')">Issue pick list</button>
+          <button v-if="parcel" :disabled="!ready || !page.shippingEligible" @click="issue('packing')">Issue packing slip</button>
+        </div>
+        <p v-if="!page.pickLines.length">No pieces remain on this order’s pick list.</p>
+      </section>
+      <section v-if="parcel" class="panel" aria-label="Postage and tracking"><h2>Postage and tracking</h2>
+        <p v-if="!page.shippingEligible || !page.destination" class="warning">Review the shipping method and destination in the order details.</p>
+        <form v-else @submit.prevent="postage">
+          <fieldset class="postage-fields" :disabled="!ready || preparing"><legend>Parcel {{ parcel.label }}</legend>
+            <address class="wide">{{ page.destination.recipient }}<br>{{ page.destination.full }}<br>{{ page.destination.countryCode }}</address>
+            <label v-if="previousPostage.length" class="wide">Postage record<select v-model="existing"><option value="">Enter a separate purchase</option>
+              <option v-for="d in previousPostage" :key="d.id" :value="d.postageId!">Reuse {{ d.carrier }} · {{ d.purchaseReference }}</option></select></label>
+            <template v-if="!existing"><label>Carrier<input v-model="carrier" required maxlength="100"></label><label>Service<input v-model="service" required maxlength="120"></label>
+              <label>Purchase reference<input v-model="purchase" required maxlength="160"></label><label>Tracking number<input v-model="tracking" required maxlength="150"></label>
+              <label>Actual postage<input v-model="cost" required inputmode="decimal" pattern="[0-9]{1,9}(\.[0-9]{1,4})?"></label>
+              <label>Currency<input v-model="currency" required maxlength="3" pattern="[A-Z]{3}"></label>
+              <label class="wide">Carrier label PDF (optional)<input ref="upload" type="file" accept="application/pdf" @change="chooseFile"></label></template>
+            <label class="wide check"><input type="checkbox" v-model="checked" required> I checked this parcel and the label against the destination above.</label>
+            <button class="primary" :disabled="!checked">{{ existing ? 'Confirm existing postage' : 'Record purchased postage' }}</button>
+          </fieldset>
+        </form>
+      </section>
+      <section class="panel" aria-label="Issued documents"><h2>Issued documents</h2><p v-if="!documents.length">No documents issued.</p>
+        <ul class="documents"><li v-for="d in documents" :key="d.id"><strong>{{ { pick:'Pick list', packing:'Packing slip', postage:'Postage record' }[d.kind] ?? d.kind }}</strong> · {{ d.format }} · revision {{ d.orderRevision }}
+          <span v-if="d.parcelId"> · {{ page.parcels.find(p => p.id === d.parcelId)?.label }}</span>
+          <small class="issued">{{ time(d.issuedAt) }}</small>
+          <div v-if="d.trackingNumber">{{ d.carrier }} · {{ d.trackingNumber }} · {{ d.currency }} {{ d.actualCost }} · {{ d.purchaseReference }}</div>
+          <div class="document-actions"><a :href="documentUrl(d.id,'print')" target="_blank" rel="noopener">Open printable document</a>
+          <span v-if="d.labelAvailable"> · <a :href="documentUrl(d.id,'label')" download>Download carrier label</a></span></div></li></ul>
+        <button v-if="cursor" :disabled="moreBusy" @click="more">Earlier documents</button>
+      </section>
+      <ShipmentReview v-if="dispatch && refunds" :dispatch="dispatch" :refunds="refunds" :enabled="ready" :revision="page.revision" :order-id="orderId" @save="save" />
+    </template>
+  </div>
+</template>
+<style scoped>
+.shipping{display:grid;gap:1rem}.panel{padding:1rem}h2{margin-top:0}form,fieldset{display:grid;gap:.7rem}
+fieldset{border:0;padding:0}legend{font-weight:600;margin-bottom:.5rem}label{display:grid;gap:.25rem;max-width:32rem}
+.check{display:flex;align-items:center;gap:.6rem}button{width:fit-content;margin:.3rem 0}address{white-space:pre-line;font-style:normal}li{padding:.45rem 0;overflow-wrap:anywhere}
+.shipping a{color:#24573b;text-underline-offset:.15em}.print-options,.print-actions,.document-actions{display:flex;flex-wrap:wrap;gap:.8rem}
+.print-options{margin:.75rem 0}.print-options label{flex:1 1 12rem;max-width:20rem}
+.postage-fields{grid-template-columns:repeat(2,minmax(0,1fr));max-width:60rem;gap:1rem}
+.postage-fields label{max-width:none}.postage-fields .wide{grid-column:1/-1}.postage-fields .check{justify-content:flex-start}
+.check input[type=checkbox]{width:1.05rem;height:1.05rem;min-height:0;flex:0 0 1.05rem;margin:0}
+.documents{padding:0;list-style:none}.documents li+li{border-top:1px solid var(--line)}.issued{display:block;color:var(--muted)}
+.document-actions{gap:.4rem;margin-top:.35rem}
+@media(max-width:650px){.postage-fields{grid-template-columns:1fr}.print-options{display:grid}.print-options label{max-width:none}}
+</style>

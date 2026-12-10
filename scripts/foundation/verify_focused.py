@@ -34,9 +34,21 @@ def seed_order_collection_hold(client):
           confirmedLocationCode="COLLECTION-BIN", quantity=1, purpose="Training display", reason="Keep one held train")
 
 
-def run_project(lab, project, port, browser, run_tests):
+def run_project(lab, project, port, browser, run_tests, *, include_recovery=False):
     from verify_lot_ownership import qualify_lot_workspace, signed_in
 
+    if project == "fulfillment-orders":
+        from verify_fulfillment_orders import qualify_fulfillment_orders
+        qualify_fulfillment_orders(lab, port, browser, run_tests)
+        return
+    if project == "fulfillment-custody":
+        from verify_custody_workbench import qualify_custody_workbench
+        qualify_custody_workbench(lab, port, browser, run_tests)
+        return
+    if project == "fulfillment-shipping":
+        from verify_fulfillment_shipping import qualify_shipping_workbench
+        qualify_shipping_workbench(lab, port, browser, run_tests, include_recovery=include_recovery)
+        return
     if project == "inventory-reconciliation":
         from verify_inventory_reconciliation import qualify_inventory_reconciliation
         qualify_inventory_reconciliation(lab, port, browser, run_tests=run_tests)

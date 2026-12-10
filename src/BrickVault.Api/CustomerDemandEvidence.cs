@@ -97,8 +97,9 @@ internal sealed partial class CustomerDemand
         OrderRevision order, Demand demand, int? sourceLineRevision, bool trusted, CancellationToken token)
     {
         var allocations = await Allocations(connection, tx, demand.Id, token);
-        var backed = allocations.Sum(line => line.Quantity);
-        var shortfall = Math.Max(0, demand.Quantity - backed);
+        var coverage = await FulfillmentCoverage(connection, tx, orderId, demand.InventoryId, token);
+        var backed = allocations.Sum(line => line.Quantity) + coverage.Active;
+        var shortfall = Math.Max(0, demand.Quantity - backed - coverage.Shipped);
         var supplies = demand.BindingId is Guid binding ? await Supplies(connection, tx, orderId, demand.InventoryId, binding, token) : [];
         Guid? offerId = null;
         if (demand.BindingId is Guid bindingId)
@@ -119,7 +120,7 @@ internal sealed partial class CustomerDemand
         var intakeId = await intake.ExecuteScalarAsync(token) as Guid?;
         return new(id, sourceLineRevision, demand.Quantity, demand.State, demand.Reason, demand.BindingId, offerId, demand.ProtectedQuantity, backed, shortfall,
             positions, selection, await LastHoldRelease(connection, tx, orderId, demand.InventoryId, token),
-            demand.Id, intakeId);
+            demand.Id, intakeId, coverage.Shipped == 0 ? null : coverage.Shipped);
     }
 
     private static async Task<CustomerDemandHoldRelease?> LastHoldRelease(NpgsqlConnection connection, NpgsqlTransaction tx,
@@ -136,7 +137,7 @@ internal sealed partial class CustomerDemand
             row.GetInt32(4), row.GetInt32(5), row.GetGuid(6), row.GetDateTime(7)),
         token, orderId, inventoryId)).SingleOrDefault();
 
-    private static async Task<bool> Trusted(NpgsqlConnection connection, NpgsqlTransaction tx, long orderId, CancellationToken token)
+    internal static async Task<bool> Trusted(NpgsqlConnection connection, NpgsqlTransaction tx, long orderId, CancellationToken token)
     {
         await using var cmd = Query(connection, tx, """
             SELECT a.status IN ('accepted','unchanged') FROM brickvault.sim_order_read_requests r
@@ -150,7 +151,10 @@ internal sealed partial class CustomerDemand
         int revision, CancellationToken token)
     {
         await using var cmd = Query(connection, tx, """
-            SELECT min(revision) FROM brickvault.sim_order_revisions WHERE order_id=$1 AND revision<$2 AND status<>ALL($3::text[])
+            SELECT min(r.revision) FROM brickvault.sim_order_revisions r
+            WHERE r.order_id=$1 AND r.revision<=$2 AND r.status<>ALL($3::text[])
+                AND NOT (r.status='SHIPPED' AND EXISTS(SELECT FROM brickvault.fulfillment_shipped_revisions p
+                    WHERE p.order_id=r.order_id AND p.revision=r.revision))
             """, orderId, revision, SafeCustodyStatuses);
         return await cmd.ExecuteScalarAsync(token) as int?;
     }

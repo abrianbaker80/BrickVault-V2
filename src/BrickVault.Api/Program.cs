@@ -44,7 +44,10 @@ try
                 throw new StartupFault("invalid_simulator_publication");
             selected = id;
         }
-        Console.WriteLine(JsonSerializer.Serialize(await new Publication(db).Dispatch(port, selected, token), Wire.Json));
+        var publisher = new Publication(db);
+        var work = await publisher.Dispatch(port, selected, token);
+        if (selected is null && work.Status == "idle") work = await publisher.DispatchShipment(port, token);
+        Console.WriteLine(JsonSerializer.Serialize(work, Wire.Json));
         return 0;
     }
     var admission = new MarketplaceAdmission(db);
@@ -140,6 +143,9 @@ try
     var orderRevisions = new OrderRevisions(db);
     var lotOwnership = new LotOwnership(db);
     var publication = new Publication(db);
+    var fulfillment = new FulfillmentOrders(db);
+    var custody = new FulfillmentCustody(db);
+    var shipping = new FulfillmentShipping(db);
     var customerDemand = new CustomerDemand(db);
     var setInspections = new SetPositionInspections(db);
     var counts = new StockCounts(db);
@@ -235,6 +241,41 @@ try
         await sessions.Logout(c, ct);
         return Results.NoContent();
     });
+    var fulfillmentReads = api.MapGroup("/fulfillment").AddEndpointFilter(async (context,next) =>
+    {
+        var http = context.HttpContext;
+        ((Session)http.Items[typeof(Session)]!).RequireWorkspace(http.Request.Headers);
+        return await next(context);
+    });
+    fulfillmentReads.MapGet("/orders", (string? filter,string? before,int? limit,CancellationToken ct) => fulfillment.Queue(filter,before,limit,ct));
+    fulfillmentReads.MapGet("/orders/{orderId}", (string orderId,string? before,CancellationToken ct) => fulfillment.Detail(orderId,before,ct));
+    api.MapPost("/fulfillment/address-reviews",(HttpContext c,CancellationToken ct)=>Save<FulfillmentAddressCommand>(c,fulfillment.ReviewAddress,ct));
+    fulfillmentReads.MapGet("/orders/{orderId}/custody",(string orderId,CancellationToken ct)=>custody.Get(orderId,ct));
+    api.MapPost("/fulfillment/orders/{orderId}/custody/commands",(string orderId,HttpContext c,CancellationToken ct)=>
+        Save<FulfillmentCommand>(c,(cmd,correlation,t)=>custody.Save(orderId,cmd,correlation,t),ct));
+    fulfillmentReads.MapGet("/orders/{orderId}/shipping",(string orderId,Guid? before,CancellationToken ct)=>shipping.Page(orderId,before,ct));
+    fulfillmentReads.MapGet("/orders/{orderId}/refunds",(string orderId,CancellationToken ct)=>shipping.Refunds(orderId,ct));
+    api.MapPost("/fulfillment/refund-reviews",(HttpContext c,CancellationToken ct)=>Save<FulfillmentRefundCommand>(c,shipping.ReviewRefund,ct));
+    api.MapPost("/fulfillment/closures",(HttpContext c,CancellationToken ct)=>Save<FulfillmentClosureCommand>(c,shipping.CloseMissing,ct));
+    api.MapPost("/fulfillment/documents",(HttpContext c,CancellationToken ct)=>Save<ShippingDocumentCommand>(c,shipping.Document,ct));
+    api.MapPost("/fulfillment/postage",(HttpContext c,CancellationToken ct)=>Save<ParcelPostageCommand>(c,shipping.Postage,ct,FulfillmentShipping.MaxPostageRequestBytes));
+    api.MapGet("/fulfillment/orders/{orderId}/documents/{documentId:guid}/{view}",async (string orderId,Guid documentId,string view,Guid? workspaceId,HttpContext c,CancellationToken ct)=>
+    {
+        var session = (Session)c.Items[typeof(Session)]!;
+        if(workspaceId != session.WorkspaceId) throw new Fault(409,"workspace_mismatch","Open the document from its original workspace.");
+        if(c.Request.Headers.ContainsKey("X-Workspace-Id")) session.RequireWorkspace(c.Request.Headers);
+        if(view is not ("print" or "label")) throw Fault.Invalid();
+        var file=await shipping.File(orderId,documentId,view=="label",ct);
+        c.Response.Headers.ContentSecurityPolicy="sandbox allow-modals; default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'";
+        return Results.File(file.Bytes,file.Type,file.DownloadName);
+    });
+    fulfillmentReads.MapGet("/orders/{orderId}/dispatch",(string orderId,CancellationToken ct)=>publication.ShipmentJournal(orderId,ct));
+    api.MapPost("/fulfillment/dispatch-reviews",(HttpContext c,CancellationToken ct)=>Save<FulfillmentDispatchCommand>(c,publication.ResolveShipment,ct));
+    api.MapGet("/fulfillment/commands/{commandId:guid}",(Guid commandId,HttpContext c,CancellationToken ct)=>
+    {
+        ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
+        return shipping.CommandReceipt(commandId,ct);
+    });
     api.MapGet("/workspace", (HttpContext c, CancellationToken ct) =>
         references.Workspace(ct, c.Request.Query["audit"] == "all", SetContentsContract.Negotiate(c), PurchaseInvoices.Negotiate(c)));
     api.MapPost("/catalog", (HttpContext c, CancellationToken ct) => Save<CatalogCommand>(c, references.Save, ct));
@@ -329,7 +370,7 @@ try
         c.Request.Query["losses"] == "true"
             ? (object)await receiving.LossSnapshot(ct, c.Request.Query["quarantine"] == "true", c.Request.Query["recoveries"] == "true",
                 c.Request.Query["partOuts"] == "true", PooledOffers.Supported(c.Request, receiving: true), PurchaseInvoices.Negotiate(c))
-            : await receiving.CurrentSnapshot(c.Request.Query["holds"] == "true", ct)).WithSetDetails().WithPoolProof(receiving: true).WithOfferPrices();
+            : await receiving.CurrentSnapshot(c.Request.Query["holds"] == "true", ct)).WithSetDetails().WithPoolProof(receiving: true).WithOfferPrices().WithFulfillmentStock();
     api.MapGet("/receiving/bins/{locationId:guid}/positions/{positionId:guid}/holds",
         (Guid locationId, Guid positionId, Guid? after, int? limit, Guid? commandId, bool? quarantine, bool? buyerDemand, CancellationToken ct) =>
             holds.Snapshot(locationId, positionId, after, limit ?? 25, ct, commandId, quarantine == true, buyerDemand == true));
@@ -382,12 +423,12 @@ try
     api.MapGet("/inventory/positions/{positionId:guid}/timeline",
         (HttpContext c, Guid positionId, string? after, int? limit, bool? withdrawals, bool? quarantine, bool? closures, bool? recoveries, bool? partOuts, string? buyerAfter, CancellationToken ct) =>
             positionTimelines.Read(positionId, after, limit ?? 25, ct, withdrawals == true, quarantine == true, closures == true, recoveries == true, partOuts == true,
-                BuyerStockProjection.Supported(c.Request), buyerAfter)).WithSetDetails();
+                BuyerStockProjection.Supported(c.Request), buyerAfter)).WithSetDetails().WithFulfillmentStock();
     api.MapGet("/inventory/receipt-lots/{deliveryId:guid}",
         (Guid deliveryId, string? positionAfter, string? eventAfter, int? positionLimit, int? eventLimit,
             bool? withdrawals, bool? quarantine, bool? closures, bool? recoveries, bool? partOuts, bool? buyerDemand, CancellationToken ct) =>
             receiptLots.Read(deliveryId, positionAfter, eventAfter, positionLimit ?? 25, eventLimit ?? 25, ct,
-                withdrawals == true, quarantine == true, closures == true, recoveries == true, partOuts == true, buyerDemand == true)).WithSetDetails();
+                withdrawals == true, quarantine == true, closures == true, recoveries == true, partOuts == true, buyerDemand == true)).WithSetDetails().WithFulfillmentStock();
     api.MapGet("/inventory/positions/{positionId:guid}/quarantine",
         (Guid positionId, Guid? after, int? limit, bool? lossAttribution, bool? recoveries, bool? partOuts, CancellationToken ct) =>
             quarantines.Snapshot(positionId, after, limit ?? 25, ct, lossAttribution == true, recoveries == true, partOuts == true)).WithSetDetails().WithBuyerStock();

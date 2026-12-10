@@ -36,25 +36,26 @@ internal sealed class SimulatedStoreClient : IDisposable
     }
 
     internal Task<MarketplaceHttpResult> Send(HttpMethod method, string path, byte[]? body, MarketplaceCallKind kind, CancellationToken token,
-        Guid? requiredStore = null)
+        Guid? requiredStore = null, string? orderToken = null)
     {
         if (path.Length == 0 || path[0] == '/' || path.Contains('\\') || path.Contains('#') ||
             !Uri.TryCreate(client.BaseAddress, path, out var target) || !client.BaseAddress!.IsBaseOf(target) ||
             target.UserInfo.Length != 0)
             throw new ArgumentException("Expected a fixed simulator store path.", nameof(path));
-        return admission.Call(kind, method == HttpMethod.Get, ct => Dispatch(method, target, body, requiredStore, ct), token);
+        return admission.Call(kind, method == HttpMethod.Get, ct => Dispatch(method, target, body, requiredStore, orderToken, ct), token);
     }
 
-    private async Task<MarketplaceHttpResult> Dispatch(HttpMethod method, Uri target, byte[]? body, Guid? requiredStore, CancellationToken token)
+    private async Task<MarketplaceHttpResult> Dispatch(HttpMethod method, Uri target, byte[]? body, Guid? requiredStore, string? orderToken, CancellationToken token)
     {
         try
         {
             using var request = new HttpRequestMessage(method, target);
             if (requiredStore is { } id) request.Headers.Add("X-BV-Simulator-Id", id.ToString("D"));
+            if (orderToken is not null) request.Headers.IfMatch.Add(new EntityTagHeaderValue("\"" + orderToken + "\""));
             if (body is not null)
             {
                 request.Content = new ByteArrayContent(body);
-                request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+                if (body.Length>0) request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
             }
             using var response = await client.SendAsync(request, token);
             var status = (int)response.StatusCode;
@@ -74,7 +75,10 @@ internal sealed class SimulatedStoreClient : IDisposable
             };
             return new(true, status, bytes, failure) { RetryAfter = retry };
         }
-        catch (HttpRequestException) { return new(true, null, null, "unavailable"); }
+        catch (HttpRequestException error)
+        {
+            return new MarketplaceHttpResult(true,null,null,"unavailable") {ResponseEnded=error.HttpRequestError==HttpRequestError.ResponseEnded};
+        }
         catch (OperationCanceledException) when (!token.IsCancellationRequested) { return new(true, null, null, "unavailable"); }
     }
 

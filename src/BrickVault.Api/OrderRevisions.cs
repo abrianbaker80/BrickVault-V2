@@ -151,7 +151,13 @@ internal sealed class OrderRevisions(NpgsqlDataSource db)
     {
         var replay = await Start(connection, orderId, requestId, lane, token);
         if (replay is not null) return replay;
-        var result = await simulator.Read(orderId, (version, ct) => RecordHeader(connection, requestId, version, ct), token);
+        // The collector owns the order lock across this lookup, both reads, and the
+        // verdict. A durably witnessed shipment binds every later amendment to its store.
+        await using var source=Query(connection,null,"""
+            SELECT store_id FROM brickvault.fulfillment_shipped_revisions WHERE order_id=$1 ORDER BY revision LIMIT 1
+            """,orderId);
+        var requiredStore=await source.ExecuteScalarAsync(token) as Guid?;
+        var result = await simulator.Read(orderId, (version, ct) => RecordHeader(connection, requestId, version, ct), token,requiredStore);
         return await Finish(connection, orderId, requestId, result, token);
     }
 
@@ -217,10 +223,29 @@ internal sealed class OrderRevisions(NpgsqlDataSource db)
         var current = await Revision(connection, tx, orderId, null, token);
         var (observed, coherent) = (await Rows(connection, tx, """
             SELECT max(simulator_revision),max(simulator_revision) FILTER (WHERE status IN ('accepted','unchanged'))
-            FROM brickvault.sim_order_read_attempts WHERE order_id=$1
+            FROM brickvault.sim_order_read_attempts WHERE order_id=$1 AND reason IS DISTINCT FROM 'shipment-store-unverified'
             """, row => (Optional<int>(row, 0), Optional<int>(row, 1)), token, orderId)).Single();
         var (state, reason, stage) = Decide(result, current, observed, coherent);
         var ordinal = current?.Revision;
+        byte[]? termsDigest = null;
+        bool appendTerms = false;
+        if (result.Snapshot?.Header.Terms is { } incomingTerms && state is "accepted" or "unchanged")
+        {
+            termsDigest = LotOwnershipRules.Digest("fulfillment-header", incomingTerms);
+            if (state == "unchanged" && current is not null)
+            {
+                await using var prior = Query(connection, tx, """
+                    SELECT terms_digest FROM brickvault.fulfillment_order_terms WHERE order_id=$1 AND revision=$2
+                    """, orderId, current.Revision);
+                var existing = await prior.ExecuteScalarAsync(token) as byte[];
+                // An older installation could accept the public order lines without storing an address.
+                // Only the exact same provider version can supply the previously omitted terms for that revision.
+                if (existing is null && result.SimulatorRevision == current.SimulatorRevision) appendTerms = true;
+                else if (existing is null || !existing.SequenceEqual(termsDigest))
+                    (state, reason, stage) = existing is not null && result.SimulatorRevision == coherent
+                        ? ("review", "revision-conflict", "coherence") : ("accepted", null, null);
+            }
+        }
         if (state == "accepted" && result.Snapshot is { } snapshot)
         {
             if (current is not null && await ConflictsWithKnownLot(connection, tx, orderId, snapshot, token))
@@ -229,7 +254,16 @@ internal sealed class OrderRevisions(NpgsqlDataSource db)
             {
                 ordinal = (ordinal ?? 0) + 1;
                 await InsertRevision(connection, tx, orderId, requestId, ordinal.Value, snapshot, token);
+                appendTerms = termsDigest is not null;
             }
+        }
+        if (appendTerms && ordinal is int saved && result.Snapshot?.Header.Terms is { } terms)
+        {
+            await using var insertTerms = Query(connection, tx, """
+                INSERT INTO brickvault.fulfillment_order_terms(order_id,revision,request_id,terms,terms_digest)
+                VALUES ($1,$2,$3,$4,$5)
+                """, orderId, saved, requestId, Nullable(NpgsqlDbType.Jsonb, JsonSerializer.Serialize(terms, Wire.Json)), termsDigest!);
+            await insertTerms.ExecuteNonQueryAsync(token);
         }
         await using var outcome = Query(connection, tx, """
             INSERT INTO brickvault.sim_order_read_attempts(request_id,order_id,status,reason,stage,simulator_revision,revision,
@@ -239,6 +273,14 @@ internal sealed class OrderRevisions(NpgsqlDataSource db)
             Nullable(NpgsqlDbType.Integer, result.SimulatorRevision), Nullable(NpgsqlDbType.Integer, ordinal),
             Nullable(NpgsqlDbType.Integer, result.HeaderSimulatorRevision), Nullable(NpgsqlDbType.Integer, result.ItemsSimulatorRevision));
         await outcome.ExecuteNonQueryAsync(token);
+        if (state=="accepted" && ordinal is int shipped && current is not null && result.Shipment is {} witness &&
+            result.Snapshot is { Header.Status:"SHIPPED" } incoming &&
+            (incoming with {Header=incoming.Header with {Status=current.Status}}).Matches(current))
+        {
+            await using var capture=Query(connection,tx,"SELECT brickvault.witness_local_shipment($1,$2,$3,$4,$5)",
+                orderId,shipped,witness.Store.StoreId,witness.Tracking,witness.Store.Token);
+            await capture.ExecuteNonQueryAsync(token);
+        }
         if (state == "accepted" || (state == "unchanged" && ordinal is int acceptedRevision &&
             await CustomerDemand.NeedsRevalidation(connection, tx, orderId, acceptedRevision, token)))
         {

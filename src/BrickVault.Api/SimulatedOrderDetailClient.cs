@@ -4,7 +4,7 @@ using System.Text.RegularExpressions;
 
 namespace BrickVault.Api;
 
-internal sealed record OrderHeaderResponse(int SimulatorRevision, int BatchCount, OrderHeader Header);
+internal sealed record OrderHeaderResponse(int SimulatorRevision, int BatchCount, OrderHeader Header, ShipmentRead? Shipment = null,OrderStoreRead? Store = null);
 internal sealed class OrderPayloadFault(string reason, int? observedRevision = null) : Exception
 {
     internal string Reason { get; } = reason;
@@ -18,38 +18,59 @@ internal sealed partial class SimulatedOrderDetailClient(int port, MarketplaceAd
 
     public void Dispose() => client.Dispose();
 
-    internal async Task<OrderReadResult> Read(long orderId, Func<int, CancellationToken, Task> recordHeader, CancellationToken token)
+    internal async Task<OrderReadResult> Read(long orderId, Func<int, CancellationToken, Task> recordHeader, CancellationToken token,Guid? requiredStore=null)
     {
         var path = "orders/" + orderId.ToString(CultureInfo.InvariantCulture);
-        var (headerBytes, headerFailure) = await client.Read(path, MarketplaceCallKind.Order, token);
+        var (headerBytes, headerFailure) = await client.Read(path, MarketplaceCallKind.Order, token,requiredStore);
+        if(headerFailure=="simulator_identity_unverified")return new(null,"coherence","shipment-store-unverified");
         if (headerBytes is null) return new(null, "header", headerFailure);
         OrderHeaderResponse header;
-        try { header = DecodeHeader(headerBytes, orderId); }
+        try { header = DecodeHeader(headerBytes, orderId,requiredStore); }
         catch (OrderPayloadFault fault)
         {
+            if(fault.Reason=="shipment-store-unverified")return new(null,"coherence",fault.Reason);
             if (fault.ObservedRevision is int observed) await recordHeader(observed, token);
             return new(null, "header", fault.Reason, fault.ObservedRevision);
         }
 
         await recordHeader(header.SimulatorRevision, token);
-        var (itemBytes, itemFailure) = await client.Read(path + "/items", MarketplaceCallKind.Order, token);
+        var (itemBytes, itemFailure) = await client.Read(path + "/items", MarketplaceCallKind.Order, token,requiredStore);
+        if(itemFailure=="simulator_identity_unverified")return new(null,"coherence","shipment-store-unverified",header.SimulatorRevision);
         if (itemBytes is null) return new(null, "items", itemFailure, header.SimulatorRevision);
-        return DecodeItems(itemBytes, orderId, header);
+        return DecodeItems(itemBytes, orderId, header,requiredStore);
     }
 
-    internal static OrderHeaderResponse DecodeHeader(byte[] bytes, long orderId)
+    internal static OrderHeaderResponse DecodeHeader(byte[] bytes, long orderId,Guid? requiredStore=null)
     {
         int? observed = null;
         try
         {
             using var json = Parse(bytes);
             var (version, meta, data) = Envelope(json.RootElement, orderId);
+            var provenance=StoreRead(meta);
+            if(requiredStore.HasValue && provenance?.StoreId!=requiredStore)throw new OrderPayloadFault("shipment-store-unverified");
             if (DataId(data, "order_id") != orderId) throw new OrderPayloadFault("mismatched-order");
             observed = version;
-            return DecodeHeaderData(data, version, Integer(meta, "simulator_batch_count"));
+            var header=DecodeHeaderData(data, version, Integer(meta, "simulator_batch_count")) with {Store=provenance};
+            if(header.Header.Status!="SHIPPED" || header.Store is not {} store ||
+                !data.TryGetProperty("shipping",out var shipping) || shipping.ValueKind!=JsonValueKind.Object ||
+                !shipping.TryGetProperty("tracking_no",out var tracking) || tracking.ValueKind!=JsonValueKind.String ||
+                string.IsNullOrWhiteSpace(tracking.GetString()))return header;
+            return header with { Shipment=new(store,tracking.GetString()!) };
         }
         catch (OrderPayloadFault fault) when (observed is not null) { throw new OrderPayloadFault(fault.Reason, observed); }
         catch (JsonException) { throw new OrderPayloadFault("invalid-response", observed); }
+    }
+
+    // Older simulator snapshots remain valid for ordinary collection. Only a coherent
+    // commissioned store and resource token can witness a locally originated shipment.
+    private static OrderStoreRead? StoreRead(JsonElement meta)
+    {
+        if(!meta.TryGetProperty("simulator_id",out var id) || id.ValueKind!=JsonValueKind.String ||
+            !id.TryGetGuid(out var store) || store==Guid.Empty ||
+            !meta.TryGetProperty("simulator_order_token",out var field) || field.ValueKind!=JsonValueKind.String)return null;
+        var token=field.GetString();
+        return token is {Length:64} && token.All(char.IsAsciiHexDigitLower) ? new(store,token) : null;
     }
 
     private static OrderHeaderResponse DecodeHeaderData(JsonElement data, int version, int batches)
@@ -69,16 +90,43 @@ internal sealed partial class SimulatedOrderDetailClient(int port, MarketplaceAd
         return new(version, batches, new(status, total, lots, date,
             new(Currency(cost), Amount(cost, "subtotal"), Amount(cost, Present(cost, "grandtotal") ? "grandtotal" : "grand_total"),
                 Amount(cost, "shipping"), Amount(cost, "insurance"), Amount(cost, "etc1"), Amount(cost, "etc2"),
-                Amount(cost, "credit"), Amount(cost, "coupon"))));
+                Amount(cost, "credit"), Amount(cost, "coupon")), ReadFulfillmentTerms(data)));
     }
 
-    internal static OrderReadResult DecodeItems(byte[] bytes, long orderId, OrderHeaderResponse header)
+    private static FulfillmentTerms ReadFulfillmentTerms(JsonElement data)
+    {
+        var shipping = OptionalObject(data, "shipping");
+        var address = OptionalObject(shipping, "address");
+        var name = OptionalObject(address, "name");
+        var payment = OptionalObject(data, "payment");
+        var paidAt = OptionalText(payment, "date_paid", 64);
+        if (paidAt is not null && (!DatePattern().IsMatch(paidAt) ||
+            !DateTimeOffset.TryParse(paidAt, CultureInfo.InvariantCulture, DateTimeStyles.None, out _))) throw Invalid();
+        // Keep the provider's multiline text intact, including incomplete addresses for operator review.
+        // Buyer account details, email, arbitrary notes and account/payment identifiers are outside this record.
+        return new(OptionalText(shipping, "method", 256, true),
+            new(OptionalText(name, "full", 256, true), OptionalText(address, "full", 2048, true),
+                OptionalText(address, "country_code", 16, true)),
+            OptionalText(payment, "method", 256, true), OptionalText(payment, "status", 64, true),
+            Currency(payment), paidAt);
+    }
+
+    private static JsonElement OptionalObject(JsonElement parent, string name)
+    {
+        var value = Field(parent, name);
+        return value.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null or JsonValueKind.Object ? value : throw Invalid();
+    }
+
+    internal static OrderReadResult DecodeItems(byte[] bytes, long orderId, OrderHeaderResponse header,Guid? requiredStore=null)
     {
         int? observed = null;
         try
         {
             using var json = Parse(bytes);
             var (version, meta, data) = Envelope(json.RootElement, orderId);
+            var itemsStore=StoreRead(meta);
+            if(requiredStore.HasValue && (header.Store?.StoreId!=requiredStore || itemsStore!=header.Store))
+                return new(null,"coherence","shipment-store-unverified",header.SimulatorRevision,version);
             // Items carry their identity in the envelope. Any explicit row identity must agree,
             // even when a different field or batch would fail validation first.
             CheckItemOrderIds(data, orderId);
@@ -119,7 +167,8 @@ internal sealed partial class SimulatedOrderDetailClient(int port, MarketplaceAd
                 return new(null, "coherence", "incoherent-revision", header.SimulatorRevision, version);
             if (batches != header.BatchCount) throw new OrderPayloadFault("incomplete-batches");
             if (lots.Count != header.Header.UniqueCount || quantity != header.Header.TotalCount) throw new OrderPayloadFault("count-mismatch");
-            return new(new(version, batches, header.Header, lots.Values.ToArray()), null, null, version, version);
+            var shipment=header.Shipment is {} evidence && evidence.Store==itemsStore ? evidence : null;
+            return new(new(version, batches, header.Header, lots.Values.ToArray()), null, null, version, version,shipment);
         }
         catch (OrderPayloadFault fault) { return new(null, "items", fault.Reason, header.SimulatorRevision, observed); }
         catch (JsonException) { return new(null, "items", "invalid-response", header.SimulatorRevision, observed); }

@@ -29,7 +29,11 @@ const OrderRevisions = defineAsyncComponent(() => import('./OrderRevisions.vue')
 const LotOwnership = defineAsyncComponent(() => import('./LotOwnership.vue'))
 const OrderLotOwnership = defineAsyncComponent(() => import('./OrderLotOwnership.vue'))
 const CustomerDemand = defineAsyncComponent(() => import('./CustomerDemand.vue'))
+const FulfillmentOrders = defineAsyncComponent(() => import('./FulfillmentOrders.vue'))
+const FulfillmentCustody = defineAsyncComponent(() => import('./FulfillmentCustody.vue'))
+const FulfillmentShipping = defineAsyncComponent(() => import('./FulfillmentShipping.vue'))
 const pages = {
+  fulfillment: { title: 'Orders', icon: listChecks, description: 'Review orders, pick reserved stock and prepare parcels for handoff.' },
   catalog: { title: 'Catalog', icon: boxes, description: 'Inspect item identity, source rights and catalog mappings.' },
   inventory: { title: 'Inventory', icon: stockIcon, description: 'Find receipt-layer stock across bins and trace its custody.' },
   locations: { title: 'Locations', icon: locations, description: 'Register storage locations and inspect the stock confirmed in each bin.' },
@@ -41,6 +45,7 @@ const pages = {
 type Page = keyof typeof pages
 const route = () => {
   const hash = window.location.hash.slice(1)
+  if (hash === 'fulfillment' || hash.startsWith('fulfillment/')) return 'fulfillment'
   if (hash === 'inventory' || hash.startsWith('inventory/')) return 'inventory'
   if (hash === 'receiving' || hash.startsWith('receiving/')) return 'receiving'
   if (hash === 'locations' || hash.startsWith('locations/')) return 'locations'
@@ -50,6 +55,7 @@ const route = () => {
 }
 const page = ref<Page>(route())
 const hash = ref(window.location.hash)
+const fulfillmentRoute = computed(() => /^#fulfillment(?:\/([1-9][0-9]{0,18})(?:\/(custody|shipping))?)?$/.exec(hash.value))
 const orderDetail = computed(() => hash.value.startsWith('#order-discovery/'))
 const publicationRoute = computed(() => /^#observations\/publication(?:\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}))?$/.exec(hash.value))
 const publicationRequestRoute = computed(() => /^#observations\/publication\/requests\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/.exec(hash.value))
@@ -60,6 +66,10 @@ const orderRoute = computed(() => /^#order-discovery\/([1-9][0-9]{0,18})(?:\/rev
 const lotRoute = computed(() => /^#observations\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\/lots\/([1-9][0-9]{0,18})$/.exec(hash.value))
 const orderLotRoute = computed(() => /^#order-discovery\/([1-9][0-9]{0,18})\/revisions\/([1-9][0-9]{0,9})\/lots\/([1-9][0-9]{0,18})$/.exec(hash.value))
 const pageTitle = computed(() => {
+  if (fulfillmentRoute.value?.[1]) {
+    const task = fulfillmentRoute.value[2]
+    return (task === 'custody' ? 'Pick and pack' : task === 'shipping' ? 'Shipping' : 'Order') + ' · ' + fulfillmentRoute.value[1]
+  }
   if (publicationIssuerRoute.value) return 'Publication issuer closure'
   if (publicationRequestRoute.value) return 'Listing request evidence'
   if (publicationRoute.value) return publicationRoute.value[1] ? 'Manage simulator listing' : 'Listing requests'
@@ -229,7 +239,16 @@ function openForm() {
                 <small>Command {{ item.commandId }}</small></div>
             </li></ul>
           </section>
-          <CustomerDemand v-if="demandRoute" :key="session.workspaceId + hash" :workspace-id="session.workspaceId"
+          <template v-if="page === 'fulfillment'">
+            <FulfillmentCustody v-if="fulfillmentRoute?.[2] === 'custody'" :key="session.workspaceId + hash"
+              :workspace-id="session.workspaceId" :order-id="fulfillmentRoute[1]" :enabled="canCreate" :refresh-key="ownershipRefresh" :csrf="session.csrfToken" @failure="expired" />
+            <FulfillmentShipping v-else-if="fulfillmentRoute?.[2] === 'shipping'" :key="session.workspaceId + hash"
+              :workspace-id="session.workspaceId" :order-id="fulfillmentRoute[1]" :enabled="canCreate" :refresh-key="ownershipRefresh" :csrf="session.csrfToken" @failure="expired" />
+            <FulfillmentOrders v-else-if="fulfillmentRoute" :key="session.workspaceId" :workspace-id="session.workspaceId"
+              :order-id="fulfillmentRoute[1]" :enabled="canCreate" :refresh-key="ownershipRefresh" :csrf="session.csrfToken" @failure="expired" />
+            <p v-else class="warning" role="alert">Invalid order link. <a href="#fulfillment">Open the order queue</a></p>
+          </template>
+          <CustomerDemand v-else-if="demandRoute" :key="session.workspaceId + hash" :workspace-id="session.workspaceId"
             :order-id="demandRoute[1]" :refresh-key="ownershipRefresh" :enabled="canCreate" :dispatch="record" @failure="expired" />
           <OrderLotOwnership v-else-if="orderLotRoute" :key="session.workspaceId + hash" :workspace-id="session.workspaceId"
             :order-id="orderLotRoute[1]" :revision="Number(orderLotRoute[2])" :lot-id="orderLotRoute[3]"

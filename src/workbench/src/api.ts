@@ -206,7 +206,7 @@ async function request(path: string, options: RequestInit = {}) {
     ...options, cache: 'no-store', mode: 'same-origin', credentials: 'same-origin', redirect: 'error',
     signal: AbortSignal.timeout(15000),
     headers: { Accept: 'application/json', ...options.headers, 'X-BrickVault-Price-Scale': '1', 'X-BrickVault-Set-Contents': '1',
-      'X-BrickVault-Invoice-Components': '1', 'X-BrickVault-Buyer-Demand': '1' }
+      'X-BrickVault-Invoice-Components': '1', 'X-BrickVault-Buyer-Demand': '1', 'X-BrickVault-Fulfillment-Stock': '1' }
   })
   if (!response.ok) {
     const body: unknown = await response.json().catch(() => null)
@@ -221,7 +221,7 @@ async function validatedBody<T>(response: Response, guard: (value: unknown) => v
   return data
 }
 
-async function read<T>(path: string, guard: (value: unknown) => value is T, options?: RequestInit) {
+export async function read<T>(path: string, guard: (value: unknown) => value is T, options?: RequestInit) {
   return validatedBody(await request(path, options), guard)
 }
 
@@ -687,14 +687,14 @@ export const api = {
           (!positionAfter && !lot.nextPositionAfter && pageEligible !== lot.freeToBackQuantity)) throw new ContractFailure()
       verifyRecoveryTotals(lot)
     }
-    if (lot.complete && (lot.receivedQuantity !== lot.unplacedQuantity + lot.positionedQuantity + lot.lostQuantity + (lot.partOut?.consumedQuantity ?? 0) ||
-        lot.currentOnHandQuantity !== lot.unplacedQuantity + lot.positionedQuantity ||
+    if (lot.complete && (lot.receivedQuantity !== lot.unplacedQuantity + lot.positionedQuantity + lot.lostQuantity + (lot.partOut?.consumedQuantity ?? 0) + (lot.fulfillment?.outsideBinQuantity ?? 0) + (lot.fulfillment?.netShippedQuantity ?? 0) ||
+        lot.currentOnHandQuantity !== lot.unplacedQuantity + lot.positionedQuantity + (lot.fulfillment?.outsideBinQuantity ?? 0) ||
         lot.positionCount < lot.positions.length ||
         lot.freeToBackQuantity + lot.heldQuantity + (lot.buyerReservedQuantity ?? 0) + lot.offerBackedQuantity > lot.positionedQuantity ||
         (lot.itemCostMinor === null
           ? lot.allocatedLostItemCostMinor !== null || lot.remainingItemCostMinor !== null
           : lot.allocatedLostItemCostMinor === null || lot.remainingItemCostMinor === null ||
-            lot.itemCostMinor !== lot.allocatedLostItemCostMinor + lot.remainingItemCostMinor + (lot.partOut?.consumedItemCostMinor ?? 0))))
+            lot.itemCostMinor !== lot.allocatedLostItemCostMinor + lot.remainingItemCostMinor + (lot.partOut?.consumedItemCostMinor ?? 0) + (lot.fulfillment?.netShippedItemCostMinor ?? 0))))
       throw new ContractFailure()
     for (const row of lot.events) {
       const event = row.event

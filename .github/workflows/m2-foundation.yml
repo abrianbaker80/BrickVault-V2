@@ -46,11 +46,18 @@ jobs:
       - run: npx playwright install --with-deps firefox
         if: (steps.pr.outputs.profile || steps.other.outputs.profile) != 'skip'
         working-directory: src/workbench
+      - name: Install print qualification tools
+        if: (steps.pr.outputs.profile || steps.other.outputs.profile) == 'routine' || contains(steps.pr.outputs.projects, 'fulfillment-shipping')
+        working-directory: src/workbench
+        run: |
+          npx playwright install --with-deps chromium
+          command -v pdftotext >/dev/null || sudo apt-get install -y poppler-utils
       - name: Full qualification
         if: (steps.pr.outputs.profile || steps.other.outputs.profile) == 'routine'
         run: |
           python3 -m unittest discover -s scripts/foundation -p 'ci_*_test.py'
           python3 -m unittest discover -s scripts/foundation -p 'bricklink_shadow_test.py'
+          python3 -m unittest discover -s scripts/foundation -p 'publication_simulator_shipping_test.py'
           python3 scripts/foundation/verify_guest_account.py
           python3 scripts/foundation/manage.py verify --profile routine --port 25440
       - name: Focused qualification

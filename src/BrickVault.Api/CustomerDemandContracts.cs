@@ -20,6 +20,7 @@ internal sealed record CustomerDemandHoldRelease(Guid CommandId, Guid HoldId, Gu
     DateTime RecordedAt);
 internal sealed record CustomerDemandLine(string InventoryId, int? SourceLineRevision, int Quantity, string Status, string? Reason, Guid? BindingId, Guid? OfferId,
     int ProtectedQuantity, int BackedQuantity, int ShortfallQuantity, IReadOnlyList<CustomerDemandPosition> Positions, string? SelectionToken,
-    CustomerDemandHoldRelease? LastHoldRelease, Guid? EventId, Guid? IntakeEventId);
+    CustomerDemandHoldRelease? LastHoldRelease, Guid? EventId, Guid? IntakeEventId,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] int? ShippedQuantity = null);
 internal sealed record CustomerDemandPage(string Source, string OrderId, int Revision, string ProviderStatus,
     IReadOnlyList<CustomerDemandLine> Lines);

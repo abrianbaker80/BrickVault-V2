@@ -35,6 +35,7 @@ const amount = (value: number | string | null) => receiptCost(value, props.purch
           <small>{{ d.catalogId ? itemLabel(catalog, d.catalogId, d.catalogRevision) : 'Mixed delivery' }} · Item cost {{ amount(d.itemCostMinor) }}</small>
           <small v-if="d.setContents">{{ contentLabel(d.setContents) }}</small>
           <small v-if="d.partOut?.parentTransformationId && d.partOut.sourcePositionId"><a :href="partOutLink(d.partOut.sourcePositionId,d.partOut.parentTransformationId)">Part-out output receipt</a> · <a :href="'#inventory/lot/'+d.id">Inspect output lot</a></small>
+          <small v-if="d.fulfillment">{{ d.fulfillment.outsideBinQuantity }} in totes or parcels · {{ d.fulfillment.netShippedQuantity }} shipped, less returns · Shipped item basis {{ amount(d.fulfillment.netShippedItemCostMinor) }}</small>
           <small v-if="d.partOut?.consumedQuantity">{{ d.partOut.consumedQuantity }} used in part-outs · Input cost consumed {{ amount(d.partOut.consumedItemCostMinor) }} · Remaining layer cost {{ amount(d.remainingItemCostMinor) }}</small>
           <small v-if="d.quarantinedQuantity">{{ d.quarantinedQuantity }} quarantined in bin positions</small>
           <template v-if="d.recoveryTotals?.recoveredQuantity"><small>{{ d.recoveryTotals.grossLostQuantity }} originally lost · {{ d.recoveryTotals.recoveredQuantity }} recovered · {{ d.lostQuantity }} still missing</small>

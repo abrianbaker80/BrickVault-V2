@@ -11,6 +11,7 @@ internal enum MarketplaceCallKind { Order, Confirmation, Background }
 internal sealed record MarketplaceHttpResult(bool Sent, int? StatusCode, byte[]? Bytes, string? Failure, DateTime? NextEligibleAt = null)
 {
     internal TimeSpan? RetryAfter { get; init; }
+    internal bool ResponseEnded { get; init; }
 }
 
 internal sealed record MarketplaceUsage(string Source, DateTime AsOf, int DailyLimit, int OrderReserve, int DailyUsed,

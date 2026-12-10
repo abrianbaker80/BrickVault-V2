@@ -51,6 +51,9 @@ function pageBy(list: keyof Cursors, cursor?: string) {
   requested.value = { ...confirmed.value, [list]: cursor ? [...stack, cursor] : stack.slice(0, -1) }
 }
 const titles: Record<TimelineEvent['kind'], string> = {
+  'fulfillment-pick': 'Picked into order tote', 'fulfillment-handoff': 'Parcel handed to carrier',
+  'fulfillment-return': 'Returned to quarantine', 'fulfillment-recover': 'Order stock recovered',
+  'fulfillment-inspect': 'Returned stock inspected',
   'set-inspection': 'Set contents inspected',
   'putaway': 'Put away', 'transfer-in': 'Transfer within lot', 'transfer-out': 'Transfer within lot',
   'count': 'Count witnessed', 'hold': 'Build hold placed', 'hold-release': 'Build hold released',
@@ -84,6 +87,11 @@ function signed(value: number) { return value > 0 ? '+' + value : String(value) 
           <dt>Cost consumed by part-outs</dt><dd>{{ receiptCost(page.partOut.consumedItemCostMinor,page.currency) }}</dd></template>
         <dt>{{ page.partOut?.parentTransformationId ? 'Produced but unplaced' : 'Received but unplaced' }}</dt><dd>{{ page.unplacedQuantity }}</dd>
         <dt>In positions</dt><dd>{{ page.positionedQuantity }}</dd>
+        <template v-if="page.fulfillment">
+          <dt>In totes or parcels</dt><dd>{{ page.fulfillment.outsideBinQuantity }}</dd>
+          <dt>Shipped, less physical returns</dt><dd>{{ page.fulfillment.netShippedQuantity }}</dd>
+          <dt>Shipped item basis, less returns</dt><dd>{{ receiptCost(page.fulfillment.netShippedItemCostMinor, page.currency) }}</dd>
+        </template>
         <template v-if="page.recoveryTotals?.recoveredQuantity"><dt>Gross posted loss</dt><dd>{{ page.recoveryTotals.grossLostQuantity }}</dd><dt>Recovered after inspection</dt><dd>{{ page.recoveryTotals.recoveredQuantity }}</dd>
           <dt>Net still missing</dt><dd>{{ page.lostQuantity }}</dd><dt>Gross loss cost</dt><dd>{{ receiptCost(page.recoveryTotals.grossAllocatedItemCostMinor,page.currency) }}</dd><dt>Restored item cost</dt><dd>{{ receiptCost(page.recoveryTotals.restoredItemCostMinor,page.currency) }}</dd></template>
         <template v-else><dt>Posted loss</dt><dd>{{ page.lostQuantity }}</dd></template>
@@ -159,7 +167,8 @@ function signed(value: number) { return value > 0 ? '+' + value : String(value) 
           <a v-if="event.kind === 'offer-withdrawal'" :href="draftBackingLink(event.locationId,positionId,'receipts',event.id)">View withdrawal receipt</a>
               <a v-if="event.kind === 'set-inspection'" :href="inspectionLink(positionId,event.id)">View set inspection receipt</a>
               <a v-if="event.kind === 'count' && event.observationId" :href="countReceiptLink(event.locationId, event.observationId)">View count receipt</a>
-              <a v-if="event.kind==='shortage-closure' && event.caseId" :href="closureLink(event.locationId,positionId,event.caseId,'receipt',event.id)">View shortage closure receipt</a>
+              <a v-if="event.fulfillmentOrderId" :href="'#fulfillment/' + event.fulfillmentOrderId + '/custody'">View order {{ event.fulfillmentOrderId }} custody</a>
+          <a v-if="event.kind==='shortage-closure' && event.caseId" :href="closureLink(event.locationId,positionId,event.caseId,'receipt',event.id)">View shortage closure receipt</a>
               <template v-if="event.kind === 'stock-loss-recovery' && event.postingId"><a :href="recoveryLink(event.locationId, positionId, event.postingId, event.id)">View stock recovery receipt</a><small v-if="event.quarantineDelta">{{ event.quarantineDelta }} returned to quarantine</small></template>
               <a v-if="event.kind === 'stock-loss' && event.postingId" :href="lossReceiptLink(event.locationId, positionId, event.postingId)">View posted loss receipt</a>
               <a :href="'#inventory/' + positionId" @click.exact.prevent="emit('inspect', positionId)">Inspect event position</a>

@@ -89,6 +89,14 @@ SCHEMA_FACTS[27] = SCHEMA_FACTS[26] + (
 )
 
 
+SCHEMA_FACTS[28] = SCHEMA_FACTS[27] + ("fulfillment_parcels", "fulfillment_events", "fulfillment_movements", "fulfillment_bin_revisions", "fulfillment_restock_reviews")
+SCHEMA_FACTS[29] = SCHEMA_FACTS[28] + ("fulfillment_order_terms", "fulfillment_address_reviews")
+SCHEMA_FACTS[30] = SCHEMA_FACTS[29] + (
+    "fulfillment_refund_reviews", "fulfillment_command_closures", "fulfillment_postage", "fulfillment_shipping_documents", "fulfillment_handoff_shipping",
+    "fulfillment_dispatch_steps", "fulfillment_dispatch_events", "fulfillment_dispatch_approvals", "fulfillment_shipped_revisions",
+)
+
+
 # Only the stopped-copy upgrade uses these column introductions to reconstruct
 # the historical row shape. Backups and restores sign every current column.
 ADDED_COLUMNS = {

@@ -37,6 +37,7 @@ public sealed class CustomerDemandTests
     [Theory]
     [InlineData("PAID", true)]
     [InlineData("PICKED", false)]
+    [InlineData("SHIPPED", false)]
     [InlineData("PACKED", false)]
     [InlineData("UNRECOGNIZED", false)]
     public void OnlyProvenInBinHistoryAllowsCancellationOrRemoval(string prior, bool safe)

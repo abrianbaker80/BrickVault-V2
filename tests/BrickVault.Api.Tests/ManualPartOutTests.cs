@@ -130,6 +130,11 @@ public sealed partial class StockLossRecoveryTests
         var purchase = Assert.Single(supplied.Purchases,row=>row.Id==fixture.Purchase.EntityId);
         Assert.Equal(fixture.Delivery.EntityId,Assert.Single(purchase.Deliveries).Id);
         Assert.Contains(purchase.DerivedLayers!,row=>row.Id==descendant.DeliveryId && row.ItemCostMinor is null);
+        var derived = purchase.DerivedLayers!.Single(d=>d.Id==descendant.DeliveryId);
+        var heldByBuyer = derived with { Fulfillment = new FulfilledLayer(1,1,0,0,0) };
+        var derivedOnly = purchase with { DerivedLayers = [heldByBuyer] };
+        Assert.False(FulfillmentStockContract.RequiresUpgrade(supplied with { Purchases=[purchase] }));
+        Assert.True(FulfillmentStockContract.RequiresUpgrade(supplied with { Purchases=[derivedOnly] }));
         var rival = chained with
         {
             CommandId=Guid.NewGuid(),ExpectedRevision=hold.Revision,SourcePositionId=descendant.PositionId,

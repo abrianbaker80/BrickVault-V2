@@ -1,5 +1,11 @@
 # Changelog
 
+## M5 order fulfillment
+
+- The Orders workspace shows the next action, shortages, buyer terms and destination changes. Single-order picking records the confirmed bin, item, tote and receipt layer. Packing confirms the parcel contents independently.
+- Operators can issue Letter or A4 pick lists and packing slips, reopen the original documents, and record purchased carrier postage and labels. Every parcel requires tracking before handoff.
+- Enter every parcel’s tracking number in Workbench. The simulator workflow publishes all the numbers, confirms Shipped and then sends one standard BrickLink Drive Thru. Physical returns, inspections and external refund evidence have separate records. [Fulfillment workflow](docs/verification/m5-fulfillment.md)
+
 ## M4 BrickLink observations
 
 - Workbench collects simulated order contents, budgets calls across workers, checks all inventory scopes or one lot, and tracks approved listing changes through readback. Operators can inspect an uncertain write and qualify a restored publisher before resuming. [Marketplace workflows](docs/verification/m4-marketplace.md)
