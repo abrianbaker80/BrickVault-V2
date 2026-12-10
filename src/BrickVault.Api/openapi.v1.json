@@ -966,6 +966,7 @@
       "post": {
         "operationId": "savePurchase",
         "parameters": [
+          {"$ref":"#/components/parameters/OfferPriceScale"},
           {
             "name": "X-Workspace-Id",
             "in": "header",
@@ -1023,6 +1024,7 @@
       "post": {
         "operationId": "receiveDelivery",
         "parameters": [
+          {"$ref":"#/components/parameters/OfferPriceScale"},
           {
             "name": "X-Workspace-Id",
             "in": "header",
@@ -1238,6 +1240,7 @@
               }
             },
             "headers": {
+              "X-BrickVault-Receipt-Precision": {"description":"The server understood receipt currency precision evidence.","schema":{"type":"string","enum":["1"]}},
               "X-BrickVault-Set-Contents": {
                 "description": "Confirmed support for recorded physical set contents.",
                 "schema": {
@@ -1269,6 +1272,7 @@
           }
         },
         "parameters": [
+          {"$ref":"#/components/parameters/ReceiptPrecision"},
           {
             "$ref": "#/components/parameters/OfferPriceScale"
           },
@@ -1548,6 +1552,7 @@
               }
             },
             "headers": {
+              "X-BrickVault-Receipt-Precision": {"description":"The server understood receipt currency precision evidence.","schema":{"type":"string","enum":["1"]}},
               "X-BrickVault-Invoice-Allocation": {"description":"The server understood signed invoice component allocations.","schema":{"type":"string","enum":["1"]}},
               "X-BrickVault-Fulfillment-Stock": {"description":"Negotiated fulfillment custody projection","schema":{"type":"string","enum":["1"]}},
               "X-BrickVault-Pooled-Offers": {
@@ -1596,6 +1601,7 @@
         },
         "description": "Read a complete receiving snapshot, including all positions backing each offer after transfers. Use holds=true to read active build holds in the balances. Use losses=true for a snapshot with original receipt, posted loss and remaining basis quantities.",
         "parameters": [
+          {"$ref":"#/components/parameters/ReceiptPrecision"},
           {"name":"X-BrickVault-Invoice-Allocation","in":"header","required":false,"schema":{"type":"string","enum":["1"]},"description":"Request applied portions of itemized supplier charges in a loss-aware receiving snapshot."},
           {"name":"X-BrickVault-Fulfillment-Stock","in":"header","required":false,"schema":{"type":"string","enum":["1"]}},
           {
@@ -3154,6 +3160,8 @@
         "operationId": "getStockReceiptLot",
         "description": "Read one complete delivery layer with independent position and evidence pages, including depleted positions. Transfers change location within this layer and count once. Reload both lists from the start after a stale purchase revision.",
         "parameters": [
+          {"$ref":"#/components/parameters/OfferPriceScale"},
+          {"$ref":"#/components/parameters/ReceiptPrecision"},
           {"name":"X-BrickVault-Fulfillment-Stock","in":"header","required":false,"schema":{"type":"string","enum":["1"]}},
           {
             "name": "deliveryId",
@@ -3266,6 +3274,7 @@
               }
             },
             "headers": {
+              "X-BrickVault-Receipt-Precision": {"description":"The server understood receipt currency precision evidence.","schema":{"type":"string","enum":["1"]}},
               "X-BrickVault-Fulfillment-Stock": {"description":"Negotiated fulfillment custody projection","schema":{"type":"string","enum":["1"]}},
               "X-BrickVault-Set-Contents": {
                 "description": "Confirmed support for recorded physical set contents.",
@@ -4516,6 +4525,8 @@
         "operationId": "reviewStockPartOut",
         "description": "Read the source, selected cost basis and bounded transformation history.",
         "parameters": [
+          {"$ref":"#/components/parameters/OfferPriceScale"},
+          {"$ref":"#/components/parameters/ReceiptPrecision"},
           {
             "name": "positionId",
             "in": "path",
@@ -4573,6 +4584,7 @@
               }
             },
             "headers": {
+              "X-BrickVault-Receipt-Precision": {"description":"The server understood receipt currency precision evidence.","schema":{"type":"string","enum":["1"]}},
               "X-BrickVault-Set-Contents": {
                 "description": "Confirmed support for recorded physical set contents.",
                 "schema": {
@@ -4630,6 +4642,8 @@
         "operationId": "readStockPartOutReceipt",
         "description": "Read immutable transformation evidence by exactly one receipt ID or command ID.",
         "parameters": [
+          {"$ref":"#/components/parameters/OfferPriceScale"},
+          {"$ref":"#/components/parameters/ReceiptPrecision"},
           {
             "name": "positionId",
             "in": "path",
@@ -4716,6 +4730,7 @@
               }
             },
             "headers": {
+              "X-BrickVault-Receipt-Precision": {"description":"The server understood receipt currency precision evidence.","schema":{"type":"string","enum":["1"]}},
               "X-BrickVault-Set-Contents": {
                 "description": "Confirmed support for recorded physical set contents.",
                 "schema": {
@@ -5946,6 +5961,7 @@
       "post": {
         "operationId": "recordInvoiceComponent",
         "parameters": [
+          {"$ref":"#/components/parameters/OfferPriceScale"},
           {
             "name": "X-Workspace-Id",
             "in": "header",
@@ -25228,6 +25244,7 @@
       }
     },
     "parameters": {
+      "ReceiptPrecision": {"name":"X-BrickVault-Receipt-Precision","in":"header","required":false,"schema":{"type":"string","enum":["1"]},"description":"Send with X-BrickVault-Price-Scale: 1 to request original receipt integers and their precision evidence."},
       "OfferPriceScale": {
         "in": "header",
         "name": "X-BrickVault-Price-Scale",
