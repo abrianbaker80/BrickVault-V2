@@ -21151,7 +21151,9 @@
           "notice",
           "reviewBasis",
           "canApproveCurrent",
-          "canRetry"
+          "canRetry",
+          "expectedTracking",
+          "observedDriveThru"
         ],
         "properties": {
           "id": {
@@ -21205,6 +21207,15 @@
           },
           "canRetry": {
             "type": "boolean"
+          },
+          "expectedTracking": {
+            "type": "string"
+          },
+          "observedDriveThru": {
+            "type": [
+              "boolean",
+              "null"
+            ]
           }
         },
         "additionalProperties": false
@@ -21264,7 +21275,10 @@
           "approvalCommandId",
           "approvedOrderRevision",
           "approvedBasis",
-          "approvedBy"
+          "approvedBy",
+          "observedDriveThru",
+          "evidenceOrderRevision",
+          "evidenceBasis"
         ],
         "properties": {
           "stepId": {
@@ -21334,6 +21348,25 @@
             ]
           },
           "approvedBy": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "observedDriveThru": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "evidenceOrderRevision": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "evidenceBasis": {
             "type": [
               "string",
               "null"

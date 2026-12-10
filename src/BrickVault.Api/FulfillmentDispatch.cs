@@ -8,37 +8,45 @@ namespace BrickVault.Api;
 
 internal sealed record FulfillmentDispatchRow(Guid Id,Guid HandoffId,Guid ParcelId,string Kind,string State,int Version,
     string Reason,string TrackingNumber,string? ObservedTracking,string? ObservedStatus,string Notice,string ReviewBasis,
-    bool CanApproveCurrent,bool CanRetry);
+    bool CanApproveCurrent,bool CanRetry,string ExpectedTracking,bool? ObservedDriveThru);
 internal sealed record FulfillmentDispatchCommand(Guid CommandId,string OrderId,Guid StepId,int ExpectedVersion,string Action,string Reason,string ExpectedBasis);
 internal sealed record FulfillmentDispatchEvent(Guid StepId,int Version,string State,string Reason,string? ObservedTracking,
     string? ObservedStatus,int? HttpStatus,string Notice,string? OperatorReason,DateTime RecordedAt,
-    Guid? ApprovalCommandId,int? ApprovedOrderRevision,string? ApprovedBasis,string? ApprovedBy);
+    Guid? ApprovalCommandId,int? ApprovedOrderRevision,string? ApprovedBasis,string? ApprovedBy,bool? ObservedDriveThru,int? EvidenceOrderRevision,string? EvidenceBasis);
 internal sealed record FulfillmentDispatchPage(IReadOnlyList<FulfillmentDispatchRow> Steps,IReadOnlyList<FulfillmentDispatchEvent> Events);
 internal sealed partial class Publication
 {
     private sealed record DeliveryStep(Guid Id,long Order,string Kind,string State,int Version,string Reason,Guid? Store,
         string? Generation,string Tracking,bool Current,bool Complete,string LocalStatus,bool TrackingReady,string? WitnessedTracking,
-        int OrderRevision,string ReviewBasis,bool Eligible,int ProviderRevision,bool TrackingEligible)
+        int OrderRevision,string ReviewBasis,bool Eligible,int ProviderRevision,bool TrackingEligible,
+        string ExpectedTracking,string Predecessor,bool PriorConfirmed,bool StatusConfirmed,bool? WitnessedNotice,bool NoticeSeenSent)
     {
-        public bool CanApproveCurrent => State=="review" && !Current && Eligible && LocalStatus is "PAID" or "PACKED" &&
+        public bool AllowedStatus => LocalStatus is "PAID" or "PACKED" || Kind=="drive-thru" && LocalStatus=="SHIPPED";
+        public bool Ready => Kind=="tracking" ? PriorConfirmed : Complete && TrackingReady && (Kind=="status" || StatusConfirmed);
+        public bool CanApproveCurrent => State=="review" && !Current && Eligible && AllowedStatus && Ready &&
             Reason is "order_requires_review" or "drained_without_requested_value" &&
-            (Kind=="tracking" ? TrackingEligible && WitnessedTracking=="" : Complete && TrackingReady);
-        public bool CanRetry => Current && (State=="rejected" || State=="review" && Reason is "drained_without_requested_value" or "restored_authority");
+            (Kind=="tracking" ? TrackingEligible && WitnessedTracking==Predecessor :
+                Kind=="status" || !NoticeSeenSent && WitnessedNotice==false && WitnessedTracking==ExpectedTracking);
+        public bool CanRetry => Current && Ready && (Kind=="drive-thru"
+            ? State=="review" && Reason=="drained_without_requested_value" && !NoticeSeenSent && WitnessedNotice==false
+            : State=="rejected" || State=="review" && Reason is "drained_without_requested_value" or "restored_authority");
     }
-    private sealed record RemoteOrder(string Status,string Tracking);
+    private sealed record RemoteOrder(string Status,string Tracking,bool? SentDriveThru);
     private const string DeliveryColumns="""
         s.id,t.order_id,s.kind,s.state,s.version,s.reason,s.store_id,s.generation,t.tracking_number,
-            t.eligible AND (s.kind<>'tracking' OR t.tracking_eligible) AND (EXISTS(SELECT FROM brickvault.fulfillment_dispatch_approvals a WHERE a.step_id=s.id
-                AND a.order_id=t.order_id AND a.order_revision=t.revision AND a.manifest_basis=t.basis)
-                OR CASE WHEN s.kind='status' THEN t.all_documents_current ELSE t.current_basis END),
-            t.order_complete,t.local_status,NOT EXISTS(SELECT 1 FROM brickvault.fulfillment_dispatch_steps k
-                JOIN brickvault.fulfillment_dispatch_targets v ON v.handoff_id=k.handoff_id
-                WHERE v.order_id=t.order_id AND k.kind='tracking' AND k.state NOT IN ('confirmed','retained')),
-            (SELECT e.observed_tracking FROM brickvault.fulfillment_dispatch_events e WHERE e.step_id=s.id
-                AND e.observed_tracking IS NOT NULL ORDER BY version DESC LIMIT 1),t.revision,t.basis,t.eligible,t.provider_revision,t.tracking_eligible
+            t.eligible AND (s.kind<>'tracking' OR t.tracking_eligible) AND
+            (EXISTS(SELECT FROM brickvault.fulfillment_dispatch_approvals a
+                JOIN brickvault.fulfillment_dispatch_steps approved ON approved.id=a.step_id
+                WHERE (approved.id=s.id OR (s.kind='drive-thru' AND approved.kind='status' AND approved.handoff_id=s.handoff_id))
+                    AND a.order_id=t.order_id AND a.order_revision=t.revision AND a.manifest_basis=t.basis)
+                OR CASE WHEN s.kind='tracking' THEN t.current_basis ELSE t.all_documents_current END),
+            t.order_complete,t.local_status,t.all_confirmed,last_read.observed_tracking,t.revision,t.basis,t.eligible,t.provider_revision,t.tracking_eligible,
+            CASE WHEN s.kind='tracking' THEN t.prefix ELSE t.full_tracking END,t.predecessor,t.prior_confirmed,t.status_confirmed,last_read.observed_drive_thru,t.notice_seen_sent
         """;
     private const string DeliveryFrom="""
         FROM brickvault.fulfillment_dispatch_steps s JOIN brickvault.fulfillment_dispatch_targets t ON t.handoff_id=s.handoff_id
+        LEFT JOIN LATERAL (SELECT e.observed_tracking,e.observed_status,e.observed_drive_thru FROM brickvault.fulfillment_dispatch_events e
+            WHERE e.step_id=s.id AND e.observed_status IS NOT NULL ORDER BY version DESC LIMIT 1) last_read ON true
         """;
     private const string DeliverySelect="SELECT "+DeliveryColumns+" "+DeliveryFrom;
 
@@ -52,9 +60,8 @@ internal sealed partial class Publication
         {
             var rows=await Rows(c,null,DeliverySelect+"""
                  WHERE s.state IN ('pending','verify','sending') AND s.next_check<=clock_timestamp()
-                    AND (s.kind='tracking' OR s.state<>'pending' OR (t.order_complete AND NOT EXISTS(
-                        SELECT 1 FROM brickvault.fulfillment_dispatch_steps k JOIN brickvault.fulfillment_dispatch_targets v
-                        ON v.handoff_id=k.handoff_id WHERE v.order_id=t.order_id AND k.kind='tracking' AND k.state NOT IN ('confirmed','retained'))))
+                    AND (s.state<>'pending' OR CASE WHEN s.kind='tracking' THEN t.prior_confirmed
+                        ELSE t.order_complete AND t.all_confirmed AND (s.kind='status' OR t.status_confirmed) END)
                  ORDER BY s.next_check,s.id LIMIT 1
                 """,MapDelivery,ct);
             var step=rows.SingleOrDefault();
@@ -81,6 +88,8 @@ internal sealed partial class Publication
         {
             if(read.Failure=="simulator_identity_unverified")
                 await Record(c,step,"review","different_store",store,null,read.StatusCode,null,ct);
+            else if(read.StatusCode==200 && read.Failure is null or "invalid-response")
+                await Record(c,step,"review","remote_order_unreadable",store,null,read.StatusCode,null,ct);
             else await Delay(c,step,ct);
             return;
         }
@@ -91,23 +100,26 @@ internal sealed partial class Publication
             else await Delay(c,step,ct);
             return;
         }
-        bool tracking=step.Kind=="tracking";
-        bool matches=tracking?remote.Tracking==step.Tracking:remote.Status=="SHIPPED";
+        bool tracking=step.Kind=="tracking", notice=step.Kind=="drive-thru";
+        if(!step.Ready || !tracking && remote.Tracking!=step.ExpectedTracking)
+        {await Record(c,step,"review","tracking_or_custody_unconfirmed",store,remote,read.StatusCode,null,ct);return;}
+        if(notice && (remote.Status!="SHIPPED" || remote.SentDriveThru is null))
+        {await Record(c,step,"review",remote.Status!="SHIPPED"?"shipment_status_changed":"drive_thru_flag_unknown",store,remote,read.StatusCode,null,ct);return;}
+        if(notice && remote.SentDriveThru==false && step.NoticeSeenSent)
+        {await Record(c,step,"review","drive_thru_evidence_conflict",store,remote,read.StatusCode,null,ct);return;}
+        bool matches=step.Kind switch {
+            "tracking"=>remote.Tracking==step.ExpectedTracking || await LaterManifestAlreadyPresent(c,step,remote.Tracking,ct),
+            "status"=>remote.Status=="SHIPPED",
+            _=>remote.SentDriveThru==true
+        };
         if(matches)
         {
             var attributable=step.State=="verify" && step.Reason=="write_acknowledged";
             await Record(c,step,"confirmed",attributable?"confirmed_by_readback":"observed_converged",store,remote,read.StatusCode,null,ct);
             return;
         }
-        if(step.Reason=="verify_retained_tracking")
-        {
-            var known=remote.Tracking.Length>0 && remote.Tracking==step.WitnessedTracking &&
-                await KnownTracking(c,step.Order,remote.Tracking,ct);
-            await Record(c,step,known?"retained":"review",known?"retained_verified_parcel_tracking":"tracking_changed",store,remote,read.StatusCode,null,ct);
-            return;
-        }
-        if(tracking && remote.Tracking.Length!=0)
-        {await Record(c,step,"review","existing_order_tracking",store,remote,read.StatusCode,null,ct);return;}
+        if(tracking && remote.Tracking!=step.Predecessor)
+        {await Record(c,step,"review","tracking_changed",store,remote,read.StatusCode,null,ct);return;}
         if(step.State is "sending" or "verify")
         {
             // A drain and identical reads on the same commissioned store qualify a separate operator decision.
@@ -115,27 +127,26 @@ internal sealed partial class Publication
             try
             {
                 before=await ReadStoreCheckpoint(client,ct,store);
-                var next=ReadRemote(await client.Send(HttpMethod.Get,path,null,MarketplaceCallKind.Confirmation,ct,store),step.Order);
+                var second=await client.Send(HttpMethod.Get,path,null,MarketplaceCallKind.Confirmation,ct,store);
+                var next=ReadRemote(second,step.Order);
                 after=await ReadStoreCheckpoint(client,ct,store);
-                if(before!=after || next!=remote){await Delay(c,step,ct);return;}
+                if(before!=after || next!=remote || OrderToken(second.Bytes!)!=preflight.Token){await Delay(c,step,ct);return;}
             }
             catch(Exception ex) when(ex is StartupFault or JsonException or KeyNotFoundException or InvalidOperationException)
             {await Delay(c,step,ct);return;}
             await Record(c,step,"review","drained_without_requested_value",store,remote,read.StatusCode,null,ct);
             return;
         }
-        if(step.Generation!=RestoreGeneration || !step.Current || step.LocalStatus is not ("PAID" or "PACKED") ||
-            remote.Status is not ("PAID" or "PACKED"))
+        if(step.Generation!=RestoreGeneration || !step.Current || !step.AllowedStatus ||
+            !notice && remote.Status is not ("PAID" or "PACKED"))
         {await Record(c,step,"review",step.Generation!=RestoreGeneration?"restored_authority":"order_requires_review",store,remote,read.StatusCode,null,ct);return;}
-        if(!tracking && (!step.TrackingReady || !step.Complete || !await KnownTracking(c,step.Order,remote.Tracking,ct)))
-        {await Record(c,step,"review","tracking_or_custody_unconfirmed",store,remote,read.StatusCode,null,ct);return;}
         if(!TargetIsEnabled(port,out var currentStore) || currentStore!=store) return;
         if(!await ClaimDelivery(c,step,store,remote,ct)) return;
         var claimed=step with {Version=step.Version+1,State="sending"};
-        var body=tracking?JsonSerializer.SerializeToUtf8Bytes(new{shipping=new{tracking_no=step.Tracking}}):
+        var body=notice ? null : tracking ? JsonSerializer.SerializeToUtf8Bytes(new{shipping=new{tracking_no=step.ExpectedTracking}}) :
             JsonSerializer.SerializeToUtf8Bytes(new{field="status",value="SHIPPED"});
         using var writer = new SimulatedStoreClient(port,new MarketplaceAdmission(db));
-        var sent=await writer.Send(HttpMethod.Put,tracking?path:path+"/status",body,MarketplaceCallKind.Background,ct,store,preflight.Token);
+        var sent=await writer.Send(notice?HttpMethod.Post:HttpMethod.Put,tracking?path:path+(notice?"/drive_thru":"/status"),body,MarketplaceCallKind.Background,ct,store,preflight.Token);
         if(!sent.Sent)
         {await Record(c,claimed,"pending","write_not_admitted",store,remote,null,null,ct,15);return;}
         int? code=MetaCode(sent.Bytes);
@@ -147,12 +158,12 @@ internal sealed partial class Publication
 
     private static bool ValidAcknowledgment(MarketplaceHttpResult sent,DeliveryStep step)
     {
-        if(step.Kind=="tracking")return ReadRemote(sent,step.Order)?.Tracking==step.Tracking;
+        if(step.Kind=="tracking")return ReadRemote(sent,step.Order)?.Tracking==step.ExpectedTracking;
         try
         {
             using var doc=JsonDocument.Parse(sent.Bytes!,new JsonDocumentOptions{AllowDuplicateProperties=false});
-            return doc.RootElement.TryGetProperty("data",out var data) &&
-                (data.ValueKind==JsonValueKind.Null || data.ValueKind==JsonValueKind.Object && !data.EnumerateObject().Any());
+            if(!doc.RootElement.TryGetProperty("data",out var data))return step.Kind=="drive-thru";
+            return data.ValueKind==JsonValueKind.Null || data.ValueKind==JsonValueKind.Object && !data.EnumerateObject().Any();
         }
         catch(JsonException){return false;}
     }
@@ -176,18 +187,26 @@ internal sealed partial class Publication
             var row=doc.RootElement.GetProperty("data");
             var id=row.GetProperty("order_id").ToString();
             var status=row.GetProperty("status").GetString();
+            // Existing orders may explicitly report an unassigned tracking number as JSON null.
+            // A missing field or a non-string value gives us no safe predecessor to write over.
             var number=row.GetProperty("shipping").GetProperty("tracking_no").GetString()??"";
-            return id==order.ToString(CultureInfo.InvariantCulture) && status is {Length:>0 and <=40} && number.Length<=150 ?
-                new(status,number):null;
+            bool? notice=row.TryGetProperty("sent_drive_thru",out var sent) && sent.ValueKind is JsonValueKind.True or JsonValueKind.False
+                ? sent.GetBoolean() : null;
+            return id==order.ToString(CultureInfo.InvariantCulture) && status is {Length:>0 and <=40} ?
+                new(status,number,notice):null;
         }
         catch(Exception e) when(e is JsonException or KeyNotFoundException or InvalidOperationException){return null;}
     }
     private static DeliveryStep MapDelivery(NpgsqlDataReader r)=>new(r.GetGuid(0),r.GetInt64(1),r.GetString(2),r.GetString(3),r.GetInt32(4),
         r.GetString(5),Optional<Guid>(r,6),r.IsDBNull(7)?null:r.GetString(7),r.GetString(8),r.GetBoolean(9),r.GetBoolean(10),
-        r.GetString(11),r.GetBoolean(12),r.IsDBNull(13)?null:r.GetString(13),r.GetInt32(14),r.GetString(15),r.GetBoolean(16),r.GetInt32(17),r.GetBoolean(18));
-    private static async Task<bool> KnownTracking(NpgsqlConnection c,long order,string value,CancellationToken ct)
+        r.GetString(11),r.GetBoolean(12),r.IsDBNull(13)?null:r.GetString(13),r.GetInt32(14),r.GetString(15),r.GetBoolean(16),r.GetInt32(17),r.GetBoolean(18),
+        r.GetString(19),r.GetString(20),r.GetBoolean(21),r.GetBoolean(22),Optional<bool>(r,23),r.GetBoolean(24));
+    private static async Task<bool> LaterManifestAlreadyPresent(NpgsqlConnection c,DeliveryStep step,string remote,CancellationToken ct)
     {
-        await using var get=Query(c,null,"SELECT EXISTS(SELECT 1 FROM brickvault.fulfillment_dispatch_targets WHERE order_id=$1 AND tracking_number=$2)",order,value);
+        // A concurrent later handoff may already be reflected remotely. Only a complete known
+        // prefix can satisfy this parcel; never shorten a tracking field that contains it.
+        if(!remote.StartsWith(step.ExpectedTracking+", ",StringComparison.Ordinal))return false;
+        await using var get=Query(c,null,"SELECT EXISTS(SELECT FROM brickvault.fulfillment_dispatch_targets WHERE order_id=$1 AND prefix=$2)",step.Order,remote);
         return await get.ExecuteScalarAsync(ct) is true;
     }
     private static async Task Delay(NpgsqlConnection c,DeliveryStep s,CancellationToken ct)

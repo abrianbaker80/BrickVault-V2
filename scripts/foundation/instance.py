@@ -529,7 +529,7 @@ class Instance:
                     GRANT INSERT ON brickvault.fulfillment_dispatch_approvals TO bv_api;
                     GRANT SELECT(step_id,order_id,order_revision,manifest_basis) ON brickvault.fulfillment_dispatch_approvals TO bv_worker;
                     GRANT INSERT ON brickvault.fulfillment_dispatch_events TO bv_api;
-                    GRANT INSERT(step_id,version,state,reason,store_id,observed_tracking,observed_status,http_status,notice)
+                    GRANT INSERT(step_id,version,state,reason,store_id,observed_tracking,observed_status,observed_drive_thru,evidence_order_revision,evidence_basis,http_status,notice)
                         ON brickvault.fulfillment_dispatch_events TO bv_worker;
                 END IF;
             END $grants$;

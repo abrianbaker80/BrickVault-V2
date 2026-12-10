@@ -61,7 +61,7 @@ internal sealed partial class FulfillmentShipping
         await InsertDoc(c,tx,cmd.CommandId,"postage",order,dest.Revision,dest.ReviewId,parcel,postage,"Letter",html,ct);
         return await Finish(c,tx,cmd.CommandId,correlation,"fulfillment-postage",digest,ct);
     }
-    private static bool TrackingSupplied(string? number) => number is not null && Text(number,150) && number.Any(char.IsLetterOrDigit) &&
+    private static bool TrackingSupplied(string? number) => number is not null && Text(number,150) && !number.Contains(',') && number.Any(char.IsLetterOrDigit) &&
         number.ToUpperInvariant() is not ("NONE" or "UNKNOWN" or "UNTRACKED" or "N/A" or "TBD" or "PENDING" or "NO TRACKING" or "NOT TRACKED");
 
     private static bool Text(string? value,int limit) => value is {Length:>0} && value.Length<=limit &&

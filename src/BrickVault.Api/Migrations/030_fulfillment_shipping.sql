@@ -30,7 +30,7 @@ CREATE TABLE brickvault.fulfillment_postage (
     purchase_reference text NOT NULL CHECK (length(purchase_reference) BETWEEN 1 AND 160),
     currency text NOT NULL CHECK (currency ~ '^[A-Z]{3}$'),
     actual_cost numeric NOT NULL CHECK (actual_cost>=0 AND actual_cost<1000000000 AND scale(actual_cost)<=4),
-    tracking_number text NOT NULL CHECK (length(tracking_number) BETWEEN 1 AND 150),
+    tracking_number text NOT NULL CHECK (length(tracking_number) BETWEEN 1 AND 150 AND strpos(tracking_number,',')=0),
     label_pdf bytea CHECK (octet_length(label_pdf) BETWEEN 8 AND 8388608),
     label_digest bytea CHECK (octet_length(label_digest)=32),
     CHECK ((label_pdf IS NULL)=(label_digest IS NULL)),
@@ -69,8 +69,8 @@ CREATE INDEX fulfillment_handoff_order ON brickvault.fulfillment_handoff_shippin
 CREATE TABLE brickvault.fulfillment_dispatch_steps (
     id uuid PRIMARY KEY,
     handoff_id uuid NOT NULL REFERENCES brickvault.fulfillment_handoff_shipping(handoff_id),
-    kind text NOT NULL CHECK (kind IN ('tracking','status')),
-    state text NOT NULL DEFAULT 'pending' CHECK (state IN ('pending','sending','verify','review','rejected','confirmed','deferred','retained')),
+    kind text NOT NULL CHECK (kind IN ('tracking','status','drive-thru')),
+    state text NOT NULL DEFAULT 'pending' CHECK (state IN ('pending','sending','verify','review','rejected','confirmed')),
     version integer NOT NULL DEFAULT 0 CHECK (version>=0),
     reason text NOT NULL DEFAULT 'awaiting_remote_read',
     store_id uuid,
@@ -90,8 +90,13 @@ CREATE TABLE brickvault.fulfillment_dispatch_events (
     store_id uuid,
     observed_tracking text,
     observed_status text,
+    observed_drive_thru boolean,
+    evidence_order_revision integer CHECK(evidence_order_revision>0),
+    evidence_basis text CHECK(evidence_basis ~ '^[a-f0-9]{64}$'),
+    CHECK ((evidence_order_revision IS NULL)=(evidence_basis IS NULL)),
+    CHECK (state<>'confirmed' OR evidence_basis IS NOT NULL),
     http_status integer,
-    notice text NOT NULL CHECK (notice IN ('none','provider_delivery_unknown')),
+    notice text NOT NULL CHECK (notice IN ('none','provider_accepted','provider_marked_sent','outcome_unknown')),
     command_id uuid UNIQUE REFERENCES brickvault.commands(command_id) DEFERRABLE INITIALLY DEFERRED,
     operator_reason text,
     recorded_at timestamptz NOT NULL DEFAULT clock_timestamp(),
@@ -134,11 +139,11 @@ BEGIN
     INSERT INTO brickvault.fulfillment_handoff_shipping VALUES(NEW.id,NEW.parcel_id,selected,NEW.order_id);
     INSERT INTO brickvault.fulfillment_dispatch_steps(id,handoff_id,kind,generation)
         SELECT gen_random_uuid(),NEW.id,k,nullif(current_setting('brickvault.publication_generation',true),'')
-        FROM (VALUES ('tracking'),('status')) AS steps(k)
+        FROM (VALUES ('tracking'),('status'),('drive-thru')) AS steps(k)
         WHERE k='tracking' OR NOT EXISTS(
             SELECT 1 FROM brickvault.fulfillment_dispatch_steps s
             JOIN brickvault.fulfillment_handoff_shipping h ON h.handoff_id=s.handoff_id
-            WHERE h.order_id=NEW.order_id AND s.kind='status'
+            WHERE h.order_id=NEW.order_id AND s.kind=k
         );
     RETURN NEW;
 END;
@@ -146,6 +151,31 @@ $$;
 REVOKE ALL ON FUNCTION brickvault.record_shipment_evidence() FROM PUBLIC;
 CREATE TRIGGER require_current_postage BEFORE INSERT ON brickvault.fulfillment_events
 FOR EACH ROW EXECUTE FUNCTION brickvault.record_shipment_evidence();
+
+-- One status step belongs to the order. A new canonical revision, destination decision
+-- or carrier handoff supersedes its settled receipt, but never retracts a sent notice.
+CREATE FUNCTION brickvault.requalify_shipment_status() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+BEGIN
+    WITH reopened AS (
+        UPDATE brickvault.fulfillment_dispatch_steps s
+        SET state='pending',reason='shipment_manifest_changed',version=version+1,next_check=clock_timestamp()
+        FROM brickvault.fulfillment_handoff_shipping h
+        WHERE h.handoff_id=s.handoff_id AND h.order_id=NEW.order_id AND s.kind='status' AND s.state='confirmed'
+        RETURNING s.id,s.version,s.state,s.reason,s.store_id,s.notice
+    )
+    INSERT INTO brickvault.fulfillment_dispatch_events(step_id,version,state,reason,store_id,notice)
+        SELECT id,version,state,reason,store_id,notice FROM reopened;
+    RETURN NEW;
+END;
+$$;
+REVOKE ALL ON FUNCTION brickvault.requalify_shipment_status() FROM PUBLIC;
+CREATE TRIGGER qualify_status_for_order_revision AFTER INSERT ON brickvault.sim_order_revisions
+    FOR EACH ROW EXECUTE FUNCTION brickvault.requalify_shipment_status();
+CREATE TRIGGER qualify_status_for_destination AFTER INSERT ON brickvault.fulfillment_address_reviews
+    FOR EACH ROW EXECUTE FUNCTION brickvault.requalify_shipment_status();
+CREATE TRIGGER qualify_status_for_parcel AFTER INSERT ON brickvault.fulfillment_events FOR EACH ROW WHEN(NEW.kind='handoff')
+    EXECUTE FUNCTION brickvault.requalify_shipment_status();
 
 -- Limit the marketplace worker to the facts authorized by an actual parcel handoff.
 CREATE VIEW brickvault.fulfillment_dispatch_targets AS
@@ -164,14 +194,40 @@ SELECT h.handoff_id,h.order_id,h.parcel_id,po.tracking_number,q.revision,
     manifest.complete AS order_complete,
     manifest.compatible_subset AND coalesce(
       (CASE q.address_state WHEN 'approved' THEN q.approved_address WHEN 'original' THEN q.current_address END)
-        = coalesce(used_review.address,used_terms.terms->'address'),false) AS tracking_eligible
+        = coalesce(used_review.address,used_terms.terms->'address'),false) AS tracking_eligible,
+    handoff.revision AS handoff_sequence,tracking.predecessor,tracking.prefix,tracking.full_tracking,
+    tracking.prior_confirmed,tracking.all_confirmed,tracking.status_confirmed,
+    EXISTS(SELECT FROM brickvault.fulfillment_dispatch_steps step
+        JOIN brickvault.fulfillment_handoff_shipping shipped ON shipped.handoff_id=step.handoff_id
+        JOIN brickvault.fulfillment_dispatch_events fact ON fact.step_id=step.id
+        WHERE shipped.order_id=h.order_id AND fact.observed_drive_thru IS TRUE) AS notice_seen_sent
 FROM brickvault.fulfillment_handoff_shipping h
 JOIN brickvault.fulfillment_shipping_documents d ON d.id=h.document_id
 JOIN brickvault.fulfillment_postage po ON po.id=d.postage_id
+JOIN brickvault.fulfillment_events handoff ON handoff.id=h.handoff_id
 JOIN brickvault.fulfillment_order_queue q ON q.order_id=h.order_id
 JOIN brickvault.sim_order_revisions r ON r.order_id=q.order_id AND r.revision=q.revision
 JOIN brickvault.fulfillment_order_terms used_terms ON used_terms.order_id=d.order_id AND used_terms.revision=d.revision
 LEFT JOIN brickvault.fulfillment_address_reviews used_review ON used_review.command_id=d.address_review_id
+CROSS JOIN LATERAL (
+    SELECT coalesce(string_agg(number,', ' ORDER BY sequence) FILTER(WHERE first_use AND sequence<handoff.revision),'') predecessor,
+        string_agg(number,', ' ORDER BY sequence) FILTER(WHERE first_use AND sequence<=handoff.revision) prefix,
+        string_agg(number,', ' ORDER BY sequence) FILTER(WHERE first_use) full_tracking,
+        coalesce(bool_and(tracked) FILTER(WHERE sequence<handoff.revision),true) prior_confirmed,
+        bool_and(tracked) all_confirmed,coalesce(bool_or(status_done),false) status_confirmed
+    FROM (
+        SELECT e.revision AS sequence,p.tracking_number AS number,ts.state='confirmed' AS tracked,
+            ss.state='confirmed' AS status_done,
+            row_number() OVER(PARTITION BY p.tracking_number COLLATE "C" ORDER BY e.revision)=1 AS first_use
+        FROM brickvault.fulfillment_handoff_shipping other
+        JOIN brickvault.fulfillment_events e ON e.id=other.handoff_id
+        JOIN brickvault.fulfillment_shipping_documents doc ON doc.id=other.document_id
+        JOIN brickvault.fulfillment_postage p ON p.id=doc.postage_id
+        JOIN brickvault.fulfillment_dispatch_steps ts ON ts.handoff_id=other.handoff_id AND ts.kind='tracking'
+        LEFT JOIN brickvault.fulfillment_dispatch_steps ss ON ss.handoff_id=other.handoff_id AND ss.kind='status'
+        WHERE other.order_id=h.order_id
+    ) handed
+) tracking
 CROSS JOIN LATERAL (
     WITH ordered AS (
         SELECT (line->>'inventoryId')::bigint inventory_id,line FROM jsonb_array_elements(r.evidence->'lines') line
@@ -208,7 +264,7 @@ SELECT q.*,action.work_action,
 FROM brickvault.fulfillment_order_queue q
 LEFT JOIN LATERAL (
     SELECT bool_or(s.state IN ('rejected','review')) problem,
-        bool_and(s.state IN ('confirmed','retained')) settled
+        bool_and(s.state='confirmed') settled
     FROM brickvault.fulfillment_dispatch_steps s JOIN brickvault.fulfillment_handoff_shipping h ON h.handoff_id=s.handoff_id
     WHERE h.order_id=q.order_id
 ) steps ON true
@@ -218,5 +274,6 @@ CROSS JOIN LATERAL (SELECT CASE
     WHEN q.next_action IN ('recover','review-contents','review-restock','review-amendment') THEN q.next_action
     WHEN steps.problem THEN 'review-dispatch'
     WHEN refund.status='review' THEN 'review-refund'
+    WHEN q.next_action='closed' AND q.provider_status IN ('SHIPPED','RECEIVED','COMPLETED') AND NOT steps.settled THEN 'dispatch'
     WHEN steps.settled AND q.next_action='dispatch' THEN 'closed'
     ELSE q.next_action END work_action) action;

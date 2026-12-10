@@ -39,7 +39,8 @@ def seed_pick_stock(instance, client):
     return purchase, delivery
 
 
-def qualify_custody(instance, browser, prepare_parcel, *, before_pick=None, after_handoff=None, restock_store=None):
+def qualify_custody(instance, browser, prepare_parcel, *, before_pick=None, after_handoff=None, restock_store=None,
+                    qualify_additional_shipments=None):
     client = signed_in(browser, instance)
     purchase, delivery = seed_pick_stock(instance, client)
     orders = SimulatedOrders()
@@ -238,4 +239,24 @@ def qualify_custody(instance, browser, prepare_parcel, *, before_pick=None, afte
         collect_inventory()
         assert all(r["state"] == "missing" and r["observedQuantity"] is None for r in current(71061)["restockReviews"])
     assert store.received_writes == previous_writes and balance()[0] == 5
+    if qualify_additional_shipments:
+        def ship_one(order, prepare, before_single_handoff=None, *, new_quantity=1):
+            if new_quantity is not None:
+                orders.record(order,filed=False)
+                submit(order,1,new_quantity)
+            source=current(order)["sources"][0]
+            selection=pick_fields(source,f"TOTE-{order}")
+            pick=send(order,request(order,"pick",**selection))
+            parcel_id=str(uuid4())
+            parcel_label=f"PARCEL-{order}"
+            send(order,request(order,"pack",**selection,pickId=pick["entityId"],parcelId=parcel_id,parcelLabel=parcel_label))
+            tracking=prepare(client,order,parcel_id)
+            if before_single_handoff:
+                before_single_handoff(tracking)
+            handoff=request(order,"handoff",parcelId=parcel_id,parcelLabel=parcel_label,toteCode=selection["toteCode"],
+                            reason="Fictional carrier collection",evidence="Witnessed one prepared training parcel")
+            receipt=send(order,handoff)
+            assert send(order,handoff)==receipt
+            return tracking
+        qualify_additional_shipments(client,ship_one,submit)
     print("Two-bin pick, named tote, shortage, restart, packed partial parcels, handoff, COGS, cancellation and return passed.", flush=True)

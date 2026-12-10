@@ -32,7 +32,7 @@ def fetch_document(client, path):
         return response.read(), response.headers
 
 
-def prepare_parcel(client, order_id, parcel_id):
+def prepare_parcel(client, order_id, parcel_id, *, long_tracking=False, tracking_number=None):
     order = str(order_id)
     parcel_id = str(parcel_id)
     route = f"fulfillment/orders/{order}/"
@@ -52,7 +52,7 @@ def prepare_parcel(client, order_id, parcel_id):
         item = next(d for d in client.call(route + "shipping")["documents"] if d["id"] == receipt["entityId"])
         assert item["digest"] == hashlib.sha256(first).hexdigest()
     pdf = label_pdf()
-    tracking = "TRAIN-" + parcel_id
+    tracking = tracking_number or ("TRAIN-" + parcel_id + ("-TRAINING" * 9 if long_tracking else ""))
     cmd = dict(**basis, commandId=str(uuid4()), destinationConfirmed=True, existingPostageId=None,
                carrier="Training Carrier", service="Tracked parcel", purchaseReference="RECEIPT-" + parcel_id,
                actualCost=4.875, currency="USD", trackingNumber=tracking, labelPdf=base64.b64encode(pdf).decode())
@@ -68,6 +68,21 @@ def prepare_parcel(client, order_id, parcel_id):
     return tracking
 
 
+def assert_drive_thru_wire(store, order_id, expected_tracking, *, lost_response=False):
+    with store.lock:
+        events = [event.copy() for event in store.shipping_wire if event["orderId"] == order_id]
+    posted, = [event for event in events if event["method"] == "POST"]
+    assert posted["path"] == f"/api/store/v1/orders/{order_id}/drive_thru"
+    assert posted["ifMatch"] and posted["body"] is None and not posted["bodyPresent"]
+    assert (posted["httpStatus"], posted["metaCode"]) == ((None, None) if lost_response else (200, 200))
+    prior = [row for row in events[:events.index(posted)] if row["action"] == "read" and row["httpStatus"] == 200]
+    assert prior and (prior[-1]["tracking"], prior[-1]["orderStatus"], prior[-1]["sentDriveThru"]) == (
+        expected_tracking, "SHIPPED", False)
+    after = [row for row in events[events.index(posted)+1:] if row["action"] == "read" and row["httpStatus"] == 200]
+    assert any((row["tracking"], row["orderStatus"], row["sentDriveThru"]) == (expected_tracking,"SHIPPED",True)
+               for row in after)
+
+
 def qualify_shipping_workbench(lab, port, browser_type, run_tests, *, include_recovery=False):
     from concurrent.futures import ThreadPoolExecutor
     from unittest.mock import patch
@@ -77,18 +92,7 @@ def qualify_shipping_workbench(lab, port, browser_type, run_tests, *, include_re
     from verify_fulfillment_custody import qualify_custody
     from verify_publication import operator, simulator, writes
 
-    class ShipmentStore(PublicationStore):
-        def __init__(self):
-            super().__init__()
-            self.reject_status_once = True
-
-        def write(self, method, path, body, fault):
-            if path.endswith("/status") and self.reject_status_once:
-                self.reject_status_once = False
-                return self.result(422)
-            return super().write(method, path, body, fault)
-
-    store = ShipmentStore()
+    store = PublicationStore()
     marker = lab / "shipping-refund-draft.ready"
     with isolated_instance(lab, "fulfillment-shipping", port) as instance, simulator(store) as sim, ThreadPoolExecutor(max_workers=1) as executor:
         tracking = []
@@ -127,7 +131,7 @@ def qualify_shipping_workbench(lab, port, browser_type, run_tests, *, include_re
 
         def prepare(client, order, parcel):
             nonlocal browser_job
-            tracking.append(prepare_parcel(client, order, parcel))
+            tracking.append(prepare_parcel(client, order, parcel, long_tracking=True))
             if len(tracking) == 1 and run_tests:
                 browser_job = executor.submit(browser_qualification)
                 deadline = monotonic()+80
@@ -155,6 +159,14 @@ def qualify_shipping_workbench(lab, port, browser_type, run_tests, *, include_re
             def status(rows):
                 shared, = [r for r in rows if r["kind"] == "status"]
                 return shared
+            def drive_thru(rows):
+                shared, = [r for r in rows if r["kind"] == "drive-thru"]
+                return shared
+
+            prefix = f"/api/store/v1/orders/{order}"
+            def order_writes():
+                return [row for row in writes(store) if row[1].startswith(prefix)]
+
             def decide(row, action, reason="Compared the physical parcel receipts against the simulated store"):
                 body = dict(commandId=str(uuid4()),orderId=str(order),stepId=row["id"],expectedVersion=row["version"],expectedBasis=row["reviewBasis"],
                             action=action,reason=reason)
@@ -177,9 +189,29 @@ def qualify_shipping_workbench(lab, port, browser_type, run_tests, *, include_re
                          action="approve-current",reason="An incompatible handed parcel must remain blocked")
                 assert client.call("fulfillment/dispatch-reviews","POST",cmd,expected=409)["code"]=="dispatch_review_required"
                 assert not writes(store)
+            def recover_and_repack():
+                # The incompatible description invalidated the second parcel's pick. Even after
+                # the accepted terms match again, its stock needs a physical return and fresh verification.
+                path=f"fulfillment/orders/{order}/custody"
+                def move(action, **fields):
+                    state=client.call(path)
+                    return client.call(path+"/commands","POST",dict(commandId=str(uuid4()),expectedOrderRevision=state["orderRevision"],
+                                expectedVersion=state["version"],action=action,**fields),expected=(200,201))
+                held,=[b for b in client.call(path)["balances"] if b["state"]=="recovery"]
+                identity=("inventoryId","positionId","binCode","itemNumber","colorId","condition")
+                move("recover",**{k:held[k] for k in (*identity,"pickId","parcelId","parcelLabel","toteCode","quantity")},
+                     sourceState="recovery",inspection="sellable",reason="Restored original fictional order line",
+                     evidence="Inspected the exact boxed train and physically returned it to its source bin")
+                source,=client.call(path)["sources"]
+                selected={k:source[k] for k in identity}
+                pick=move("pick",**selected,quantity=1,toteCode=held["toteCode"])
+                move("pack",**selected,quantity=1,toteCode=held["toteCode"],pickId=pick["entityId"],
+                     parcelId=held["parcelId"],parcelLabel=held["parcelLabel"])
             if index == 0:
                 amend(order,2,2,expected=("unchanged",1))
                 remote_version(1)
+                with store.lock:
+                    store.shipping_orders[order]["shipping"]["tracking_no"] = None
                 operator(instance, "configure-publication", "--simulator-port", str(sim))
                 result = wait(client,order,lambda rows:tracking_state(rows,tracking[0])["reason"]=="remote_order_changed")
                 assert not writes(store)
@@ -202,6 +234,7 @@ def qualify_shipping_workbench(lab, port, browser_type, run_tests, *, include_re
                 reject_partial_approval()
                 amend(order,5,2,payment_status="Settled on review",expected=("accepted",4))
                 check_address(4)
+                recover_and_repack()
                 current=client.call(f"fulfillment/orders/{order}/dispatch")
                 decide(tracking_state(current["steps"],tracking[0]),"inspect")
                 result=wait(client,order,lambda rows:tracking_state(rows,tracking[0])["reason"]=="drained_without_requested_value")
@@ -209,7 +242,8 @@ def qualify_shipping_workbench(lab, port, browser_type, run_tests, *, include_re
                 assert first["canApproveCurrent"] and not first["canRetry"] and first["observedTracking"]==""
                 assert status(result["steps"])["state"]=="pending" and not status(result["steps"])["canApproveCurrent"]
                 parcels=client.call(f"fulfillment/orders/{order}/custody")["parcels"]
-                assert len(parcels)==2 and sum(p["handoffEventId"] is not None for p in parcels)==1 and sum(p["packedQuantity"] for p in parcels)==1
+                assert len(parcels)==2 and sum(p["handoffEventId"] is not None for p in parcels)==1
+                assert sum(p["packedQuantity"] for p in parcels if p["handoffEventId"] is None)==1
                 store.inject("drop")
                 partial=decide(first,"approve-current","Verified the handed parcel and its original destination against the amended order")
                 result=wait(client,order,lambda rows:tracking_state(rows,tracking[0])["state"]=="confirmed")
@@ -217,12 +251,48 @@ def qualify_shipping_workbench(lab, port, browser_type, run_tests, *, include_re
                 assert status(result["steps"])["state"]=="pending" and len(writes(store))==1 and store.shipping_orders[order]["status"]=="PAID"
                 assert any(e["approvalCommandId"]==partial["commandId"] and e["approvedOrderRevision"]==4
                            and e["approvedBasis"]==first["reviewBasis"] for e in result["events"])
+                # The second handoff must not overwrite an unrelated value returned by the provider.
+                store.override_shipping_readback(order, tracking_no="FOREIGN-TRACKING")
                 return
+            combined = ", ".join(tracking)
+            assert len(combined)>150 and all(len(value)<=150 for value in tracking)
             result = wait(client,order,lambda rows:tracking_state(rows,tracking[1])["state"] == "review")
             second = tracking_state(result["steps"],tracking[1])
-            assert second["reason"] == "existing_order_tracking" and len(writes(store)) == 1
-            decide(second,"retain")
-            result = wait(client,order,lambda rows:status(rows)["reason"] == "order_requires_review")
+            assert second["reason"] == "tracking_changed" and len(order_writes()) == 1
+            assert not second["canRetry"] and second["expectedTracking"] == combined
+            store.override_shipping_readback(order,tracking_no="FOREIGN-" + "X"*65536)
+            before_version=second["version"]
+            decide(second,"inspect")
+            result=wait(client,order,lambda rows:tracking_state(rows,tracking[1])["version"]>before_version
+                        and tracking_state(rows,tracking[1])["state"]=="review")
+            second=tracking_state(result["steps"],tracking[1])
+            assert not second["canRetry"] and len(order_writes())==1
+            for malformed in ({"tracking_missing":True},{"tracking_no":42}):
+                store.override_shipping_readback(order,**malformed)
+                previous_version=second["version"]
+                decide(second,"inspect")
+                result=wait(client,order,lambda rows:tracking_state(rows,tracking[1])["version"]>previous_version
+                            and tracking_state(rows,tracking[1])["reason"]=="remote_order_unreadable")
+                second=tracking_state(result["steps"],tracking[1])
+                assert second["state"]=="review" and not second["canRetry"] and len(order_writes())==1
+            store.override_shipping_readback(order)
+            decide(second,"inspect")
+            result = wait(client,order,lambda rows:tracking_state(rows,tracking[1])["canRetry"])
+            second = tracking_state(result["steps"],tracking[1])
+            store.inject_shipping(order,"tracking","truncate-tracking-readback")
+            decide(second,"retry")
+            result = wait(client,order,lambda rows:tracking_state(rows,tracking[1])["state"] == "review")
+            second = tracking_state(result["steps"],tracking[1])
+            assert second["observedTracking"] == combined[:-1] and not second["canRetry"]
+            assert store.shipping_orders[order]["status"] == "PAID"
+            assert order_writes() == [
+                ("PUT",prefix,{"shipping":{"tracking_no":tracking[0]}}),
+                ("PUT",prefix,{"shipping":{"tracking_no":combined}}),
+            ]
+            store.override_shipping_readback(order)
+            decide(second,"inspect")
+            result = wait(client,order,lambda rows:tracking_state(rows,tracking[1])["state"] == "confirmed"
+                          and status(rows)["reason"] == "order_requires_review")
             # A legitimate local amendment changed the first parcel’s status authority. A second
             # amendment that the collector has not seen must still block a freshly approved send.
             initial = status(result["steps"])
@@ -233,7 +303,7 @@ def qualify_shipping_workbench(lab, port, browser_type, run_tests, *, include_re
             remote_version(6)
             original_approval=decide(initial,"approve-current","Verified both handoffs against the first reviewed manifest")
             result = wait(client,order,lambda rows:status(rows)["reason"] == "remote_order_changed")
-            assert len(writes(store)) == 1
+            assert len(order_writes()) == 2
             amend(order,6,2,payment_status="Settled on review",address_text="Changed fictional destination",expected=("accepted",5))
             check_address(5)
             result=client.call(f"fulfillment/orders/{order}/dispatch")
@@ -246,6 +316,7 @@ def qualify_shipping_workbench(lab, port, browser_type, run_tests, *, include_re
             assert client.call("fulfillment/dispatch-reviews","POST",stale,expected=409)["code"]=="dispatch_review_stale"
             assert client.call("fulfillment/dispatch-reviews","POST",{**stale,"action":"retry","expectedBasis":amended["reviewBasis"]},
                                expected=409)["code"]=="dispatch_review_required"
+            store.inject_shipping(order,"status","reject")
             if run_tests:
                 run_tests(instance,"fulfillment-dispatch-review")
             else:
@@ -256,16 +327,144 @@ def qualify_shipping_workbench(lab, port, browser_type, run_tests, *, include_re
                 (4,initial["reviewBasis"],"operator","Verified both handoffs against the first reviewed manifest"),
                 (5,amended["reviewBasis"],"operator","Verified both handoffs against the collected destination amendment")]
             assert approvals[0]["approvalCommandId"]==original_approval["commandId"] and approvals[0]["approvalCommandId"]!=approvals[1]["approvalCommandId"]
-            assert tracking_state(result["steps"],tracking[1])["state"] == "retained"
-            assert status(result["steps"])["reason"] == "provider_rejected" and len(writes(store)) == 2
+            assert tracking_state(result["steps"],tracking[1])["state"] == "confirmed"
+            assert status(result["steps"])["reason"] == "provider_rejected"
+            status_body = {"field":"status","value":"SHIPPED"}
+            assert order_writes()[2:] == [("PUT",prefix+"/status",status_body)]
+            store.inject_shipping(order,"drive-thru","drop-drive-thru-with-stale-readback")
             decide(status(result["steps"]),"retry")
-            result = wait(client,order,lambda rows:status(rows)["state"] == "confirmed")
-            assert status(result["steps"])["notice"] == "provider_delivery_unknown"
-            assert [path for _,path,_ in writes(store)] == [f"/api/store/v1/orders/{order}", f"/api/store/v1/orders/{order}/status",
-                                                            f"/api/store/v1/orders/{order}/status"]
-            assert store.shipping_orders[order]["status"] == "SHIPPED" and store.shipping_orders[order]["shipping"]["tracking_no"] == tracking[0]
+            def stale_false_seen():
+                with store.lock:
+                    events = [e for e in store.shipping_wire if e["orderId"] == order]
+                    posts = [i for i,e in enumerate(events) if e["action"] == "drive-thru"]
+                    return bool(posts and any(e["action"] == "read" and e.get("sentDriveThru") is False
+                                              for e in events[posts[0]+1:]))
+            result = wait(client,order,lambda rows:status(rows)["state"] == "confirmed"
+                          and drive_thru(rows)["reason"] == "write_outcome_unknown" and stale_false_seen())
+            notice = drive_thru(result["steps"])
+            assert notice["state"] == "verify" and notice["notice"] == "outcome_unknown" and not notice["canRetry"]
+            assert store.shipping_orders[order]["status"] == "SHIPPED"
+            assert store.shipping_orders[order]["shipping"]["tracking_no"] == combined
+            assert store.shipping_orders[order]["sent_drive_thru"] is True
+            expected_writes = [
+                ("PUT",prefix,{"shipping":{"tracking_no":tracking[0]}}),
+                ("PUT",prefix,{"shipping":{"tracking_no":combined}}),
+                ("PUT",prefix+"/status",status_body),
+                ("PUT",prefix+"/status",status_body),
+                ("POST",prefix+"/drive_thru",None),
+            ]
+            assert order_writes() == expected_writes
+            # Lost HTTP acknowledgement and an incomplete false read must never trigger a second send.
+            store.override_shipping_readback(order,sent_drive_thru=None)
+            result = wait(client,order,lambda rows:drive_thru(rows)["state"] == "review"
+                          and drive_thru(rows)["reason"] == "drive_thru_flag_unknown"
+                          and drive_thru(rows)["observedDriveThru"] is None)
+            assert not drive_thru(result["steps"])["canRetry"] and order_writes() == expected_writes
+            from runtime import start, stop
+            stop(instance)
+            start(instance)
+            assert order_writes() == expected_writes
+            store.override_shipping_readback(order)
+            decide(drive_thru(result["steps"]),"inspect")
+            result = wait(client,order,lambda rows:drive_thru(rows)["state"] == "confirmed")
+            assert drive_thru(result["steps"])["observedDriveThru"] is True
+            assert drive_thru(result["steps"])["notice"] == "provider_marked_sent" and order_writes() == expected_writes
+            assert_drive_thru_wire(store, order, combined, lost_response=True)
+            if run_tests:
+                run_tests(instance,"fulfillment-dispatch-complete")
+                assert order_writes() == expected_writes
             operator(instance, "disable-publication")
-        qualify_custody(instance,browser_type,prepare,before_pick=before_pick,after_handoff=handed,restock_store=(store,sim))
+        def additional_shipments(client, ship_one, submit):
+            operator(instance, "configure-publication", "--simulator-port", str(sim))
+            def complete_for(parcels):
+                return lambda rows: len(rows) == parcels+2 and all(row["state"]=="confirmed" for row in rows)
+            def shared(result, kind):
+                step,=[row for row in result["steps"] if row["kind"]==kind]
+                return step
+            def remote_writes(order):
+                return [row for row in writes(store) if row[1].startswith(f"/api/store/v1/orders/{order}")]
+            def approve(step, order):
+                body=dict(commandId=str(uuid4()),orderId=str(order),stepId=step["id"],expectedVersion=step["version"],
+                          expectedBasis=step["reviewBasis"],action="approve-current",
+                          reason="I verified the new physical handoff against every parcel in the amended fictional order")
+                assert client.call("fulfillment/dispatch-reviews","POST",body)==client.call("fulfillment/dispatch-reviews","POST",body)
+
+            single=ship_one(71062,prepare_parcel)
+            result=wait(client,71062,complete_for(1))
+            notice,=[row for row in result["steps"] if row["kind"]=="drive-thru"]
+            assert notice["notice"]=="provider_marked_sent" and notice["observedDriveThru"] is True
+            accepted,=[e for e in result["events"] if e["stepId"]==notice["id"] and e["notice"]=="provider_accepted"]
+            assert accepted["httpStatus"]==200 and accepted["observedDriveThru"] is None
+            assert_drive_thru_wire(store,71062,single)
+            single_prefix="/api/store/v1/orders/71062"
+            original_writes=remote_writes(71062)
+            assert [path for _,path,_ in original_writes]==[single_prefix,single_prefix+"/status",single_prefix+"/drive_thru"]
+            original_status=shared(result,"status")
+            original_status_event=next(e for e in result["events"] if e["stepId"]==original_status["id"] and e["state"]=="confirmed")
+            original_notice_event=next(e for e in result["events"] if e["stepId"]==notice["id"] and e["state"]=="confirmed")
+            assert original_status_event["evidenceOrderRevision"]==1
+
+            submit(71062,2,1,"SHIPPED")
+            recollected=wait(client,71062,complete_for(1))
+            assert shared(recollected,"status")["id"]==original_status["id"]
+            assert remote_writes(71062)==original_writes
+
+            submit(71062,3,2,"PAID")
+            reopening=client.call("fulfillment/orders/71062/dispatch")
+            waiting=shared(reopening,"status")
+            assert waiting["id"]==original_status["id"] and waiting["state"]=="pending"
+            assert waiting["reason"]=="shipment_manifest_changed" and remote_writes(71062)==original_writes
+            appended=ship_one(71062,prepare_parcel,new_quantity=None)
+            amended=f"{single}, {appended}"
+            ready=wait(client,71062,lambda rows:any(r["kind"]=="status" and r["state"]=="review" and r["canApproveCurrent"] for r in rows))
+            status=shared(ready,"status")
+            assert status["expectedTracking"]==amended
+            assert remote_writes(71062)==original_writes+[("PUT",single_prefix,{"shipping":{"tracking_no":amended}})]
+            approve(status,71062)
+            completed=wait(client,71062,complete_for(2))
+            final_status=shared(completed,"status")
+            assert final_status["id"]==original_status["id"]
+            final_event=next(e for e in completed["events"] if e["stepId"]==final_status["id"] and e["state"]=="confirmed")
+            assert final_event["evidenceOrderRevision"]==3 and final_event["evidenceBasis"]!=original_status_event["evidenceBasis"]
+            assert original_status_event in completed["events"] and original_notice_event in completed["events"]
+            assert shared(completed,"drive-thru")["id"]==notice["id"]
+            assert remote_writes(71062)==original_writes+[
+                ("PUT",single_prefix,{"shipping":{"tracking_no":amended}}),
+                ("PUT",single_prefix+"/status",{"field":"status","value":"SHIPPED"})]
+
+            def externally_marked(tracking_number):
+                # This represents an authoritative provider state that pre-dates the station handoff.
+                with store.lock:
+                    order=store.shipping_orders[71063]
+                    order["shipping"]["tracking_no"]=tracking_number
+                    order["status"]="SHIPPED"
+                    order["sent_drive_thru"]=True
+            ship_one(71063,prepare_parcel,externally_marked)
+            already=wait(client,71063,complete_for(1))
+            notice,=[row for row in already["steps"] if row["kind"]=="drive-thru"]
+            assert notice["notice"]=="provider_marked_sent" and notice["observedDriveThru"] is True
+            assert not remote_writes(71063)
+
+            common="SHARED-TRAINING-TRACK"
+            def same_tracking(station,order,parcel):
+                return prepare_parcel(station,order,parcel,tracking_number=common)
+            ship_one(71064,same_tracking,new_quantity=2)
+            partial=wait(client,71064,lambda rows:any(row["kind"]=="tracking" and row["state"]=="confirmed" for row in rows))
+            assert shared(partial,"status")["state"]=="pending" and shared(partial,"drive-thru")["state"]=="pending"
+            shared_prefix="/api/store/v1/orders/71064"
+            assert remote_writes(71064)==[("PUT",shared_prefix,{"shipping":{"tracking_no":common}})]
+            ship_one(71064,same_tracking,new_quantity=None)
+            shared_order=wait(client,71064,complete_for(2))
+            a,b=[r for r in shared_order["steps"] if r["kind"]=="tracking"]
+            assert a["parcelId"]!=b["parcelId"] and a["handoffId"]!=b["handoffId"]
+            assert all((r["trackingNumber"],r["expectedTracking"],r["observedTracking"])==(common,common,common) for r in (a,b))
+            assert b["reason"]=="observed_converged"
+            assert [path for _,path,_ in remote_writes(71064)]==[shared_prefix,shared_prefix+"/status",shared_prefix+"/drive_thru"]
+            assert_drive_thru_wire(store,71064,common)
+            operator(instance,"disable-publication")
+
+        qualify_custody(instance,browser_type,prepare,before_pick=before_pick,after_handoff=handed,
+                        restock_store=(store,sim),qualify_additional_shipments=additional_shipments)
         assert instance.sql("""
             SELECT has_table_privilege('bv_api','brickvault.fulfillment_dispatch_approvals','INSERT')
               AND NOT has_any_column_privilege('bv_worker','brickvault.fulfillment_dispatch_approvals','INSERT,UPDATE')
@@ -299,6 +498,7 @@ def qualify_shipping_workbench(lab, port, browser_type, run_tests, *, include_re
             from verify_publication_restore import denied
             views = ["shipping","custody","refunds","dispatch"]
             original = {view: client.call(route+view) for view in views}
+            second_orders = {number: client.call(f"fulfillment/orders/{number}/dispatch") for number in (71062,71063,71064)}
             archive = lab / "fulfillment-shipping-keys" / "fulfillment-checkpoint.age"
             latest = Instance(instance.path)
             point = backup(latest,archive)
@@ -312,10 +512,11 @@ def qualify_shipping_workbench(lab, port, browser_type, run_tests, *, include_re
                 start(recovered)
                 current = signed_in(browser_type,recovered)
                 assert {view:current.call(route+view) for view in views} == original
+                assert {number: current.call(f"fulfillment/orders/{number}/dispatch") for number in second_orders} == second_orders
                 assert current.call("fulfillment/refund-reviews","POST",cmd) == receipt
                 denied(recovered,"publish-simulator","--simulator-port",str(sim))
                 confirmed, = [d for d in original["shipping"]["documents"] if d["postageId"] and d["trackingNumber"]==tracking[1]]
                 assert fetch_document(current,route+"documents/"+confirmed["id"]+"/label")[0] == label_pdf()
             finally:
                 stop(recovered)
-        print("Printed documents, parcel postage, partial dispatch, readback, single-step retry and separate refund evidence passed.", flush=True)
+        print("Printed documents, tracked parcels, authoritative Drive Thru readback, single-step retry and separate refund evidence passed.", flush=True)

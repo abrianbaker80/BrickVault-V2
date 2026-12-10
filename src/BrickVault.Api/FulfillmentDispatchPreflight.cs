@@ -10,12 +10,13 @@ internal sealed partial class Publication
     private sealed record ShippingPreflight(string? Token, bool Changed);
 
     // Both resources belong to the same commissioned simulator and the same order snapshot.
-    // The conditional PUT presents its opaque token again at the point of the remote write.
+    // Each tracking, status or notice write presents that token to the simulator at the point of mutation.
     private static async Task<ShippingPreflight> VerifyShippingOrder(NpgsqlConnection c,SimulatedStoreClient client,
         DeliveryStep step,string path,Guid store,MarketplaceHttpResult headerResult,RemoteOrder remote,CancellationToken ct)
     {
         var items = await client.Send(HttpMethod.Get,path+"/items",null,MarketplaceCallKind.Confirmation,ct,store);
-        if (items.Failure is not null || items.StatusCode!=200 || items.Bytes is null) return new(null,false);
+        if (items.Failure is not null || items.StatusCode!=200 || items.Bytes is null)
+            return new(null,items.StatusCode==200 && items.Failure is null or "invalid-response" or "simulator_identity_unverified");
         try
         {
             var header=SimulatedOrderDetailClient.DecodeHeader(headerResult.Bytes!,step.Order);

@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
+import { time } from './presentation'
 import type { components } from './schema'
 type Schema = components['schemas']
 const props = defineProps<{ orderId:string; revision:number; enabled:boolean; dispatch:Schema['FulfillmentDispatchPage']; refunds:Schema['FulfillmentRefundPage'] }>()
@@ -7,6 +8,9 @@ const emit = defineEmits<{ save:[path:string, kind:string, body:object] }>()
 const reasons = ref<Record<string,string>>({})
 const status = ref('review'), evidence = ref(''), reference = ref(''), amount = ref(''), currency = ref('USD')
 const human = (text:string) => text.replaceAll('_',' ')
+const stages = ['tracking', 'status', 'drive-thru']
+const stageNames: Record<string,string> = { tracking:'Tracking', status:'Shipping status', 'drive-thru':'Drive Thru' }
+const orderedSteps = computed(() => [...props.dispatch.steps].sort((a,b) => stages.indexOf(a.kind) - stages.indexOf(b.kind)))
 const refundNames: Record<string,string> = { review:'Needs refund review', 'no-refund':'No refund due', observed:'External refund observed' }
 watch([() => props.revision, () => props.refunds.reviews[0]?.sequence], () => {
   evidence.value=''; reference.value=''; amount.value=''; status.value='review'
@@ -30,21 +34,25 @@ function record() {
 </script>
 <template>
   <section class="panel" aria-label="Marketplace dispatch"><h2>Marketplace dispatch</h2>
-    <p v-if="!dispatch.steps.length">Tracking and status checks begin after carrier handoff.</p>
-    <ul><li v-for="s in dispatch.steps" :key="s.id"><strong>{{ s.kind === 'tracking' ? 'Tracking' : 'Shipping status' }} · {{ s.state }}</strong>
-      <p>Parcel tracking {{ s.trackingNumber }} · {{ human(s.reason) }}</p>
-      <p v-if="s.observedStatus">Observed {{ s.observedStatus }}<span v-if="s.observedTracking"> · {{ s.observedTracking }}</span></p>
-      <p v-if="s.notice !== 'none'">The provider may have sent a shipping notice. Delivery is unconfirmed.</p>
+    <p v-if="!dispatch.steps.length">After carrier handoff, Workbench sends tracking to BrickLink. Once all parcels have shipped, it confirms the order status and sends the buyer one Drive Thru email.</p>
+    <ol class="stages"><li v-for="s in orderedSteps" :key="s.id"><strong>{{ stageNames[s.kind] }} · {{ human(s.state) }}</strong>
+      <p v-if="s.kind === 'tracking'">Parcel tracking {{ s.trackingNumber }}</p>
+      <p v-if="s.expectedTracking && (s.kind !== 'tracking' || s.expectedTracking !== s.trackingNumber)">Order tracking to verify · {{ s.expectedTracking }}</p>
+      <p>{{ human(s.reason) }}</p>
+      <p v-if="s.observedStatus">Last store status · {{ s.observedStatus }}<span v-if="s.observedTracking"> · {{ s.observedTracking }}</span></p>
+      <p v-if="s.kind === 'drive-thru' && s.observedDriveThru === true">BrickLink marked Drive Thru as sent.</p>
+      <p v-else-if="s.notice === 'provider_accepted'">BrickLink accepted the request. Waiting for its sent confirmation.</p>
+      <p v-else-if="s.notice === 'outcome_unknown'">The send result is unknown. Check the store’s sent record before taking further action.</p>
       <div v-if="s.state === 'review' || s.state === 'rejected'">
         <label>Reason for this {{ s.kind }} decision<input v-model="reasons[s.id]" maxlength="500"></label>
         <fieldset :disabled="!enabled || !reasons[s.id]?.trim()">
           <button @click="step(s.id,s.version,'inspect')">Read current store evidence</button>
           <button v-if="s.canApproveCurrent" @click="step(s.id,s.version,'approve-current')">Approve the handed-off parcels against the revised order</button>
-          <button v-if="s.reason === 'existing_order_tracking'" @click="step(s.id,s.version,'retain')">Keep tracking for the other verified parcel</button>
           <button v-if="s.canRetry" @click="step(s.id,s.version,'retry')">Authorize this step again</button>
         </fieldset>
-      </div></li></ul>
-    <details v-if="dispatch.events.length"><summary>Dispatch history</summary><ol><li v-for="e in dispatch.events" :key="e.stepId + e.version">{{ e.recordedAt }} · {{ human(e.reason) }}<span v-if="e.operatorReason"> · {{ e.operatorReason }}</span>
+      </div></li></ol>
+    <details v-if="dispatch.events.length"><summary>Dispatch history</summary><ol><li v-for="e in dispatch.events" :key="e.stepId + e.version">{{ time(e.recordedAt) }} · {{ human(e.reason) }}<span v-if="e.operatorReason"> · {{ e.operatorReason }}</span>
+      <p v-if="e.evidenceOrderRevision != null && !e.approvalCommandId">Order revision {{ e.evidenceOrderRevision }}<span v-if="e.evidenceBasis"> · Manifest {{ e.evidenceBasis }}</span></p>
       <p v-if="e.approvalCommandId">{{ e.approvedBy }} approved order revision {{ e.approvedOrderRevision }} · Manifest {{ e.approvedBasis }} · Receipt {{ e.approvalCommandId }}</p>
     </li></ol></details>
   </section>
@@ -62,6 +70,7 @@ function record() {
   </section>
 </template>
 <style scoped>
+.stages{padding-left:1.4rem}.stages>li+li{border-top:1px solid var(--line);padding-top:.65rem}
 .panel{padding:1rem}h2{margin-top:0}li{margin:.6rem 0;overflow-wrap:anywhere}li p{margin:.25rem 0}label{display:grid;max-width:32rem;gap:.25rem}
 fieldset{border:0;padding:0;display:grid;gap:.5rem;margin:.5rem 0}button{width:fit-content}
 </style>
