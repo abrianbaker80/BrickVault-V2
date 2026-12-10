@@ -2,14 +2,14 @@
 
 from uuid import uuid4
 
-from verify_receiving import post
+from verify_receiving import INVOICE_READ_HEADERS, post
 
 
 ENDPOINT = "receiving/invoice-components"
 
 
 def read_purchase(client, path, headers, purchase_id):
-    result = client.call(path, headers={**headers, "X-BrickVault-Invoice-Components": "1"})
+    result = client.call(path, headers={**headers, **INVOICE_READ_HEADERS})
     return next(row for row in result["purchases"] if row["id"] == purchase_id)
 
 

@@ -9,6 +9,7 @@ from uuid import uuid4
 from recovery import activate, backup, restore, signatures
 from runtime import start, stop
 from verify_invoice_components import qualify_invoice, verify_restored_invoice
+from verify_receiving import INVOICE_READ_HEADERS
 from verify_order_revisions import qualify_order_revisions, check_restored_revisions
 from verify_order_discovery import qualify_order_discovery, check_restored_discovery
 from verify_market_observations import qualify_market_observations, verify_restored_market_observations
@@ -105,7 +106,7 @@ def record_examples(client, observer):
 
 def checked_purchases(client, examples):
     command, receipt, loose, loose_offer = examples
-    page = client.call(CURRENT, headers={**CAPABILITIES, "X-BrickVault-Invoice-Components": "1"})
+    page = client.call(CURRENT, headers={**CAPABILITIES, **INVOICE_READ_HEADERS})
     assert page["complete"]
     indexed = {p["id"]: p for p in page["purchases"]}
     first = indexed[command["purchaseId"]]
