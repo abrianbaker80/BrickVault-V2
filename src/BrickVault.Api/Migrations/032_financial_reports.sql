@@ -111,13 +111,14 @@ ALTER TABLE brickvault.purchase_invoice_components ADD COLUMN effective_date dat
 
 CREATE VIEW brickvault.financial_invoice_components AS
 SELECT source.id,source.purchase_id,source.currency,source.component_kind,
-    CASE WHEN source.amount_precision NOT IN ('unrecorded','precision-unknown') THEN source.raw_amount_minor END AS amount_minor,
+    CASE WHEN source.amount_precision NOT IN ('unrecorded','precision-unknown') THEN
+        CASE WHEN source.component_kind='discount' THEN -source.raw_amount_minor ELSE source.raw_amount_minor END
+    END AS amount_minor,
     source.source,a.occurred_at AS recorded_at,c.revision,source.raw_amount_minor,source.amount_precision,source.effective_date,
     CASE WHEN source.effective_date IS NULL OR source.effective_date=(a.occurred_at AT TIME ZONE 'UTC')::date
          THEN a.occurred_at ELSE source.effective_date::timestamp AT TIME ZONE 'UTC' END AS effective_at
 FROM (
-    SELECT i.id,i.purchase_id,i.currency,i.component_kind,
-        CASE WHEN i.component_kind='discount' THEN -i.amount_minor ELSE i.amount_minor END AS raw_amount_minor,
+    SELECT i.id,i.purchase_id,i.currency,i.component_kind,i.amount_minor AS raw_amount_minor,
         i.source,i.command_id,brickvault.recorded_money_precision(i.currency,i.amount_minor,i.amount_scale_verified) AS amount_precision,i.effective_date
     FROM brickvault.purchase_invoice_components i
     UNION ALL

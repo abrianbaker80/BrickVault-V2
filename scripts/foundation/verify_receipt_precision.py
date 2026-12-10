@@ -154,8 +154,8 @@ def qualify_receipt_precision(lab, port, browser_type):
         finance = report(client, day(), day())
         supplier = {row["deliveryId"]:row for row in finance["facts"] if row["kind"] == "supplier-item-cost"}
         assert supplier[old[1]]["amount"] is None and supplier[old[1]]["recordedMinor"] == 10
-        assert supplier[verified[1]]["amount"] == 10 and supplier[verified[1]]["amountPrecision"] == "verified"
-        assert supplier[zero[1]]["amount"] == 0 and supplier[zero[1]]["amountPrecision"] == "invariant-zero"
+        assert Decimal(supplier[verified[1]]["amount"]) == 10 and supplier[verified[1]]["amountPrecision"] == "verified"
+        assert Decimal(supplier[zero[1]]["amount"]) == 0 and supplier[zero[1]]["amountPrecision"] == "invariant-zero"
         stock = {row["deliveryId"]:row for row in finance["inventory"]}
         assert stock[child]["basisRootDeliveryId"] == old[1] and stock[child]["remainingItemCost"] is None
         assert stock[child]["recordedItemCostMinor"] == 0 and stock[child]["knownBasisQuantity"] == 0

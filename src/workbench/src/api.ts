@@ -1006,6 +1006,12 @@ export const api = {
     const invoiceSupported = capability(response, 'X-BrickVault-Invoice-Components')
     const allocationSupported = capability(response, 'X-BrickVault-Invoice-Allocation')
     const receiptPrecisionSupported = capability(response, 'X-BrickVault-Receipt-Precision')
+    if (page.purchases.some(purchase =>
+      (purchase.pendingChargePrecision !== undefined) !== receiptPrecisionSupported ||
+      [...purchase.deliveries, ...(purchase.derivedLayers ?? [])].some(layer =>
+        (layer.itemCostPrecision !== undefined) !== receiptPrecisionSupported) ||
+      purchase.invoice?.components.some(component =>
+        (component.amountPrecision !== undefined) !== receiptPrecisionSupported))) throw new ContractFailure()
     if (page.purchases.some(purchase => Boolean(purchase.invoice) !== invoiceSupported ||
       (invoiceSupported && page.complete && !validInvoice(purchase,allocationSupported)))) throw new ContractFailure()
     if (!validOfferSources(page, supported, setContentsSupported)) throw new ContractFailure()

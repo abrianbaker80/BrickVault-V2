@@ -71,7 +71,8 @@ async function save() {
     <ul v-if="invoice.components.length" class="receipt-lines" aria-label="Invoice entries">
       <li v-for="entry in invoice.components" :key="entry.id">
         <div class="receipt-line-head"><strong>{{ componentNames[entry.componentKind] }}</strong>
-          <span>{{ receiptCost(componentValue(entry), purchase.currency, entry.amountPrecision) }}</span></div>
+          <span>{{ receiptCost(entry.amountPrecision === 'precision-unknown' ? entry.amountMinor : componentValue(entry),
+            purchase.currency, entry.amountPrecision) }}</span></div>
         <small>{{ entry.source }}</small><small v-if="entry.effectiveDate">Invoice effective date · {{ entry.effectiveDate }}</small><small>Recorded {{ time(entry.recordedAt) }} · Revision {{ entry.revision }}</small>
       </li>
     </ul>
