@@ -23,10 +23,10 @@ internal sealed partial class Publication
         int? http,Guid? command,CancellationToken ct,int delay=0)
     {
         await using var tx=await c.BeginTransactionAsync(ct);
-        if(state=="confirmed")
+        if(state=="confirmed" || (step.Kind=="status" && state=="review"))
         {
             // The collector, address reviewer or packer can change the order while its
-            // external reads are in flight. A receipt certifies only the snapshot it read.
+            // external reads are in flight. A confirmation or status hold belongs to the snapshot it read.
             await using var guard=Query(c,tx,"SELECT pg_advisory_xact_lock(471139,65)");
             await guard.ExecuteNonQueryAsync(ct);
             var current=(await Rows(c,tx,DeliverySelect+" WHERE s.id=$1 FOR UPDATE OF s",MapDelivery,ct,step.Id)).Single();
