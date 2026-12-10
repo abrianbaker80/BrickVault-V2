@@ -610,6 +610,10 @@ def qualify_staged_upgrade(lab, port, source_version):
                     FROM brickvault.purchase_invoice_components WHERE command_id='{invoice_command}'
                 """, role="bv_api") == "t", "The documented supplier credit changed during upgrade.")
                 if inst is candidate:
+                    require(inst.sql(f"""
+                        SELECT effective_date IS NULL AND effective_at=recorded_at
+                        FROM brickvault.financial_invoice_components WHERE id='{component}'
+                    """, role="bv_api") == "t", "An unrecorded supplier invoice date was invented on upgrade.")
                     require(inst.sql("""
                         SELECT NOT EXISTS (SELECT 1 FROM brickvault.sim_inventory_sweeps)
                             AND NOT has_table_privilege('bv_api','brickvault.sim_inventory_lots','INSERT,UPDATE,DELETE')
