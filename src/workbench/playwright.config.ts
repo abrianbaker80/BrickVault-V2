@@ -15,6 +15,8 @@ if (!/^[a-f0-9-]{36}$/.test(process.env.BV_BROWSER_RUN_ID)) throw new Error('Inv
 const setStockTests = /(?:invoice-components|offer-target-preview|part-out|pooled-offers|pooled-offer-confirmation|set-contents-inspection|set-contents-transfer)\.spec\.ts$/
 const observationTests = /market-observations\.spec\.ts$/
 const orderDiscoveryTests = /order-discovery\.spec\.ts$/
+const reconciliationTests = /inventory-reconciliation\.spec\.ts$/
+const publicationTests = /publication\.spec\.ts$/
 const orderRevisionTests = /order-revisions\.spec\.ts$/
 const lotOwnershipTests = /lot-ownership\.spec\.ts$/
 const setLotReadbackTests = /set-lot-readback\.spec\.ts$/
@@ -31,7 +33,9 @@ export default defineConfig({
   timeout: 45_000,
   reporter: 'list',
   projects: process.env.BV_WORKBENCH_SMOKE === '1' ? [{ name: 'smoke', testMatch: smokeTests }] : [
-    { name: 'workbench', testIgnore: [setStockTests, observationTests, orderDiscoveryTests, orderRevisionTests, lotOwnershipTests, setLotReadbackTests, customerDemandTests, customerDemandHistoryTests, smokeTests] },
+    { name: 'workbench', testIgnore: [setStockTests, observationTests, orderDiscoveryTests, orderRevisionTests, lotOwnershipTests, setLotReadbackTests, customerDemandTests, customerDemandHistoryTests, smokeTests, publicationTests, reconciliationTests] },
+    { name: 'publication', testMatch: publicationTests },
+    { name: 'inventory-reconciliation', testMatch: reconciliationTests },
     { name: 'set-stock', testMatch: setStockTests, dependencies: ['workbench'] },
     { name: 'market-observations', testMatch: observationTests },
     { name: 'order-discovery', testMatch: orderDiscoveryTests },

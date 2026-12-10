@@ -12,7 +12,7 @@ import time
 from instance import NO_WINDOW
 from inventory_simulator import running_simulator
 from order_simulator import LIST_PATHS, SimulatedOrders
-from runtime import running, start, stop
+from runtime import operator_lease, running, start, stop
 from verify_focused import isolated_instance
 from verify_lot_ownership import signed_in
 from verify_market_observations import MANAGE
@@ -50,7 +50,8 @@ def operator(instance, action, *args, timeout=30):
 def check_due(instance, port):
     reply = json.loads(operator(instance, "discover-orders-if-due", "--simulator-port", str(port),
                                 "--interval-seconds", str(INTERVAL), timeout=7))
-    assert reply["attempt"] is None and type(reply["retryAfterSeconds"]) is int, reply
+    # The native nonblocking scan lease reports a five-second retry when another scan holds it.
+    assert reply == {"attempt": None, "retryAfterSeconds": 5}, reply
 
 
 def wait_attempt(client, previous=None):
@@ -74,7 +75,7 @@ def qualify_scheduled_orders(lab, port, browser):
     store = ScheduledOrders()
     with running_simulator(store) as simulator_port, isolated_instance(lab, "scheduled-orders", port) as instance:
         client = signed_in(browser, instance)
-        disabled = {"status": "disabled", "simulatorPort": None, "intervalSeconds": None}
+        disabled = {"status": "disabled", "simulatorPort": None, "intervalSeconds": None, "collectContents": False}
         assert json.loads(operator(instance, "status"))["orderDiscovery"] == disabled
         store.expect_quiet([], 1.5)
         initial = client.call(DISCOVERY)
@@ -101,7 +102,7 @@ def qualify_scheduled_orders(lab, port, browser):
         store.set_available(filed=True, available=False)
         operator(instance, "configure-order-discovery", "--simulator-port", str(simulator_port),
                  "--interval-seconds", str(INTERVAL))
-        enabled = {"status": "enabled", "simulatorPort": simulator_port, "intervalSeconds": INTERVAL}
+        enabled = {"status": "enabled", "simulatorPort": simulator_port, "intervalSeconds": INTERVAL, "collectContents": False}
         assert json.loads(operator(instance, "status"))["orderDiscovery"] == enabled
         partial, incomplete = wait_attempt(client, complete["id"])
         assert incomplete["status"] == "incomplete" and partial["latestComplete"] == complete
@@ -138,6 +139,11 @@ def qualify_scheduled_orders(lab, port, browser):
             try:
                 assert store.activity.wait(15)
                 check_due(instance, simulator_port)
+                try:
+                    with operator_lease(instance.path / "operator.lock"):
+                        raise AssertionError("A lifecycle transition could start before manual transport drained.")
+                except BlockingIOError:
+                    pass
                 assert store.requests == requests(False, True, False, True, False, True, False)
             finally:
                 store.release_first.set()

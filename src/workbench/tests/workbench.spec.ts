@@ -162,8 +162,15 @@ test('a committed command with a lost response survives reload and replays exact
   await context.setOffline(true)
   await expect(page.getByText('Disconnected', { exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: 'New location' })).toBeDisabled()
+  const origin = new URL(page.url()).origin
+  const reconnectRead = page.waitForRequest(request => {
+    const url = new URL(request.url())
+    return request.method() === 'GET' && url.origin === origin && url.pathname === '/api/v1/workspace'
+  })
   await context.setOffline(false)
-  await connected(page)
+  const response = await (await reconnectRead).response()
+  expect(response?.status()).toBe(200)
+  await expect(page.locator('.read-state')).toHaveText('Connected')
   await expect(page.getByRole('button', { name: 'New location' })).toBeEnabled()
 })
 

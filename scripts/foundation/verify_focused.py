@@ -37,6 +37,16 @@ def seed_order_collection_hold(client):
 def run_project(lab, project, port, browser, run_tests):
     from verify_lot_ownership import qualify_lot_workspace, signed_in
 
+    if project == "inventory-reconciliation":
+        from verify_inventory_reconciliation import qualify_inventory_reconciliation
+        qualify_inventory_reconciliation(lab, port, browser, run_tests=run_tests)
+        return
+
+    if project == "publication":
+        from verify_publication_workbench import qualify_publication_workbench
+        qualify_publication_workbench(lab, port, run_tests)
+        return
+
     if project == "lot-ownership":
         qualify_lot_workspace(lab, port, init, browser, run_tests)
         return

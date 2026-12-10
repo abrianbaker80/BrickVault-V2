@@ -19,13 +19,66 @@ try
         return 0;
     }
     await Migration.Check(db, token);
+    if (args is ["identify-publication-simulator", "--port", var identifyPort])
+    {
+        if (!PositiveNumber(identifyPort, 1024, 65535, out var port)) throw new StartupFault("invalid_simulator_port");
+        Console.WriteLine(await new Publication(db).IdentifySimulator(port, token));
+        return 0;
+    }
+    if (args is ["qualify-restored-publisher", "--port", var recoveryPort])
+    {
+        if (!PositiveNumber(recoveryPort, 1024, 65535, out var port)) throw new StartupFault("invalid_simulator_port");
+        Console.WriteLine(JsonSerializer.Serialize(await new Publication(db).QualifyRestoredPublisher(port, token), Wire.Json));
+        return 0;
+    }
+    if (args.FirstOrDefault() == "publish-simulator")
+    {
+        if (args.Length is not (3 or 5) || args[1] != "--port" ||
+            !int.TryParse(args[2], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture,
+                out var port) || port is < 1024 or > 65535)
+            throw new StartupFault("invalid_simulator_publication");
+        Guid? selected = null;
+        if (args.Length == 5)
+        {
+            if (args[3] != "--intent-id" || !Guid.TryParseExact(args[4], "D", out var id) || id == Guid.Empty)
+                throw new StartupFault("invalid_simulator_publication");
+            selected = id;
+        }
+        Console.WriteLine(JsonSerializer.Serialize(await new Publication(db).Dispatch(port, selected, token), Wire.Json));
+        return 0;
+    }
+    var admission = new MarketplaceAdmission(db);
+    var inventoryReconciliation = new InventoryReconciliation(db, admission);
+    if (args is ["collect-inventory-reconciliation", "--port", var coveragePort])
+    {
+        if (!PositiveNumber(coveragePort, 1024, 65535, out var port)) throw new StartupFault("invalid_simulator_arguments");
+        var result = await inventoryReconciliation.Collect(port, token);
+        Console.WriteLine(JsonSerializer.Serialize(result, Wire.Json));
+        return 0;
+    }
+    if (args is ["configure-marketplace-admission", "--daily-limit", var dailyLimit, "--order-reserve", var orderReserve, .. var confirmation]
+        && (confirmation.Length == 0 || confirmation is ["--confirm-restored-policy"]))
+    {
+        if (!PositiveNumber(dailyLimit, 2, 100000, out var limit) || !PositiveNumber(orderReserve, 0, limit - 1, out var reserve))
+            throw new StartupFault("invalid_simulator_admission_policy");
+        await admission.Configure(limit, reserve, confirmation.Length == 1, token);
+        return 0;
+    }
+    if (args is ["hint-simulated-order", "--order-id", var hintedOrder, "--hint-id", var hintIdentifier])
+    {
+        if (!OrderRevisions.ParseOrderId(hintedOrder, out var orderId) || !Guid.TryParseExact(hintIdentifier, "D", out var hintId) || hintId == Guid.Empty)
+            throw new StartupFault("invalid_simulator_order_hint");
+        var added = await new OrderRevisions(db).Hint(orderId, hintId, token);
+        Console.WriteLine(JsonSerializer.Serialize(new { added }, Wire.Json));
+        return 0;
+    }
     if (args is ["read-order", "--port", var detailPort, "--order-id", var detailOrder, "--request-id", var detailRequest])
     {
         if (!int.TryParse(detailPort, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture,
                 out var port) || port is < 1024 or > 65535 || !OrderRevisions.ParseOrderId(detailOrder, out var id) ||
             !Guid.TryParseExact(detailRequest, "D", out var request) || request == Guid.Empty)
             throw new StartupFault("invalid_simulator_arguments");
-        using var simulator = new SimulatedOrderDetailClient(port);
+        using var simulator = new SimulatedOrderDetailClient(port, admission);
         var result = await new OrderRevisions(db).Read(id, request, simulator, token);
         Console.WriteLine(JsonSerializer.Serialize(result, Wire.Json));
         return 0;
@@ -35,21 +88,28 @@ try
         if (!int.TryParse(orderPort, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture,
                 out var port) || port is < 1024 or > 65535 || !Guid.TryParseExact(orderSweep, "D", out var id) || id == Guid.Empty)
             throw new StartupFault("invalid_simulator_arguments");
-        using var simulator = new SimulatedOrderClient(port);
+        using var simulator = new SimulatedOrderClient(port, admission);
         var result = await new OrderDiscovery(db).Discover(id, simulator, token);
         Console.WriteLine(JsonSerializer.Serialize(result, Wire.Json));
         return 0;
     }
-    if (args is ["discover-orders-if-due", "--port", var scheduledPort, "--interval-seconds", var scheduledSeconds])
+    if (args is ["discover-orders-if-due" or "collect-orders-if-due", "--port", var scheduledPort, "--interval-seconds", var scheduledSeconds])
     {
         if (!int.TryParse(scheduledPort, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture,
                 out var port) || port is < 1024 or > 65535 ||
             !int.TryParse(scheduledSeconds, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture,
                 out var seconds) || seconds is < 10 or > 86400)
             throw new StartupFault("invalid_simulator_schedule");
-        using var simulator = new SimulatedOrderClient(port);
-        var result = await new OrderDiscovery(db).DiscoverIfDue(simulator, seconds, token);
-        Console.WriteLine(JsonSerializer.Serialize(result, Wire.Json));
+        using var simulator = new SimulatedOrderClient(port, admission);
+        var discovery = await new OrderDiscovery(db).DiscoverIfDue(simulator, seconds, token);
+        if (args[0] == "discover-orders-if-due") Console.WriteLine(JsonSerializer.Serialize(discovery, Wire.Json));
+        else
+        {
+            using var detail = new SimulatedOrderDetailClient(port, admission);
+            var intake = await new OrderRevisions(db).ReadIfDue(seconds, detail, token);
+            Console.WriteLine(JsonSerializer.Serialize(new { discovery, intake,
+                retryAfterSeconds = Math.Min(discovery.RetryAfterSeconds, intake.RetryAfterSeconds) }, Wire.Json));
+        }
         return 0;
     }
     if (args is ["observe-inventory", "--port", var portText, "--sweep-id", var sweepText])
@@ -57,7 +117,7 @@ try
         if (!int.TryParse(portText, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture,
                 out var port) || port is < 1 or > 65535 || !Guid.TryParseExact(sweepText, "D", out var id) || id == Guid.Empty)
             throw new StartupFault("invalid_simulator_arguments");
-        using var simulator = new SimulatedInventoryClient(port);
+        using var simulator = new SimulatedInventoryClient(port, admission);
         var result = await new InventoryObservations(db).Observe(id, simulator, token);
         Console.WriteLine(JsonSerializer.Serialize(result, Wire.Json));
         return 0;
@@ -79,6 +139,7 @@ try
     var orderDiscovery = new OrderDiscovery(db);
     var orderRevisions = new OrderRevisions(db);
     var lotOwnership = new LotOwnership(db);
+    var publication = new Publication(db);
     var customerDemand = new CustomerDemand(db);
     var setInspections = new SetPositionInspections(db);
     var counts = new StockCounts(db);
@@ -203,12 +264,58 @@ try
         observations.Detail(sweepId, ct));
     api.MapGet("/marketplace/order-discovery", (string? before, int? limit, string? contents, CancellationToken ct) =>
         orderDiscovery.Page(before, limit ?? 20, contents, ct));
+    api.MapGet("/marketplace/admission", admission.Usage);
+    api.MapGet("/marketplace/inventory-reconciliation", (Guid? before, int? limit, CancellationToken ct) =>
+        inventoryReconciliation.Page(before, limit ?? 20, ct));
+    api.MapGet("/marketplace/inventory-reconciliation/{id:guid}", (Guid id, string? after, int? limit, CancellationToken ct) =>
+        inventoryReconciliation.Detail(id, after, limit ?? 50, ct));
+    api.MapPost("/marketplace/inventory-reconciliation", (HttpContext c, CancellationToken ct) =>
+    {
+        AllowBody(c, 1024);
+        return inventoryReconciliation.Request(c, ct);
+    });
     api.MapGet("/marketplace/orders/{orderId}/revisions", (string orderId, int? revision, CancellationToken ct) =>
         orderRevisions.Get(orderId, revision, ct));
     api.MapGet("/marketplace/lot-ownership", (string inventoryId, Guid? offerId, CancellationToken ct) =>
         lotOwnership.Get(inventoryId, offerId, ct));
     api.MapGet("/marketplace/lot-readback", (Guid? sweepId, string? after, int? limit, CancellationToken ct) =>
         lotOwnership.Readback(sweepId, after, limit ?? 25, ct));
+    var publicationReads = api.MapGroup("/marketplace/publication");
+    publicationReads.AddEndpointFilter(async (context, next) =>
+    {
+        var request = context.HttpContext;
+        if (request.Request.Headers.ContainsKey("X-Workspace-Id"))
+            ((Session)request.Items[typeof(Session)]!).RequireWorkspace(request.Request.Headers);
+        return await next(context);
+    });
+    publicationReads.MapGet("", (Guid? offerId, Guid? before, int? limit, CancellationToken ct) =>
+        publication.Page(offerId, before, limit ?? 100, ct));
+    publicationReads.MapGet("/preview", (Guid offerId, CancellationToken ct) => publication.Preview(offerId, ct));
+    publicationReads.MapGet("/{intentId:guid}", (Guid intentId, CancellationToken ct) => publication.Get(intentId, ct));
+    api.MapGet("/marketplace/publication/commands/{commandId:guid}", (Guid commandId, HttpContext c, CancellationToken ct) =>
+    {
+        ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
+        return publication.CommandReceipt(commandId, ct);
+    });
+    api.MapGet("/marketplace/publication/issuer-closures", (HttpContext c, CancellationToken ct) =>
+    {
+        var session = (Session)c.Items[typeof(Session)]!;
+        session.RequireWorkspace(c.Request.Headers);
+        return publication.RecentIssuerClosures(session, ct);
+    });
+    api.MapGet("/marketplace/publication/issuer-closures/{id:guid}", (Guid id, HttpContext c, CancellationToken ct) =>
+    {
+        var session = (Session)c.Items[typeof(Session)]!;
+        session.RequireWorkspace(c.Request.Headers);
+        return publication.IssuerClosure(id, session, ct);
+    });
+    api.MapPost("/marketplace/publication/issuer-closures/{id:guid}", async (Guid id, HttpContext c, CancellationToken ct) =>
+        await publication.CloseIssuer(id, (Session)c.Items[typeof(Session)]!,
+            await RequestBody<PublicationIssuerClosureCommand>(c, ct), ct));
+    api.MapPost("/marketplace/publication/intents", async (HttpContext c, CancellationToken ct) =>
+        await publication.Save(await RequestBody<PublicationIntentCommand>(c, ct), ct));
+    api.MapPost("/marketplace/publication/{intentId:guid}/resolve", async (Guid intentId, HttpContext c, CancellationToken ct) =>
+        await publication.Resolve(intentId, await RequestBody<PublicationResolutionCommand>(c, ct), ct));
     api.MapGet("/marketplace/orders/{orderId}/revisions/{revision:int}/lot-ownership", (string orderId, int revision, CancellationToken ct) =>
         lotOwnership.GetOrder(orderId, revision, ct));
     api.MapPost("/marketplace/lot-ownership/bind", (HttpContext c, CancellationToken ct) => Save<BindSimLotCommand>(c, lotOwnership.Bind, ct));
@@ -366,7 +473,7 @@ try
     await app.RunAsync();
     return 0;
 }
-catch (OperationCanceledException) { return args.FirstOrDefault() is "observe-inventory" or "discover-orders" or "discover-orders-if-due" or "read-order" ? 1 : 0; }
+catch (OperationCanceledException) { return args.FirstOrDefault() is "worker" or "serve" ? 0 : 1; }
 catch (Exception e)
 {
     // Keep provider details, file paths and environment values out of process logs.
@@ -381,6 +488,9 @@ catch (Exception e)
     return 1;
 }
 
+static bool PositiveNumber(string text, int min, int max, out int value) => int.TryParse(text,
+    System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out value) && value >= min && value <= max;
+
 static void AllowBody(HttpContext c, int limit)
 {
     if (c.Request.ContentLength > limit)
@@ -390,13 +500,18 @@ static void AllowBody(HttpContext c, int limit)
     size.MaxRequestBodySize = limit;
 }
 
-static async Task<Receipt> Save<T>(HttpContext c, Func<T, Guid, CancellationToken, Task<Receipt>> write,
-    CancellationToken ct, int? bodyLimit = null) where T : class
+static async Task<T> RequestBody<T>(HttpContext c, CancellationToken ct, int? bodyLimit = null) where T : class
 {
     ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
     if (bodyLimit is int limit) AllowBody(c, limit);
     if (!c.Request.HasJsonContentType()) throw new Fault(415, "json_required", "Use the application/json content type.");
-    var request = await c.Request.ReadFromJsonAsync<T>(Wire.Json, ct) ?? throw Fault.Invalid();
+    return await c.Request.ReadFromJsonAsync<T>(Wire.Json, ct) ?? throw Fault.Invalid();
+}
+
+static async Task<Receipt> Save<T>(HttpContext c, Func<T, Guid, CancellationToken, Task<Receipt>> write,
+    CancellationToken ct, int? bodyLimit = null) where T : class
+{
+    var request = await RequestBody<T>(c, ct, bodyLimit);
     var receipt = await write(request, (Guid)c.Items[typeof(Guid)]!, ct);
     c.Response.Headers["X-Correlation-Id"] = receipt.CorrelationId.ToString();
     return receipt;

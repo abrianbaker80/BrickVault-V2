@@ -33,6 +33,10 @@ test('shows both sweeps and preserves the earlier filing evidence through a newe
     .toBeGreaterThanOrEqual(Date.parse((await complete.locator('time').nth(1).getAttribute('datetime'))!))
 
   const table = page.getByRole('table', { name: 'Discovered order IDs' })
+  const admission = page.getByRole('region', {name: 'Order intake and request budget'})
+  await admission.getByText('Request allowance', {exact:true}).click()
+  await expect(admission).toContainText('Reserved for orders')
+  await expect(admission).toContainText('Oldest awaiting since')
   await expect(table.getByRole('columnheader', { name: 'Filing at last sighting' })).toBeVisible()
   await expect(table.getByRole('rowheader')).toHaveText(['71003', '71002', '71001'])
   const row = (id: string) => table.getByRole('row').filter({ has: page.getByRole('rowheader', { name: id, exact: true }) })

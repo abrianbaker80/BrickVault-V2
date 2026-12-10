@@ -78,11 +78,21 @@ SCHEMA_FACTS[23] = SCHEMA_FACTS[22] + (
     "sim_customer_demand_events", "sim_customer_demand_allocations", "sim_customer_demand_frontiers",
 )
 SCHEMA_FACTS[24] = SCHEMA_FACTS[23]
+SCHEMA_FACTS[25] = SCHEMA_FACTS[24] + (
+    "sim_marketplace_policy", "sim_marketplace_calls", "sim_marketplace_call_outcomes", "sim_order_collection_hints",
+)
+SCHEMA_FACTS[26] = SCHEMA_FACTS[25] + ("sim_publication_intents", "sim_publication_events", "sim_publication_reads")
+
+SCHEMA_FACTS[27] = SCHEMA_FACTS[26] + (
+    "sim_inventory_reconciliation_requests", "sim_inventory_reconciliation_starts", "sim_inventory_reconciliation_outcomes",
+    "sim_publication_issuer_closures",
+)
 
 
 # Only the stopped-copy upgrade uses these column introductions to reconstruct
 # the historical row shape. Backups and restores sign every current column.
 ADDED_COLUMNS = {
+    25: {"sim_order_read_requests": ("collection_lane",)},
     16: {"offers": ("currency", "price_scale_verified")},
     17: {
         "offer_backing": ("purchase_revision",),
@@ -229,6 +239,11 @@ def backup(s, destination):
                 "workspaceId": str(
                     uuid.UUID(s.config.get("workspaceId", s.config["id"]))
                 ),
+                "sourceInstanceId": str(uuid.UUID(s.config["id"])),
+                "marketplaceRecoveryUntil": s.config.get("marketplaceRecoveryUntil"),
+                "marketplacePolicyGeneration": s.config.get("marketplacePolicyGeneration"),
+                "publicationStoreId": publication_store(s.config.get("publicationStoreId")),
+                "publicationCommissioningAllowed": may_first_commission(s.config),
                 "created": datetime.now(timezone.utc).isoformat(),
                 "dumpSha256": digest(dump),
                 "release": release_files(s),
@@ -303,6 +318,8 @@ def restore(s, source, identity, target):
                 "Backup checksum or recovery release mismatch. Use the matching published release."
             )
         lineage = str(uuid.UUID(m["workspaceId"]))
+        origin = str(uuid.UUID(m["sourceInstanceId"])) if "sourceInstanceId" in m else None
+        store = publication_store(m.get("publicationStoreId"))
         s.create_db(target)
         execute(
             [
@@ -328,14 +345,47 @@ def restore(s, source, identity, target):
         write_private(
             receipts / (target + ".json"),
             json.dumps(
-                {"facts": m["facts"], "release": m["release"], "workspaceId": lineage}
+                {"facts": m["facts"], "release": m["release"], "workspaceId": lineage,
+                 "sourceInstanceId": origin, "marketplaceRecoveryUntil": m.get("marketplaceRecoveryUntil"),
+                 "marketplacePolicyGeneration": m.get("marketplacePolicyGeneration"),
+                 "publicationStoreId": store,
+                 "publicationCommissioningAllowed": m.get("publicationCommissioningAllowed") is True and store is None}
             ),
         )
         return m
 
 
+def publication_store(value):
+    if value is None:
+        return None
+    identity = uuid.UUID(value)
+    if identity.int == 0:
+        raise ValueError("Invalid commissioned publication simulator identity.")
+    return str(identity)
+
+
+def may_first_commission(config):
+    prior = config.get("publicationRecovery")
+    return config.get("publicationStoreId") is None and (prior is None or prior.get("commissioningAllowed") is True)
+
+
+def restore_publication_identity(s, proof):
+    active_store = publication_store(s.config.get("publicationStoreId"))
+    archived_store = publication_store(proof.get("publicationStoreId"))
+    if active_store is not None and archived_store is not None and active_store != archived_store:
+        raise ValueError("The recovery point names a different commissioned publication simulator.")
+    same_workspace = str(uuid.UUID(s.config.get("workspaceId", s.config["id"]))) == proof["workspaceId"]
+    store = archived_store or (active_store if same_workspace else None)
+    first = (store is None and same_workspace and proof.get("sourceInstanceId") == str(uuid.UUID(s.config["id"]))
+             and proof.get("publicationCommissioningAllowed") is True and may_first_commission(s.config)
+             and s.sql("SELECT to_regclass('brickvault.sim_publication_events') IS NOT NULL;") == "t"
+             and s.sql("SELECT NOT EXISTS (SELECT 1 FROM brickvault.sim_publication_events WHERE attempt_id IS NOT NULL);") == "t")
+    return store, first
+
+
 def activate(s, target):
     """Select a verified restore on this stopped instance and retain its former database."""
+    from marketplace_recovery import transfer
     from runtime import exclusive, operation
 
     target = label(target)
@@ -345,17 +395,33 @@ def activate(s, target):
             "Choose a database with a successful restore on this instance."
         )
     with operation(s), exclusive(s.path / "supervisor.lock"):
+        if s.database == target and s.config.get("publicationRecovery", {}).get("target") == target:
+            return  # An interrupted reply must not quarantine the selected database again.
         proof = json.loads(receipt.read_text(encoding="utf-8"))
         s.pg_start()
         try:
-            if (
-                release_files(s) != proof["release"]
-                or signatures(s, target) != proof["facts"]
-            ):
-                raise ValueError(
-                    "Restore changed after verification. Select a fresh verified recovery target."
-                )
+            if release_files(s) != proof["release"]:
+                raise ValueError("Restore release changed after verification.")
+            store, first = restore_publication_identity(s, proof)
+            actual = signatures(s, target)
+            path = receipt.with_suffix(".activation.json")
+            hold, generation = transfer(s, target, actual, proof, path)
+            merged = json.loads(path.read_bytes())["after"]
+            if signatures(s, target) != merged:
+                raise ValueError("Restore admission transfer did not preserve its expected facts.")
             s.grants(target)
+            s.config.pop("marketplaceRecoveryUntil", None)
+            if hold is not None:
+                s.config["marketplaceRecoveryUntil"] = hold
+            s.config.pop("marketplacePolicyGeneration", None)
+            if generation is not None:
+                s.config["marketplacePolicyGeneration"] = generation
+            # A snapshot may predate an effect that the external store already applied.
+            (s.path / "publication-simulator.json").unlink(missing_ok=True)
+            s.config["publicationRecovery"] = {"generation": str(uuid.uuid4()), "target": target, "commissioningAllowed": first}
+            s.config.pop("publicationStoreId", None)
+            if store is not None:
+                s.config["publicationStoreId"] = store
             s.config["workspaceId"] = proof["workspaceId"]
             s.config["database"] = target
             s.save()

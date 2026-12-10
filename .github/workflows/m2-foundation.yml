@@ -16,7 +16,7 @@ jobs:
   foundation:
     name: M2 foundation checks
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -50,6 +50,7 @@ jobs:
         if: (steps.pr.outputs.profile || steps.other.outputs.profile) == 'routine'
         run: |
           python3 -m unittest discover -s scripts/foundation -p 'ci_*_test.py'
+          python3 -m unittest discover -s scripts/foundation -p 'bricklink_shadow_test.py'
           python3 scripts/foundation/verify_guest_account.py
           python3 scripts/foundation/manage.py verify --profile routine --port 25440
       - name: Focused qualification

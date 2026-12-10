@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { api, type OrderContentsFilter, type OrderDiscoveryPage, type OrderDiscoverySweepSummary } from './api'
-import { label, time } from './presentation'
+import { label, requestReasons, time } from './presentation'
+import MarketplaceAdmission from './MarketplaceAdmission.vue'
 
 const props = defineProps<{ workspaceId: string; refreshKey: number }>()
 const emit = defineEmits<{ failure: [unknown] }>()
@@ -65,8 +66,10 @@ const unknownCoverage = {
   failed: 'Read failed', interrupted: 'Read interrupted', pending: 'Read pending'
 }
 const failureReasons = {
+  ...requestReasons,
   'http-error': 'The simulator returned an error.',
   'invalid-response': 'The response could not be verified.',
+  simulator_identity_unverified: 'The responding simulator could not confirm the commissioned store identity.',
   unavailable: 'The simulator was unavailable.'
 }
 
@@ -104,6 +107,7 @@ function coverage(scope: OrderDiscoverySweepSummary['scopes'][number]) {
           <p v-else class="empty">{{ sweep.empty }}</p>
         </section>
       </div>
+      <MarketplaceAdmission :workspace-id="workspaceId" :refresh-key="refreshKey" @failure="emit('failure', $event)" />
       <section class="panel" :aria-label="ordersTitle">
         <header class="panel-head"><h2 ref="ordersHeading" tabindex="-1">{{ ordersTitle }}</h2></header>
         <label class="contents-filter">Order contents

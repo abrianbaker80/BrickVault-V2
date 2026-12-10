@@ -8,12 +8,26 @@ import { validSweep, validSweepLots } from './observationChecks'
 type Schema = components['schemas']
 export type Session = Schema['Session']
 export type Workspace = Schema['Workspace']
+export type InventoryReconciliationAttempt = Schema['InventoryReconciliationAttempt']
+export type InventoryReconciliationPage = Schema['InventoryReconciliationPage']
+export type InventoryReconciliationDetail = Schema['InventoryReconciliationDetail']
+export type InventoryReconciliationCommand = Schema['InventoryReconciliationCommand']
 export type InventoryObservationPage = Schema['InventoryObservationPage']
 export type InventorySweepSummary = Schema['InventorySweepSummary']
 export type InventoryScopeRead = Schema['InventoryScopeRead']
 export type InventorySweepDetail = Schema['InventorySweepDetail']
 export type LotReadbackPage = Schema['LotReadbackPage']
 export type OrderDiscoveryPage = Schema['OrderDiscoveryPage']
+export type MarketplaceAdmissionStatus = Schema['MarketplaceAdmissionStatus']
+export type PublicationPreview = Schema['PublicationPreview']
+export type PublicationPage = Schema['PublicationPage']
+export type PublicationRow = Schema['PublicationRow']
+export type PublicationIssuerClosure = Schema['PublicationIssuerClosure']
+export type PublicationIssuerClosureSummary = Schema['PublicationIssuerClosureSummary']
+export type PublicationIssuerClosureCommand = Schema['PublicationIssuerClosureCommand']
+export type PublicationIssuerEvidence = Schema['PublicationIssuerEvidence']
+export type PublicationIntent = Schema['PublicationIntentCommand']
+export type PublicationResolution = Schema['PublicationResolutionCommand']
 export type OrderContentsFilter = 'all' | 'awaiting' | 'review'
 export type OrderDiscoverySweepSummary = Schema['OrderDiscoverySweepSummary']
 export type OrderRevisionPage = Schema['OrderRevisionPage']
@@ -406,6 +420,106 @@ export const api = {
       previous = id
     }
     return page
+  },
+  async marketplaceAdmission(workspaceId: string) {
+    return read('marketplace/admission', valid.MarketplaceAdmissionStatus, { headers: { 'X-Workspace-Id': workspaceId } })
+  },
+  async publication(workspaceId: string, offerId?: string, before = '') {
+    const query = new URLSearchParams()
+    if (offerId) query.set('offerId', offerId)
+    // Bound the number of full event histories rendered at once.
+    query.set('limit', '25')
+    if (before) query.set('before', before)
+    const page = await read('marketplace/publication?' + query, valid.PublicationPage, { headers: { 'X-Workspace-Id': workspaceId } })
+    if ((page.nextBefore && page.nextBefore !== page.rows.at(-1)?.id) ||
+        new Set(page.rows.map(row => row.id)).size !== page.rows.length ||
+        page.rows.some(row => (offerId && row.offerId !== offerId) ||
+          row.fenced !== (row.id === page.activeFence?.id))) throw new ContractFailure()
+    return page
+  },
+  async publicationRequest(workspaceId: string, id: string) {
+    const row = await read('marketplace/publication/' + encodeURIComponent(id), valid.PublicationRow,
+      { headers: { 'X-Workspace-Id': workspaceId } })
+    if (row.id !== id) throw new ContractFailure()
+    return row
+  },
+  async publicationReceipt(workspaceId: string, commandId: string) {
+    const row = await read('marketplace/publication/commands/' + encodeURIComponent(commandId), valid.PublicationRow,
+      { headers: { 'X-Workspace-Id': workspaceId } })
+    if (!row.events.some(event => event.commandId === commandId)) throw new ContractFailure()
+    return row
+  },
+  async recentPublicationIssuerClosures(workspaceId: string) {
+    return read('marketplace/publication/issuer-closures', valid.PublicationIssuerClosureIndex,
+      { headers: { 'X-Workspace-Id': workspaceId } })
+  },
+  async publicationIssuerClosure(workspaceId: string, id: string) {
+    const result = await read('marketplace/publication/issuer-closures/' + encodeURIComponent(id), valid.PublicationIssuerClosurePage,
+      { headers: { 'X-Workspace-Id': workspaceId } })
+    if (result.closure && (result.closure.commandId !== id || result.evidence)) throw new ContractFailure()
+    return result
+  },
+  async closePublicationIssuer(workspaceId: string, csrf: string, id: string, command: PublicationIssuerClosureCommand) {
+    const result = await read('marketplace/publication/issuer-closures/' + encodeURIComponent(id), valid.PublicationIssuerClosure, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf, 'X-Workspace-Id': workspaceId },
+      body: JSON.stringify(command)
+    })
+    if (result.commandId !== id || result.reconciliationId !== command.reconciliationId || result.reason !== command.reason)
+      throw new ContractFailure()
+    return result
+  },
+  async publicationPreview(workspaceId: string, offerId: string) {
+    const preview = await read('marketplace/publication/preview?offerId=' + encodeURIComponent(offerId),
+      valid.PublicationPreview, { headers: { 'X-Workspace-Id': workspaceId } })
+    if (preview.offerId !== offerId || preview.offer.id !== offerId) throw new ContractFailure()
+    return preview
+  },
+  async publicationCommand(workspaceId: string, csrf: string, input: PublicationIntent | PublicationResolution, intentId?: string) {
+    const path = intentId ? 'marketplace/publication/' + encodeURIComponent(intentId) + '/resolve' : 'marketplace/publication/intents'
+    const row = await read(path, valid.PublicationRow, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf, 'X-Workspace-Id': workspaceId },
+      body: JSON.stringify(input)
+    })
+    if (row.id !== (intentId ?? input.commandId) ||
+        ('offerId' in input && (row.offerId !== input.offerId || row.operation !== input.operation)) ||
+        !row.events.some(event => event.commandId === input.commandId && event.operatorReason === input.reason))
+      throw new ContractFailure()
+    return row
+  },
+  async inventoryReconciliations(workspaceId: string, before = '') {
+    const query = before ? '?' + new URLSearchParams({ before }) : ''
+    const result = await read('marketplace/inventory-reconciliation' + query,
+      valid.InventoryReconciliationPage, { headers: { 'X-Workspace-Id': workspaceId } })
+    if ((result.latestComplete && (result.latestComplete.status !== 'complete' || result.latestComplete.inventoryId !== null)) ||
+        new Set(result.attempts.map(attempt => attempt.id)).size !== result.attempts.length ||
+        (result.nextBefore && result.nextBefore !== result.attempts.at(-1)?.id)) throw new ContractFailure()
+    return result
+  },
+  async inventoryReconciliation(workspaceId: string, id: string, after = '') {
+    const query = after ? '?' + new URLSearchParams({ after }) : ''
+    const result = await read('marketplace/inventory-reconciliation/' + encodeURIComponent(id) + query,
+      valid.InventoryReconciliationDetail, { headers: { 'X-Workspace-Id': workspaceId } })
+    const complete = result.attempt.status === 'complete' && result.attempt.inventoryId === null
+    if (result.attempt.id !== id || result.scopes.map(scope => scope.scope).join('') !== 'YSBCNR' ||
+        result.scopes.some(scope => (scope.quantity !== null) !== complete || (scope.lotCount !== null) !== complete) ||
+        (result.nextAfter && result.nextAfter !== result.lots.at(-1)?.inventoryId)) throw new ContractFailure()
+    let previous = BigInt(after || '0')
+    for (const lot of result.lots) {
+      const inventoryId = BigInt(lot.inventoryId)
+      if (inventoryId <= previous ||
+          (result.attempt.inventoryId !== null && (lot.inventoryId !== result.attempt.inventoryId ||
+            result.attempt.targetStatus !== 'observed'))) throw new ContractFailure()
+      previous = inventoryId
+    }
+    return result
+  },
+  async requestInventoryReconciliation(workspaceId: string, csrf: string, command: InventoryReconciliationCommand) {
+    const result = await read('marketplace/inventory-reconciliation', valid.InventoryReconciliationAttempt, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf, 'X-Workspace-Id': workspaceId },
+      body: JSON.stringify(command)
+    })
+    if (result.id !== command.commandId || result.inventoryId !== command.inventoryId) throw new ContractFailure()
+    return result
   },
   async inventoryObservations(workspaceId: string, before = '') {
     const page = await read('marketplace/observations' + (before ? '?before=' + encodeURIComponent(before) : ''),

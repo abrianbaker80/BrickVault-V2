@@ -11,17 +11,17 @@ internal sealed class OrderPayloadFault(string reason, int? observedRevision = n
     internal int? ObservedRevision { get; } = observedRevision;
 }
 
-internal sealed partial class SimulatedOrderDetailClient(int port) : IDisposable
+internal sealed partial class SimulatedOrderDetailClient(int port, MarketplaceAdmission admission) : IDisposable
 {
     private const int MaxLots = 10_000;
-    private readonly SimulatedStoreClient client = new(port);
+    private readonly SimulatedStoreClient client = new(port, admission);
 
     public void Dispose() => client.Dispose();
 
     internal async Task<OrderReadResult> Read(long orderId, Func<int, CancellationToken, Task> recordHeader, CancellationToken token)
     {
         var path = "orders/" + orderId.ToString(CultureInfo.InvariantCulture);
-        var (headerBytes, headerFailure) = await client.Read(path, token);
+        var (headerBytes, headerFailure) = await client.Read(path, MarketplaceCallKind.Order, token);
         if (headerBytes is null) return new(null, "header", headerFailure);
         OrderHeaderResponse header;
         try { header = DecodeHeader(headerBytes, orderId); }
@@ -32,7 +32,7 @@ internal sealed partial class SimulatedOrderDetailClient(int port) : IDisposable
         }
 
         await recordHeader(header.SimulatorRevision, token);
-        var (itemBytes, itemFailure) = await client.Read(path + "/items", token);
+        var (itemBytes, itemFailure) = await client.Read(path + "/items", MarketplaceCallKind.Order, token);
         if (itemBytes is null) return new(null, "items", itemFailure, header.SimulatorRevision);
         return DecodeItems(itemBytes, orderId, header);
     }

@@ -16,12 +16,15 @@ import { provideBinRegistry } from './useBinRegistry'
 import type { CatalogInput, LocationInput } from './api'
 import { commandLabel } from './api'
 import { readCountLink } from './countLinks'
+import { migratePublicationJournal } from './publicationJournal'
 import { time } from './presentation'
 
 const Receiving = defineAsyncComponent(() => import('./Receiving.vue'))
 const Inventory = defineAsyncComponent(() => import('./Inventory.vue'))
 const InventoryObservations = defineAsyncComponent(() => import('./InventoryObservations.vue'))
+const InventoryReconciliation = defineAsyncComponent(() => import('./InventoryReconciliation.vue'))
 const OrderDiscovery = defineAsyncComponent(() => import('./OrderDiscovery.vue'))
+const Publication = defineAsyncComponent(() => import('./Publication.vue'))
 const OrderRevisions = defineAsyncComponent(() => import('./OrderRevisions.vue'))
 const LotOwnership = defineAsyncComponent(() => import('./LotOwnership.vue'))
 const OrderLotOwnership = defineAsyncComponent(() => import('./OrderLotOwnership.vue'))
@@ -48,17 +51,28 @@ const route = () => {
 const page = ref<Page>(route())
 const hash = ref(window.location.hash)
 const orderDetail = computed(() => hash.value.startsWith('#order-discovery/'))
+const publicationRoute = computed(() => /^#observations\/publication(?:\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}))?$/.exec(hash.value))
+const publicationRequestRoute = computed(() => /^#observations\/publication\/requests\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/.exec(hash.value))
+const publicationIssuerRoute = computed(() => /^#observations\/publication\/issuer-closures\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/.exec(hash.value))
+const reconciliationRoute = computed(() => /^#observations\/reconciliation(?:\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}))?$/.exec(hash.value))
 const demandRoute = computed(() => /^#order-discovery\/([1-9][0-9]{0,18})\/customer-demand$/.exec(hash.value))
 const orderRoute = computed(() => /^#order-discovery\/([1-9][0-9]{0,18})(?:\/revisions\/([1-9][0-9]{0,9}))?$/.exec(hash.value))
 const lotRoute = computed(() => /^#observations\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\/lots\/([1-9][0-9]{0,18})$/.exec(hash.value))
 const orderLotRoute = computed(() => /^#order-discovery\/([1-9][0-9]{0,18})\/revisions\/([1-9][0-9]{0,9})\/lots\/([1-9][0-9]{0,18})$/.exec(hash.value))
 const pageTitle = computed(() => {
+  if (publicationIssuerRoute.value) return 'Publication issuer closure'
+  if (publicationRequestRoute.value) return 'Listing request evidence'
+  if (publicationRoute.value) return publicationRoute.value[1] ? 'Manage simulator listing' : 'Listing requests'
+  if (reconciliationRoute.value) return 'Simulator inventory reconciliation'
   if (demandRoute.value) return 'Customer demand for order ' + demandRoute.value[1]
   if (lotRoute.value) return 'Inventory lot ' + lotRoute.value[2]
   if (orderLotRoute.value) return 'Order ' + orderLotRoute.value[1] + ' lot ' + orderLotRoute.value[3]
   return orderDetail.value ? (orderRoute.value ? 'Order ' + orderRoute.value[1] : 'Order revisions') : pages[page.value].title
 })
 const pageDescription = computed(() => {
+  if (publicationIssuerRoute.value) return 'Review the original command and the evidence used to close it.'
+  if (publicationRequestRoute.value || publicationRoute.value) return 'Review listing evidence and authorized changes to the simulated store.'
+  if (reconciliationRoute.value) return 'Read all inventory scopes or check one simulator lot by ID.'
   if (demandRoute.value) return 'Review reserved stock and outstanding buyer quantities for the current order.'
   if (lotRoute.value) return 'Compare a simulated lot with local offers and review its binding history.'
   if (orderLotRoute.value) return 'Trace an accepted order line to its local offer and recorded backing.'
@@ -87,17 +101,22 @@ function refreshPage() {
   ownershipRefresh.value++
   void refresh()
 }
-watch(() => session.value?.workspaceId, async () => {
+watch(() => session.value?.workspaceId, async workspaceId => {
   dialogKind.value = null
+  if (workspaceId) {
+    try { migratePublicationJournal(workspaceId) }
+    catch { /* The publication journal reports an unreadable legacy record and pauses its commands. */ }
+  }
   await nextTick()
   heading.value?.focus()
 })
 const addButton = ref<HTMLButtonElement>()
 const status = computed(() => ({ loading: 'Loading', ready: 'Connected', disconnected: 'Disconnected', partial: 'Partial read' })[readState.value])
 async function navigate() {
-  const wasLot = !!lotRoute.value
+  const wasDetail = !!(lotRoute.value || publicationRoute.value || publicationRequestRoute.value || publicationIssuerRoute.value || reconciliationRoute.value)
   hash.value = window.location.hash
-  const viewHandlesFocus = page.value === route() && (page.value === 'locations' || (page.value === 'observations' && !wasLot && !lotRoute.value))
+  const viewHandlesFocus = page.value === route() && (page.value === 'locations' ||
+    (page.value === 'observations' && !wasDetail && !lotRoute.value && !publicationRoute.value && !publicationRequestRoute.value && !publicationIssuerRoute.value && !reconciliationRoute.value))
   page.value = route()
   dialogKind.value = null
   await nextTick()
@@ -215,6 +234,11 @@ function openForm() {
           <OrderLotOwnership v-else-if="orderLotRoute" :key="session.workspaceId + hash" :workspace-id="session.workspaceId"
             :order-id="orderLotRoute[1]" :revision="Number(orderLotRoute[2])" :lot-id="orderLotRoute[3]"
             :refresh-key="ownershipRefresh" :enabled="canCreate" :dispatch="record" @failure="expired" />
+          <InventoryReconciliation v-else-if="reconciliationRoute" :key="session.workspaceId" :workspace-id="session.workspaceId"
+            :request-id="reconciliationRoute[1]" :csrf="session.csrfToken" :connected="readState !== 'disconnected'"
+            :refresh-key="ownershipRefresh" @failure="expired" />
+          <Publication v-else-if="publicationRoute || publicationRequestRoute || publicationIssuerRoute" :key="session.workspaceId + hash" :workspace-id="session.workspaceId"
+            :offer-id="publicationRoute?.[1]" :intent-id="publicationRequestRoute?.[1]" :issuer-id="publicationIssuerRoute?.[1]" :csrf="session.csrfToken" :enabled="canCreate" :refresh-key="ownershipRefresh" @failure="expired" />
           <LotOwnership v-else-if="lotRoute" :key="session.workspaceId + hash" :workspace-id="session.workspaceId"
             :sweep-id="lotRoute[1]" :lot-id="lotRoute[2]" :catalog="workspace?.catalog ?? []"
             :refresh-key="ownershipRefresh" :enabled="canCreate" :dispatch="record" @failure="expired" />

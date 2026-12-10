@@ -29,6 +29,8 @@ try {
 } finally { Pop-Location }
 ```
 
+The Workbench test runner pins Playwright 1.66.0-alpha-2026-11-10 for its Firefox build 1575. Build 1572 crashes during accessibility inspection of the reconciliation page. The fixed browser passed the signed-in workflow and the same axe assertions at desktop and narrow widths. The override keeps the runner and axe on one compatible Playwright core. [Upstream Firefox regression](https://github.com/microsoft/playwright/issues/44135)
+
 ## Choose checks for a change
 
 During development, run the API tests and the Firefox workflows affected by the edit. For example, the following command checks the order list and order detail on isolated PostgreSQL and HTTPS instances.

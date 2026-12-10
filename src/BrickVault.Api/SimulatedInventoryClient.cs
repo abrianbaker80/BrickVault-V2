@@ -19,16 +19,16 @@ internal sealed record ObservedInventoryLot(string InventoryId, string Scope, st
 }
 internal sealed record ScopeObservation(List<ObservedInventoryLot> Lots, string? Failure);
 
-internal sealed partial class SimulatedInventoryClient(int port) : IDisposable
+internal sealed partial class SimulatedInventoryClient(int port, MarketplaceAdmission admission) : IDisposable
 {
-    private readonly SimulatedStoreClient client = new(port);
+    private readonly SimulatedStoreClient client = new(port, admission);
 
     public void Dispose() => client.Dispose();
 
     internal async Task<ScopeObservation> Read(string scope, HashSet<string> earlier, CancellationToken token)
     {
         if (scope is not ("Y" or "S")) throw new ArgumentOutOfRangeException(nameof(scope));
-        var (bytes, failure) = await client.Read("inventories?status=" + scope, token);
+        var (bytes, failure) = await client.Read("inventories?status=" + scope, MarketplaceCallKind.Background, token);
         return bytes is null ? new([], failure) : Decode(bytes, scope, earlier);
     }
 

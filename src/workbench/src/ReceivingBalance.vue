@@ -99,6 +99,7 @@ const amount = (value: number | string | null) => receiptCost(value, props.purch
             </li>
           </ul>
           <button type="button" :disabled="!ready" @click="selectedOfferId = offer.id">Preview listing quantities</button>
+          <a :href="'#observations/publication/' + offer.id">Manage simulator listing</a>
         </li>
       </ul>
     </section>

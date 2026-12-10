@@ -84,7 +84,9 @@ def qualify_amendments(instance, client):
         changed_terms = submit(71051, 2, "PAID", second, 3, "Box and manual no longer confirmed")
         assert changed_terms[str(second)] == ("review", 3, 2, 2, 1), changed_terms
         assert submit(71051, 3, "PICKED", second, 2)[str(second)] == ("review", 2, 2, 2, 0)
-        retained = submit(71051, 4, "CANCELLED", second, 0)
+        amended_pick = submit(71051, 4, "PICKED", second, 1)
+        assert amended_pick[str(second)] == ("review", 1, 2, 2, 0), amended_pick
+        retained = submit(71051, 5, "CANCELLED", second, 0)
         assert retained[str(second)] == ("review", 0, 2, 2, 0), retained
     # Two buyer-reserved pieces and one bound seller unit leave one piece for a separate draft.
     # A witnessed loss of one must reduce just that draft, retaining the buyer and historical basis.
@@ -118,6 +120,7 @@ def qualify_amendments(instance, client):
                 receipt_view["currentOnHandQuantity"]) == (2, 1, 3)
         kept, = reader.call("marketplace/orders/71051/customer-demand")["lines"]
         assert (kept["status"], kept["quantity"], kept["protectedQuantity"], kept["backedQuantity"]) == ("review", 0, 2, 2)
+        assert kept["sourceLineRevision"] == 4  # Last line with pieces, before cancellation omitted it.
 
     readback(client)
     with running_simulator(orders) as port:

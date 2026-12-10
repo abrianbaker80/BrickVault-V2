@@ -58,7 +58,7 @@ Lock affected offers/pools/positions and order rows in a global, stable order. R
 
 ## BrickLink interface evidence
 
-The interface design uses the published Store API and terms. It has no public qualification receipt for signed store access, response shapes, account-specific allowances, consolidation, write outcomes or recovery. At M4, validate the current contract and the permitted read scopes. Production writes require the separate M9 gate. [API entry](https://www.bricklink.com/v3/api.page) · [Manual](https://static.bricklink.com/alpha/default/api_wiki.html)
+The M4 read-only comparison authenticated on the registered connection, checked shared call headroom, and observed all six inventory and both order filing scopes. Its receipt stays in private custody. The simulator supplies separate write, consolidation and recovery evidence. Production writes require the M9 gate. [Read-only comparison](../verification/m4-provider-shadow.md) · [Simulator qualification](../verification/m4-marketplace.md) · [Provider manual](https://static.bricklink.com/alpha/default/api_wiki.html)
 
 | Surface | Contract design consequence |
 |---|---|

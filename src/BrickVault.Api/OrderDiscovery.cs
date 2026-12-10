@@ -110,6 +110,8 @@ internal sealed class OrderDiscovery(NpgsqlDataSource db)
             {
                 var remaining = await UntilDue(connection, interval, token);
                 if (remaining > 0) return new(null, remaining);
+                var delay = await MarketplaceAdmission.OrderDelay(connection, interval, token);
+                if (delay > 0) return new(null, delay);
             }
             var replay = await Start(connection, id, token);
             if (replay is not null) return new(replay, 0);

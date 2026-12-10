@@ -92,14 +92,23 @@ def private_dir(path):
     return path
 
 
-def write_private(path, text):
+def write_private(path, text, *, durable=False):
     temp = path.with_name(path.name + "." + uuid.uuid4().hex + ".tmp")
     try:
         with temp.open("x", encoding="utf-8", newline="\n") as handle:
             if not WIN:
                 os.chmod(temp, 0o600)
             handle.write(text)
+            if durable:
+                handle.flush()
+                os.fsync(handle.fileno())
         os.replace(temp, path)
+        if durable and not WIN:
+            fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
     finally:
         temp.unlink(missing_ok=True)
 
@@ -226,8 +235,26 @@ class Instance:
             "DOTNET_NOLOGO": "1",
             "DOTNET_CLI_TELEMETRY_OPTOUT": "1",
         }
+        if "marketplaceRecoveryUntil" in self.config:
+            environment["BV_MARKETPLACE_RECOVERY_UNTIL"] = self.config["marketplaceRecoveryUntil"]
+        if "marketplacePolicyGeneration" in self.config:
+            environment["BV_MARKETPLACE_POLICY_GENERATION"] = str(uuid.UUID(self.config["marketplacePolicyGeneration"]))
+        if "publicationStoreId" in self.config:
+            environment["BV_PUBLICATION_STORE_ID"] = str(uuid.UUID(self.config["publicationStoreId"]))
+        if "publicationRecovery" in self.config:
+            recovery = self.config["publicationRecovery"]
+            environment["BV_PUBLICATION_GENERATION"] = str(uuid.UUID(recovery["generation"]))
+            qualified = recovery.get("proof") or {}
+            if (qualified.get("generation") == recovery["generation"] and qualified.get("storeId") is not None
+                    and qualified["storeId"] == self.config.get("publicationStoreId")):
+                environment["BV_PUBLICATION_QUALIFIED_GENERATION"] = environment["BV_PUBLICATION_GENERATION"]
+            if recovery.get("commissioningAllowed") is True:
+                environment["BV_PUBLICATION_ALLOW_FIRST_COMMISSION"] = "true"
         if role == "bv_api":
+            from inventory_reconciliation_worker import SETTINGS
+
             environment.update(
+                BV_INVENTORY_RECONCILIATION_SETTINGS=str(self.path / SETTINGS),
                 BV_WORKSPACE_ID=str(
                     uuid.UUID(self.config.get("workspaceId", self.config["id"]))
                 ),
@@ -452,6 +479,37 @@ class Instance:
                         TO bv_api,bv_worker;
                     REVOKE ALL ON FUNCTION brickvault.lock_sim_customer_demand_sources(bigint,integer) FROM PUBLIC;
                     GRANT EXECUTE ON FUNCTION brickvault.lock_sim_customer_demand_sources(bigint,integer) TO bv_api,bv_worker;
+                END IF;
+                IF (SELECT max(version) FROM brickvault.schema_version) >= 25 THEN
+                    GRANT SELECT, INSERT ON brickvault.sim_marketplace_calls, brickvault.sim_marketplace_call_outcomes TO bv_worker;
+                    GRANT SELECT, INSERT ON brickvault.sim_order_collection_hints TO bv_worker;
+                    GRANT SELECT, INSERT, UPDATE (daily_limit,order_reserve,recovery_policy_generation) ON brickvault.sim_marketplace_policy TO bv_worker;
+                END IF;
+                IF (SELECT max(version) FROM brickvault.schema_version) >= 26 THEN
+                    GRANT SELECT ON brickvault.sim_publication_intents,brickvault.sim_publication_events,
+                        brickvault.sim_publication_reads,brickvault.current_sim_lot_bindings TO bv_worker;
+                    REVOKE SELECT (purchase_id,currency,unit_price_minor,price_scale_verified,command_id) ON brickvault.offers FROM bv_worker;
+                    REVOKE SELECT (item_number,item_type,condition,color_state,color_id,completeness,variant) ON brickvault.catalog FROM bv_worker;
+                    REVOKE SELECT (command_id,entity_id,kind) ON brickvault.commands FROM bv_worker;
+                    REVOKE SELECT (command_id) ON brickvault.audit FROM bv_worker;
+                    REVOKE ALL ON FUNCTION brickvault.read_offer_evidence(uuid[]) FROM PUBLIC;
+                    GRANT EXECUTE ON FUNCTION brickvault.read_offer_evidence(uuid[]) TO bv_api,bv_worker;
+                    GRANT INSERT ON brickvault.sim_publication_intents TO bv_api;
+                    GRANT UPDATE (desired,observed,before_image,affected,attempt_id,outcome,state,reason,revision,
+                        fenced,refresh_requested,updated_at,next_eligible_at) ON brickvault.sim_publication_intents TO bv_api,bv_worker;
+                    GRANT INSERT ON brickvault.sim_publication_events TO bv_api,bv_worker;
+                    GRANT INSERT ON brickvault.sim_publication_reads TO bv_worker;
+                    REVOKE ALL ON FUNCTION brickvault.lock_publication_offer(uuid) FROM PUBLIC;
+                    REVOKE ALL ON FUNCTION brickvault.finish_publication_binding(uuid,uuid,uuid,bigint,smallint,jsonb,bytea) FROM PUBLIC;
+                    GRANT EXECUTE ON FUNCTION brickvault.lock_publication_offer(uuid) TO bv_worker;
+                    GRANT EXECUTE ON FUNCTION brickvault.finish_publication_binding(uuid,uuid,uuid,bigint,smallint,jsonb,bytea) TO bv_worker;
+                END IF;
+                IF (SELECT max(version) FROM brickvault.schema_version) >= 27 THEN
+                    GRANT INSERT (id,inventory_id) ON brickvault.sim_inventory_reconciliation_requests TO bv_api;
+                    GRANT SELECT ON brickvault.sim_inventory_reconciliation_requests TO bv_worker;
+                    GRANT SELECT, INSERT ON brickvault.sim_inventory_reconciliation_starts,
+                        brickvault.sim_inventory_reconciliation_outcomes TO bv_worker;
+                    GRANT SELECT,INSERT ON brickvault.sim_publication_issuer_closures TO bv_api;
                 END IF;
             END $grants$;
             COMMIT;
