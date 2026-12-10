@@ -6,7 +6,7 @@ import json
 from time import monotonic, sleep
 from uuid import uuid4
 
-from inventory_simulator import BOXED, DEMAND_LOT, DEMAND_SET, SimulatedStore, running_simulator
+from inventory_simulator import BOXED, DEMAND_LOT, DEMAND_SET, SimulatedStore, provider_lot, running_simulator
 from order_simulator import SimulatedOrders, demand_sale
 from runtime import start, stop
 from verify_customer_demand import seed_catalog, write
@@ -41,6 +41,9 @@ def discovery_was_busy(result):
             and all(scope["status"] == "read" or scope["reason"] == "admission-busy" for scope in scopes))
 
 
+DISPATCH_LOT = 41881
+
+
 def seed_pick_stock(instance, client):
     catalog = seed_catalog(client)
     bins = [write(client, "locations", 0, code=code, name="Fictional train shelf " + code)["entityId"]
@@ -58,15 +61,47 @@ def seed_pick_stock(instance, client):
         assert observe(instance, port, str(uuid4()))["status"] == "complete"
     compared = selection(client, str(DEMAND_LOT), offer)
     client.call(LOTS + "/bind", "POST", command(compared, offer, FULL_SET), expected=(200, 201))
-    return purchase, delivery, catalog, bins[0]
+    return purchase, delivery, catalog
+
+
+def seed_dispatch_stock(instance, client, store, port, catalog):
+    # Six handoffs across the four positive scenarios plus two units to keep
+    # the foreign and externally shipped controls independent of stock scarcity.
+    purchase = write(client, "receiving/purchases", 0, reference="TRAIN-DISPATCH", source="Fictional supplier",
+                     currency="USD", orderedQuantity=8, pendingChargeMinor=None)["entityId"]
+    backing = []
+    for index, code in enumerate(("DISPATCH-A01", "DISPATCH-B01")):
+        location = write(client, "locations", 0, code=code, name=f"Fictional dispatch shelf {index+1}")["entityId"]
+        delivery = write(client, "receiving/deliveries", 1 + 2*index, purchaseId=purchase, catalogId=catalog, quantity=4,
+                         reference=f"Four identified dispatch trains {index+1}", itemCostMinor=1600 + index,
+                         setContents=FULL_SET)["entityId"]
+        position = write(client, "receiving/putaway", 2 + 2*index, purchaseId=purchase, deliveryId=delivery,
+                         catalogId=catalog, locationId=location, confirmedLocationCode=code, quantity=4,
+                         setContents=FULL_SET)["entityId"]
+        backing.append({"placementId":position,"quantity":4})
+    offer = write(client, "receiving/offers", 5, purchaseId=purchase, catalogId=catalog, currency="USD",
+                  unitPriceMinor=1950, setContents=FULL_SET, backing=backing)["entityId"]
+    lot = provider_lot(DISPATCH_LOT, DEMAND_SET, "Fictional dispatch train", BOXED, 8, "19.5000", "Y")
+    with store.lock:
+        store.lots[DISPATCH_LOT] = {**lot,"provider_scope":"Y","includes_box":True,"includes_instructions":True}
+    observed = observe(instance, port, str(uuid4()))
+    assert observed["status"] == "complete", observed
+    compared = selection(client, str(DISPATCH_LOT), offer)
+    receipt = client.call(LOTS + "/bind", "POST", command(compared, offer, FULL_SET), expected=(200, 201))
+    saved, = selection(client, str(DISPATCH_LOT), offer)["bindings"]
+    expected = {row["placementId"]: row["quantity"] for row in backing}
+    assert saved["id"] == receipt["entityId"] and saved["retiredAt"] is None
+    assert {row["positionId"]:row["quantity"] for row in saved["offer"]["backing"]} == expected, saved["offer"]["backing"]
+    return set(expected)
 
 
 def qualify_custody(instance, browser, prepare_parcel, *, before_pick=None, after_handoff=None, restock_store=None,
                     qualify_additional_shipments=None, additional_only=False):
     client = signed_in(browser, instance)
-    purchase, delivery, catalog, first_bin = seed_pick_stock(instance, client)
+    purchase, delivery, catalog = seed_pick_stock(instance, client)
     orders = SimulatedOrders()
     ordered = datetime.now(timezone.utc)
+    dispatch_ordered = None
     custody_orders = () if additional_only else (71060, 71061)
     dispatch_orders = (71062, 71063, 71064, 71065, 71066) if qualify_additional_shipments else ()
     for order in (*custody_orders, *dispatch_orders):
@@ -87,7 +122,10 @@ def qualify_custody(instance, browser, prepare_parcel, *, before_pick=None, afte
 
     def submit(order, version, quantity, status="PAID", *, payment_status=None, address_text=None, description=None,
                expected=None, notified=None, shipped_evidence=None, request_id=None):
-        header, items = demand_sale(ordered, quantity=max(1, quantity), revision=version, status=status)
+        sale_time = dispatch_ordered if order in dispatch_orders else ordered
+        header, items = demand_sale(sale_time, quantity=max(1, quantity), revision=version, status=status)
+        if order in dispatch_orders:
+            items["data"][0][0]["inventory_id"] = DISPATCH_LOT
         header["data"].update(order_id=order, unique_count=int(quantity > 0), total_count=quantity)
         if notified is not None:
             header["data"]["sent_drive_thru"]=notified
@@ -142,18 +180,22 @@ def qualify_custody(instance, browser, prepare_parcel, *, before_pick=None, afte
                     quantity=1, toteCode=tote)
 
     def run_additional_shipments():
-        def spare_status_stock():
-            purchase = write(client, "receiving/purchases", 0, reference="TRAIN-STATUS-FENCE", source="Fictional supplier",
-                             currency="USD", orderedQuantity=2, pendingChargeMinor=None)["entityId"]
-            receipt = write(client, "receiving/deliveries", 1, purchaseId=purchase, catalogId=catalog, quantity=2,
-                            reference="Two identified trains for status timing", itemCostMinor=800,
-                            setContents=FULL_SET)["entityId"]
-            write(client, "receiving/putaway", 2, purchaseId=purchase, deliveryId=receipt, catalogId=catalog,
-                  locationId=first_bin, confirmedLocationCode="PICK-A01", quantity=2, setContents=FULL_SET)
+        nonlocal dispatch_ordered
+        dispatch_positions = seed_dispatch_stock(instance, client, *restock_store, catalog)
+        dispatch_ordered = datetime.now(timezone.utc)
+
         def ship_one(order, prepare, before_single_handoff=None, *, new_quantity=1):
             if new_quantity is not None:
                 submit(order,1,new_quantity)
-            source=current(order)["sources"][0]
+            sources = current(order)["sources"]
+            expected_quantity = new_quantity if new_quantity is not None else 1
+            if (sum(source["quantity"] for source in sources) != expected_quantity
+                or any(source["inventoryId"] != str(DISPATCH_LOT) or source["positionId"] not in dispatch_positions
+                       for source in sources)):
+                demand = client.call(f"marketplace/orders/{order}/customer-demand")
+                raise AssertionError(f"Order {order} needs {expected_quantity} from the dispatch binding, "
+                                     f"got {sources!r}; demand={demand!r}")
+            source=sources[0]
             selection=pick_fields(source,f"TOTE-{order}")
             pick=send(order,request(order,"pick",**selection))
             parcel_id=str(uuid4())
@@ -167,7 +209,7 @@ def qualify_custody(instance, browser, prepare_parcel, *, before_pick=None, afte
             receipt=send(order,handoff)
             assert send(order,handoff)==receipt
             return tracking
-        qualify_additional_shipments(client,ship_one,submit,spare_status_stock)
+        qualify_additional_shipments(client,ship_one,submit)
 
     if additional_only:
         assert qualify_additional_shipments
