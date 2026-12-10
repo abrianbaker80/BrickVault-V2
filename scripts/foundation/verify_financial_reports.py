@@ -306,6 +306,14 @@ def qualify_financial_reports(lab, port, browser_type, run_tests, *, include_rec
             final = report(client,yesterday,today)
             verify_order_export(client,yesterday,today,final)
 
+        # Clear the unattributed supplier amount against the separately marked,
+        # unshipped layer to isolate the gross control from basis coverage.
+        remaining = next(row for row in final["invoiceCandidates"] if row["id"]==freight)
+        last_allocation = {**allocation,"commandId":str(uuid4()),"deliveryId":unknown,
+                           "amountMinor":remaining["residualMinor"],"evidence":"Verified charge for the remaining original carton"}
+        client.call(ALLOCATIONS,"POST",last_allocation)
+        final = report(client,yesterday,today)
+        assert usd_order(final)["missing"]==[]
         original_shares = shares_of(final)
         assert any(key[1]=="discount" for key in original_shares) and any(key[1]=="marketplace-fee" for key in original_shares)
         dated_fee = dict(commandId=str(uuid4()),orderId=ORDER,expectedRevision=revision,kind="other-expense",currency="USD",
@@ -336,7 +344,7 @@ def qualify_financial_reports(lab, port, browser_type, run_tests, *, include_rec
             assert dated_shares[(discount_delta["evidenceId"],"discount",second[0])]==Decimal("0.67")
 
         gross_gap, = [row for row in final["facts"] if row["kind"]=="order-gross-reconciliation" and row["orderRevision"]==2]
-        assert dec(gross_gap["amount"])==5 and "order-gross-reconciliation" in amended["missing"]
+        assert dec(gross_gap["amount"])==5 and amended["missing"]==["order-gross-reconciliation"]
         verify_order_export(client,yesterday,today,final)
         place_order(instance,fixture,version=3,quantity=6,subtotal="117.0000",shipping="2.2500",
                     coupon="0.0000",gross="124.2500",status="READY")
@@ -345,7 +353,7 @@ def qualify_financial_reports(lab, port, browser_type, run_tests, *, include_rec
         client.call(SETTLEMENT,"POST",pass_through)
         final = report(client,yesterday,today)
         confirmed = usd_order(final)
-        assert "order-gross-reconciliation" not in confirmed["missing"]
+        assert confirmed["missing"]==[]
         assert dec(confirmed["knownPassThrough"])==5 and confirmed["knownContribution"]==amended["knownContribution"]
         gross_gap, = [row for row in final["facts"] if row["kind"]=="order-gross-reconciliation" and row["orderRevision"]==2]
         assert dec(gross_gap["amount"])==0 and "documented marketplace-collected pass-through" in gross_gap["evidence"]
