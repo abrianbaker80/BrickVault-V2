@@ -4,7 +4,10 @@ internal sealed record FinancialFact(
     string Kind, string Basis, DateTime OccurredAt, string DateBasis, string? Currency, decimal? Amount,
     Guid EvidenceId, string Evidence, string? ExternalReference = null, string? OrderId = null,
     int? OrderRevision = null, Guid? PurchaseId = null, Guid? DeliveryId = null, Guid? PositionId = null,
-    Guid? ParcelId = null, string? InventoryId = null, Guid? OfferId = null, int? Quantity = null, string? Slots = null);
+    Guid? ParcelId = null, string? InventoryId = null, Guid? OfferId = null, int? Quantity = null, string? Slots = null)
+{
+    internal DateTime? AllocateBefore { get; init; }
+}
 
 internal sealed record FinancialOrderTotal(
     string OrderId, string? Currency, decimal? KnownMerchandise, decimal? KnownSellerRevenue, decimal? KnownDiscount,

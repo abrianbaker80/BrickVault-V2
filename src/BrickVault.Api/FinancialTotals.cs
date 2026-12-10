@@ -86,8 +86,11 @@ internal sealed partial class FinancialReports
                 missing.Add("order-terms");
             if (orderTerms.Any(f => f.Kind == "discount" && f.Amount is not null and not 0 && f.Basis != "realized"))
                 missing.Add("discount-treatment");
+            if (orderTerms.Any(f=>f.Kind=="order-gross-reconciliation" && f.Amount!=0))
+                missing.Add("order-gross-reconciliation");
             if (orderTerms.Any(f => f.Kind.StartsWith("order-",StringComparison.Ordinal) && f.Amount is not null and not 0 &&
-                f.Kind is not ("order-subtotal" or "order-grand-total"))) missing.Add("unclassified-order-charges");
+                f.Kind is not ("order-subtotal" or "order-grand-total" or "order-gross-reconciliation")))
+                missing.Add("unclassified-order-charges");
             if (operating && state?.CrossCurrency==true) missing.Add("cross-currency");
             var refund = amounts.Sum("refund");
             if (operating && !refund.HasValue && state?.LastRefund == "no-refund" && group.Key.Currency is not null) refund = 0;
@@ -130,19 +133,22 @@ internal sealed partial class FinancialReports
         if (shared.Length == 0) return result;
         var movements = await Rows(c, tx, "SELECT "+CustodyColumns+" "+CustodySource+
             " WHERE m.order_id=ANY($1) AND m.shipped AND m.recorded_at<$2", CustodyRow, token, ids, end);
-        var reconciled = commercial.Where(f => f.Kind == "order-line-reconciliation" && f.Amount == 0)
-            .Select(f => (f.OrderId,f.Currency)).ToHashSet();
         var byOrder = movements.Select(row => row.Merchandise!).ToLookup(row => row.OrderId);
+        var reconciliations = commercial.Where(f=>f.Kind=="order-line-reconciliation")
+            .OrderByDescending(f=>f.OccurredAt).ThenByDescending(f=>f.OrderRevision).ToLookup(f=>f.OrderId);
         foreach (var fact in shared)
         {
-            var lines = byOrder[fact.OrderId].ToArray();
+            bool Available(DateTime time) => fact.AllocateBefore is { } cutoff ? time<cutoff : time<=fact.OccurredAt;
+            var lines = byOrder[fact.OrderId].Where(line=>Available(line.OccurredAt)).ToArray();
+            var proof = reconciliations[fact.OrderId].FirstOrDefault(row=>Available(row.OccurredAt));
             var weights = lines.Where(line => line.Amount > 0).GroupBy(line => line.PurchaseId!.Value)
                 .Select(group => new Weight(group.Key, group.Sum(line => line.Amount!.Value)))
                 .OrderBy(weight=>weight.PurchaseId).ToArray();
-            if (fact.Currency is null || !reconciled.Contains((fact.OrderId,fact.Currency)) ||
-                lines.Any(line => !line.Amount.HasValue || line.Currency != fact.Currency) || weights.Length == 0)
+            if (fact.Currency is null || proof is null || proof.Currency!=fact.Currency || proof.Amount!=0 ||
+                lines.Any(line=>line.OccurredAt>proof.OccurredAt || !line.Amount.HasValue || line.Currency!=fact.Currency) ||
+                weights.Length == 0)
             {
-                result.Add(fact with { Basis="unallocated", Evidence="No complete same-currency merchandise allocation" });
+                result.Add(fact with { Basis="unallocated", Evidence="No complete same-currency merchandise reconciliation by the effective evidence cutoff" });
                 continue;
             }
 
@@ -157,7 +163,7 @@ internal sealed partial class FinancialReports
             for (var index=0; index<weights.Length; index++)
             {
                 result.Add(fact with { Basis="allocated", PurchaseId=weights[index].PurchaseId, Amount=amounts[index],
-                    Evidence="Share of reconciled same-currency merchandise sales",
+                    Evidence=$"Share of same-currency merchandise reconciled at {proof.OccurredAt:O}",
                     ExternalReference=fact.EvidenceId.ToString() });
             }
         }

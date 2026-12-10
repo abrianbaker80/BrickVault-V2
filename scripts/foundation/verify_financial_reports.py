@@ -42,6 +42,11 @@ def usd_order(finance):
     return next(row for row in finance["orderTotals"] if row["orderId"] == ORDER and row["currency"] == "USD")
 
 
+def shares_of(finance):
+    return {(row["evidenceId"],row["kind"],row["purchaseId"]):dec(row["amount"])
+            for row in finance["facts"] if row["basis"]=="allocated" and row["orderId"]==ORDER}
+
+
 def record_postage(client, route, parcel):
     shipping = client.call(route+"shipping")
     packed = next(row for row in shipping["parcels"] if row["id"]==parcel)
@@ -98,8 +103,8 @@ def import_order(instance, client, offer):
     return orders
 
 
-def place_order(instance, orders, *, version, quantity, subtotal, shipping, coupon, gross):
-    header,items = demand_sale(orders.financial_ordered_at,quantity=quantity,revision=version)
+def place_order(instance, orders, *, version, quantity, subtotal, shipping, coupon, gross, status="PAID"):
+    header,items = demand_sale(orders.financial_ordered_at,quantity=quantity,revision=version,status=status)
     header["data"].update(order_id=int(ORDER))
     header["data"]["cost"].update(subtotal=subtotal,shipping=shipping,coupon=coupon,grand_total=gross)
     for doc in (header,items): doc["meta"]["simulator_order_id"]=int(ORDER)
@@ -236,8 +241,8 @@ def qualify_financial_reports(lab, port, browser_type, run_tests, *, include_rec
                                )["code"]=="financial_reference_already_recorded"
             receipts.append((cmd,receipt))
 
-        for index,(purchase,delivery,revision) in enumerate(seed_transformations(client)):
-            write(client,"receiving/invoice-components",revision,purchaseId=purchase,
+        for index,(purchase,delivery,transformation_revision) in enumerate(seed_transformations(client)):
+            write(client,"receiving/invoice-components",transformation_revision,purchaseId=purchase,
                   componentKind="freight",amountMinor=101,currency="USD",source="Late charge after part-out inspection")
             snapshot = report(client,today,today)
             original_layer = next(row for row in snapshot["inventory"] if row["deliveryId"]==delivery)
@@ -301,19 +306,49 @@ def qualify_financial_reports(lab, port, browser_type, run_tests, *, include_rec
             final = report(client,yesterday,today)
             verify_order_export(client,yesterday,today,final)
 
-        place_order(instance,fixture,version=2,quantity=6,subtotal="117.00",shipping="2.25",coupon="2.51",gross="116.74")
+        original_shares = shares_of(final)
+        assert any(key[1]=="discount" for key in original_shares) and any(key[1]=="marketplace-fee" for key in original_shares)
+        dated_fee = dict(commandId=str(uuid4()),orderId=ORDER,expectedRevision=revision,kind="other-expense",currency="USD",
+                         effectiveDate=yesterday,externalReference="FIN-BACKDATED",evidence="Fictional pre-handoff debit",amount=0.17)
+        old_cost = client.call(SETTLEMENT,"POST",dated_fee)
+        prior_period = report(client,yesterday,yesterday)
+        assert any(row["evidenceId"]==old_cost["entityId"] and row["basis"]=="unallocated" for row in prior_period["facts"])
+        assert not shares_of(prior_period)
+        place_order(instance,fixture,version=2,quantity=6,subtotal="117.00",shipping="2.25",coupon="0",gross="124.25")
         last_source = source(second[2],1)
         last_pick = custody("pick",**last_source)["entityId"]
         ship(3,[(last_source,last_pick)])
         final = report(client,yesterday,today)
         amended = usd_order(final)
-        assert (dec(amended["knownDiscount"]),dec(amended["knownSellerRevenue"]))==(Decimal("-2.51"),Decimal("119.25"))
+        assert (dec(amended["knownDiscount"]),dec(amended["knownSellerRevenue"]))==(Decimal("0"),Decimal("119.25"))
         revenue_delta, = [row for row in final["facts"] if row["kind"]=="seller-shipping" and row["basis"]=="realized"
                           and row["orderRevision"]==2]
         discount_delta, = [row for row in final["facts"] if row["kind"]=="discount" and row["basis"]=="realized"
                            and row["orderRevision"]==2]
         assert revenue_delta["occurredAt"] == discount_delta["occurredAt"]
-        assert (dec(revenue_delta["amount"]),dec(discount_delta["amount"]))==(Decimal("1.00"),Decimal("-0.50"))
+        assert (dec(revenue_delta["amount"]),dec(discount_delta["amount"]))==(Decimal("1.00"),Decimal("2.01"))
+        tomorrow = (datetime.now(timezone.utc).date()+timedelta(days=1)).isoformat()
+        for after in (final,report(client,yesterday,tomorrow)):
+            dated_shares = shares_of(after)
+            assert {key:dated_shares.get(key) for key in original_shares}==original_shares
+            assert not any(key[0]==old_cost["entityId"] for key in dated_shares)
+            assert dated_shares[(discount_delta["evidenceId"],"discount",first[0])]==Decimal("1.34")
+            assert dated_shares[(discount_delta["evidenceId"],"discount",second[0])]==Decimal("0.67")
+
+        gross_gap, = [row for row in final["facts"] if row["kind"]=="order-gross-reconciliation" and row["orderRevision"]==2]
+        assert dec(gross_gap["amount"])==5 and "order-gross-reconciliation" in amended["missing"]
+        verify_order_export(client,yesterday,today,final)
+        place_order(instance,fixture,version=3,quantity=6,subtotal="117.0000",shipping="2.2500",
+                    coupon="0.0000",gross="124.2500",status="READY")
+        pass_through = dict(commandId=str(uuid4()),orderId=ORDER,expectedRevision=3,kind="pass-through",currency="USD",
+                            effectiveDate=today,externalReference="FIN-MARKETPLACE-TAX",evidence="Fictional statement confirms marketplace tax",amount=5)
+        client.call(SETTLEMENT,"POST",pass_through)
+        final = report(client,yesterday,today)
+        confirmed = usd_order(final)
+        assert "order-gross-reconciliation" not in confirmed["missing"]
+        assert dec(confirmed["knownPassThrough"])==5 and confirmed["knownContribution"]==amended["knownContribution"]
+        gross_gap, = [row for row in final["facts"] if row["kind"]=="order-gross-reconciliation" and row["orderRevision"]==2]
+        assert dec(gross_gap["amount"])==0 and "documented marketplace-collected pass-through" in gross_gap["evidence"]
         verify_order_export(client,yesterday,today,final)
         verify_receipt_export(client,final)
         if include_recovery:

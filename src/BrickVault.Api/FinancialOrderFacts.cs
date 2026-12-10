@@ -90,24 +90,34 @@ internal sealed partial class FinancialReports
                 r.GetDateTime(3), "refund-observed", String(r,4), -Optional<decimal>(r,5), r.GetGuid(0),
                 r.GetString(7), String(r,6), Id(r.GetInt64(1)), r.GetInt32(2)), token, start, end));
         facts.AddRange(await Rows(c, tx, """
-            SELECT id,order_id,revision,effective_date,currency,amount,external_reference,evidence,kind
+            SELECT id,order_id,revision,effective_date,currency,amount,external_reference,evidence,kind,recorded_at
             FROM brickvault.financial_settlement_entries WHERE effective_date >= $1 AND effective_date < $2
             """, r => new FinancialFact(r.GetString(8), r.GetString(8) == "pass-through" ? "pass-through" : "realized",
                 Utc(r.GetFieldValue<DateOnly>(3)), "settlement-effective", r.GetString(4),
                 r.GetDecimal(5) * (Fee(r.GetString(8)) ? -1 : 1), r.GetGuid(0), r.GetString(7),
-                r.GetString(6), Id(r.GetInt64(1)), r.GetInt32(2)), token,
+                r.GetString(6), Id(r.GetInt64(1)), r.GetInt32(2))
+                { AllocateBefore=SettlementAllocationCutoff(r.GetFieldValue<DateOnly>(3),r.GetDateTime(9)) }, token,
                 DateOnly.FromDateTime(start), DateOnly.FromDateTime(end)));
         return facts;
     }
 
+    // Date-only statement evidence can use earlier same-day sales already
+    // witnessed when it was saved, never a subsequent amended handoff.
+    internal static DateTime SettlementAllocationCutoff(DateOnly effectiveDate,DateTime recorded)
+    {
+        var close=Utc(effectiveDate.AddDays(1));
+        return recorded<close ? recorded : close;
+    }
+
     private sealed record Commercial(Guid Id, long Order, int Revision, DateTime At, OrderCost Cost,
-        decimal? PastLines, bool LineCoverage);
+        decimal? PastLines, bool LineCoverage,decimal? PassThroughAtHandoff,decimal? PassThroughAsOf);
 
     private static async Task<List<FinancialFact>> OrderTerms(NpgsqlConnection c, NpgsqlTransaction tx,
         DateTime end,CancellationToken token,long[] orderIds)
     {
         var events = await Rows(c, tx, """
-            SELECT e.id,e.order_id,e.order_revision,e.recorded_at,r.evidence->'cost',comparison.revenue::text,comparison.prices_known
+            SELECT e.id,e.order_id,e.order_revision,e.recorded_at,r.evidence->'cost',comparison.revenue::text,comparison.prices_known,
+                settlement.at_handoff,settlement.as_of
             FROM brickvault.fulfillment_events e
             JOIN brickvault.sim_order_revisions r ON r.order_id=e.order_id AND r.revision=e.order_revision
             CROSS JOIN LATERAL (
@@ -130,10 +140,22 @@ internal sealed partial class FinancialReports
                     coalesce(bool_and(known),false) prices_known
                 FROM lines FULL JOIN amounts USING(inventory_id)
             ) comparison
+            CROSS JOIN LATERAL (
+                SELECT sum(s.amount) FILTER(WHERE s.recorded_at<=e.recorded_at) at_handoff,sum(s.amount) as_of
+                FROM brickvault.financial_settlement_entries s
+                JOIN brickvault.sim_order_revisions witnessed ON witnessed.order_id=s.order_id AND witnessed.revision=s.revision
+                WHERE s.order_id=e.order_id AND s.kind='pass-through' AND s.currency=r.evidence->'cost'->>'currencyCode'
+                    AND s.currency=witnessed.evidence->'cost'->>'currencyCode' AND s.effective_date<($1 AT TIME ZONE 'UTC')::date
+                    AND NOT EXISTS(
+                        SELECT FROM unnest(ARRAY['subtotal','grandTotal','shipping','insurance','etc1','etc2','credit','coupon']) terms(key)
+                        WHERE (witnessed.evidence->'cost'->>terms.key)::numeric
+                            IS DISTINCT FROM (r.evidence->'cost'->>terms.key)::numeric)
+            ) settlement
             WHERE e.kind='handoff' AND e.recorded_at<$1 AND e.order_id=ANY($2) AND comparison.complete
             ORDER BY e.order_id,e.revision
             """, r => new Commercial(r.GetGuid(0), r.GetInt64(1), r.GetInt32(2), r.GetDateTime(3),
-                JsonSerializer.Deserialize<OrderCost>(r.GetString(4),Json)!, Parse(String(r,5)), r.GetBoolean(6)),
+                JsonSerializer.Deserialize<OrderCost>(r.GetString(4),Json)!, Parse(String(r,5)), r.GetBoolean(6),
+                Optional<decimal>(r,7),Optional<decimal>(r,8)),
                 token,end,orderIds);
         var facts = new List<FinancialFact>();
         var recognized = new Dictionary<(long Order,string Kind),(string? Currency,decimal Amount)>();
@@ -175,9 +197,15 @@ internal sealed partial class FinancialReports
             var rest = subtotal + (shipping ?? 0) + (insurance ?? 0) + (other1 ?? 0) + (other2 ?? 0);
             var couponMagnitude = coupon.HasValue ? Math.Abs(coupon.Value) : (decimal?)null;
             var creditMagnitude = credit.HasValue ? Math.Abs(credit.Value) : (decimal?)null;
-            var reconciles = coversLines && gross.HasValue && gross == rest - (couponMagnitude ?? 0) - (creditMagnitude ?? 0);
+            var grossDifference = gross - (rest - (couponMagnitude ?? 0) - (creditMagnitude ?? 0));
+            var coveredByPassThrough = grossDifference is >0 && grossDifference==row.PassThroughAsOf;
+            var reconciles = coversLines && (grossDifference==0 || grossDifference is >0 && grossDifference==row.PassThroughAtHandoff);
             Recognize("discount", reconciles || coupon == 0 ? -couponMagnitude : coupon,reconciles || coupon == 0,
                 reconciles ? "Observed coupon reconciles to line subtotal and order gross" : "Observed coupon; amount included in subtotal or order gross is unresolved");
+            Add("order-gross-reconciliation",coveredByPassThrough ? 0 : grossDifference,"coverage", coveredByPassThrough
+                ? "Observed order gross reconciles with documented marketplace-collected pass-through"
+                : grossDifference==0 ? "Observed order gross agrees with its documented components"
+                : "Observed order gross and documented components leave an unexplained difference");
             Add("order-credit", credit, "observed", "Observed order credit; settlement treatment needs evidence");
             Add("order-insurance", insurance);
             Add("order-other-1", other1);
