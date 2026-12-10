@@ -14,15 +14,15 @@ internal sealed class ManagementExports(NpgsqlDataSource db)
             c.id IS NOT NULL,c.item_type,c.item_number,c.variant,c.color_id,c.color_state,c.condition,c.completeness,
             (o.set_contents & 1) <> 0,(o.set_contents & 2) <> 0,o.unit_price_minor,o.price_scale_verified,
             counts.units,counts.sources,counts.purchases,
-            CASE WHEN price.precision<>'precision-unknown' THEN counts.units::numeric * o.unit_price_minor END,
-            price.precision, CASE WHEN price.precision='precision-unknown' THEN counts.units ELSE 0 END,
+            CASE WHEN price.price_precision<>'precision-unknown' THEN counts.units::numeric * o.unit_price_minor END,
+            price.price_precision, CASE WHEN price.price_precision='precision-unknown' THEN counts.units ELSE 0 END,
             confirmed.unit_price_minor, confirmed.currency,
             confirmed.confirmed_at, confirmed.intent_id, confirmed.attempt_id
         FROM brickvault.offers o LEFT JOIN brickvault.catalog c ON c.id=o.catalog_id
             AND c.revision=o.catalog_revision AND c.license IN ('operator-owned','permitted')
         LEFT JOIN brickvault.current_sim_lot_bindings b ON b.offer_id=o.id
         LEFT JOIN brickvault.pricing_confirmed_prices confirmed ON confirmed.binding_id=b.id
-        CROSS JOIN LATERAL (SELECT brickvault.recorded_money_precision(o.currency,o.unit_price_minor,o.price_scale_verified) precision) price
+        CROSS JOIN LATERAL (SELECT brickvault.recorded_money_precision(o.currency,o.unit_price_minor,o.price_scale_verified) AS price_precision) price
         CROSS JOIN LATERAL (
           SELECT coalesce(sum(a.quantity),0)::bigint units,count(*) sources,count(DISTINCT p.purchase_id) purchases
           FROM brickvault.current_offer_backing a JOIN brickvault.placement_positions p ON p.id=a.placement_id
