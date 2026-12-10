@@ -45,12 +45,12 @@ internal sealed partial class FinancialReports
                 AND (m.item_cost_minor IS NULL OR EXISTS(
                     SELECT FROM brickvault.financial_invoice_components i
                     LEFT JOIN LATERAL (SELECT sum(a.amount_minor) amount FROM brickvault.financial_component_allocations a
-                        WHERE a.component_id=i.id AND a.recorded_at<$2) assigned ON true
-                    WHERE i.purchase_id=m.purchase_id AND i.recorded_at<$2
+                        WHERE a.component_id=i.id AND a.effective_at<$2) assigned ON true
+                    WHERE i.purchase_id=m.purchase_id AND i.effective_at<$2
                     AND (i.amount_minor IS NULL OR i.amount_minor<>coalesce(assigned.amount,0)))
                     OR EXISTS(SELECT FROM brickvault.financial_cost_layers l
                         JOIN brickvault.financial_component_allocations a USING(allocation_id)
-                        WHERE l.delivery_id=m.delivery_id AND l.slot_amount IS NULL AND a.recorded_at<$2))),
+                        WHERE l.delivery_id=m.delivery_id AND l.slot_amount IS NULL AND a.effective_at<$2))),
             EXISTS(SELECT FROM operating o WHERE o.order_id=currencies.order_id AND o.currency IS DISTINCT FROM currencies.currency)
         FROM currencies
         """, r => new FinancialCoverage(Id(r.GetInt64(0)), String(r,1), r.GetBoolean(2), r.GetBoolean(3), String(r,4),

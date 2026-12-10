@@ -13,6 +13,8 @@ const kind = ref<'' | 'freight' | 'fee' | 'discount'>('')
 const known = ref<'' | 'known' | 'unknown'>('')
 const amount = ref('')
 const source = ref('')
+const effectiveDate = ref('')
+const today = () => new Date().toISOString().slice(0,10)
 const issue = ref('')
 const addButton = ref<HTMLButtonElement>()
 const kindSelect = ref<HTMLSelectElement>()
@@ -26,7 +28,7 @@ function total(value: string | null, hasRecords: boolean, legacy: boolean) {
 
 async function open() {
   baseRevision.value = props.purchase.revision
-  kind.value = ''; known.value = ''; amount.value = ''; source.value = ''; issue.value = ''
+  kind.value = ''; known.value = ''; amount.value = ''; source.value = ''; effectiveDate.value = ''; issue.value = ''
   await nextTick()
   kindSelect.value?.focus()
 }
@@ -49,7 +51,8 @@ async function save() {
   }
   const receipt = await props.dispatch({ kind: 'invoice-component', workspaceId: props.workspaceId, body: {
     commandId: crypto.randomUUID(), expectedRevision: baseRevision.value, purchaseId: props.purchase.id,
-    currency: props.purchase.currency, componentKind: kind.value, amountMinor, source: evidence
+    currency: props.purchase.currency, componentKind: kind.value, amountMinor, source: evidence,
+    ...(effectiveDate.value ? { effectiveDate: effectiveDate.value } : {})
   } })
   if (receipt) await close()
 }
@@ -71,7 +74,7 @@ async function save() {
       <li v-for="entry in invoice.components" :key="entry.id">
         <div class="receipt-line-head"><strong>{{ componentNames[entry.componentKind] }}</strong>
           <span>{{ entry.componentKind === 'unclassified' ? receiptCost(entry.amountMinor, purchase.currency) : money(componentValue(entry), purchase.currency) }}</span></div>
-        <small>{{ entry.source }}</small><small>{{ time(entry.recordedAt) }} · Revision {{ entry.revision }}</small>
+        <small>{{ entry.source }}</small><small v-if="entry.effectiveDate">Invoice effective date · {{ entry.effectiveDate }}</small><small>Recorded {{ time(entry.recordedAt) }} · Revision {{ entry.revision }}</small>
       </li>
     </ul>
     <p v-else class="invoice-note">No freight, fees or discounts recorded.</p>
@@ -88,6 +91,8 @@ async function save() {
         <label v-if="known === 'known'" class="span">Amount in {{ purchase.currency }}
           <input v-model="amount" inputmode="decimal" required :aria-describedby="kind === 'discount' ? 'discount-hint' : undefined" /></label>
         <small v-if="known === 'known' && kind === 'discount'" id="discount-hint" class="span">Enter the discount as a positive amount. It reduces the invoice total.</small>
+        <label>Effective invoice date<input v-model="effectiveDate" type="date" min="1900-01-01" :max="today()" aria-describedby="invoice-date-hint"></label>
+        <small class="span" id="invoice-date-hint">Leave blank to use the entry date.</small>
         <label class="span">Document or invoice line<input v-model="source" maxlength="160" required placeholder="e.g. Supplier invoice, line 4" /></label>
       </fieldset>
       <p v-if="stale" role="status" class="warning">This purchase changed. Check its current entries before saving.

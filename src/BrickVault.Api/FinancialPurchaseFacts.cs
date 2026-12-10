@@ -16,27 +16,27 @@ internal sealed partial class FinancialReports
                 r.GetString(4),Receipt(Optional<int>(r,3),r.GetString(4)),r.GetGuid(0),"Original supplier receipt",
                 PurchaseId:r.GetGuid(1),DeliveryId:r.GetGuid(0),Quantity:r.GetInt32(2)), token,start,end);
         facts.AddRange(await Rows(c, tx, """
-            SELECT i.id,i.purchase_id,i.currency,i.component_kind,i.amount_minor,i.source,i.recorded_at
+            SELECT i.id,i.purchase_id,i.currency,i.component_kind,i.amount_minor,i.source,i.effective_at,i.effective_date IS NOT NULL
             FROM brickvault.financial_invoice_components i
-            WHERE i.recorded_at >= $1 AND i.recorded_at < $2
+            WHERE i.effective_at >= $1 AND i.effective_at < $2
             """, r => new FinancialFact("supplier-"+r.GetString(3), "acquisition", r.GetDateTime(6),
-                    "invoice-recorded", r.GetString(2), Receipt(Optional<int>(r,4),r.GetString(2)),
+                    r.GetBoolean(7) ? "invoice-effective-date" : "invoice-recorded", r.GetString(2), Receipt(Optional<int>(r,4),r.GetString(2)),
                     r.GetGuid(0), r.GetString(5),PurchaseId:r.GetGuid(1)),token,start,end));
         facts.AddRange(await Rows(c, tx, """
-            SELECT a.allocation_id,a.component_id,a.purchase_id,a.delivery_id,a.currency,a.amount_minor,a.evidence,a.recorded_at,a.quantity
-            FROM brickvault.financial_component_allocations a WHERE a.recorded_at >= $1 AND a.recorded_at < $2
+            SELECT a.allocation_id,a.component_id,a.purchase_id,a.delivery_id,a.currency,a.amount_minor,a.evidence,a.effective_at,a.quantity
+            FROM brickvault.financial_component_allocations a WHERE a.effective_at >= $1 AND a.effective_at < $2
             """,r=>new FinancialFact("supplier-component-allocation","basis-transfer",r.GetDateTime(7),"invoice-adjustment",
                 r.GetString(4),Receipt(Optional<int>(r,5),r.GetString(4)),r.GetGuid(0),r.GetString(6),r.GetGuid(1).ToString(),
                 PurchaseId:r.GetGuid(2),DeliveryId:r.GetGuid(3),Quantity:r.GetInt32(8)),token,start,end));
         facts.AddRange(await Rows(c, tx, """
-            SELECT i.id,i.purchase_id,i.currency,i.amount_minor-coalesce(assigned.amount,0) residual,i.recorded_at
+            SELECT i.id,i.purchase_id,i.currency,i.amount_minor-coalesce(assigned.amount,0) residual,i.effective_at,i.effective_date IS NOT NULL
             FROM brickvault.financial_invoice_components i LEFT JOIN LATERAL (
                 SELECT sum(a.amount_minor) amount FROM brickvault.financial_component_allocations a
-                WHERE a.component_id=i.id AND a.recorded_at<$2
+                WHERE a.component_id=i.id AND a.effective_at<$2
             ) assigned ON true
-            WHERE i.recorded_at >= $1 AND i.recorded_at < $2
+            WHERE i.effective_at >= $1 AND i.effective_at < $2
               AND (i.amount_minor IS NULL OR i.amount_minor<>coalesce(assigned.amount,0))
-            """,r=>new FinancialFact("supplier-component-unassigned","unallocated",r.GetDateTime(4),"invoice-recorded",
+            """,r=>new FinancialFact("supplier-component-unassigned","unallocated",r.GetDateTime(4),r.GetBoolean(5) ? "invoice-effective-date" : "invoice-recorded",
                 r.GetString(2),Receipt(Optional<long>(r,3),r.GetString(2)),r.GetGuid(0),"Invoice amount awaiting attribution to an original receipt",
                 PurchaseId:r.GetGuid(1)),token,start,end));
         facts.AddRange(await Rows(c, tx, """

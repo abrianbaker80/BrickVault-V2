@@ -343,3 +343,6 @@ def qualify_financial_reports(lab, port, browser_type, run_tests, *, include_rec
             finally:
                 stop(restored)
         print("Signed-in financial reports, partial and mixed FIFO handoff, original-basis return, landed charges, settlement and CSV passed.",flush=True)
+
+    from verify_supplier_dates import qualify_dated_supplier_cost
+    qualify_dated_supplier_cost(lab, port, browser_type)

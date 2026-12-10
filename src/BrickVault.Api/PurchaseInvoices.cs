@@ -14,14 +14,19 @@ internal sealed record InvoiceComponentCommand : PurchaseChange
     public required string Currency { get; init; }
     public required string Source { get; init; }
 
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DateOnly? EffectiveDate { get; init; }
+
     protected override bool Valid() => ValidParent && ExpectedRevision < int.MaxValue &&
         ComponentKind is "freight" or "fee" or "discount" && Money(AmountMinor) &&
-        CurrencyCode(Currency) && Text(Source, 160);
+        CurrencyCode(Currency) && Text(Source, 160) &&
+        (EffectiveDate is not { } date || date.Year >= 1900 && date <= DateOnly.FromDateTime(DateTime.UtcNow));
 }
 
 internal sealed record InvoiceComponentRow(Guid Id, Guid CommandId, Guid CorrelationId, int Revision,
     DateTime RecordedAt, string ComponentKind, int? AmountMinor, string Source,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? AllocatedMinor = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? AllocatedMinor = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateOnly? EffectiveDate = null);
 
 internal sealed record PurchaseInvoice(IReadOnlyList<InvoiceComponentRow> Components, string? KnownNetMinor,
     string? UnappliedMinor, int UnknownReceiptCount, int UnknownComponentCount)
@@ -81,21 +86,21 @@ internal static class PurchaseInvoices
         }
         var rows = await Rows(connection, tx, """
             SELECT i.purchase_id,i.id,i.command_id,c.correlation_id,c.revision,a.occurred_at,
-                i.component_kind,i.amount_minor,i.source,nullif(r.amount_minor-r.residual_minor,0)::integer
+                i.component_kind,i.amount_minor,i.source,nullif(r.amount_minor-r.residual_minor,0)::integer,i.effective_date
             FROM (
-                SELECT purchase_id,id,command_id,component_kind,amount_minor,source FROM brickvault.purchase_invoice_components
+                SELECT purchase_id,id,command_id,component_kind,amount_minor,source,effective_date FROM brickvault.purchase_invoice_components
                 UNION ALL
-                SELECT id,id,command_id,'unclassified',pending_charge_minor,source FROM brickvault.purchases
+                SELECT id,id,command_id,'unclassified',pending_charge_minor,source,NULL::date FROM brickvault.purchases
                 WHERE pending_charge_minor IS NOT NULL
             ) i JOIN brickvault.commands c USING(command_id) JOIN brickvault.audit a USING(command_id)
             JOIN brickvault.financial_invoice_residuals r ON r.id=i.id
             ORDER BY i.purchase_id,c.revision
             """, r => (PurchaseId: r.GetGuid(0), Row: new InvoiceComponentRow(r.GetGuid(1), r.GetGuid(2),
                 r.GetGuid(3), r.GetInt32(4), r.GetDateTime(5), r.GetString(6), Optional<int>(r,7), r.GetString(8),
-                Optional<int>(r,9))), token);
-        if (!allocations && rows.Any(row=>row.Row.AllocatedMinor.HasValue))
+                Optional<int>(r,9),Optional<DateOnly>(r,10))), token);
+        if (!allocations && rows.Any(row=>row.Row.AllocatedMinor.HasValue || row.Row.EffectiveDate.HasValue))
             throw new Fault(426,"invoice_allocation_client_upgrade_required",
-                "Update Workbench to review supplier invoice allocation and unapplied amounts.");
+                "Update Workbench to review supplier invoice dates, allocations and unapplied amounts.");
         return rows.ToLookup(entry => entry.PurchaseId, entry => entry.Row);
     }
 }

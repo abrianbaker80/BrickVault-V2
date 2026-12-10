@@ -72,10 +72,10 @@ internal sealed class Receiving(NpgsqlDataSource db)
                         Nullable(NpgsqlDbType.Integer, p.PendingChargeMinor)),
                     InvoiceComponentCommand i => Query(connection, tx, """
                         INSERT INTO brickvault.purchase_invoice_components
-                            (id,command_id,purchase_id,expected_revision,component_kind,amount_minor,currency,source)
-                        VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+                            (id,command_id,purchase_id,expected_revision,component_kind,amount_minor,currency,source,effective_date)
+                        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
                         """, id, i.CommandId, i.PurchaseId, i.ExpectedRevision, i.ComponentKind,
-                        Nullable(NpgsqlDbType.Integer, i.AmountMinor), i.Currency, i.Source),
+                        Nullable(NpgsqlDbType.Integer, i.AmountMinor), i.Currency, i.Source, Nullable(NpgsqlDbType.Date,i.EffectiveDate)),
                     DeliveryCommand d => Query(connection, tx, """
                         INSERT INTO brickvault.deliveries(id,command_id,purchase_id,reference,quantity,
                             catalog_id,item_cost_minor,set_contents)

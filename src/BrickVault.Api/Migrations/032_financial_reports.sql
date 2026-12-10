@@ -55,26 +55,32 @@ FROM brickvault.deliveries d JOIN brickvault.purchases p ON p.id=d.purchase_id
 JOIN brickvault.audit a ON a.command_id=d.command_id
 WHERE NOT EXISTS (SELECT FROM brickvault.stock_part_out_outputs o WHERE o.delivery_id=d.id);
 
+ALTER TABLE brickvault.purchase_invoice_components ADD COLUMN effective_date date;
+
 CREATE VIEW brickvault.financial_invoice_components AS
 SELECT i.id,i.purchase_id,i.currency,i.component_kind,
     CASE WHEN i.component_kind='discount' THEN -i.amount_minor ELSE i.amount_minor END AS amount_minor,
-    i.source,a.occurred_at AS recorded_at,c.revision
+    i.source,a.occurred_at AS recorded_at,c.revision,i.effective_date,
+    CASE WHEN i.effective_date IS NULL OR i.effective_date=(a.occurred_at AT TIME ZONE 'UTC')::date
+         THEN a.occurred_at ELSE i.effective_date::timestamp AT TIME ZONE 'UTC' END AS effective_at
 FROM brickvault.purchase_invoice_components i JOIN brickvault.audit a USING(command_id) JOIN brickvault.commands c USING(command_id)
 UNION ALL
-SELECT p.id,p.id,p.currency,'unclassified',p.pending_charge_minor,p.source,a.occurred_at,c.revision
+SELECT p.id,p.id,p.currency,'unclassified',p.pending_charge_minor,p.source,a.occurred_at,c.revision,NULL::date,a.occurred_at
 FROM brickvault.purchases p JOIN brickvault.audit a USING(command_id) JOIN brickvault.commands c USING(command_id)
 WHERE p.pending_charge_minor IS NOT NULL;
 
 CREATE VIEW brickvault.financial_component_allocations AS
 SELECT x.id AS allocation_id,x.component_id,s.delivery_id,s.purchase_id,s.currency,s.quantity,
     CASE WHEN i.component_kind='discount' THEN -x.amount_minor ELSE x.amount_minor END AS amount_minor,
-    x.evidence,x.recorded_at
+    x.evidence,x.recorded_at,
+    CASE WHEN i.effective_date IS NULL THEN x.recorded_at
+         ELSE greatest(i.effective_at,s.original_receipt_at) END AS effective_at
 FROM brickvault.financial_invoice_allocations x
 JOIN brickvault.financial_supplier_layers s USING(delivery_id)
 JOIN brickvault.financial_invoice_components i ON i.id=x.component_id
 UNION ALL
 SELECT i.id,i.id,s.delivery_id,s.purchase_id,s.currency,s.quantity,i.amount_minor,'Single complete supplier receipt',
-    greatest(i.recorded_at,s.original_receipt_at)
+    greatest(i.recorded_at,s.original_receipt_at),greatest(i.effective_at,s.original_receipt_at)
 FROM brickvault.financial_invoice_components i JOIN brickvault.financial_supplier_layers s USING(purchase_id)
 WHERE s.quantity=s.ordered_quantity AND s.catalog_id IS NOT NULL AND i.component_kind<>'unclassified'
     AND NOT EXISTS(SELECT FROM brickvault.financial_invoice_allocations x WHERE x.component_id=i.id);
@@ -139,7 +145,7 @@ SELECT p.id AS transformation_id,p.source_delivery_id,l.component_id,l.allocatio
         source.amount::bigint*(p.source_item_cost_minor-coalesce(p.residual_item_cost_minor,0))/p.source_item_cost_minor
         WHEN source.amount=0 THEN 0 END AS residual_minor,
     CASE WHEN coalesce(p.source_item_cost_minor,0)=0 AND source.amount<>0 THEN source.amount END AS unresolved_minor,
-    greatest(a.occurred_at,i.recorded_at) AS effective_at
+    greatest(a.occurred_at,i.effective_at) AS effective_at
 FROM brickvault.stock_part_outs p JOIN brickvault.financial_cost_layers l ON l.delivery_id=p.source_delivery_id
 JOIN brickvault.audit a ON a.command_id=p.command_id JOIN brickvault.financial_component_allocations i ON i.allocation_id=l.allocation_id
 CROSS JOIN LATERAL (
@@ -219,16 +225,16 @@ SELECT m.id,l.component_id,l.allocation_id,m.order_id,m.order_revision,m.purchas
         brickvault.basis_slot_amount(m.basis_slots,l.slot_denominator,l.slot_amount)::bigint AS amount_minor
 FROM brickvault.financial_custody m JOIN brickvault.financial_cost_layers l ON l.delivery_id=m.delivery_id
 JOIN brickvault.financial_component_allocations i ON i.allocation_id=l.allocation_id
-WHERE i.recorded_at<=m.recorded_at
+WHERE i.effective_at<=m.recorded_at
 UNION ALL
 SELECT shipped.id,l.component_id,l.allocation_id,shipped.order_id,shipped.order_revision,shipped.purchase_id,shipped.delivery_id,shipped.position_id,
-    shipped.parcel_id,shipped.inventory_id,shipped.offer_id,shipped.currency,i.recorded_at,balance.slots,
+    shipped.parcel_id,shipped.inventory_id,shipped.offer_id,shipped.currency,i.effective_at,balance.slots,
     -brickvault.basis_slot_amount(balance.slots,l.slot_denominator,l.slot_amount)::bigint
 FROM brickvault.financial_custody shipped JOIN brickvault.financial_cost_layers l ON l.delivery_id=shipped.delivery_id
 JOIN brickvault.financial_component_allocations i ON i.allocation_id=l.allocation_id
 CROSS JOIN LATERAL (
     SELECT shipped.basis_slots-coalesce(range_agg(ret.basis_slots),'{}'::int4multirange) AS slots
     FROM brickvault.financial_custody ret
-    WHERE ret.pick_id=shipped.pick_id AND ret.parcel_id=shipped.parcel_id AND NOT ret.shipped AND ret.recorded_at<i.recorded_at
+    WHERE ret.pick_id=shipped.pick_id AND ret.parcel_id=shipped.parcel_id AND NOT ret.shipped AND ret.recorded_at<i.effective_at
 ) balance
-WHERE shipped.shipped AND i.recorded_at>shipped.recorded_at AND NOT isempty(balance.slots);
+WHERE shipped.shipped AND i.effective_at>shipped.recorded_at AND NOT isempty(balance.slots);
