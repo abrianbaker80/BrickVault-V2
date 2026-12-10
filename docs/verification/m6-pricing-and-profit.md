@@ -16,6 +16,8 @@ Identifiable units carry the cost of their source receipt at carrier handoff. Wh
 
 A late supplier charge or discount has a dated record of its own. For example, if four of ten identical units have shipped, an additional ten dollars of freight assigns four dollars to sold cost and six dollars to remaining stock. Purchase shares of shared order fees and discounts follow merchandise sales within the same currency. Review unmatched entries and unclassified charges before treating a result as complete. [Cost decisions](../architecture/DECISIONS.md)
 
+For a supplier charge covering several receipts, open **Profitability → Purchases → Assign supplier invoice costs**. Select the invoice component and the affected original receipt, enter the portion supported by the invoice, and record the evidence. Each assignment reduces the unassigned balance. An unresolved portion stays visible for review.
+
 **Inventory** shows remaining receipt basis and estimated asking value at the current snapshot time. The report date range selects financial activity by its stated event date.
 
 ## Reconcile a CSV
@@ -30,7 +32,7 @@ Open **Data exports** and select the required records.
 | Bin positions | One occupied physical position | Trace the bin, receipt, backing, holds, reservations and quarantine. Some columns refer to the same units. |
 | Order financials | One order and currency with activity during the chosen dates | Open that order and date range in Profitability. An incomplete order has a missing-evidence field and an empty realized-profit cell. |
 
-Use `detail` rows for analysis. For each currency, sum each additive column and compare it with its `known_total`. Count empty detail cells and compare with `missing_count`. Zero is a recorded number. An empty amount means the file has no numeric value for that field. Unit prices and IDs have no sum. A file with no records contains controls showing a zero row count. Stock monetary columns ending in `_minor` use integer minor units. For the row currency, `currency_minor_digits` gives the number of decimal places. For example, 1250 minor units with two decimal places means 12.50. A simulator price carries its own confirmed currency. Order financial amounts use decimal currency units.
+Use `detail` rows for analysis. For each currency, sum each additive column and compare it with its `known_total`. Count empty detail cells and compare with `missing_count`. Zero is a recorded number. An empty amount means the file has no numeric value for that field. Unit prices and IDs have no sum. A file with no records contains controls showing a zero row count. Stock monetary columns ending in `_minor` use integer minor units. For an older receipt whose browser used a different currency precision, compare the recorded integer with the original supplier document before relying on its valuation. For the row currency, `currency_minor_digits` gives the number of decimal places. For example, 1250 minor units with two decimal places means 12.50. A simulator price carries its own confirmed currency. Order financial amounts use decimal currency units.
 
 Stock exports retain the local identifiers and quantities if the catalog revision changes or its rights restrict export. In that case `catalog_details_available` is false and the catalog description fields stay empty.
 
