@@ -1,12 +1,14 @@
 """Signed-in pricing qualification against an isolated, pinned loopback store."""
 
 from copy import deepcopy
+from datetime import datetime, timedelta, timezone
 import json
 from time import monotonic, sleep
 from uuid import uuid4
 
 from instance import Instance
 from inventory_simulator import PATH
+from marketplace_recovery import retained_state
 from publication_simulator import PublicationStore
 from recovery import activate, backup, restore
 from runtime import start, stop
@@ -14,6 +16,7 @@ from verify_customer_demand import write
 from verify_focused import isolated_instance
 from verify_lot_ownership import LOTS, command, selection, signed_in
 from verify_market_observations import observe
+from verify_marketplace_admission import USAGE
 from verify_pooled_offers import CAPABILITIES, FULL_SET
 from verify_publication import PAGE as PUBLICATION, operator, poll, resolve, simulator, submit, writes
 from verify_publication_restore import denied
@@ -242,7 +245,18 @@ def restart_partial(instance, client, browser, store, fixtures, batch, port):
     return client
 
 
-def check_restored(instance, client, browser, store, port, lab, first, locked, batch):
+def activate_pricing_point(instance, archive):
+    manifest = backup(instance, archive)
+    identity = archive.parent / (instance.config["id"] + ".agekey")
+    target = "bv_m2_restored_pricing"
+    restored = restore(instance, archive, identity, target)
+    assert restored["facts"] == manifest["facts"]
+    stop(instance)
+    activate(instance, target)
+    return Instance(instance.path)
+
+
+def check_interrupted_restore(instance, client, browser, store, port, lab, first, locked, batch):
     operator(instance, "disable-publication")
     instance = Instance(instance.path)
     control = history(client, locked)["lot"]["control"]
@@ -254,17 +268,11 @@ def check_restored(instance, client, browser, store, port, lab, first, locked, b
     reserve = preview(client, first)
     prior = preview(client, locked)
     queued = send(client, reserve)
-    path = lab / "pricing-keys" / "pricing-point.age"
-    manifest = backup(instance, path)
-    identity = path.parent / (instance.config["id"] + ".agekey")
-    target = "bv_m2_restored_pricing"
-    restored = restore(instance, path, identity, target)
-    assert restored["facts"] == manifest["facts"]
+    interruption = datetime.fromisoformat(json.loads(retained_state(instance))["latestUnsettled"])
+    hold_until = interruption + timedelta(hours=24)
     prior_rows = batch_rows(client, batch)
-    before_count = len(writes(store))
-    stop(instance)
-    activate(instance, target)
-    recovered = Instance(instance.path)
+    before_requests = len(store.requests)
+    recovered = activate_pricing_point(instance, lab / "pricing-keys" / "pricing-point.age")
     try:
         start(recovered)
         signed = signed_in(browser, recovered)
@@ -278,14 +286,58 @@ def check_restored(instance, client, browser, store, port, lab, first, locked, b
         denied(recovered, "configure-publication", "--simulator-port", str(port))
         body = {"commandId": new_id(), "token": prior["token"], "reason": "Check restored batch authority"}
         assert signed.call(f"{PRICING}/batches/{prior['id']}/send", "POST", body, expected=409)["code"] == "pricing_selection_changed"
-        operator(recovered, "qualify-restored-publisher", "--simulator-port", str(port),
-                 "--prior-publisher-stopped", "--reason", "Inspected fictional store and drained its prior publisher")
+        usage = signed.call(USAGE)
+        assert datetime.fromisoformat(usage["cooldownUntil"]) == hold_until > datetime.now(timezone.utc)
+        assert usage["recoveryReadRequired"] and not usage["policyConfirmationRequired"]
+        denied(recovered, "qualify-restored-publisher", "--simulator-port", str(port),
+               "--prior-publisher-stopped", "--reason", "Review the carried interrupted simulator request")
         row = batch_rows(signed, reserve)[first["binding"]]
-        assert row["intentId"] == queued["lines"][0]["intentId"] and row["state"] == "superseded"
-        assert row["reason"] == "retired_after_restore" and row["confirmation"] is None
-        assert len(writes(store)) == before_count
+        assert row["intentId"] == queued["lines"][0]["intentId"] and row["state"] == "queued"
+        assert row["confirmation"] is None
+        assert len(store.requests) == before_requests
+        assert json.loads(operator(recovered, "status"))["publication"]["status"] == "restore-review"
     finally:
         stop(recovered)
+    print("Pricing restore carried the interrupted-call hold and kept the original queue fenced.", flush=True)
+
+
+def check_clear_admission_restore(lab, port, browser):
+    # Exercise retirement on an independent recovery point with a fully settled admission ledger.
+    store = PricingStore()
+    label = "pricing-clear-admission"
+    with simulator(store) as local, isolated_instance(lab, label, port) as instance:
+        client = signed_in(browser, instance)
+        lot = seed_lot(client, "RESTORE")
+        creation, _ = submit(client, lot["offer"], "create", targetQuantity=2, terms={"description": "Inspected fictional stock"})
+        operator(instance, "configure-publication", "--simulator-port", str(local))
+        link_listed(client, lot, creation)
+        operator(instance, "disable-publication")
+        instance = Instance(instance.path)
+        assert json.loads(retained_state(instance))["latestUnsettled"] is None
+        change_controls(client, lot, 0, override=325)
+        reserve = preview(client, lot)
+        queued = send(client, reserve)
+        before_count = len(writes(store))
+        recovered = activate_pricing_point(instance, lab / (label + "-keys") / "pricing-point.age")
+        try:
+            start(recovered)
+            signed = signed_in(browser, recovered)
+            usage = signed.call(USAGE)
+            assert usage["cooldownUntil"] is None and not usage["policyConfirmationRequired"]
+            assert batch_rows(signed, reserve)[lot["binding"]]["state"] == "queued"
+            denied(recovered, "configure-publication", "--simulator-port", str(local))
+            operator(recovered, "qualify-restored-publisher", "--simulator-port", str(local),
+                     "--prior-publisher-stopped", "--reason", "Inspected fictional store and drained its prior publisher")
+            row = batch_rows(signed, reserve)[lot["binding"]]
+            assert row["intentId"] == queued["lines"][0]["intentId"] and row["state"] == "superseded"
+            assert row["reason"] == "retired_after_restore" and row["confirmation"] is None
+            proof = Instance(recovered.path).config["publicationRecovery"]["proof"]
+            assert proof["retired"] == 1 and proof["receivedWrites"] == before_count and proof["storeId"] == store.store_id
+            assert len(writes(store)) == before_count
+            assert json.loads(operator(recovered, "status"))["publication"]["status"] == "disabled"
+        finally:
+            stop(recovered)
+    print("Pricing restore with a settled admission ledger retired its old authorization without a store write.", flush=True)
 
 
 def verify_confirmed_export(client, rows, fixtures):
@@ -352,5 +404,7 @@ def qualify_pricing(lab, port, browser, run_tests, *, include_recovery=False, in
         if run_tests:
             run_tests(instance, "pricing")
         if include_recovery:
-            check_restored(instance, client, browser, store, local, lab, first, locked, selected)
+            check_interrupted_restore(instance, client, browser, store, local, lab, first, locked, selected)
+    if include_recovery:
+        check_clear_admission_restore(lab, port, browser)
     print("Pricing verified over signed-in HTTPS, pinned guide/readback, exact selection, locked and moved lots, partial restart and currency scaling.", flush=True)
