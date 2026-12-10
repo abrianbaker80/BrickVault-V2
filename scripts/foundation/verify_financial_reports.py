@@ -10,7 +10,6 @@ from order_simulator import SimulatedOrders, demand_sale
 from publication_simulator import PublicationStore
 from verify_customer_demand import seed_catalog, write
 from verify_fulfillment_custody import after_admission_busy, discovery_was_busy
-from verify_fulfillment_shipping import prepare_parcel
 from verify_lot_ownership import LOTS, command, selection, signed_in
 from verify_market_observations import observe
 from verify_order_discovery import scan
@@ -41,6 +40,16 @@ def report(client, start, end):
 
 def usd_order(finance):
     return next(row for row in finance["orderTotals"] if row["orderId"] == ORDER and row["currency"] == "USD")
+
+
+def record_postage(client, route, parcel):
+    shipping = client.call(route+"shipping")
+    packed = next(row for row in shipping["parcels"] if row["id"]==parcel)
+    body = dict(commandId=str(uuid4()),orderId=ORDER,expectedRevision=shipping["revision"],parcelId=parcel,
+                expectedPackVersion=packed["packVersion"],expectedAddressReviewId=shipping["addressReviewId"],
+                destinationConfirmed=True,existingPostageId=None,carrier="Training Carrier",service="Tracked parcel",
+                purchaseReference="FIN-"+parcel,currency="USD",actualCost=4.875,trackingNumber="TRAIN-"+parcel,labelPdf=None)
+    return client.call("fulfillment/postage","POST",body)
 
 
 def seed_purchases(client):
@@ -159,7 +168,7 @@ def qualify_financial_reports(lab, port, browser_type, run_tests, *, include_rec
                 custody("pack",**row,pickId=pick_id,parcelId=parcel,parcelLabel=label)
             assert all(row["kind"]!="cost-of-goods" or row["parcelId"]!=parcel
                        for row in report(client,today,today)["facts"])
-            prepare_parcel(client,ORDER,parcel)
+            record_postage(client,route,parcel)
             custody("handoff",parcelId=parcel,parcelLabel=label,toteCode="FINANCE-TOTE",reason="Fictional carrier collection",
                     evidence="Witnessed scanned parcel leave the shelf")
             return parcel,label
@@ -260,6 +269,9 @@ def qualify_financial_reports(lab, port, browser_type, run_tests, *, include_rec
         assert next(row for row in final["invoiceCandidates"] if row["id"]==freight)["residualMinor"]==101
         control = [row for row in final["facts"] if row["basis"]=="allocated" and row["kind"]=="marketplace-fee"]
         assert len(control)==2 and sum(dec(row["amount"]) for row in control)==Decimal("-1.03")
+        shares = {row["purchaseId"]:dec(row["amount"]) for row in control}
+        assert shares[first[0]] in (Decimal("-0.82"),Decimal("-0.83"))
+        assert shares[second[0]] in (Decimal("-0.20"),Decimal("-0.21"))
         assert report(client,yesterday,yesterday)["orderTotals"]==[]
         verify_order_export(client,yesterday,today,final)
 

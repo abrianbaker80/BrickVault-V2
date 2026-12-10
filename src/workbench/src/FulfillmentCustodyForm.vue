@@ -117,6 +117,7 @@ function confirm() {
       <p v-if="subject?.variantDetails">{{ subject.variantDetails }}</p>
       <p v-if="handoff">Parcel {{ handoff.label }} · {{ handoff.packedQuantity }} packed · tote {{ handoff.toteCode }}</p>
       <p v-if="target.action === 'substitution'">Record the proposed item and buyer evidence. Picking a replacement requires an accepted order change and a matching reservation.</p>
+      <p v-if="target.action === 'pick' && mixed">For the selected lot and bin, pick from the first eligible receipt in the list.</p>
       <p v-if="target.action === 'return'">Record the condition you actually received. The returned units stay in quarantine for inspection.</p>
       <p v-if="target.action === 'inspect'">Release units after checking their condition, completeness and listed accessories against the original order. Keep any mismatch in quarantine.</p>
       <p v-if="target.action === 'recover'">Inspect units released by the order amendment or cancellation and confirm their physical destination.</p>

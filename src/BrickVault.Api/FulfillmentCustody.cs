@@ -42,7 +42,9 @@ internal sealed partial class FulfillmentCustody(NpgsqlDataSource db)
               s.delivery_id,s.purchase_id,s.catalog_id,s.catalog_revision,s.item_name,least(s.quantity,
               coalesce((SELECT sum(e.short_delta) FROM brickvault.fulfillment_events e
                 WHERE e.order_id=s.order_id AND e.inventory_id=s.inventory_id AND e.position_id=s.position_id),0))::integer,s.variant_details
-            FROM brickvault.fulfillment_pick_plan s WHERE s.order_id=$1 ORDER BY s.bin_code COLLATE "C",s.inventory_id,s.position_id
+            FROM brickvault.fulfillment_pick_plan s JOIN brickvault.financial_receipt_fifo receipt ON receipt.delivery_id=s.delivery_id
+            WHERE s.order_id=$1
+            ORDER BY s.bin_code COLLATE "C",s.inventory_id,receipt.acquired_at,s.delivery_id,s.position_id
             """,r=>new FulfillmentPickSource(Decimal(r.GetInt64(0)),r.GetGuid(1),r.GetGuid(2),r.GetString(3),r.GetString(4),
                 r.GetInt32(5),r.GetString(6),r.GetInt32(7),r.GetGuid(8),r.GetGuid(9),r.GetGuid(10),r.GetInt32(11),r.GetString(12),r.GetInt32(13),r.GetString(14)),token,id);
         var balances=await Balances(c,tx,id,token);
