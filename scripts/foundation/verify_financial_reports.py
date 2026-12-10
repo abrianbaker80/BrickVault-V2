@@ -57,14 +57,14 @@ def record_postage(client, route, parcel):
     return client.call("fulfillment/postage","POST",body)
 
 
-def seed_purchases(client):
+def seed_purchases(client, first_units=4):
     catalog = seed_catalog(client)
     location = write(client,"locations",0,code="FINANCE-MIXED",name="Fictional mixed shelf")["entityId"]
     other = write(client,"locations",0,code="FINANCE-UNKNOWN",name="Fictional separately marked shelf")["entityId"]
     purchases = []
-    for name, basis, count in (("First",1001,4),("Second",0,2)):
+    for name, basis, count, ordered in (("First",1001,first_units,first_units),("Second",0,2,4)):
         purchase = write(client,"receiving/purchases",0,reference=f"FIN-{name}",source="Fictional supplier",
-                         currency="USD",orderedQuantity=4,pendingChargeMinor=None)["entityId"]
+                         currency="USD",orderedQuantity=ordered,pendingChargeMinor=None)["entityId"]
         delivery = write(client,"receiving/deliveries",1,purchaseId=purchase,catalogId=catalog,quantity=count,
                          reference=f"Original receipt {name}",itemCostMinor=basis,setContents=FULL_SET)["entityId"]
         position = write(client,"receiving/putaway",2,purchaseId=purchase,deliveryId=delivery,catalogId=catalog,

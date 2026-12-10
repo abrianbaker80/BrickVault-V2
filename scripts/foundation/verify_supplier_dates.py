@@ -14,7 +14,7 @@ from verify_pooled_offers import CAPABILITIES, CURRENT
 def qualify_dated_supplier_cost(lab, port, browser_type):
     with isolated_instance(lab, "dated-supplier-invoice", port) as instance:
         client = signed_in(browser_type, instance)
-        (first, _), _, offer = seed_purchases(client)
+        (first, second), _, offer = seed_purchases(client, first_units=10)
         import_order(instance, client, offer)
         route = f"fulfillment/orders/{ORDER}/"
         def custody(action, **fields):
@@ -25,7 +25,7 @@ def qualify_dated_supplier_cost(lab, port, browser_type):
             })
         source = next(row for row in client.call(route+"custody")["sources"] if row["positionId"] == first[2])
         pick = {key: source[key] for key in ("positionId", "inventoryId", "binCode", "itemNumber", "colorId", "condition")}
-        pick.update(quantity=2, toteCode="DATED-INVOICE")
+        pick.update(quantity=4, toteCode="DATED-INVOICE")
         picked = custody("pick", **pick)["entityId"]
         parcel = str(uuid4())
         custody("pack", **pick, pickId=picked, parcelId=parcel, parcelLabel="DATED-PARCEL")
@@ -66,8 +66,20 @@ def qualify_dated_supplier_cost(lab, port, browser_type):
         cost, = [fact for fact in due["facts"] if fact["kind"]=="landed-cost-adjustment"]
         remaining = next(row for row in due["inventory"] if row["deliveryId"]==first[1])
         assert freight["dateBasis"]=="invoice-effective-date" and dec(freight["amount"])==Decimal("10")
-        assert cost["dateBasis"]=="invoice-adjustment" and dec(cost["amount"])==Decimal("-5")
-        assert dec(remaining["remainingLandedAdjustment"])==Decimal("5")
+        assert cost["dateBasis"]=="invoice-adjustment" and dec(cost["amount"])==Decimal("-4")
+        assert dec(remaining["remainingLandedAdjustment"])==Decimal("6")
         verify_order_export(client,invoice_day,invoice_day,due)
         assert not any(fact["kind"]=="landed-cost-adjustment" for fact in report(client,today,today)["facts"])
+        split = next(row for row in client.call(CURRENT,headers=headers)["purchases"] if row["id"]==second[0])
+        discount = {**entry,"commandId":str(uuid4()),"purchaseId":second[0],"expectedRevision":split["revision"],
+                    "componentKind":"discount","amountMinor":600,"source":"Credit for two documented cartons"}
+        credit = client.call(path,"POST",discount)
+        assignment = dict(commandId=str(uuid4()),componentId=credit["entityId"],deliveryId=second[1],
+                          expectedPurchaseRevision=credit["revision"],amountMinor=200,evidence="Two dollars for the marked carton")
+        client.call("financials/invoice-allocations","POST",assignment)
+        due = report(client,invoice_day,invoice_day)
+        assigned, = [f for f in due["facts"] if f["kind"]=="supplier-component-allocation" and f["purchaseId"]==second[0]]
+        unassigned, = [f for f in due["facts"] if f["kind"]=="supplier-component-unassigned" and f["purchaseId"]==second[0]]
+        assert assigned["deliveryId"]==second[1] and dec(assigned["amount"])==Decimal("-2")
+        assert dec(unassigned["amount"])==Decimal("-4")
         print("Backdated supplier invoice reconciled to its original shipment slots, UTC period and audit time.", flush=True)
