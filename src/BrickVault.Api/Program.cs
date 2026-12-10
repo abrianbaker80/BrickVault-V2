@@ -364,13 +364,16 @@ try
     api.MapPost("/marketplace/lot-ownership/resolve", (HttpContext c, CancellationToken ct) => Save<ResolveSimOrderLotCommand>(c, lotOwnership.Resolve, ct));
     api.MapGet("/marketplace/orders/{orderId}/customer-demand", (string orderId, CancellationToken ct) => customerDemand.Get(orderId, ct));
     api.MapPost("/marketplace/customer-demand/release-hold", (HttpContext c, CancellationToken ct) => Save<ReleaseCustomerDemandHoldCommand>(c, customerDemand.ReleaseHold, ct));
-    api.MapGet("/receiving", (CancellationToken ct) => receiving.LegacySnapshot(ct)).WithSetDetails().WithOfferPrices();
+    api.MapGet("/receiving", (HttpContext c, CancellationToken ct) =>
+        receiving.LegacySnapshot(ct, ReceiptPrecision.Negotiate(c))).WithSetDetails().WithOfferPrices();
     api.MapGet("/receiving/offers/{offerId:guid}/target-preview", offerTargets.Get);
     api.MapGet("/receiving/current", async (HttpContext c, CancellationToken ct) =>
         c.Request.Query["losses"] == "true"
             ? (object)await receiving.LossSnapshot(ct, c.Request.Query["quarantine"] == "true", c.Request.Query["recoveries"] == "true",
-                c.Request.Query["partOuts"] == "true", PooledOffers.Supported(c.Request, receiving: true), PurchaseInvoices.Negotiate(c))
-            : await receiving.CurrentSnapshot(c.Request.Query["holds"] == "true", ct)).WithSetDetails().WithPoolProof(receiving: true).WithOfferPrices().WithFulfillmentStock();
+                c.Request.Query["partOuts"] == "true", PooledOffers.Supported(c.Request, receiving: true), PurchaseInvoices.Negotiate(c),
+                PurchaseInvoices.NegotiateAllocation(c), ReceiptPrecision.Negotiate(c))
+            : await receiving.CurrentSnapshot(c.Request.Query["holds"] == "true", ct, ReceiptPrecision.Negotiate(c)))
+        .WithSetDetails().WithPoolProof(receiving: true).WithOfferPrices().WithFulfillmentStock();
     api.MapGet("/receiving/bins/{locationId:guid}/positions/{positionId:guid}/holds",
         (Guid locationId, Guid positionId, Guid? after, int? limit, Guid? commandId, bool? quarantine, bool? buyerDemand, CancellationToken ct) =>
             holds.Snapshot(locationId, positionId, after, limit ?? 25, ct, commandId, quarantine == true, buyerDemand == true));
@@ -401,12 +404,13 @@ try
     api.MapPost("/receiving/part-outs", (HttpContext c, CancellationToken ct) =>
         Save<StockPartOutCommand>(c, stockPartOuts.Save, ct, TransferCommand.MaxRequestBodyBytes));
     api.MapGet("/inventory/positions/{positionId:guid}/part-out-review",
-        (Guid positionId, int? quantity, Guid? after, int? limit, CancellationToken ct) =>
-            stockPartOuts.Review(positionId, quantity ?? 1, after, limit ?? 25, ct)).WithSetDetails().WithBuyerStock();
+        (Guid positionId, int? quantity, Guid? after, int? limit, HttpContext c, CancellationToken ct) =>
+            stockPartOuts.Review(positionId, quantity ?? 1, after, limit ?? 25, ct, ReceiptPrecision.Negotiate(c))).WithSetDetails().WithBuyerStock();
     api.MapGet("/inventory/positions/{positionId:guid}/part-out-receipt",
         (Guid positionId, Guid? partOutId, Guid? commandId, string? outputAfter, int? outputLimit, string? residualAfter,
-            int? residualLimit, CancellationToken ct) =>
-            stockPartOuts.Evidence(positionId, partOutId, commandId, outputAfter, outputLimit ?? 25, residualAfter, residualLimit ?? 25, ct)).WithSetDetails();
+            int? residualLimit, HttpContext c, CancellationToken ct) =>
+            stockPartOuts.Evidence(positionId, partOutId, commandId, outputAfter, outputLimit ?? 25, residualAfter, residualLimit ?? 25, ct,
+                ReceiptPrecision.Negotiate(c))).WithSetDetails();
     api.MapPost("/receiving/stock-loss-recoveries", (HttpContext c, CancellationToken ct) =>
         Save<StockLossRecoveryCommand>(c, recoverLoss.Save, ct, TransferCommand.MaxRequestBodyBytes));
     api.MapGet("/receiving/bins/{locationId:guid}/positions/{positionId:guid}/posted-loss/{postingId:guid}/recovery-review",
@@ -426,9 +430,10 @@ try
                 BuyerStockProjection.Supported(c.Request), buyerAfter)).WithSetDetails().WithFulfillmentStock();
     api.MapGet("/inventory/receipt-lots/{deliveryId:guid}",
         (Guid deliveryId, string? positionAfter, string? eventAfter, int? positionLimit, int? eventLimit,
-            bool? withdrawals, bool? quarantine, bool? closures, bool? recoveries, bool? partOuts, bool? buyerDemand, CancellationToken ct) =>
+            bool? withdrawals, bool? quarantine, bool? closures, bool? recoveries, bool? partOuts, bool? buyerDemand, HttpContext c, CancellationToken ct) =>
             receiptLots.Read(deliveryId, positionAfter, eventAfter, positionLimit ?? 25, eventLimit ?? 25, ct,
-                withdrawals == true, quarantine == true, closures == true, recoveries == true, partOuts == true, buyerDemand == true)).WithSetDetails().WithFulfillmentStock();
+                withdrawals == true, quarantine == true, closures == true, recoveries == true, partOuts == true, buyerDemand == true,
+                ReceiptPrecision.Negotiate(c))).WithSetDetails().WithFulfillmentStock();
     api.MapGet("/inventory/positions/{positionId:guid}/quarantine",
         (Guid positionId, Guid? after, int? limit, bool? lossAttribution, bool? recoveries, bool? partOuts, CancellationToken ct) =>
             quarantines.Snapshot(positionId, after, limit ?? 25, ct, lossAttribution == true, recoveries == true, partOuts == true)).WithSetDetails().WithBuyerStock();
@@ -454,9 +459,12 @@ try
         (Guid locationId, bool? quarantine, CancellationToken ct) => bins.Movements(locationId, ct, quarantine == true)).WithSetDetails().WithOfferPrices();
     api.MapPost("/receiving/transfers", (HttpContext c, CancellationToken ct) =>
         Save<TransferCommand>(c, transfers.Save, ct, TransferCommand.MaxRequestBodyBytes));
-    api.MapPost("/receiving/purchases", (HttpContext c, CancellationToken ct) => Save<PurchaseCommand>(c, receiving.Save, ct));
-    api.MapPost("/receiving/invoice-components", (HttpContext c, CancellationToken ct) => Save<InvoiceComponentCommand>(c, receiving.Save, ct));
-    api.MapPost("/receiving/deliveries", (HttpContext c, CancellationToken ct) => Save<DeliveryCommand>(c, receiving.Save, ct));
+    api.MapPost("/receiving/purchases", (HttpContext c, CancellationToken ct) => Save<PurchaseCommand>(c,
+        (request, correlation, token) => receiving.Save(request, correlation, token, OfferPriceScale.Supported(c.Request.Headers)), ct));
+    api.MapPost("/receiving/invoice-components", (HttpContext c, CancellationToken ct) => Save<InvoiceComponentCommand>(c,
+        (request, correlation, token) => receiving.Save(request, correlation, token, OfferPriceScale.Supported(c.Request.Headers)), ct));
+    api.MapPost("/receiving/deliveries", (HttpContext c, CancellationToken ct) => Save<DeliveryCommand>(c,
+        (request, correlation, token) => receiving.Save(request, correlation, token, OfferPriceScale.Supported(c.Request.Headers)), ct));
     api.MapPost("/receiving/putaway", (HttpContext c, CancellationToken ct) => Save<PutawayCommand>(c, receiving.Save, ct));
     api.MapPost("/receiving/offers", (HttpContext c, CancellationToken ct) => Save<OfferCommand>(c,
         (request, correlation, token) => receiving.Save(request, correlation, token, OfferPriceScale.Supported(c.Request.Headers)), ct));
@@ -498,6 +506,23 @@ try
         if (!supportsContents && diagnostic.Kind is "set-inspection" or PooledOfferConfirmation.Unapplied) throw SetContentsContract.Upgrade();
         if (!supportsInvoices && diagnostic.Kind == "invoice-component") throw PurchaseInvoices.Upgrade();
         return diagnostic;
+    });
+    PricingRoutes.Map(api, new Pricing(db));
+    FinancialRoutes.Map(api, new FinancialReports(db),
+        (context, write, ct) => Save(context, write, ct), (context, write, ct) => Save(context, write, ct),
+        (context, write, ct) => Save(context, write, ct));
+    var managementExports = new ManagementExports(db);
+    api.MapGet("/financial-exports/{scope}", (string scope, Guid? workspaceId, DateOnly? from, DateOnly? through,
+        HttpContext http, CancellationToken ct) =>
+    {
+        var session = (Session)http.Items[typeof(Session)]!;
+        if (workspaceId != session.WorkspaceId)
+            throw new Fault(409,"workspace_mismatch","Open the export from its original workspace.");
+        if (http.Request.Headers.ContainsKey("X-Workspace-Id")) session.RequireWorkspace(http.Request.Headers);
+        foreach (var field in http.Request.Query)
+            if (field.Value.Count != 1 || field.Key is not ("workspaceId" or "from" or "through"))
+                throw new Fault(400,"invalid_export_scope","Use the export controls to select the scope and dates.");
+        return managementExports.Download(scope,from,through,ct);
     });
     api.MapGet("/export", async (HttpContext c, CancellationToken ct) =>
     {

@@ -74,7 +74,7 @@ class Browser:
             ),
         )
 
-    def call(self, path, method="GET", data=None, headers=None, expected=200, *, price_scale=True):
+    def call(self, path, method="GET", data=None, headers=None, expected=200, *, price_scale=True, receipt_precision=True):
         h = {"Accept": "application/json"}
         if method != "GET":
             h["Origin"] = self.s.origin
@@ -83,6 +83,8 @@ class Browser:
             h["X-Workspace-Id"] = self.lineage
             if price_scale:
                 h["X-BrickVault-Price-Scale"] = "1"
+                if receipt_precision:
+                    h["X-BrickVault-Receipt-Precision"] = "1"
         if data is not None:
             h["Content-Type"] = "application/json"
         req = urllib.request.Request(
@@ -390,13 +392,24 @@ def migration_test(s):
             and s.sql("SELECT to_regclass('brickvault.sim_marketplace_policy') IS NULL", db) == "t"
             and s.sql(inspect, db) == expected, "A failed admission migration changed the prior database.")
     s.sql("DROP TABLE brickvault.sim_marketplace_calls", db, "bv_migrator")
-    s.migrate(db)
-    s.grants(db)
-    require(s.sql("""SELECT NOT EXISTS (SELECT FROM brickvault.sim_marketplace_calls)
-        AND NOT has_table_privilege('bv_api','brickvault.sim_marketplace_calls','INSERT,UPDATE,DELETE')
-        AND NOT has_table_privilege('bv_worker','brickvault.sim_marketplace_calls','UPDATE,DELETE')
-        AND NOT has_table_privilege('bv_worker','brickvault.sim_marketplace_call_outcomes','UPDATE,DELETE')""", db) == "t",
-        "Admission migration created calls or granted excessive ledger rights.")
+    for version in (30, 31, CURRENT_SCHEMA):
+        s.migrate(db, to=version)
+        s.grants(db)
+        # Starting with schema 31, signed-in guide reads journal their request and outcome.
+        api_append = "true" if version >= 31 else "false"
+        require(s.sql(f"""
+            SELECT NOT EXISTS (SELECT FROM brickvault.sim_marketplace_calls)
+                AND NOT EXISTS (SELECT FROM brickvault.sim_marketplace_call_outcomes)
+                AND bool_and(has_table_privilege('bv_worker', ledger, 'INSERT')
+                    AND has_table_privilege('bv_api', ledger, 'INSERT') = {api_append}
+                    AND has_any_column_privilege('bv_api', ledger, 'INSERT') = {api_append}
+                    AND NOT has_any_column_privilege('bv_api', ledger, 'UPDATE')
+                    AND NOT has_any_column_privilege('bv_worker', ledger, 'UPDATE')
+                    AND NOT has_table_privilege('bv_api', ledger, 'DELETE,TRUNCATE')
+                    AND NOT has_table_privilege('bv_worker', ledger, 'DELETE,TRUNCATE'))
+            FROM unnest(ARRAY['brickvault.sim_marketplace_calls',
+                              'brickvault.sim_marketplace_call_outcomes']) AS ledgers(ledger)
+            """, db) == "t", f"Schema {version} changed admission evidence or its append-only permissions.")
     require(
         s.sql(inspect, db, "bv_api") == expected,
         "Retried upgrade lost the original record.",
@@ -556,6 +569,20 @@ def qualify_staged_upgrade(lab, port, source_version):
                 require(inst.sql(f"""SELECT quantity=4 AND description='Original box only'{price_check}
                     FROM brickvault.sim_inventory_lots WHERE sweep_id='{previous_sweep}' AND inventory_id=41563""",
                     role="bv_api") == "t", "Historical lot terms or its unobserved price changed during upgrade.")
+            if source_version == 30 and inst is candidate:
+                # Version 32 gives the demand worker receipt order without granting financial evidence access.
+                tables = [table for table in SCHEMA_FACTS[32] if table not in SCHEMA_FACTS[30]]
+                names = ",".join("'brickvault." + table + "'" for table in tables)
+                require(inst.sql(f"""
+                    SELECT bool_and(has_table_privilege('bv_api',name,'INSERT')
+                        AND NOT has_table_privilege('bv_api',name,'UPDATE,DELETE,TRUNCATE')
+                        AND NOT has_table_privilege('bv_worker',name,'INSERT,UPDATE,DELETE,TRUNCATE'))
+                        AND has_table_privilege('bv_worker','brickvault.financial_receipt_fifo','SELECT')
+                        AND NOT has_table_privilege('bv_worker','brickvault.financial_settlement_entries','SELECT')
+                        AND NOT has_table_privilege('bv_worker','brickvault.financial_invoice_allocations','SELECT')
+                        AND NOT has_table_privilege('bv_worker','brickvault.financial_invoice_allocation_closures','SELECT')
+                    FROM unnest(ARRAY[{names}]) AS entries(name)
+                    """) == "t", "The M6 migration changed append-only evidence or worker access.")
             if inst is candidate and source_version >= 3:
                 offer_currency = "IQD" if source_version >= 16 else basis
                 was_verified = "true" if source_version >= 16 else "false"
@@ -596,6 +623,10 @@ def qualify_staged_upgrade(lab, port, source_version):
                     FROM brickvault.purchase_invoice_components WHERE command_id='{invoice_command}'
                 """, role="bv_api") == "t", "The documented supplier credit changed during upgrade.")
                 if inst is candidate:
+                    require(inst.sql(f"""
+                        SELECT effective_date IS NULL AND effective_at=recorded_at
+                        FROM brickvault.financial_invoice_components WHERE id='{component}'
+                    """, role="bv_api") == "t", "An unrecorded supplier invoice date was invented on upgrade.")
                     require(inst.sql("""
                         SELECT NOT EXISTS (SELECT 1 FROM brickvault.sim_inventory_sweeps)
                             AND NOT has_table_privilege('bv_api','brickvault.sim_inventory_lots','INSERT,UPDATE,DELETE')
@@ -1093,7 +1124,7 @@ def verify(port, *, profile="routine", projects=()):
         lab = Path(tmp)
         for source_version in range(2, CURRENT_SCHEMA):
             qualify_staged_upgrade(lab, port, source_version)
-        for project in ("fulfillment-orders", "fulfillment-custody", "fulfillment-shipping"):
+        for project in ("fulfillment-orders", "fulfillment-custody", "fulfillment-shipping", "pricing", "financials", "management-exports"):
             run_project(lab, project, port, Browser, run_workbench_tests, include_recovery=include_recovery)
         from verify_pooled_offers import qualify_set_workspace
         qualify_set_workspace(lab, port, init, Browser, run_workbench_tests, poll, include_recovery=include_recovery)

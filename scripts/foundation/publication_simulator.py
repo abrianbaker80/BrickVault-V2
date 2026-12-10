@@ -7,6 +7,7 @@ import hashlib
 import json
 import re
 from threading import Event, Lock
+from urllib.parse import parse_qs, unquote, urlsplit
 from uuid import uuid4
 
 from inventory_simulator import PATH
@@ -15,6 +16,7 @@ from order_simulator import LIST_PATHS
 
 ORDER_WRITE = re.compile(r"/api/store/v1/orders/([1-9][0-9]{0,18})(/status|/drive_thru)?")
 TRACKING_COMPONENT = re.compile(r"[^,\x00-\x1f\x7f]{1,150}")
+PRICE_GUIDE = re.compile(r"/api/store/v1/items/([a-z_]+)/([^/]+)/price")
 
 
 class PublicationStore:
@@ -27,6 +29,8 @@ class PublicationStore:
         self.shipping_readbacks = {}
         self.shipping_wire = []
         self.shipping_faults = {}
+        self.price_guides = {}
+        self.price_guide_failures = {}
         self.unsettled_shipping = set()
         self.paused_shipping_confirmation = set()
         self.deferred_status_replies = {}
@@ -51,6 +55,34 @@ class PublicationStore:
     def inject_shipping(self, order_id, action, fault):
         with self.lock:
             self.shipping_faults[(order_id, action)] = fault
+
+    def set_price_guide(self, item_type, item_number, color, guide, condition, currency, **statistics):
+        with self.lock:
+            self.price_guides[(item_type, item_number, str(color), guide, condition, currency)] = deepcopy(statistics)
+
+    def fail_price_guide_once(self, item_type, item_number, color, guide, condition, currency, status=503):
+        with self.lock:
+            self.price_guide_failures[(item_type, item_number, str(color), guide, condition, currency)] = status
+
+    def read_price_guide(self, match, query):
+        filters = parse_qs(query, keep_blank_values=True)
+        names = ("color_id", "guide_type", "new_or_used", "currency_code")
+        if set(filters) != set(names) or any(len(filters[name]) != 1 for name in names):
+            return self.result(400)
+        color, guide, condition, currency = (filters[name][0] for name in names)
+        if not re.fullmatch(r"[0-9]+", color) or guide not in ("sold", "stock") or condition not in ("N", "U") or not re.fullmatch(r"[A-Z]{3}", currency):
+            return self.result(400)
+        item_type, item_number = match[1].upper(), unquote(match[2])
+        key = item_type, item_number, color, guide, condition, currency
+        if (failure := self.price_guide_failures.pop(key, None)) is not None:
+            return self.result(failure)
+        statistics = self.price_guides.get(key, {"unit_quantity": 0, "total_quantity": 0})
+        return self.result(200, {
+            "item": {"no": item_number, "type": item_type},
+            "new_or_used": condition,
+            "currency_code": currency,
+            **deepcopy(statistics),
+        })
 
     def defer_status_reply(self, order_id):
         applied, release = Event(), Event()
@@ -107,6 +139,9 @@ class PublicationStore:
         return hashlib.sha256(serialized.encode()).hexdigest()
 
     def read(self, path):
+        target = urlsplit(path)
+        if (price := PRICE_GUIDE.fullmatch(target.path)) is not None:
+            return self.read_price_guide(price, target.query)
         if path == "/api/store/v1/simulator/checkpoint":
             return self.result(200, {"storeId": self.store_id, "receivedWrites": self.received_writes,
                                      "pendingWrites": self.pending_writes + len(self.unsettled_shipping)})

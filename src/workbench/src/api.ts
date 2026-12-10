@@ -69,7 +69,9 @@ export type CountObservation = Schema['StockCountObservation']
 export type TransferPosition = BinTransferSnapshot['positions'][number]
 export type TransferCommand = Schema['TransferCommand']
 export type TransferControls = { enabled: boolean; pending: boolean; feedback: string; workspaceId: string; dispatch: Dispatch }
-export type ReceivingWorkspace = Schema['LossReceivingWorkspace'] & { pooledOffersSupported?: boolean; setContentsSupported?: boolean; invoiceSupported?: boolean }
+export type ReceivingWorkspace = Schema['LossReceivingWorkspace'] & {
+  pooledOffersSupported?: boolean; setContentsSupported?: boolean; invoiceSupported?: boolean; receiptPrecisionSupported?: boolean
+}
 export type Purchase = ReceivingWorkspace['purchases'][number]
 export type OfferTargetPreview = Schema['OfferTargetPreview']
 export type QuarantineSnapshot = Schema['StockQuarantineSnapshot']
@@ -205,8 +207,10 @@ async function request(path: string, options: RequestInit = {}) {
   const response = await fetch('/api/v1/' + path, {
     ...options, cache: 'no-store', mode: 'same-origin', credentials: 'same-origin', redirect: 'error',
     signal: AbortSignal.timeout(15000),
-    headers: { Accept: 'application/json', ...options.headers, 'X-BrickVault-Price-Scale': '1', 'X-BrickVault-Set-Contents': '1',
-      'X-BrickVault-Invoice-Components': '1', 'X-BrickVault-Buyer-Demand': '1', 'X-BrickVault-Fulfillment-Stock': '1' }
+    headers: { Accept: 'application/json', ...options.headers, 'X-BrickVault-Price-Scale': '1', 'X-BrickVault-Receipt-Precision': '1',
+      'X-BrickVault-Set-Contents': '1',
+      'X-BrickVault-Invoice-Components': '1', 'X-BrickVault-Invoice-Allocation': '1',
+      'X-BrickVault-Buyer-Demand': '1', 'X-BrickVault-Fulfillment-Stock': '1' }
   })
   if (!response.ok) {
     const body: unknown = await response.json().catch(() => null)
@@ -1000,8 +1004,16 @@ export const api = {
   async receiving() {
     const { value: page, supported, setContentsSupported, response } = await readWithOfferSources('receiving/current?holds=true&losses=true&quarantine=true&recoveries=true&partOuts=true',valid.LossReceivingWorkspace)
     const invoiceSupported = capability(response, 'X-BrickVault-Invoice-Components')
+    const allocationSupported = capability(response, 'X-BrickVault-Invoice-Allocation')
+    const receiptPrecisionSupported = capability(response, 'X-BrickVault-Receipt-Precision')
+    if (page.purchases.some(purchase =>
+      (purchase.pendingChargePrecision !== undefined) !== receiptPrecisionSupported ||
+      [...purchase.deliveries, ...(purchase.derivedLayers ?? [])].some(layer =>
+        (layer.itemCostPrecision !== undefined) !== receiptPrecisionSupported) ||
+      purchase.invoice?.components.some(component =>
+        (component.amountPrecision !== undefined) !== receiptPrecisionSupported))) throw new ContractFailure()
     if (page.purchases.some(purchase => Boolean(purchase.invoice) !== invoiceSupported ||
-      (invoiceSupported && page.complete && !validInvoice(purchase)))) throw new ContractFailure()
+      (invoiceSupported && page.complete && !validInvoice(purchase,allocationSupported)))) throw new ContractFailure()
     if (!validOfferSources(page, supported, setContentsSupported)) throw new ContractFailure()
     if (page.complete) for (const purchase of page.purchases) {
       if (!purchase.derivedLayers) throw new ContractFailure()
@@ -1010,7 +1022,7 @@ export const api = {
         verifyRecoveryTotals(layer)
       }
     }
-    return { ...page, pooledOffersSupported: supported, setContentsSupported, invoiceSupported }
+    return { ...page, pooledOffersSupported: supported, setContentsSupported, invoiceSupported, receiptPrecisionSupported }
   },
   async diagnostic(id: string) {
     const response = await request('diagnostics/' + encodeURIComponent(id))

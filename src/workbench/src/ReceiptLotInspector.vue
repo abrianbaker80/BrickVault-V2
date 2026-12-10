@@ -84,16 +84,16 @@ function signed(value: number) { return value > 0 ? '+' + value : String(value) 
       <dl class="details">
         <dt>{{ page.partOut?.parentTransformationId ? 'Originally produced' : 'Originally received' }}</dt><dd>{{ page.receivedQuantity }}</dd>
         <template v-if="page.partOut?.consumedQuantity"><dt>Consumed by part-outs</dt><dd>{{ page.partOut.consumedQuantity }}</dd>
-          <dt>Cost consumed by part-outs</dt><dd>{{ receiptCost(page.partOut.consumedItemCostMinor,page.currency) }}</dd></template>
+          <dt>Cost consumed by part-outs</dt><dd>{{ receiptCost(page.partOut.consumedItemCostMinor,page.currency,page.itemCostPrecision) }}</dd></template>
         <dt>{{ page.partOut?.parentTransformationId ? 'Produced but unplaced' : 'Received but unplaced' }}</dt><dd>{{ page.unplacedQuantity }}</dd>
         <dt>In positions</dt><dd>{{ page.positionedQuantity }}</dd>
         <template v-if="page.fulfillment">
           <dt>In totes or parcels</dt><dd>{{ page.fulfillment.outsideBinQuantity }}</dd>
           <dt>Shipped, less physical returns</dt><dd>{{ page.fulfillment.netShippedQuantity }}</dd>
-          <dt>Shipped item basis, less returns</dt><dd>{{ receiptCost(page.fulfillment.netShippedItemCostMinor, page.currency) }}</dd>
+          <dt>Shipped item basis, less returns</dt><dd>{{ receiptCost(page.fulfillment.netShippedItemCostMinor, page.currency, page.itemCostPrecision) }}</dd>
         </template>
         <template v-if="page.recoveryTotals?.recoveredQuantity"><dt>Gross posted loss</dt><dd>{{ page.recoveryTotals.grossLostQuantity }}</dd><dt>Recovered after inspection</dt><dd>{{ page.recoveryTotals.recoveredQuantity }}</dd>
-          <dt>Net still missing</dt><dd>{{ page.lostQuantity }}</dd><dt>Gross loss cost</dt><dd>{{ receiptCost(page.recoveryTotals.grossAllocatedItemCostMinor,page.currency) }}</dd><dt>Restored item cost</dt><dd>{{ receiptCost(page.recoveryTotals.restoredItemCostMinor,page.currency) }}</dd></template>
+          <dt>Net still missing</dt><dd>{{ page.lostQuantity }}</dd><dt>Gross loss cost</dt><dd>{{ receiptCost(page.recoveryTotals.grossAllocatedItemCostMinor,page.currency,page.itemCostPrecision) }}</dd><dt>Restored item cost</dt><dd>{{ receiptCost(page.recoveryTotals.restoredItemCostMinor,page.currency,page.itemCostPrecision) }}</dd></template>
         <template v-else><dt>Posted loss</dt><dd>{{ page.lostQuantity }}</dd></template>
         <dt>Current on hand</dt><dd>{{ page.currentOnHandQuantity }}</dd>
         <template v-if="page.quarantinedQuantity"><dt>Quarantined in bins</dt><dd>{{ page.quarantinedQuantity }}</dd></template>
@@ -101,10 +101,10 @@ function signed(value: number) { return value > 0 ? '+' + value : String(value) 
         <template v-if="page.buyerReservedQuantity"><dt>Reserved for buyers</dt><dd>{{ page.buyerReservedQuantity }}</dd></template>
         <dt>Backed by offers</dt><dd>{{ page.offerBackedQuantity }}</dd>
         <dt>Available to back</dt><dd>{{ page.freeToBackQuantity }}</dd>
-        <dt>{{ page.partOut?.parentTransformationId ? 'Assigned output cost' : 'Whole-delivery item cost' }}</dt><dd>{{ receiptCost(page.itemCostMinor, page.currency) }}<template v-if="page.itemCostMinor === null"> ({{ page.currency }})</template></dd>
+        <dt>{{ page.partOut?.parentTransformationId ? 'Assigned output cost' : 'Whole-delivery item cost' }}</dt><dd>{{ receiptCost(page.itemCostMinor, page.currency, page.itemCostPrecision) }}<template v-if="page.itemCostMinor === null"> ({{ page.currency }})</template></dd>
         <template v-if="(page.lostQuantity || page.partOut?.consumedQuantity || page.recoveryTotals?.recoveredQuantity) && page.itemCostMinor !== null">
-          <dt>Item cost allocated to loss</dt><dd>{{ receiptCost(page.allocatedLostItemCostMinor, page.currency) }}</dd>
-          <dt>Remaining item basis</dt><dd>{{ receiptCost(page.remainingItemCostMinor, page.currency) }}</dd>
+          <dt>Item cost allocated to loss</dt><dd>{{ receiptCost(page.allocatedLostItemCostMinor, page.currency, page.itemCostPrecision) }}</dd>
+          <dt>Remaining item basis</dt><dd>{{ receiptCost(page.remainingItemCostMinor, page.currency, page.itemCostPrecision) }}</dd>
         </template>
       </dl>
       <p v-if="page.partOut?.parentTransformationId && page.partOut.sourcePositionId" class="lot-heading">

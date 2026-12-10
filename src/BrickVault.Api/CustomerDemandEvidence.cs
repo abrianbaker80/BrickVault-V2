@@ -64,6 +64,7 @@ internal sealed partial class CustomerDemand
             FROM binding CROSS JOIN candidates pick
             JOIN brickvault.current_placement_stock p ON p.id=pick.id JOIN brickvault.locations l ON l.id=p.location_id
             JOIN brickvault.purchases buy ON buy.id=p.purchase_id JOIN brickvault.offers o ON o.id=binding.offer_id
+            JOIN brickvault.financial_receipt_fifo receipt ON receipt.delivery_id=p.delivery_id
             JOIN brickvault.catalog c ON c.id=o.catalog_id
             LEFT JOIN brickvault.position_set_contents sc ON sc.position_id=p.id
             LEFT JOIN brickvault.current_position_quarantine q ON q.position_id=p.id
@@ -76,7 +77,7 @@ internal sealed partial class CustomerDemand
             LEFT JOIN LATERAL (SELECT sum(h.remaining_quantity) quantity FROM brickvault.current_build_holds h WHERE h.position_id=p.id) held ON true
             LEFT JOIN LATERAL (SELECT sum(b.quantity) quantity FROM brickvault.current_offer_backing b
                 WHERE b.placement_id=p.id AND b.offer_id<>o.id) other_offers ON true
-            ORDER BY p.delivery_id,p.id
+            ORDER BY receipt.acquired_at,p.delivery_id,p.id
             """, row => new Supply(new(row.GetGuid(0), row.GetGuid(1), row.GetGuid(2), row.GetGuid(3), row.GetString(4), row.GetInt32(5),
                 Optional<int>(row, 6), row.GetInt32(7), row.GetInt32(8), row.GetInt32(9), Optional<Guid>(row, 10), Optional<Guid>(row, 11), []),
                 row.GetInt32(12), CapacityRoom(row.GetInt32(5), Optional<int>(row, 6), row.GetInt32(9), row.GetInt32(13),

@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue'
 import type { Catalog, Dispatch, Purchase, ReceivingWorkspace } from './api'
 import { draftBackingLink, partOutLink } from './countLinks'
-import { itemLabel, receiptCost, recordedOfferPrice } from './receiving'
+import { itemLabel, money, receiptCost, recordedOfferPrice } from './receiving'
 import { backingSummary, purchasePositions } from './pooledOffers'
 import { contentLabel, inspectionLink } from './setContents'
 import OfferTargetPreview from './OfferTargetPreview.vue'
@@ -17,7 +17,7 @@ const purchases = computed(() => new Map(props.stock.purchases.map(p => [p.id,p]
 const positions = computed(() => new Map(props.stock.purchases.flatMap(purchase => purchasePositions(purchase).map(p =>
   [p.id, { bin:p.locationId, label:p.locationCode + ' · ' + p.delivery }] as const))))
 const isSet = (id: string | null) => props.catalog.some(row => row.id === id && row.itemType === 'set')
-const amount = (value: number | string | null) => receiptCost(value, props.purchase.currency)
+const amount = (value: number | string | null, precision?: string) => receiptCost(value, props.purchase.currency, precision)
 </script>
 <template>
   <aside class="side-panels receiving-balances" aria-label="Purchase readback">
@@ -32,15 +32,15 @@ const amount = (value: number | string | null) => receiptCost(value, props.purch
       <ul v-if="purchase.deliveries.length" class="receipt-lines" aria-label="Deliveries and bin positions">
         <li v-for="d in layers" :key="d.id">
           <div class="receipt-line-head"><strong>{{ d.reference }}</strong><span>{{ d.quantity }} {{ d.partOut?.parentTransformationId ? 'produced' : 'received' }}</span></div>
-          <small>{{ d.catalogId ? itemLabel(catalog, d.catalogId, d.catalogRevision) : 'Mixed delivery' }} · Item cost {{ amount(d.itemCostMinor) }}</small>
+          <small>{{ d.catalogId ? itemLabel(catalog, d.catalogId, d.catalogRevision) : 'Mixed delivery' }} · Item cost {{ amount(d.itemCostMinor, d.itemCostPrecision) }}</small>
           <small v-if="d.setContents">{{ contentLabel(d.setContents) }}</small>
           <small v-if="d.partOut?.parentTransformationId && d.partOut.sourcePositionId"><a :href="partOutLink(d.partOut.sourcePositionId,d.partOut.parentTransformationId)">Part-out output receipt</a> · <a :href="'#inventory/lot/'+d.id">Inspect output lot</a></small>
-          <small v-if="d.fulfillment">{{ d.fulfillment.outsideBinQuantity }} in totes or parcels · {{ d.fulfillment.netShippedQuantity }} shipped, less returns · Shipped item basis {{ amount(d.fulfillment.netShippedItemCostMinor) }}</small>
-          <small v-if="d.partOut?.consumedQuantity">{{ d.partOut.consumedQuantity }} used in part-outs · Input cost consumed {{ amount(d.partOut.consumedItemCostMinor) }} · Remaining layer cost {{ amount(d.remainingItemCostMinor) }}</small>
+          <small v-if="d.fulfillment">{{ d.fulfillment.outsideBinQuantity }} in totes or parcels · {{ d.fulfillment.netShippedQuantity }} shipped, less returns · Shipped item basis {{ amount(d.fulfillment.netShippedItemCostMinor, d.itemCostPrecision) }}</small>
+          <small v-if="d.partOut?.consumedQuantity">{{ d.partOut.consumedQuantity }} used in part-outs · Input cost consumed {{ amount(d.partOut.consumedItemCostMinor, d.itemCostPrecision) }} · Remaining layer cost {{ amount(d.remainingItemCostMinor, d.itemCostPrecision) }}</small>
           <small v-if="d.quarantinedQuantity">{{ d.quarantinedQuantity }} quarantined in bin positions</small>
           <template v-if="d.recoveryTotals?.recoveredQuantity"><small>{{ d.recoveryTotals.grossLostQuantity }} originally lost · {{ d.recoveryTotals.recoveredQuantity }} recovered · {{ d.lostQuantity }} still missing</small>
-            <small>Gross loss cost {{ amount(d.recoveryTotals.grossAllocatedItemCostMinor) }} · Restored {{ amount(d.recoveryTotals.restoredItemCostMinor) }} · Remaining loss {{ amount(d.allocatedLostItemCostMinor) }} · Remaining delivery cost {{ amount(d.remainingItemCostMinor) }}</small></template>
-          <small v-else-if="d.lostQuantity">{{ d.lostQuantity }} lost · Allocated item cost {{ amount(d.allocatedLostItemCostMinor) }} · Remaining delivery cost {{ amount(d.remainingItemCostMinor) }}</small>
+            <small>Gross loss cost {{ amount(d.recoveryTotals.grossAllocatedItemCostMinor, d.itemCostPrecision) }} · Restored {{ amount(d.recoveryTotals.restoredItemCostMinor, d.itemCostPrecision) }} · Remaining loss {{ amount(d.allocatedLostItemCostMinor, d.itemCostPrecision) }} · Remaining delivery cost {{ amount(d.remainingItemCostMinor, d.itemCostPrecision) }}</small></template>
+          <small v-else-if="d.lostQuantity">{{ d.lostQuantity }} lost · Allocated item cost {{ amount(d.allocatedLostItemCostMinor, d.itemCostPrecision) }} · Remaining delivery cost {{ amount(d.remainingItemCostMinor, d.itemCostPrecision) }}</small>
           <ul class="bin-rows">
             <li v-if="d.intakeQuantity"><span>{{ d.catalogId ? 'Intake' : 'Quarantine' }}</span><strong>{{ d.intakeQuantity }}</strong></li>
             <li v-for="p in d.placements" :key="p.id"><span>Bin {{ p.locationCode }}<small>{{ itemLabel(catalog, p.catalogId, p.catalogRevision) }}</small>
@@ -54,10 +54,10 @@ const amount = (value: number | string | null) => receiptCost(value, props.purch
     <section class="panel" role="region" aria-labelledby="cost-title">
       <header class="panel-head"><h2 id="cost-title">Cost coverage</h2></header>
       <dl class="details finance-details">
-        <dt>Known item costs</dt><dd>{{ amount(balances.knownItemCostMinor) }}</dd>
+        <dt>Known item costs</dt><dd>{{ money(balances.knownItemCostMinor, purchase.currency) }}</dd>
         <template v-if="!purchase.invoice">
-          <dt>Charge awaiting allocation</dt><dd>{{ amount(purchase.pendingChargeMinor) }}</dd>
-          <dt>Known purchase components</dt><dd>{{ amount(balances.knownPurchaseComponentsMinor) }}</dd>
+          <dt>Charge awaiting allocation</dt><dd>{{ amount(purchase.pendingChargeMinor, purchase.pendingChargePrecision) }}</dd>
+          <dt>Known purchase components</dt><dd>{{ money(balances.knownPurchaseComponentsMinor, purchase.currency) }}</dd>
         </template>
         <dt>Free units with known item cost</dt><dd>{{ balances.knownCostFreeQuantity }} of {{ balances.free }}</dd>
         <dt>Free units with unknown item cost</dt><dd>{{ balances.unknownCostFreeQuantity }}</dd>

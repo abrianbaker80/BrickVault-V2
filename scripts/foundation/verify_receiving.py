@@ -4,6 +4,8 @@ import uuid
 
 from runtime import start, stop
 
+INVOICE_READ_HEADERS = {"X-BrickVault-Invoice-Components": "1", "X-BrickVault-Invoice-Allocation": "1"}
+
 
 def post(client, path, revision, **fields):
     body = {"commandId": str(uuid.uuid4()), "expectedRevision": revision, **fields}
@@ -13,7 +15,8 @@ def post(client, path, revision, **fields):
 
 
 def purchase_row(client, purchase_id):
-    view = client.call("receiving/current?holds=true&losses=true&quarantine=true&recoveries=true&partOuts=true")
+    view = client.call("receiving/current?holds=true&losses=true&quarantine=true&recoveries=true&partOuts=true",
+                       headers=INVOICE_READ_HEADERS)
     assert view["complete"] and view["scope"] == "receiving"
     return next(row for row in view["purchases"] if row["id"] == purchase_id)
 

@@ -20,6 +20,16 @@ internal sealed class Receiving(NpgsqlDataSource db)
         if (await CommandJournal.Replay(connection, tx, request.CommandId, digest, token) is { } replay)
             return replay;
 
+        // A transport capability alone cannot attest to the provenance of a saved pre-upgrade command.
+        var amountScaleVerified = request switch
+        {
+            PurchaseCommand p => p.AmountScaleVersion == 1,
+            DeliveryCommand d => d.AmountScaleVersion == 1,
+            InvoiceComponentCommand i => i.AmountScaleVersion == 1,
+            _ => false
+        };
+        if (amountScaleVerified && !priceScaleSupported) throw ReceiptPrecision.Upgrade();
+
         if (request is OfferCommand pricing)
         {
             var currency = pricing.Currency;
@@ -66,22 +76,23 @@ internal sealed class Receiving(NpgsqlDataSource db)
                 {
                     PurchaseCommand p => Query(connection, tx, """
                         INSERT INTO brickvault.purchases(id,command_id,revision,reference,source,currency,
-                            ordered_quantity,pending_charge_minor)
-                        VALUES ($1,$2,1,$3,$4,$5,$6,$7)
+                            ordered_quantity,pending_charge_minor,pending_charge_scale_verified)
+                        VALUES ($1,$2,1,$3,$4,$5,$6,$7,$8)
                         """, id, p.CommandId, p.Reference, p.Source, p.Currency, p.OrderedQuantity,
-                        Nullable(NpgsqlDbType.Integer, p.PendingChargeMinor)),
+                        Nullable(NpgsqlDbType.Integer, p.PendingChargeMinor), amountScaleVerified),
                     InvoiceComponentCommand i => Query(connection, tx, """
                         INSERT INTO brickvault.purchase_invoice_components
-                            (id,command_id,purchase_id,expected_revision,component_kind,amount_minor,currency,source)
-                        VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+                            (id,command_id,purchase_id,expected_revision,component_kind,amount_minor,currency,source,amount_scale_verified,effective_date)
+                        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
                         """, id, i.CommandId, i.PurchaseId, i.ExpectedRevision, i.ComponentKind,
-                        Nullable(NpgsqlDbType.Integer, i.AmountMinor), i.Currency, i.Source),
+                        Nullable(NpgsqlDbType.Integer, i.AmountMinor), i.Currency, i.Source, amountScaleVerified, Nullable(NpgsqlDbType.Date,i.EffectiveDate)),
                     DeliveryCommand d => Query(connection, tx, """
                         INSERT INTO brickvault.deliveries(id,command_id,purchase_id,reference,quantity,
-                            catalog_id,item_cost_minor,set_contents)
-                        VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+                            catalog_id,item_cost_minor,set_contents,item_cost_scale_verified)
+                        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
                         """, id, d.CommandId, d.PurchaseId, d.Reference, d.Quantity,
-                        Nullable(NpgsqlDbType.Uuid, d.CatalogId), Nullable(NpgsqlDbType.Integer, d.ItemCostMinor), SetContents.Parameter(d.SetContents)),
+                        Nullable(NpgsqlDbType.Uuid, d.CatalogId), Nullable(NpgsqlDbType.Integer, d.ItemCostMinor),
+                        SetContents.Parameter(d.SetContents), amountScaleVerified),
                     PutawayCommand p => Query(connection, tx, """
                         INSERT INTO brickvault.placements(id,command_id,purchase_id,delivery_id,catalog_id,
                             location_id,location_code,quantity,confirmed_catalog_revision,set_contents)
@@ -159,18 +170,18 @@ internal sealed class Receiving(NpgsqlDataSource db)
         await backing.ExecuteNonQueryAsync(token);
     }
 
-    public async Task<ReceivingWorkspace> LegacySnapshot(CancellationToken token)
+    public async Task<ReceivingWorkspace> LegacySnapshot(CancellationToken token, bool priceScaleSupported = false)
     {
-        var snapshot = await CurrentSnapshot(acceptHolds: false, token);
+        var snapshot = await CurrentSnapshot(acceptHolds: false, token, priceScaleSupported);
         if (snapshot.Purchases.SelectMany(p => p.Offers).Any(offer => offer.Backing.Count > 64))
             throw new Fault(426, "receiving_client_upgrade_required",
                 "This offer spans more stock positions than this client supports. Update Workbench to read the full receiving snapshot.");
         return snapshot;
     }
 
-    public async Task<ReceivingWorkspace> CurrentSnapshot(bool acceptHolds, CancellationToken token)
+    public async Task<ReceivingWorkspace> CurrentSnapshot(bool acceptHolds, CancellationToken token, bool priceScaleSupported = false)
     {
-        var snapshot = await LossSnapshot(token, recoveries: true);
+        var snapshot = await LossSnapshot(token, recoveries: true, priceScaleSupported: priceScaleSupported);
         if (snapshot.Purchases.SelectMany(p => p.Deliveries).Any(d => d.Fulfillment is not null))
             throw new Fault(426,"fulfillment_client_upgrade_required","Update Workbench to see stock in tote, parcel and carrier custody.");
         if (!acceptHolds && snapshot.Purchases.Any(p => p.Balances.Reserved > 0))
@@ -193,24 +204,27 @@ internal sealed class Receiving(NpgsqlDataSource db)
         new(snapshot.Scope, snapshot.AsOf, snapshot.Complete, snapshot.Purchases.Select(p =>
             new PurchaseRow(p.Id, p.Revision, p.Reference, p.Source, p.Currency, p.OrderedQuantity, p.PendingChargeMinor,
                 p.Deliveries.Select(d => new DeliveryRow(d.Id, d.Reference, d.Quantity, d.CatalogId, d.CatalogRevision,
-                    d.ItemCostMinor, d.IntakeQuantity, d.Placements,d.SetContents)).ToList(), p.Offers, p.Balances)).ToList());
+                    d.ItemCostMinor, d.IntakeQuantity, d.Placements,d.SetContents,d.ItemCostPrecision)).ToList(), p.Offers,
+                p.Balances, p.PendingChargePrecision)).ToList());
 
     public async Task<LossReceivingWorkspace> LossSnapshot(CancellationToken token, bool quarantine = false,
-        bool recoveries = false, bool partOuts = false, bool pooledOffers = false, bool invoiceComponents = false)
+        bool recoveries = false, bool partOuts = false, bool pooledOffers = false, bool invoiceComponents = false,
+        bool invoiceAllocations = true, bool priceScaleSupported = false)
     {
         await using var connection = await db.OpenConnectionAsync(token);
         await using var tx = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
         await Migration.CheckWithin(connection, tx, token);
         await using var clock = Query(connection, tx, "SELECT transaction_timestamp()");
         var asOf = (DateTime)(await clock.ExecuteScalarAsync(token))!;
-        var invoices = await PurchaseInvoices.Read(connection, tx, invoiceComponents, token);
+        var invoices = await PurchaseInvoices.Read(connection, tx, invoiceComponents, invoiceAllocations, token);
 
         var purchases = await Rows(connection, tx, """
-            SELECT id,revision,reference,source,currency,ordered_quantity,pending_charge_minor
+            SELECT id,revision,reference,source,currency,ordered_quantity,pending_charge_minor,
+                brickvault.recorded_money_precision(currency,pending_charge_minor,pending_charge_scale_verified)
             FROM brickvault.purchases ORDER BY reference,id
             """, r => (Id: r.GetGuid(0), Revision: r.GetInt32(1), Reference: r.GetString(2),
             Source: r.GetString(3), Currency: r.GetString(4), Ordered: r.GetInt32(5),
-            Charge: Optional<int>(r,6)), token);
+            Charge: Optional<int>(r,6), ChargePrecision: r.GetString(7)), token);
         var placements = (await Rows(connection, tx, """
             SELECT delivery_id,p.id,p.catalog_id,p.catalog_revision,p.location_id,p.location_code,p.quantity,
                 COALESCE((SELECT sum(b.quantity) FROM brickvault.current_offer_backing b WHERE b.placement_id=p.id),0)::integer,
@@ -241,9 +255,10 @@ internal sealed class Receiving(NpgsqlDataSource db)
                 losses.gross_allocated_item_cost_minor::text,losses.restored_item_cost_minor::text,
                 po.parent_transformation_id,po.source_delivery_id,po.source_position_id,
                 po.transformed_out_quantity,po.transformed_out_item_cost_minor,d.set_contents,
-                f.outside_bin,f.buyer_custody,f.recovery,f.dispatched,f.cogs
+                f.outside_bin,f.buyer_custody,f.recovery,f.dispatched,f.cogs,precision.item_cost_precision
             FROM brickvault.deliveries d JOIN brickvault.delivery_loss_balances losses ON losses.delivery_id=d.id
             JOIN brickvault.delivery_part_out_balances po ON po.delivery_id=d.id LEFT JOIN brickvault.fulfillment_delivery_totals f ON f.delivery_id=d.id
+            JOIN brickvault.financial_receipt_precision precision ON precision.delivery_id=d.id
             ORDER BY d.reference,d.id
             """, r =>
         {
@@ -256,7 +271,8 @@ internal sealed class Receiving(NpgsqlDataSource db)
             return (PurchaseId: r.GetGuid(0), Reserved: positions.Sum(p => p.Reserved) + (fulfillment?.BuyerCustodyQuantity ?? 0), Quarantined: positions.Sum(p => p.Quarantined) + (fulfillment?.RecoveryQuantity ?? 0),
                 Value: new LossDeliveryRow(r.GetGuid(1), r.GetString(2), quantity, Optional<Guid>(r,4), Optional<int>(r,5),
                     Optional<int>(r,6), quantity - lost - (transformed?.ConsumedQuantity ?? 0) - values.Sum(p => p.Quantity) - (fulfillment?.OutsideBinQuantity ?? 0) - (fulfillment?.NetShippedQuantity ?? 0), values, lost,
-                    Optional<int>(r,8), Optional<int>(r,9), RecoveryTotals: DeliveryRecoveryTotals.Read(r, 10, recoveries), PartOut: transformed, SetContents: SetContents.Read(r,19), Fulfillment: fulfillment));
+                    Optional<int>(r,8), Optional<int>(r,9), RecoveryTotals: DeliveryRecoveryTotals.Read(r, 10, recoveries),
+                    PartOut: transformed, SetContents: SetContents.Read(r,19), Fulfillment: fulfillment, ItemCostPrecision: r.GetString(25)));
         }, token)).ToLookup(r => r.PurchaseId);
         var offers = await ReadOffers(connection, tx, pooledOffers, token);
         return new LossReceivingWorkspace("receiving", asOf, true, purchases.Select(p =>
@@ -265,11 +281,22 @@ internal sealed class Receiving(NpgsqlDataSource db)
             var all = layers.Select(d => quarantine ? d.Value with { QuarantinedQuantity = d.Quarantined } : d.Value).ToList();
             var supplier = all.Where(d => d.PartOut?.ParentTransformationId is null).ToList();
             var derived = partOuts ? all.Where(d => d.PartOut?.ParentTransformationId is not null).ToList() : null;
+            var components = invoices?[p.Id].ToList();
+            if (!priceScaleSupported && !OfferPriceScale.CanInterpret(p.Currency, false) &&
+                (p.Charge is not null and not 0 || all.Any(d => d.ItemCostMinor is not null and not 0 ||
+                    d.ItemCostPrecision == "precision-unknown") || components?.Any(c => c.AmountMinor is not null and not 0) == true))
+                throw ReceiptPrecision.Upgrade();
             var balances = Balance(all, supplier, layers.Sum(d => (long)d.Reserved), layers.Sum(d => (long)d.Quarantined),
-                layers.Where(d => d.Value.ItemCostMinor.HasValue).Sum(d => (long)d.Reserved + d.Quarantined), p.Charge);
-            var invoice = invoices is null ? null : PurchaseInvoice.From(invoices[p.Id].ToList(), supplier, balances.KnownItemCostMinor);
+                layers.Where(d => ReceiptPrecision.Known(d.Value.ItemCostPrecision)).Sum(d => (long)d.Reserved + d.Quarantined),
+                ReceiptPrecision.Known(p.ChargePrecision) ? p.Charge : null);
+            var invoice = components is null ? null : PurchaseInvoice.From(components, supplier, balances.KnownItemCostMinor, priceScaleSupported);
+            if (!priceScaleSupported)
+            {
+                supplier = supplier.Select(d => d with { ItemCostPrecision = null }).ToList();
+                derived = derived?.Select(d => d with { ItemCostPrecision = null }).ToList();
+            }
             return new LossPurchaseRow(p.Id, p.Revision, p.Reference, p.Source, p.Currency, p.Ordered, p.Charge,
-                supplier, offers[p.Id].ToList(), balances, derived, invoice);
+                supplier, offers[p.Id].ToList(), balances, derived, invoice, priceScaleSupported ? p.ChargePrecision : null);
         }).ToList());
     }
 
@@ -318,9 +345,9 @@ internal sealed class Receiving(NpgsqlDataSource db)
         var unavailable = deliveries.Sum(d => (long)d.IntakeQuantity) + quarantined;
         var free = onHand - unavailable - reserved;
         var backed = deliveries.SelectMany(d => d.Placements).Sum(p => (long)p.BackedQuantity);
-        var knownFree = deliveries.Where(d => d.ItemCostMinor.HasValue)
+        var knownFree = deliveries.Where(d => ReceiptPrecision.Known(d.ItemCostPrecision))
             .Sum(d => (long)d.Quantity - d.LostQuantity - (d.PartOut?.ConsumedQuantity ?? 0) - (d.Fulfillment?.NetShippedQuantity ?? 0) - d.IntakeQuantity) - knownBlocked;
-        var documentedPurchaseCosts = supplier.Where(d => d.ItemCostMinor.HasValue).ToList();
+        var documentedPurchaseCosts = supplier.Where(d => ReceiptPrecision.Known(d.ItemCostPrecision)).ToList();
         long? known = documentedPurchaseCosts.Count == 0 ? null : documentedPurchaseCosts.Sum(d => (long)d.ItemCostMinor!.Value);
         long? components = known.HasValue || pendingChargeMinor.HasValue
             ? known.GetValueOrDefault() + pendingChargeMinor.GetValueOrDefault() : null;

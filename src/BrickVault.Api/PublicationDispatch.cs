@@ -82,8 +82,11 @@ internal sealed partial class Publication
         }
     }
 
-    private static bool TargetIsEnabled(int port, out Guid store)
+    private static bool TargetIsEnabled(int port, out Guid store) => TargetConfigured(out var configured, out store) && configured == port;
+
+    internal static bool TargetConfigured(out int port, out Guid store)
     {
+        port = 0;
         store = Guid.Empty;
         try
         {
@@ -91,7 +94,8 @@ internal sealed partial class Publication
             if (file is null || !Path.IsPathFullyQualified(file) || Path.GetFileName(file) != "publication-simulator.json") return false;
             using var settings = JsonDocument.Parse(File.ReadAllBytes(file));
             var root = settings.RootElement;
-            if (root.GetProperty("simulatorPort").GetInt32() != port) return false;
+            port = root.GetProperty("simulatorPort").GetInt32();
+            if (port is < 1024 or > 65535) return false;
             if (!root.GetProperty("storeId").TryGetGuid(out store) || store == Guid.Empty) return false;
             return root.TryGetProperty("generation", out var generation)
                 ? RestoreGeneration is not null && generation.GetString() == RestoreGeneration : RestoreGeneration is null;
@@ -135,6 +139,8 @@ internal sealed partial class Publication
             return deferred;
         }
         if (problem is null && PublicationRules.Digest(basis) != PublicationRules.Digest(current.Basis)) problem = "local_evidence_changed";
+        if (problem is null && current.Command.Terms?.UnitPriceMinor is not null)
+            problem = await Pricing.PriceDispatchProblem(connection, tx, basis.BindingId, current.Id, token);
         if (problem is null && await OpenOrders(connection, tx, orderScan, token)) problem = "received_orders_need_review";
         if (problem is null && before is { ProviderScope: not ("Y" or "S") }) problem = "unsupported_provider_scope";
         if (problem is null && basis.Baseline is { } previous && (before is null || !PublicationRules.MatchesBefore(previous, before)))

@@ -11,7 +11,7 @@ internal sealed partial class FulfillmentShipping
         if (cmd.CommandId == Guid.Empty || !Text(cmd.Reason, 500) || cmd.ClientDigest is null ||
             !Regex.IsMatch(cmd.ClientDigest, "\\A[a-f0-9]{64}\\z") ||
             cmd.OriginalKind is not ("fulfillment-custody" or "fulfillment-document" or "fulfillment-address" or
-                "fulfillment-postage" or "fulfillment-dispatch" or "fulfillment-refund"))
+                "fulfillment-postage" or "fulfillment-dispatch" or "fulfillment-refund" or "financial-settlement"))
             throw Fault.Invalid();
 
         await using var connection = await db.OpenConnectionAsync(ct);

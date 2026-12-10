@@ -37,9 +37,14 @@ const confirmedRead=computed(()=>props.connected && props.workspace.complete && 
 const live=computed(()=>confirmedRead.value && !loading.value)
 const editable=computed(()=>confirmedRead.value && props.controls.enabled && !sending.value)
 const selected=computed(()=>page.value?.selectionAvailable && integer(input.value) && Number(input.value)===page.value.requestedQuantity)
+const rawPrecision=computed(()=>page.value?.sourceItemCostPrecision === 'precision-unknown')
 const known=computed(()=>selected.value && page.value!.sourceItemCostMinor!==null)
 function amount(text:string) {
   if (!page.value || !text.trim()) return undefined
+  if (rawPrecision.value) {
+    const raw=text.trim()
+    return /^\d{1,9}$/.test(raw) && Number(raw)<=100_000_000 ? Number(raw) : undefined
+  }
   try { return parseMoney(text,page.value.currency) } catch { return undefined }
 }
 function outputCost(o:Output) {return !known.value || o.basis==='unassigned' ? null : amount(o.amount)}
@@ -148,7 +153,7 @@ async function save() {
         <h3>Input receipt</h3><p><strong>{{ itemLabel([current],current.id) }}</strong><small>Current catalog revision {{ current.revision }} · Placed at revision {{ page.position.layer.catalogRevision }}</small></p>
         <p v-if="positionContents(page.position.layer)">{{ positionContents(page.position.layer) }}</p>
         <p>{{ page.position.layer.purchaseReference }} · {{ page.position.layer.deliveryReference }}<small>Bin {{ page.position.location.code }} · {{ page.position.location.name }}</small></p>
-        <p>Original input lot · {{ page.position.layer.receiptQuantity }} units · {{ receiptCost(page.position.layer.receiptItemCostMinor,page.currency) }} item cost</p>
+        <p>Original input lot · {{ page.position.layer.receiptQuantity }} units · {{ receiptCost(page.position.layer.receiptItemCostMinor,page.currency,page.sourceItemCostPrecision) }} item cost</p>
         <a :href="'#inventory/lot/'+page.position.layer.deliveryId">Inspect input receipt lot</a>
         <dl class="details"><dt>On hand</dt><dd>{{ page.position.layer.quantity }}</dd><dt>Held for builds</dt><dd>{{ page.heldQuantity }}</dd>
           <template v-if="page.buyerReservedQuantity"><dt>Reserved for buyers</dt><dd>{{ page.buyerReservedQuantity }}</dd></template>
@@ -190,7 +195,7 @@ async function save() {
             <small v-if="o.code && !bins.pending(o.code) && !bins.matches(location(o.bin),o.code)" class="warning">The typed code must match this output bin.</small>
             <div v-if="known" class="pair"><label>Output cost basis<select v-model="o.basis" required><option disabled value="">Choose cost basis</option>
               <option value="known">Assign a known cost</option><option value="unassigned">Leave basis unassigned</option></select></label>
-              <label v-if="o.basis==='known'">Assigned cost ({{ page.currency }})<input v-model="o.amount" inputmode="decimal" required /></label></div>
+              <label v-if="o.basis==='known'">Assigned cost ({{ rawPrecision ? 'recorded units' : page.currency }})<input v-model="o.amount" :inputmode="rawPrecision ? 'numeric' : 'decimal'" required /></label></div>
             <small v-else-if="selected">Input cost is unknown. This output retains unknown basis.</small>
             <button v-if="outputs.length>1" type="button" @click="outputs.splice(index,1)">Remove output {{ index+1 }}</button>
           </fieldset>
@@ -211,8 +216,8 @@ async function save() {
           <button v-if="residualMode==='record'" type="button" @click="addResidual">Add another residual</button>
         </fieldset>
         <fieldset :disabled="!editable || !selected"><legend>Reconcile cost</legend>
-          <template v-if="selected"><dl class="details"><dt>Consumed input cost</dt><dd>{{ receiptCost(page.sourceItemCostMinor,page.currency) }}</dd><dt>Assigned to outputs</dt><dd>{{ receiptCost(known ? assigned : null,page.currency) }}</dd></dl>
-            <label v-if="known">Unallocated residual ({{ page.currency }})<input v-model="residualCost" inputmode="decimal" required /><small>Enter zero when all input cost is assigned.</small></label>
+          <template v-if="selected"><dl class="details"><dt>Consumed input cost</dt><dd>{{ receiptCost(page.sourceItemCostMinor,page.currency,page.sourceItemCostPrecision) }}</dd><dt>Assigned to outputs</dt><dd>{{ receiptCost(known ? assigned : null,page.currency,page.sourceItemCostPrecision) }}</dd></dl>
+            <label v-if="known">Unallocated residual ({{ rawPrecision ? 'recorded units' : page.currency }})<input v-model="residualCost" :inputmode="rawPrecision ? 'numeric' : 'decimal'" required /><small>Enter zero when all input cost is assigned.</small></label>
             <small v-if="known && residualCost && !balanced" class="warning">Assigned output costs plus the unallocated residual must equal the consumed input cost.</small>
             <p v-if="!known">The input and unallocated residual have unknown cost.</p></template>
           <p v-else>Enter the input quantity to read its cost.</p>
@@ -225,7 +230,7 @@ async function save() {
       <section class="panel history" aria-label="Input part-out history"><h3 ref="historyHeading" tabindex="-1">Part-outs from this position</h3>
         <p v-if="!page.partOuts.length && live">No part-outs on this page.</p>
         <div v-for="r in page.partOuts" :key="r.id"><a :href="partOutLink(source,r.id)">Part-out receipt {{ r.id }}</a>
-          <small>{{ time(r.recordedAt) }} · {{ r.quantity }} consumed · {{ r.outputCount }} output lines · Input cost {{ receiptCost(r.sourceItemCostMinor,page.currency) }}</small></div>
+          <small>{{ time(r.recordedAt) }} · {{ r.quantity }} consumed · {{ r.outputCount }} output lines · Input cost {{ receiptCost(r.sourceItemCostMinor,page.currency,page.sourceItemCostPrecision) }}</small></div>
         <div v-if="confirmed.length>1 || page.nextAfter" class="pager"><button :disabled="!live || confirmed.length<2" @click="requested=confirmed.slice(0,-1)">Newer part-outs</button>
           <button :disabled="!live || !page.nextAfter" @click="page.nextAfter && (requested=[...confirmed,page.nextAfter])">Older part-outs</button></div>
       </section>

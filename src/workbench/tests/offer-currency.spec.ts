@@ -33,7 +33,7 @@ test('minor unit precision covers whole, fractional and unlisted currency codes'
     expect(money(String(minor), currency).replace(/\s/g, ' ')).toBe(currency + ' ' + text)
     expect(() => parseMoney(text.includes('.') ? text + '1' : text + '.1', currency)).toThrow()
   }
-  expect(receiptCost(10, 'HUF').replace(/\s/g, ' ')).toBe('HUF 0.10 at current precision (10 recorded minor units)')
+  expect(receiptCost(10, 'HUF').replace(/\s/g, ' ')).toBe('HUF · 10 recorded units · precision unknown')
   expect(receiptCost('0', 'HUF').replace(/\s/g, ' ')).toBe('HUF 0.00')
   expect(receiptCost(null, 'HUF')).toBe('Unknown')
   expect(money('90071992547409919', 'IQD').replace(/\s/g, ' ')).toBe('IQD 90,071,992,547,409.919')
@@ -47,7 +47,7 @@ test('receipt cost shows the recorded integer when older browsers disagree on pr
     quantity: 1, itemCostMinor: 10 })
   await page.setViewportSize({ width: 320, height: 800 })
   await page.goto('/#receiving/' + purchaseId)
-  await expect(page.getByRole('region', { name: 'Stock balance' })).toContainText('HUF 0.10 at current precision (10 recorded minor units)')
+  await expect(page.getByRole('region', { name: 'Stock balance' })).toContainText('HUF · 10 recorded units · precision unknown')
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true)
   const [purchase] = await purchases(page, [purchaseId])
   expect(purchase.deliveries[0].itemCostMinor).toBe(10)

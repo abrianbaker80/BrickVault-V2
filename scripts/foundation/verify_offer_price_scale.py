@@ -6,9 +6,9 @@ from verify_receiving import post, purchase_row
 
 
 def qualify_offer_price_scale(client, catalog):
-    def stale(path, method="GET", body=None):
+    def stale(path, method="GET", body=None, code="offer_price_client_upgrade_required"):
         response = client.call(path, method, body, expected=426, price_scale=False)
-        assert response["code"] == "offer_price_client_upgrade_required"
+        assert response["code"] == code
 
     def checked(row, currency):
         assert row["currency"] == currency
@@ -45,7 +45,8 @@ def qualify_offer_price_scale(client, catalog):
     assert client.call(offers, "POST", body, price_scale=False) == priced
     assert client.call(offers, "POST", {**body, "currency": "HUF"}, expected=409, price_scale=False)["code"] == "command_mismatch"
     current = "receiving/current?holds=true&losses=true&quarantine=true&recoveries=true&partOuts=true"
-    stale(current)
+    # This old client cannot interpret either the HUF acquisition cost or the IQD offer.
+    stale(current,code="receipt_precision_client_upgrade_required")
     row = purchase_row(client, buy)
     assert row["currency"] == "HUF" and row["deliveries"][0]["itemCostMinor"] == 800
     for offer in row["offers"]:

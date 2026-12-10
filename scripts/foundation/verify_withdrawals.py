@@ -132,7 +132,13 @@ def verify_recovered_withdrawals(client, evidence):
             ("receipt-lots/{deliveryId}", delivery, "eventAfter", "nextEventAfter", "StockReceiptLot", "eventLimit"),
         ):
             params = contract["paths"]["/api/v1/inventory/" + route]["get"]["parameters"]
-            accepted = next(p["schema"] for p in params if p["name"] == request_key)
+            defined = contract["components"]["parameters"]
+            resolved = (defined[p["$ref"].removeprefix("#/components/parameters/")]
+                        if "$ref" in p else p for p in params)
+            parameter, = (p for p in resolved if p["in"] == "query" and p["name"] == request_key)
+            assert parameter.get("required", False) is False
+            accepted = parameter["schema"]
+            assert accepted["type"] == "string"
             returned = contract["components"]["schemas"][shape]["properties"][result_key]
             assert accepted["maxLength"] == returned["maxLength"]
             assert accepted.get("pattern") == returned.get("pattern")

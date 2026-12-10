@@ -21,6 +21,13 @@ SHA = re.compile(r"[0-9a-f]{40}")
 PATH = re.compile(r"[A-Za-z0-9_./-]+")
 PLAIN_DOC = re.compile(r"docs/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\.md")
 SCREENS = {
+    "Pricing.vue": ("pricing",),
+    "PricingLotEvidence.vue": ("pricing",),
+    "Financials.vue": ("financials",),
+    "FinancialSettlement.vue": ("financials",),
+    "FinancialInvoiceAllocation.vue": ("financials",),
+    "FulfillmentCustodyForm.vue": ("financials", "fulfillment-custody"),
+    "ManagementExports.vue": ("management-exports",),
     "FulfillmentOrders.vue": ("fulfillment-orders",),
     "FulfillmentOrder.vue": ("fulfillment-orders",),
     "FulfillmentCustody.vue": ("fulfillment-custody",),

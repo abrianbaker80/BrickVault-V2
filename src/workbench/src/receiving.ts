@@ -1,5 +1,6 @@
 import type { Catalog } from './api'
 import legacyCurrencies from '../../BrickVault.Api/legacy-offer-price-currencies.json' with { type: 'json' }
+import offerCurrencyScales from '../../BrickVault.Api/offer-currency-scales.json' with { type: 'json' }
 
 const compatibleCurrencies = new Set(legacyCurrencies)
 export function legacyPriceCompatible(currency: string) {
@@ -26,12 +27,7 @@ export function itemLabel(catalog: Catalog[], id: string, recordedRevision?: num
 
 // BrickVault persists integer minor units. Keep this scale stable for existing records.
 // Non-default minor units from ISO 4217 List One, published 2026-09-17.
-const currencyScales: Readonly<Record<string, number>> = {
-  BIF: 0, CLP: 0, DJF: 0, GNF: 0, ISK: 0, JPY: 0, KMF: 0, KRW: 0, PYG: 0,
-  RWF: 0, UGX: 0, UYI: 0, VND: 0, VUV: 0, XAF: 0, XOF: 0, XPF: 0,
-  BHD: 3, IQD: 3, JOD: 3, KWD: 3, LYD: 3, OMR: 3, TND: 3,
-  CLF: 4, UYW: 4
-}
+const currencyScales: Readonly<Record<string, number>> = offerCurrencyScales
 
 function fractionDigits(currency: string) {
   return currencyScales[currency.toUpperCase()] ?? 2
@@ -52,10 +48,15 @@ export function money(minor: number | string | null, currency: string) {
   return format.formatToParts(signed).map(part=>part.type==='fraction' ? amount.slice(-digits) : part.value).join('')
 }
 
-export function receiptCost(minor: number | string | null, currency: string) {
-  const display = money(minor, currency)
-  if (minor === null || /^0+$/.test(String(minor)) || legacyPriceCompatible(currency)) return display
-  return display + ' at current precision (' + minor + ' recorded minor units)'
+export function knownReceiptCost(minor: number | string | null, currency: string, precision?: string) {
+  if (minor === null) return false
+  return precision === undefined ? /^0+$/.test(String(minor)) || legacyPriceCompatible(currency) :
+    precision === 'verified' || precision === 'legacy-compatible' || precision === 'invariant-zero'
+}
+
+export function receiptCost(minor: number | string | null, currency: string, precision?: string) {
+  if (minor === null || knownReceiptCost(minor, currency, precision)) return money(minor, currency)
+  return currency + ' · ' + minor + ' recorded units · precision unknown'
 }
 
 export function parseMoney(text: string, currency: string) {

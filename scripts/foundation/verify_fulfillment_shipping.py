@@ -3,6 +3,54 @@ import base64
 import hashlib
 from uuid import UUID, uuid4
 
+from publication_simulator import PublicationStore
+
+
+class ShippingQualificationStore(PublicationStore):
+    def __init__(self):
+        super().__init__()
+        self.stale_notice_order = None
+        self.stale_header_token = None
+        self.stale_pair_read = False
+        self.stale_checkpoint_read = False
+        self.clear_notice_on_items = None
+
+    def omit_notice_after_stale_checkpoint(self, order):
+        with self.lock:
+            self.stale_notice_order = order
+            self.stale_header_token = None
+            self.stale_pair_read = False
+            self.stale_checkpoint_read = False
+
+    def clear_notice_during_items_read(self, order):
+        with self.lock:
+            self.clear_notice_on_items = order
+
+    def read(self, path):
+        # PublicationStore handles a GET under its lock. Model explicit network
+        # boundaries here, independently of when the qualification client polls.
+        if self.clear_notice_on_items is not None and path == f"/api/store/v1/orders/{self.clear_notice_on_items}/items":
+            order = self.clear_notice_on_items
+            self.shipping_readbacks.pop(order, None)
+            self.unsettled_shipping.discard(order)
+            self.clear_notice_on_items = None
+        status, response = super().read(path)
+        order = self.stale_notice_order
+        if status != 200 or order not in self.unsettled_shipping:
+            return status, response
+        if path == f"/api/store/v1/orders/{order}" and response["data"].get("sent_drive_thru") is False:
+            self.stale_header_token = response["meta"]["simulator_order_token"]
+        elif path == f"/api/store/v1/orders/{order}/items" and self.stale_header_token is not None:
+            self.stale_pair_read = response["meta"]["simulator_order_token"] == self.stale_header_token
+        elif path == "/api/store/v1/simulator/checkpoint" and self.stale_pair_read:
+            assert response["data"]["pendingWrites"] > 0
+            # The response just captured the outstanding attempt. The next
+            # preflight sees a consistently missing marker on both resources.
+            self.shipping_readbacks[order] = {"sent_drive_thru": None}
+            self.stale_notice_order = None
+            self.stale_checkpoint_read = True
+        return status, response
+
 
 def label_pdf():
     """A one-page fictional carrier label with a valid PDF cross-reference table."""
@@ -87,12 +135,11 @@ def qualify_shipping_workbench(lab, port, browser_type, run_tests, *, include_re
     from concurrent.futures import ThreadPoolExecutor
     from unittest.mock import patch
     from time import monotonic, sleep
-    from publication_simulator import PublicationStore
     from verify_focused import isolated_instance
     from verify_fulfillment_custody import qualify_custody
     from verify_publication import operator, simulator, writes
 
-    store = PublicationStore()
+    store = ShippingQualificationStore()
     marker = lab / "shipping-refund-draft.ready"
     with isolated_instance(lab, "fulfillment-shipping", port) as instance, simulator(store) as sim, ThreadPoolExecutor(max_workers=1) as executor:
         tracking = []
@@ -331,21 +378,9 @@ def qualify_shipping_workbench(lab, port, browser_type, run_tests, *, include_re
             assert status(result["steps"])["reason"] == "provider_rejected"
             status_body = {"field":"status","value":"SHIPPED"}
             assert order_writes()[2:] == [("PUT",prefix+"/status",status_body)]
+            store.omit_notice_after_stale_checkpoint(order)
             store.inject_shipping(order,"drive-thru","drop-drive-thru-with-stale-readback")
             decide(status(result["steps"]),"retry")
-            def stale_false_seen():
-                with store.lock:
-                    events = [e for e in store.shipping_wire if e["orderId"] == order]
-                    posts = [i for i,e in enumerate(events) if e["action"] == "drive-thru"]
-                    return bool(posts and any(e["action"] == "read" and e.get("sentDriveThru") is False
-                                              for e in events[posts[0]+1:]))
-            result = wait(client,order,lambda rows:status(rows)["state"] == "confirmed"
-                          and drive_thru(rows)["reason"] == "write_outcome_unknown" and stale_false_seen())
-            notice = drive_thru(result["steps"])
-            assert notice["state"] == "verify" and notice["notice"] == "outcome_unknown" and not notice["canRetry"]
-            assert store.shipping_orders[order]["status"] == "SHIPPED"
-            assert store.shipping_orders[order]["shipping"]["tracking_no"] == combined
-            assert store.shipping_orders[order]["sent_drive_thru"] is True
             expected_writes = [
                 ("PUT",prefix,{"shipping":{"tracking_no":tracking[0]}}),
                 ("PUT",prefix,{"shipping":{"tracking_no":combined}}),
@@ -353,19 +388,35 @@ def qualify_shipping_workbench(lab, port, browser_type, run_tests, *, include_re
                 ("PUT",prefix+"/status",status_body),
                 ("POST",prefix+"/drive_thru",None),
             ]
-            assert order_writes() == expected_writes
-            # Lost HTTP acknowledgement and an incomplete false read must never trigger a second send.
-            store.override_shipping_readback(order,sent_drive_thru=None)
-            result = wait(client,order,lambda rows:drive_thru(rows)["state"] == "review"
+            # The checkpoint proves a complete stale read remained unsettled.
+            # Neither a stale false marker nor a missing one permits another send.
+            result = wait(client,order,lambda rows:status(rows)["state"] == "confirmed"
+                          and drive_thru(rows)["state"] == "review"
                           and drive_thru(rows)["reason"] == "drive_thru_flag_unknown"
                           and drive_thru(rows)["observedDriveThru"] is None)
-            assert not drive_thru(result["steps"])["canRetry"] and order_writes() == expected_writes
+            notice = drive_thru(result["steps"])
+            assert any(e["stepId"] == notice["id"] and e["state"] == "verify"
+                       and e["reason"] == "write_outcome_unknown" and e["notice"] == "outcome_unknown"
+                       for e in result["events"])
+            with store.lock:
+                assert store.stale_checkpoint_read and order in store.unsettled_shipping
+                assert store.shipping_orders[order]["status"] == "SHIPPED"
+                assert store.shipping_orders[order]["shipping"]["tracking_no"] == combined
+                assert store.shipping_orders[order]["sent_drive_thru"] is True
+            assert not notice["canRetry"] and order_writes() == expected_writes
             from runtime import start, stop
             stop(instance)
             start(instance)
             assert order_writes() == expected_writes
-            store.override_shipping_readback(order)
-            decide(drive_thru(result["steps"]),"inspect")
+            # Deliberately advance the remote view between the header and item
+            # reads. The changed token must fence this inspection as well.
+            store.clear_notice_during_items_read(order)
+            decide(notice,"inspect")
+            result = wait(client,order,lambda rows:drive_thru(rows)["state"] == "review"
+                          and drive_thru(rows)["reason"] == "remote_order_changed")
+            split = drive_thru(result["steps"])
+            assert split["observedDriveThru"] is None and not split["canRetry"] and order_writes() == expected_writes
+            decide(split,"inspect")
             result = wait(client,order,lambda rows:drive_thru(rows)["state"] == "confirmed")
             assert drive_thru(result["steps"])["observedDriveThru"] is True
             assert drive_thru(result["steps"])["notice"] == "provider_marked_sent" and order_writes() == expected_writes

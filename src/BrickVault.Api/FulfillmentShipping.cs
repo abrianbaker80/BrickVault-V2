@@ -50,7 +50,7 @@ internal sealed partial class FulfillmentShipping(NpgsqlDataSource db)
         await using var c=await db.OpenConnectionAsync(ct);
         var rows=await Rows(c,null,"""
             SELECT command_id,entity_id,revision,kind,correlation_id FROM brickvault.commands
-            WHERE command_id=$1 AND kind LIKE 'fulfillment-%'
+            WHERE command_id=$1 AND (kind LIKE 'fulfillment-%' OR kind='financial-settlement')
             """,r=>new Receipt(r.GetGuid(0),r.GetGuid(1),r.GetInt32(2),r.GetString(3),r.GetGuid(4)),ct,command);
         return rows.SingleOrDefault() ?? throw new Fault(404,"fulfillment_receipt_missing","No committed fulfillment receipt was found.");
     }

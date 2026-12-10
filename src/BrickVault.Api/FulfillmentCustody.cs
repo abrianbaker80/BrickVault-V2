@@ -42,7 +42,9 @@ internal sealed partial class FulfillmentCustody(NpgsqlDataSource db)
               s.delivery_id,s.purchase_id,s.catalog_id,s.catalog_revision,s.item_name,least(s.quantity,
               coalesce((SELECT sum(e.short_delta) FROM brickvault.fulfillment_events e
                 WHERE e.order_id=s.order_id AND e.inventory_id=s.inventory_id AND e.position_id=s.position_id),0))::integer,s.variant_details
-            FROM brickvault.fulfillment_pick_plan s WHERE s.order_id=$1 ORDER BY s.bin_code COLLATE "C",s.inventory_id,s.position_id
+            FROM brickvault.fulfillment_pick_plan s JOIN brickvault.financial_receipt_fifo receipt ON receipt.delivery_id=s.delivery_id
+            WHERE s.order_id=$1
+            ORDER BY s.bin_code COLLATE "C",s.inventory_id,receipt.acquired_at,s.delivery_id,s.position_id
             """,r=>new FulfillmentPickSource(Decimal(r.GetInt64(0)),r.GetGuid(1),r.GetGuid(2),r.GetString(3),r.GetString(4),
                 r.GetInt32(5),r.GetString(6),r.GetInt32(7),r.GetGuid(8),r.GetGuid(9),r.GetGuid(10),r.GetInt32(11),r.GetString(12),r.GetInt32(13),r.GetString(14)),token,id);
         var balances=await Balances(c,tx,id,token);
@@ -100,6 +102,7 @@ internal sealed partial class FulfillmentCustody(NpgsqlDataSource db)
         if(cmd.Reason is not null) Required(cmd.Reason,500);
         if(cmd.Evidence is not null) Required(cmd.Evidence,500);
         if(cmd.Action!="handoff" && cmd.Action!="substitution" && cmd.Quantity is not (>=1 and <=1000000)) throw Invalid();
+        if (cmd.BasisMode is not null && (cmd.Action != "pick" || cmd.BasisMode != "fifo")) throw Invalid();
         var digest=LotOwnershipRules.Digest("fulfillment-custody",new {orderId,cmd});
         await using var c=await db.OpenConnectionAsync(token);
         await using var tx=await c.BeginTransactionAsync(token);
@@ -151,9 +154,10 @@ internal sealed partial class FulfillmentCustody(NpgsqlDataSource db)
     {
         await using var add=Query(c,tx,"""
             INSERT INTO brickvault.fulfillment_events(id,command_id,order_id,order_revision,revision,kind,parcel_id,tote_code,
-              inventory_id,position_id,reason,evidence,short_delta,bin_code,destination_location_id,observed_condition) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+              inventory_id,position_id,reason,evidence,short_delta,bin_code,destination_location_id,observed_condition,basis_mode)
+              VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
             """,eid,cmd.CommandId,order.Id,order.Revision,checked(order.Version+1),cmd.Action,Uuid(cmd.ParcelId),Str(cmd.ToteCode),
-            Nullable(NpgsqlDbType.Bigint,cmd.InventoryId is null?null:Id(cmd.InventoryId)),Uuid(cmd.PositionId),Str(cmd.Reason),Str(cmd.Evidence),shortDelta,Str(cmd.BinCode),Uuid(cmd.DestinationLocationId),Str(cmd.Action is "recover" or "return" or "inspect" ? cmd.Condition : null));
+            Nullable(NpgsqlDbType.Bigint,cmd.InventoryId is null?null:Id(cmd.InventoryId)),Uuid(cmd.PositionId),Str(cmd.Reason),Str(cmd.Evidence),shortDelta,Str(cmd.BinCode),Uuid(cmd.DestinationLocationId),Str(cmd.Action is "recover" or "return" or "inspect" ? cmd.Condition : null),Str(cmd.BasisMode));
         await add.ExecuteNonQueryAsync(token);
     }
     private static async Task Move(NpgsqlConnection c,NpgsqlTransaction tx,long order,Guid eid,Guid pickId,long lot,Guid pos,

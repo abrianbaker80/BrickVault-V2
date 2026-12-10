@@ -252,8 +252,10 @@ class Instance:
                 environment["BV_PUBLICATION_ALLOW_FIRST_COMMISSION"] = "true"
         if role == "bv_api":
             from inventory_reconciliation_worker import SETTINGS
+            from publication_worker import SETTINGS as PUBLICATION_SETTINGS
 
             environment.update(
+                BV_PUBLICATION_CONFIG=str(self.path / PUBLICATION_SETTINGS),
                 BV_INVENTORY_RECONCILIATION_SETTINGS=str(self.path / SETTINGS),
                 BV_WORKSPACE_ID=str(
                     uuid.UUID(self.config.get("workspaceId", self.config["id"]))
@@ -533,6 +535,22 @@ class Instance:
                     GRANT INSERT ON brickvault.fulfillment_dispatch_events TO bv_api;
                     GRANT INSERT(step_id,version,state,reason,store_id,observed_tracking,observed_status,observed_drive_thru,evidence_order_revision,evidence_basis,http_status,notice)
                         ON brickvault.fulfillment_dispatch_events TO bv_worker;
+                END IF;
+                IF (SELECT max(version) FROM brickvault.schema_version) >= 31 THEN
+                    GRANT INSERT ON brickvault.pricing_commands,brickvault.pricing_rules,brickvault.pricing_controls,
+                        brickvault.pricing_guide_attempts,brickvault.pricing_guide_results,brickvault.pricing_batches,
+                        brickvault.pricing_batch_lines,brickvault.pricing_batch_sends,brickvault.pricing_line_outcomes TO bv_api;
+                    GRANT INSERT ON brickvault.sim_marketplace_calls,brickvault.sim_marketplace_call_outcomes TO bv_api;
+                    GRANT EXECUTE ON FUNCTION brickvault.lock_publication_offer(uuid) TO bv_api;
+                    GRANT SELECT ON brickvault.pricing_commands,brickvault.pricing_rules,brickvault.pricing_controls,
+                        brickvault.pricing_guide_attempts,brickvault.pricing_guide_results,brickvault.pricing_batch_lines,
+                        brickvault.pricing_line_outcomes TO bv_worker;
+                END IF;
+                IF (SELECT max(version) FROM brickvault.schema_version) >= 32 THEN
+                    GRANT INSERT (amount_scale_verified,effective_date) ON brickvault.purchase_invoice_components TO bv_api;
+                    GRANT INSERT ON brickvault.financial_settlement_entries,brickvault.financial_invoice_allocations,
+                        brickvault.financial_invoice_allocation_closures TO bv_api;
+                    GRANT SELECT ON brickvault.financial_receipt_fifo TO bv_worker;
                 END IF;
             END $grants$;
             COMMIT;

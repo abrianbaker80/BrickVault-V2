@@ -112,21 +112,45 @@ internal sealed partial class Publication(NpgsqlDataSource db)
         if (await Replay(connection, tx, command.CommandId, digest, token) is { } existing) return existing;
         var basis = await Basis(connection, tx, command.OfferId, token);
         if (command.Token != await AuthorizationToken(connection, tx, basis, token)) throw Stale();
-        var desired = PublicationRules.Target(command, basis, basis.Baseline);
-        if (desired is not null && PublicationRules.Same(desired, basis.Baseline))
-            throw PublicationRules.Invalid("The authorized intent does not change the observed listing.");
+        if (command.Terms?.UnitPriceMinor is not null &&
+            await Pricing.PriceDispatchProblem(connection, tx, basis.BindingId, null, token) is not null)
+            throw new Fault(409, "price_locked", "Unlock the lot with a recorded reason before changing its price.");
+        var desired = ChangedTarget(command, basis);
         var pending = await Load(connection, tx, "WHERE offer_id=$1 AND state='queued'", token, command.OfferId);
         foreach (var prior in pending)
             await Change(connection, tx, prior with { State = "superseded", Reason = "superseded_by_new_intent" }, token);
+        var saved = await Queue(connection, tx, command, basis, desired, digest, token);
+        var response = await Present(connection, tx, saved, token);
+        await tx.CommitAsync(token);
+        return response;
+    }
+
+    internal static async Task QueuePricing(NpgsqlConnection connection, NpgsqlTransaction tx, PublicationIntentCommand command,
+        PublicationBasis basis, CancellationToken token)
+    {
+        var desired = ChangedTarget(command, basis);
+        await RequireOpenIssuer(connection, tx, command.CommandId, token);
+        await Queue(connection, tx, command, basis, desired, PublicationRules.Digest(command), token);
+    }
+
+    private static PublicationListing? ChangedTarget(PublicationIntentCommand command, PublicationBasis basis)
+    {
+        var desired = PublicationRules.Target(command, basis, basis.Baseline);
+        if (desired is not null && PublicationRules.Same(desired, basis.Baseline))
+            throw PublicationRules.Invalid("The authorized intent does not change the observed listing.");
+        return desired;
+    }
+
+    private static async Task<Intent> Queue(NpgsqlConnection connection, NpgsqlTransaction tx, PublicationIntentCommand command,
+        PublicationBasis basis, PublicationListing? desired, string digest, CancellationToken token)
+    {
         await Exec(connection, tx, """
             INSERT INTO brickvault.sim_publication_intents(id,offer_id,binding_id,command,basis,desired,reason)
             VALUES($1,$2,$3,$4,$5,$6,'operator_authorized')
             """, token, command.CommandId, command.OfferId, Nullable(NpgsqlDbType.Uuid, basis.BindingId), Json(command), Json(basis), Json(desired));
         var saved = await One(connection, tx, command.CommandId, token);
         await AppendEvent(connection, tx, saved, token, command.CommandId, digest, command.Reason);
-        var response = await Present(connection, tx, saved, token);
-        await tx.CommitAsync(token);
-        return response;
+        return saved;
     }
 
     internal async Task<PublicationRow> Resolve(Guid id, PublicationResolutionCommand command, CancellationToken token)
@@ -162,7 +186,7 @@ internal sealed partial class Publication(NpgsqlDataSource db)
         return result;
     }
 
-    private static async Task<PublicationBasis> Basis(NpgsqlConnection connection, NpgsqlTransaction tx, Guid offerId, CancellationToken token)
+    internal static async Task<PublicationBasis> Basis(NpgsqlConnection connection, NpgsqlTransaction tx, Guid offerId, CancellationToken token)
     {
         var offer = await LotOwnership.ForPublication(connection, tx, offerId, token) ??
             throw new Fault(404, "unknown_publication_offer", "The selected offer does not exist.");
@@ -226,7 +250,7 @@ internal sealed partial class Publication(NpgsqlDataSource db)
     private static async Task<string> ReviewToken(NpgsqlConnection connection, NpgsqlTransaction tx, Intent row, CancellationToken token) =>
         PublicationRules.Digest(new { RestoreGeneration, row.Id, row.Revision, Basis = await Basis(connection, tx, row.Command.OfferId, token) });
 
-    private static async Task<string> AuthorizationToken(NpgsqlConnection connection, NpgsqlTransaction tx, PublicationBasis basis,
+    internal static async Task<string> AuthorizationToken(NpgsqlConnection connection, NpgsqlTransaction tx, PublicationBasis basis,
         CancellationToken token)
     {
         var open = await Rows(connection, tx, """
@@ -271,7 +295,7 @@ internal sealed partial class Publication(NpgsqlDataSource db)
             """, token, row.Id, row.Revision, row.State, row.Reason, Nullable(NpgsqlDbType.Uuid, commandId),
         Nullable(NpgsqlDbType.Text, digest), Nullable(NpgsqlDbType.Uuid, row.AttemptId), Json(row.Outcome), Nullable(NpgsqlDbType.Text, note));
 
-    private static Task LockLocal(NpgsqlConnection connection, NpgsqlTransaction tx, CancellationToken token) =>
+    internal static Task LockLocal(NpgsqlConnection connection, NpgsqlTransaction tx, CancellationToken token) =>
         Exec(connection, tx, "SELECT pg_advisory_xact_lock(471139,68)", token);
 
     private static async Task<Intent> One(NpgsqlConnection connection, NpgsqlTransaction tx, Guid id, CancellationToken token) =>

@@ -97,9 +97,24 @@ SCHEMA_FACTS[30] = SCHEMA_FACTS[29] + (
 )
 
 
+SCHEMA_FACTS[31] = SCHEMA_FACTS[30] + (
+    "pricing_commands", "pricing_rules", "pricing_controls", "pricing_guide_attempts", "pricing_guide_results",
+    "pricing_batches", "pricing_batch_lines", "pricing_batch_sends", "pricing_line_outcomes",
+)
+SCHEMA_FACTS[32] = SCHEMA_FACTS[31] + (
+    "financial_settlement_entries", "financial_invoice_allocations", "financial_invoice_allocation_closures",
+)
+
+
 # Only the stopped-copy upgrade uses these column introductions to reconstruct
 # the historical row shape. Backups and restores sign every current column.
 ADDED_COLUMNS = {
+    32: {
+        "fulfillment_events": ("basis_mode",),
+        "deliveries": ("item_cost_scale_verified",),
+        "purchases": ("pending_charge_scale_verified",),
+        "purchase_invoice_components": ("amount_scale_verified","effective_date"),
+    },
     25: {"sim_order_read_requests": ("collection_lane",)},
     16: {"offers": ("currency", "price_scale_verified")},
     17: {
