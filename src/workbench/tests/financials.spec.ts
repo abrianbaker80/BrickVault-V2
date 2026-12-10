@@ -32,7 +32,12 @@ test('reads financial evidence and saves an observed settlement in the signed-in
   const response = page.waitForResponse(response => response.url().endsWith('/financials/settlement') && response.status() === 200)
   await page.getByRole('button', { name: 'Save settlement evidence' }).click()
   await response
-  await expect(page.getByText('FIN-BROWSER-EXPENSE', { exact: true })).toBeVisible()
+  const expense = page.getByRole('row')
+    .filter({ has: page.getByText('FIN-BROWSER-EXPENSE', { exact: true }) })
+    .filter({ has: page.getByText('realized', { exact: true }) })
+  await expect(expense).toHaveCount(1)
+  await expect(expense.getByRole('cell', { name: 'USD -0.5', exact: true })).toBeVisible()
+  await expect(expense).toContainText('Fictional adjustment inspected in Workbench')
   await page.getByRole('button', { name: 'Orders', exact: true }).click()
   await expect(result.getByText('USD 70.94', { exact: true })).toBeVisible()
 
