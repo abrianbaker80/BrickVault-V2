@@ -5,6 +5,33 @@ import { test } from './trusted'
 
 test('confirms a camera and scale receipt and deliberately prints the same saved minifigure label', async ({ page }) => {
   test.setTimeout(180_000)
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator.mediaDevices, 'enumerateDevices', {
+      value: async () => [{ kind: 'videoinput', label: 'Integrated Camera', deviceId: 'never-open' },
+                          { kind: 'videoinput', label: 'IPEVO V4K', deviceId: 'bench-camera' }],
+    })
+    Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
+      value: async ({ audio, video }: MediaStreamConstraints) => {
+        if (audio !== false || typeof video !== 'object' ||
+            (video?.deviceId as ConstrainDOMStringParameters)?.exact !== 'bench-camera')
+          throw new Error('Preview must request the exact IPEVO without audio')
+        document.documentElement.dataset.previewStopped = 'false'
+        const canvas = document.createElement('canvas')
+        const pixels = canvas.getContext('2d')!
+        const stream = canvas.captureStream(12)
+        const timer = setInterval(() => pixels.fillRect(0, 0, 10, 10), 80)
+        const track = stream.getVideoTracks()[0]!
+        Object.defineProperty(track, 'label', { value: 'IPEVO V4K' })
+        const stop = track.stop.bind(track)
+        track.stop = () => {
+          clearInterval(timer)
+          document.documentElement.dataset.previewStopped = 'true'
+          stop()
+        }
+        return stream
+      },
+    })
+  })
   await page.goto('/#receiving')
   await signIn(page)
   const purchases = page.getByRole('region', { name: 'Purchase selection' }).getByLabel('Purchase')
@@ -24,7 +51,23 @@ test('confirms a camera and scale receipt and deliberately prints the same saved
   await receive.getByText('Camera and counting scale', { exact: true }).click()
   await receive.getByLabel('Intake workstation').selectOption({ label: 'Fictional intake station · Online' })
   await expect(camera).toContainText('sends one image from the selected station camera to Brickognize')
+  let cameraRequests = 0
+  page.on('request', request => {
+    if (request.method() === 'POST' && request.url().includes('/intake-stations/') &&
+        request.postDataJSON()?.kind === 'camera_recognition') cameraRequests++
+  })
+  await camera.getByRole('button', { name: 'Preview IPEVO camera' }).click()
+  const livePreview = camera.getByLabel('Live IPEVO camera preview')
+  await expect(livePreview).toBeVisible()
+  expect(cameraRequests).toBe(0)
+  await receive.getByText('Camera and counting scale', { exact: true }).click()
+  await expect(page.locator('html')).toHaveAttribute('data-preview-stopped', 'true')
+  await receive.getByText('Camera and counting scale', { exact: true }).click()
+  await camera.getByRole('button', { name: 'Preview IPEVO camera' }).click()
+  await expect(livePreview).toBeVisible()
   await camera.getByRole('button', { name: 'Capture item' }).click()
+  await expect(page.locator('html')).toHaveAttribute('data-preview-stopped', 'true')
+  await expect(livePreview).toHaveCount(0)
   await expect(camera.getByRole('link', { name: 'register the item in Catalog' })).toHaveAttribute('href', '#catalog', { timeout: 25000 })
   await expect(camera).toContainText('Suggested colors · Blue, Red')
   await usePlate.click({ timeout: 25000 })

@@ -19,7 +19,7 @@ Choose a purchase and open its receiving step. Under **Camera and counting scale
 
 For identical pieces, use a documented reference weight for the selected catalog revision. Tare the empty pan or container, add the pieces, then read the net grams. Confirm the proposed count after inspection. After a disconnect or restart, tare again. Receiving retains the readings and reference weight with the saved delivery. Complete putaway with the selected bin code.
 
-For a minifigure, choose **No label**, **Print when saved** or **Hold when saved**. Direct printing asks you to verify 2? ? 1? inch bag stock. In **Intake stations**, select the target station and release the held labels once the right stock is loaded. When a job is submitted, check the paper and queue before confirming output or requesting another copy. The label is linked to the delivery. A printing error leaves the receipt available with its original label request.
+For a minifigure, choose **No label**, **Print when saved** or **Hold when saved**. Direct printing asks you to verify 2¼ × 1¼ inch bag stock. In **Intake stations**, select the target station and release the held labels once the right stock is loaded. When a job is submitted, check the paper and queue before confirming output or requesting another copy. The label is linked to the delivery. A printing error leaves the receipt available with its original label request.
 
 ## Physical checks
 

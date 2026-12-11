@@ -7,6 +7,7 @@ import {
   type StationJob, type TareEvidence
 } from './intakeStation'
 import { itemLabel } from './receiving'
+import IntakeCameraPreview from './IntakeCameraPreview.vue'
 import * as valid from './validators.cjs'
 
 const props = defineProps<{
@@ -34,6 +35,10 @@ const draft = ref(crypto.randomUUID())
 const working = ref(false), weightBusy = ref(false), message = ref(''), weightIssue = ref('')
 const unfinished = shallowRef<DeviceRequest>()
 const camera = shallowRef<CameraJob>()
+const preview = ref<InstanceType<typeof IntakeCameraPreview>>()
+function closePreviewWhenCollapsed(event: Event) {
+  if (event.target instanceof HTMLDetailsElement && !event.target.open) preview.value?.stop()
+}
 const acceptedCamera = shallowRef<NonNullable<IntakeConfirmation['camera']>>()
 const cameraLabel = ref('')
 const tare = shallowRef<{ job: StationJob; reading: TareEvidence }>()
@@ -157,6 +162,7 @@ async function run(kind: DeviceKind) {
   const station = chosen.value
   const tareJobId = tare.value?.job.id
   if (!station || !ready.value || working.value || weightBusy.value || !station.capabilities.includes(kind) ||
+      (kind === 'camera_recognition' && preview.value?.pending) ||
       (unfinished.value && unfinished.value.kind !== kind)) return
   const request = generation
   const context = props.context
@@ -167,6 +173,7 @@ async function run(kind: DeviceKind) {
   working.value = true
   message.value = ''
   if (kind === 'camera_recognition') {
+    preview.value?.stop()
     camera.value = undefined
     acceptedCamera.value = undefined
     cameraLabel.value = ''
@@ -233,7 +240,7 @@ function confirmCount() {
 </script>
 
 <template>
-  <details v-if="stations.length" class="intake-assist">
+  <details v-if="stations.length" class="intake-assist" @toggle="closePreviewWhenCollapsed">
     <summary>Camera and counting scale</summary>
     <label>Intake workstation<select v-model="stationId" :disabled="working">
       <option value="">Choose a station</option>
@@ -244,7 +251,8 @@ function confirmCount() {
     <p v-if="unfinished && working" role="status">Waiting for the station reading…</p>
     <button v-if="unfinished && !working" type="button" :disabled="!ready" @click="run(unfinished.kind)">Check pending station reading</button>
     <section v-if="chosen?.capabilities.includes('camera_recognition')" aria-label="Camera identification">
-      <button type="button" :disabled="!ready || working || !!unfinished" @click="run('camera_recognition')">Capture item</button>
+      <IntakeCameraPreview v-if="!working && !unfinished" :key="chosen.id" ref="preview" :station-name="chosen.name" />
+      <button type="button" :disabled="!ready || working || !!unfinished || preview?.pending" @click="run('camera_recognition')">Capture item</button>
       <p>Capture item sends one image from the selected station camera to Brickognize.</p>
       <p v-if="acceptedCamera" role="status">Camera match confirmed · {{ cameraLabel }}
         <button type="button" @click="acceptedCamera = undefined; cameraLabel = ''">Use manual identification</button>
