@@ -5,6 +5,112 @@
     "version": "1.0.0"
   },
   "paths": {
+    "/api/v1/receiving/intake/add-part": {
+      "post": {
+        "operationId": "saveAddPart",
+        "description": "Atomically record the selected purchase delivery, putaway, station evidence and optional internal draft offer. Retrying the same command and body returns the original receipt.",
+        "parameters": [
+          {"name":"X-Workspace-Id","in":"header","required":true,"schema":{"type":"string","format":"uuid"}},
+          {"name":"X-CSRF-Token","in":"header","required":true,"schema":{"type":"string"}},
+          {
+            "name": "X-BV-Location-Contract",
+            "in": "header",
+            "required": false,
+            "schema": {"type":"string","const":"2"}
+          },
+          {"$ref":"#/components/parameters/OfferPriceScale"}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json":{"schema":{"$ref":"#/components/schemas/AddPartCommand"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/AddPartReceipt"}}}
+          },
+          "default": {
+            "description": "Application error",
+            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}
+          }
+        }
+      }
+    },
+    "/api/v1/receiving/intake/add-part/{commandId}": {
+      "get": {
+        "operationId": "readAddPartReceipt",
+        "description": "Read the original result of an Add Part command by its command ID.",
+        "parameters": [
+          {"name":"X-Workspace-Id","in":"header","required":true,"schema":{"type":"string","format":"uuid"}},
+          {"name":"commandId","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/AddPartReceipt"}}}
+          },
+          "default": {
+            "description": "Application error",
+            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}
+          }
+        }
+      }
+    },
+    "/api/v1/receiving/intake/add-part/bins": {
+      "get": {
+        "operationId": "suggestAddPartBins",
+        "description": "Rank active candidate bins by matching current catalog identity and recorded capacity. Bin confirmation and capacity are checked again when saving.",
+        "parameters": [
+          {"name":"X-Workspace-Id","in":"header","required":true,"schema":{"type":"string","format":"uuid"}},
+          {"name":"catalogId","in":"query","required":true,"schema":{"type":"string","format":"uuid"}},
+          {"name":"catalogRevision","in":"query","required":true,"schema":{"type":"integer","minimum":1}},
+          {
+            "name": "quantity",
+            "in": "query",
+            "required": true,
+            "schema": {"type":"integer","minimum":1,"maximum":1000000}
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {"type":"integer","minimum":1,"maximum":25,"default":8}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/AddPartBinSuggestions"}}}
+          },
+          "default": {
+            "description": "Application error",
+            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}
+          }
+        }
+      }
+    },
+    "/api/v1/receiving/intake/add-part/price-guide": {
+      "get": {
+        "operationId": "readAddPartPriceGuide",
+        "description": "Read the exact cached part or regular minifigure price guide and the current currency rule. This operation reads local records only.",
+        "parameters": [
+          {"name":"X-Workspace-Id","in":"header","required":true,"schema":{"type":"string","format":"uuid"}},
+          {"name":"catalogId","in":"query","required":true,"schema":{"type":"string","format":"uuid"}},
+          {"name":"catalogRevision","in":"query","required":true,"schema":{"type":"integer","minimum":1}},
+          {"name":"currency","in":"query","required":true,"schema":{"type":"string","pattern":"^[A-Z]{3}$"}}
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/AddPartPriceGuide"}}}
+          },
+          "default": {
+            "description": "Application error",
+            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}
+          }
+        }
+      }
+    },
     "/api/v1/financials/invoice-allocation-closures": {
       "post": {
         "operationId": "closeFinancialAllocation",
@@ -9023,6 +9129,109 @@
   },
   "components": {
     "schemas": {
+      "AddPartCommand": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "commandId",
+          "purchaseId",
+          "expectedRevision",
+          "catalogId",
+          "catalogRevision",
+          "locationId",
+          "confirmedLocationCode",
+          "quantity",
+          "itemCostMinor"
+        ],
+        "properties": {
+          "commandId": {"type":"string","format":"uuid"},
+          "purchaseId": {"type":"string","format":"uuid"},
+          "expectedRevision": {"type":"integer","minimum":1},
+          "catalogId": {"type":"string","format":"uuid"},
+          "catalogRevision": {"type":"integer","minimum":1},
+          "locationId": {"type":"string","format":"uuid"},
+          "confirmedLocationCode": {"type":"string","minLength":1,"maxLength":48},
+          "quantity": {"type":"integer","minimum":1,"maximum":1000000},
+          "itemCostMinor": {"anyOf":[{"type":"integer","minimum":0,"maximum":100000000},{"type":"null"}]},
+          "reference": {"anyOf":[{"type":"string","minLength":1,"maxLength":64},{"type":"null"}]},
+          "amountScaleVersion": {"anyOf":[{"type":"integer","const":1},{"type":"null"}]},
+          "setContents": {"anyOf":[{"$ref":"#/components/schemas/SetContents"},{"type":"null"}]},
+          "intakeConfirmation": {"anyOf":[{"$ref":"#/components/schemas/IntakeDeliveryConfirmation"},{"type":"null"}]},
+          "intakeLabel": {"anyOf":[{"$ref":"#/components/schemas/IntakeLabelIntent"},{"type":"null"}]},
+          "draftPrice": {"anyOf":[{"$ref":"#/components/schemas/AddPartDraftPrice"},{"type":"null"}]}
+        }
+      },
+      "AddPartDraftPrice": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["unitPriceMinor","currency"],
+        "properties": {
+          "unitPriceMinor": {"type":"integer","minimum":1,"maximum":100000000},
+          "currency": {"type":"string","pattern":"^[A-Z]{3}$"}
+        }
+      },
+      "AddPartReceipt": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["commandId","correlationId","purchaseId","purchaseRevision","deliveryId","placementId","offerId"],
+        "properties": {
+          "commandId": {"type":"string","format":"uuid"},
+          "correlationId": {"type":"string","format":"uuid"},
+          "purchaseId": {"type":"string","format":"uuid"},
+          "purchaseRevision": {"type":"integer","minimum":1},
+          "deliveryId": {"type":"string","format":"uuid"},
+          "placementId": {"type":"string","format":"uuid"},
+          "offerId": {"anyOf":[{"type":"string","format":"uuid"},{"type":"null"}]}
+        }
+      },
+      "AddPartBinSuggestions": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["asOf","bins"],
+        "properties": {
+          "asOf": {"type":"string","format":"date-time"},
+          "bins": {"type":"array","items":{"$ref":"#/components/schemas/AddPartBinSuggestion"},"maxItems":25}
+        }
+      },
+      "AddPartBinSuggestion": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["location","matchingQuantity","physicalQuantity","pieceLimit","remainingQuantity"],
+        "properties": {
+          "location": {"$ref":"#/components/schemas/LocationRow"},
+          "matchingQuantity": {"type":"integer","minimum":0},
+          "physicalQuantity": {"type":"integer","minimum":0},
+          "pieceLimit": {"anyOf":[{"type":"integer","minimum":1},{"type":"null"}]},
+          "remainingQuantity": {"anyOf":[{"type":"integer","minimum":0},{"type":"null"}]}
+        }
+      },
+      "AddPartPriceGuide": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["asOf","rule","observation","recommendation","reason"],
+        "properties": {
+          "asOf": {"type":"string","format":"date-time"},
+          "rule": {"anyOf":[{"$ref":"#/components/schemas/PricingRule"},{"type":"null"}]},
+          "observation": {"anyOf":[{"$ref":"#/components/schemas/PricingGuideAttempt"},{"type":"null"}]},
+          "recommendation": {"anyOf":[{"$ref":"#/components/schemas/PricingRecommendation"},{"type":"null"}]},
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "rule_required",
+                  "guide_identity_unverified",
+                  "guide_does_not_match_set_contents",
+                  "guide_unavailable",
+                  "guide_expired",
+                  "recommendation_out_of_range"
+                ]
+              },
+              {"type":"null"}
+            ]
+          }
+        }
+      },
       "FinancialInvoiceClosureCommand": {
         "type": "object",
         "properties": {

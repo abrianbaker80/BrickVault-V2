@@ -5,7 +5,7 @@ using static BrickVault.Api.Database;
 
 namespace BrickVault.Api;
 
-internal sealed class Receiving(NpgsqlDataSource db)
+internal sealed partial class Receiving(NpgsqlDataSource db)
 {
     public Task<Receipt> Save(ReceivingCommand request, Guid correlationId, CancellationToken token) =>
         Save(request, correlationId, token, priceScaleSupported: false);
@@ -20,7 +20,16 @@ internal sealed class Receiving(NpgsqlDataSource db)
         await Migration.CheckWithin(connection, tx, token);
         if (await CommandJournal.Replay(connection, tx, request.CommandId, digest, token) is { } replay)
             return replay;
+        var receipt = await SaveWithin(connection, tx, request, digest, correlationId, priceScaleSupported,
+            intakeStations, workspaceId, token);
+        await CommitReceiving(tx, token);
+        return receipt;
+    }
 
+    private static async Task<Receipt> SaveWithin(NpgsqlConnection connection, NpgsqlTransaction tx,
+        ReceivingCommand request, byte[] digest, Guid correlationId, bool priceScaleSupported,
+        IntakeStations? intakeStations, Guid workspaceId, CancellationToken token)
+    {
         // A transport capability alone cannot attest to the provenance of a saved pre-upgrade command.
         var amountScaleVerified = request switch
         {
@@ -115,40 +124,46 @@ internal sealed class Receiving(NpgsqlDataSource db)
                 await IntakeReceiptEvidence.SaveIntent(connection, tx, id, workspaceId, label, token);
             var receipt = new Receipt(request.CommandId, id, revision, request.Kind, correlationId);
             await CommandJournal.Append(connection, tx, receipt, digest, "record-receiving", token);
-            await tx.CommitAsync(token);
             return receipt;
         }
-        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation)
-        {
-            throw Rejected("duplicate_receiving_reference", "This purchase or delivery reference already exists.");
-        }
-        catch (PostgresException ex) when (ex.ConstraintName is
+        catch (PostgresException ex) when (IsReceivingRejection(ex)) { throw ReceivingRejection(ex); }
+    }
+
+    private static async Task CommitReceiving(NpgsqlTransaction tx, CancellationToken token)
+    {
+        // The original receiving contract also classifies failures from deferred storage guards.
+        try { await tx.CommitAsync(token); }
+        catch (PostgresException ex) when (IsReceivingRejection(ex)) { throw ReceivingRejection(ex); }
+    }
+
+    private static bool IsReceivingRejection(PostgresException error) =>
+        error.SqlState == PostgresErrorCodes.UniqueViolation || error.ConstraintName is
             "invoice_revision_conflict" or "invoice_currency_mismatch" or
             "receiving_quantity" or "receiving_catalog" or "receiving_catalog_reconfirmation" or
             "receiving_delivery" or "receiving_bin" or "receiving_backing" or "stock_shortage_open" or "reserved_stock_unavailable" or
             "quarantine_capacity_unavailable" or "location_destination_archived" or "location_capacity_exceeded" or
-            "set_contents_unverified" or "set_contents_mismatch" or "set_contents_not_set")
+            "set_contents_unverified" or "set_contents_mismatch" or "set_contents_not_set";
+
+    private static Fault ReceivingRejection(PostgresException error) => error.SqlState == PostgresErrorCodes.UniqueViolation
+        ? Rejected("duplicate_receiving_reference", "This purchase or delivery reference already exists.")
+        : error.ConstraintName switch
         {
-            throw ex.ConstraintName switch
-            {
-                "invoice_revision_conflict" => Rejected("revision_conflict", "This purchase has changed. Reload its current revision."),
-                "invoice_currency_mismatch" => Rejected("invoice_currency_mismatch", "Record the component in the purchase currency."),
-                "location_destination_archived" => LocationRegistry.ArchivedDestination(),
-                "location_capacity_exceeded" => LocationCapacities.Rejection(ex),
-                "stock_shortage_open" => Fault.StockShortageOpen(),
-                "set_contents_unverified" or "set_contents_mismatch" or "set_contents_not_set" => SetContents.Conflict(ex.ConstraintName),
-                "quarantine_capacity_unavailable" => StockQuarantines.ProtectedCapacity(),
-                "reserved_stock_unavailable" => Rejected("reserved_stock_unavailable", "Choose units that are free of build holds and other backing."),
-                "receiving_quantity" => Rejected("quantity_unavailable", "There are fewer units available for this action."),
-                "receiving_catalog" => Rejected("catalog_ineligible", "Confirm a matching, eligible catalog identity and condition."),
-                "receiving_catalog_reconfirmation" => Rejected("catalog_reconfirmation_required",
-                    "Review the current catalog identity and confirm its revision before putting away unidentified or changed stock."),
-                "receiving_delivery" => Rejected("delivery_mismatch", "Select a delivery from this purchase."),
-                "receiving_bin" => Rejected("bin_confirmation_mismatch", "The confirmed code must match the selected bin."),
-                _ => Rejected("backing_mismatch", "Select matching stock placements that are available to back this offer.")
-            };
-        }
-    }
+            "invoice_revision_conflict" => Rejected("revision_conflict", "This purchase has changed. Reload its current revision."),
+            "invoice_currency_mismatch" => Rejected("invoice_currency_mismatch", "Record the component in the purchase currency."),
+            "location_destination_archived" => LocationRegistry.ArchivedDestination(),
+            "location_capacity_exceeded" => LocationCapacities.Rejection(error),
+            "stock_shortage_open" => Fault.StockShortageOpen(),
+            "set_contents_unverified" or "set_contents_mismatch" or "set_contents_not_set" => SetContents.Conflict(error.ConstraintName),
+            "quarantine_capacity_unavailable" => StockQuarantines.ProtectedCapacity(),
+            "reserved_stock_unavailable" => Rejected("reserved_stock_unavailable", "Choose units that are free of build holds and other backing."),
+            "receiving_quantity" => Rejected("quantity_unavailable", "There are fewer units available for this action."),
+            "receiving_catalog" => Rejected("catalog_ineligible", "Confirm a matching, eligible catalog identity and condition."),
+            "receiving_catalog_reconfirmation" => Rejected("catalog_reconfirmation_required",
+                "Review the current catalog identity and confirm its revision before putting away unidentified or changed stock."),
+            "receiving_delivery" => Rejected("delivery_mismatch", "Select a delivery from this purchase."),
+            "receiving_bin" => Rejected("bin_confirmation_mismatch", "The confirmed code must match the selected bin."),
+            _ => Rejected("backing_mismatch", "Select matching stock placements that are available to back this offer.")
+        };
 
     private static Fault Rejected(string code, string message) => new(409, code, message);
 

@@ -484,6 +484,20 @@ try
         return await next(context);
     });
     intakeReceives.MapGet("/weights/{catalogId:guid}", (Guid catalogId, CancellationToken ct) => intakeReceipts.ReadWeight(catalogId, ct));
+    intakeReceives.MapPost("/add-part", async (HttpContext c, CancellationToken ct) =>
+    {
+        var request = await RequestBody<AddPartCommand>(c, ct);
+        var saved = await receiving.SaveAddPart(request, (Guid)c.Items[typeof(Guid)]!, OfferPriceScale.Supported(c.Request.Headers),
+            intakeStations, ((Session)c.Items[typeof(Session)]!).WorkspaceId, ct);
+        c.Response.Headers["X-Correlation-Id"] = saved.CorrelationId.ToString();
+        return saved;
+    });
+    intakeReceives.MapGet("/add-part/{commandId:guid}", (Guid commandId, CancellationToken ct) => receiving.AddPartReceiptFor(commandId, ct));
+    intakeReceives.MapGet("/add-part/bins", (Guid catalogId, int catalogRevision, int quantity, int? limit, CancellationToken ct) =>
+        receiving.SuggestAddPartBins(catalogId, catalogRevision, quantity, limit ?? 8, ct));
+    var pricing = new Pricing(db);
+    intakeReceives.MapGet("/add-part/price-guide", (Guid catalogId, int catalogRevision, string currency, CancellationToken ct) =>
+        pricing.AddPartGuide(catalogId, catalogRevision, currency, ct));
     intakeReceives.MapPost("/weights", (HttpContext c, CancellationToken ct) => Save<IntakeWeightCommand>(c, intakeReceipts.SaveWeight, ct));
     intakeReceives.MapGet("/receipts/{deliveryId:guid}", (Guid deliveryId, CancellationToken ct) => intakeReceipts.ReadReceipt(deliveryId, ct));
     intakeReceives.MapPost("/receipts/{deliveryId:guid}/label", async (Guid deliveryId, HttpContext c, CancellationToken ct) =>
@@ -532,7 +546,7 @@ try
         if (!supportsInvoices && diagnostic.Kind == "invoice-component") throw PurchaseInvoices.Upgrade();
         return diagnostic;
     });
-    PricingRoutes.Map(api, new Pricing(db));
+    PricingRoutes.Map(api, pricing);
     FinancialRoutes.Map(api, new FinancialReports(db),
         (context, write, ct) => Save(context, write, ct), (context, write, ct) => Save(context, write, ct),
         (context, write, ct) => Save(context, write, ct));
