@@ -21,11 +21,12 @@ const emit = defineEmits<{ failure: [unknown]; registerItem: [seed: CatalogSeed]
 type Condition = 'new' | 'used'
 type ItemType = 'part' | 'minifigure' | 'set'
 type Preferences = {
-  purchase: string; station: string; condition: Condition; keep: boolean; preview: boolean; costs: Record<string, string>; recent: string[]
+  purchase: string; station: string; condition: Condition; keep: boolean; preview: boolean; costs: Record<string, string>; recent: string[];
+  favoriteColors: number[]
 }
 const preferenceKey = 'bv2:add-part:' + props.workspaceId + ':' + encodeURIComponent(props.actor)
 function readPreferences(): Preferences {
-  const defaults: Preferences = { purchase: '', station: '', condition: 'used', keep: false, preview: false, costs: {}, recent: [] }
+  const defaults: Preferences = { purchase: '', station: '', condition: 'used', keep: false, preview: false, costs: {}, recent: [], favoriteColors: [] }
   try {
     const saved: Partial<Preferences> = JSON.parse(localStorage.getItem(preferenceKey) ?? '{}')
     return { ...defaults, purchase: typeof saved.purchase === 'string' ? saved.purchase : '',
@@ -33,7 +34,10 @@ function readPreferences(): Preferences {
       keep: saved.keep === true, preview: saved.preview === true,
       costs: Object.fromEntries(Object.entries(saved.costs ?? {}).filter(([key, value]) =>
         /^[A-Z]{3}:(new|used)$/.test(key) && typeof value === 'string' && /^(?:[0-9]+(?:\.[0-9]+)?)?$/.test(value))),
-      recent: Array.isArray(saved.recent) ? saved.recent.filter(id => typeof id === 'string').slice(0, 8) : [] }
+      recent: Array.isArray(saved.recent) ? saved.recent.filter(id => typeof id === 'string').slice(0, 8) : [],
+      favoriteColors: Array.isArray(saved.favoriteColors)
+        ? [...new Set(saved.favoriteColors.filter(id => Number.isInteger(id) && id >= 0 && id <= 2147483647))]
+        : [] }
   } catch { return defaults }
 }
 
@@ -86,24 +90,80 @@ const destination = ref<InstanceType<typeof AddPartBins>>()
 const eligible = computed(() => props.workspace.catalog.filter(item => item.integrationEligible))
 const conditionCatalog = computed(() => eligible.value.filter(item => item.condition === preferences.value.condition))
 const candidate = computed(() => conditionCatalog.value.find(item => item.id === catalogId.value && item.itemType === kind.value))
+function partColor(item: Catalog | undefined) {
+  return item?.itemType === 'part' && item.colorState === 'known' ? item.colorId ?? undefined : undefined
+}
+function colorLabel(item: Catalog) {
+  if (item.colorId !== null) return 'Color ID ' + item.colorId
+  return item.colorState === 'unknown' ? 'Color unknown' : ''
+}
+const favoriteColors = computed(() => new Set(preferences.value.favoriteColors))
+const recentColors = computed(() => {
+  const colors = new Map<number, number>()
+  for (const id of preferences.value.recent) {
+    const color = partColor(eligible.value.find(item => item.id === id))
+    if (color !== undefined && !colors.has(color)) colors.set(color, colors.size)
+  }
+  return colors
+})
+function toggleFavoriteColor(item: Catalog, event: MouseEvent) {
+  const color = partColor(item)
+  if (color === undefined) return
+  const button = event.currentTarget
+  const restoreFocus = button instanceof HTMLButtonElement && document.activeElement === button
+  const current = preferences.value.favoriteColors
+  preferences.value.favoriteColors = favoriteColors.value.has(color) ? current.filter(id => id !== color) : [...current, color]
+  if (restoreFocus) void nextTick(() => {
+    if (button.isConnected && document.activeElement === document.body) button.focus({ preventScroll: true })
+  })
+}
+function favoriteColor(item: Catalog) {
+  const color = partColor(item)
+  return color !== undefined && favoriteColors.value.has(color)
+}
+function recentColorRank(item: Catalog) {
+  const color = partColor(item)
+  return (color !== undefined ? recentColors.value.get(color) : undefined) ?? recentColors.value.size
+}
 const identityDetails = computed(() => {
   const item = candidate.value
-  return item ? [item.variant, item.colorId === null ? item.colorState : 'Color ' + item.colorId, item.condition, item.completeness]
+  return item ? [item.variant, colorLabel(item), item.condition, item.completeness]
     .filter(Boolean).join(' · ') : ''
 })
 const catalogBasis = computed(() => candidate.value ? candidate.value.id + ':' + candidate.value.revision : '')
 const identityConfirmed = computed(() => !!catalogBasis.value && confirmedIdentity.value === catalogBasis.value)
 const matches = computed(() => {
-  const words = filter.value.trim().toUpperCase().split(/\s+/).filter(Boolean)
+  const query = filter.value.trim().toUpperCase()
   const candidates = conditionCatalog.value.filter(item => item.itemType === kind.value)
-  if (!words.length) return candidates.filter(item => preferences.value.recent.includes(item.id))
+  if (!query) return candidates.filter(item => preferences.value.recent.includes(item.id))
     .sort((a, b) => preferences.value.recent.indexOf(a.id) - preferences.value.recent.indexOf(b.id))
-  const searchText = (item: Catalog) => [item.itemNumber, item.name, item.variant, item.colorId === null ? '' : 'color ' + item.colorId].join(' ').toUpperCase()
-  const first = filter.value.trim().toUpperCase()
-  return candidates.filter(item => words.every(word => searchText(item).includes(word))).sort((a, b) =>
-    Number(b.itemNumber.toUpperCase() === first) - Number(a.itemNumber.toUpperCase() === first) ||
-    a.itemNumber.localeCompare(b.itemNumber) || a.name.localeCompare(b.name)).slice(0, 12)
+  const exactColor = /(?:^|\s)COLOR(?:\s+ID)?\s+(\d+)$/.exec(query)
+  const identityQuery = exactColor ? query.slice(0, exactColor.index).trimEnd() : query
+  const words = identityQuery.split(/\s+/).filter(Boolean)
+  const searchText = (item: Catalog) => [item.itemNumber, item.name, item.variant, colorLabel(item)].join(' ').toUpperCase()
+  return candidates.filter(item =>
+    (!exactColor || item.colorId === Number(exactColor[1])) && words.every(word => searchText(item).includes(word))
+  ).sort((a, b) =>
+    Number(b.itemNumber.toUpperCase() === identityQuery) - Number(a.itemNumber.toUpperCase() === identityQuery) ||
+    a.itemNumber.toUpperCase().localeCompare(b.itemNumber.toUpperCase()) ||
+    Number(favoriteColor(b)) - Number(favoriteColor(a)) ||
+    recentColorRank(a) - recentColorRank(b) ||
+    a.name.localeCompare(b.name))
 })
+const catalogResults = ref<HTMLUListElement>()
+const matchPageSize = 12
+const matchLimit = ref(matchPageSize)
+const visibleMatches = computed(() => matches.value.slice(0, matchLimit.value))
+const showMatches = computed(() => matches.value.length > 0 &&
+  (!candidate.value || matches.value.some(item => item.id !== candidate.value?.id)))
+watch([filter, kind, () => preferences.value.condition], () => { matchLimit.value = matchPageSize })
+
+async function showMoreMatches() {
+  const firstNew = matchLimit.value
+  matchLimit.value += matchPageSize
+  await nextTick()
+  catalogResults.value?.querySelectorAll<HTMLButtonElement>('.variant-option')[firstNew]?.focus()
+}
 
 const quantity = ref<number | string>()
 const scaleQuantityBasis = ref('')
@@ -488,18 +548,28 @@ onBeforeUnmount(() => {
               placeholder="Number, name, variant or color ID"></label>
           </div>
           <p v-if="cameraColor" role="status">Camera color suggestion · {{ cameraColor }}</p>
-          <ul v-if="matches.length && (!candidate || matches.some(item => item.id !== candidate?.id))" aria-label="Catalog matches" class="catalog-matches">
-            <li v-for="item in matches" :key="item.id">
-              <button type="button" :aria-pressed="catalogId === item.id" @click="chooseMatch(item.id)">
+          <ul v-if="showMatches" ref="catalogResults" aria-label="Catalog matches" class="catalog-matches">
+            <li v-for="item in visibleMatches" :key="item.id">
+              <button type="button" class="variant-option" :aria-pressed="catalogId === item.id" @click="chooseMatch(item.id)">
                 <strong>{{ item.itemNumber }}</strong><span>{{ item.name }}</span>
-                <small>{{ [item.variant, item.colorId === null ? item.colorState : 'Color ' + item.colorId, item.condition].filter(Boolean).join(' · ') }}</small>
+                <small>{{ [colorLabel(item), item.variant, item.condition, recentColorRank(item) < recentColors.size ? 'Recent color' : ''].filter(Boolean).join(' · ') }}</small>
+              </button>
+              <button v-if="partColor(item) !== undefined" type="button" class="favorite-color"
+                :aria-label="'Favorite color ID ' + item.colorId" :aria-pressed="favoriteColor(item)"
+                title="Favorite this color in this browser" @click="toggleFavoriteColor(item, $event)">
+                <span aria-hidden="true">{{ favoriteColor(item) ? '★' : '☆' }}</span>
               </button>
             </li>
           </ul>
+          <button v-if="showMatches && matches.length > visibleMatches.length" type="button" class="register-variant"
+            @click="showMoreMatches">Show more matches ({{ matches.length - visibleMatches.length }} remaining)</button>
           <p v-if="filter && !matches.length && !candidate">No eligible catalog variants match.</p>
           <button v-if="filter && !candidate" type="button" class="register-variant" :disabled="!enabled" @click="registerItem()">Register catalog variant</button>
           <div v-if="candidate" class="identity">
             <div><strong>{{ candidate.itemNumber }}</strong><span>{{ candidate.name }}</span><small>{{ identityDetails }}</small></div>
+            <button v-if="partColor(candidate) !== undefined && (!showMatches || !visibleMatches.some(item => item.id === candidate?.id))"
+              type="button" class="favorite-color selected-color" :aria-pressed="favoriteColor(candidate)"
+              @click="toggleFavoriteColor(candidate, $event)">Favorite color ID {{ candidate.colorId }}</button>
             <p v-if="identitySuggested">Camera suggestion · confirm the physical variant.</p>
             <label v-if="identitySuggested" class="check"><input type="checkbox" :checked="identityConfirmed" @change="verifyIdentity">
               I verified this item, color and condition.
@@ -568,8 +638,14 @@ onBeforeUnmount(() => {
 .fields input,.fields select{min-width:0;width:100%}
 .check{display:flex;align-items:center;gap:.45rem}.check input{width:auto;min-height:0}
 .catalog-matches{list-style:none;margin:0;padding:0;display:grid;gap:.3rem;max-height:14rem;overflow:auto}
-.catalog-matches button{width:100%;display:flex;gap:.3rem .6rem;flex-wrap:wrap;text-align:left;white-space:normal;overflow-wrap:anywhere}
-.catalog-matches button[aria-pressed=true]{background:#eaf5ed;border-color:#286448;color:#173d2b}
+.catalog-matches li{display:flex;gap:.3rem}
+.variant-option{flex:1;min-width:0;display:flex;gap:.3rem .6rem;flex-wrap:wrap;text-align:left;white-space:normal;overflow-wrap:anywhere}
+.variant-option small{width:100%;color:var(--muted)}
+.variant-option[aria-pressed=true]{background:#eaf5ed;border-color:#286448;color:#173d2b}
+.favorite-color{align-self:start;min-width:2.4rem}
+.favorite-color[aria-pressed=true]{background:#fff1cf;color:#624809;border-color:#9b7619}
+.favorite-color:not(.selected-color){font-size:1.1rem}
+.selected-color{margin-top:.35rem}
 .register-variant{justify-self:start}
 .identity{background:#eef4ef;padding:.55rem .65rem;border:1px solid var(--line);border-radius:.35rem}
 .identity div{display:flex;column-gap:.5rem;flex-wrap:wrap}.identity small{display:block;width:100%;color:var(--muted)}
