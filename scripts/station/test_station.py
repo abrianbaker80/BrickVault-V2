@@ -226,7 +226,7 @@ class JournalTests(unittest.TestCase):
         self.devices.capabilities.return_value = ["minifig_label"]
         self.devices.execute.return_value = {"spoolJobId": "17", "submittedAt": connector.now()}
         self.server = Mock()
-        self.server.post.side_effect = lambda path, data: {"job": self.job} if path == "/poll" else {}
+        self.server.post.side_effect = lambda path, data, **options: {"job": self.job} if path == "/poll" else {}
         for function in ("encode_token", "decode_token"):
             handle = patch.object(connector, function, side_effect=lambda value: value)
             handle.start()
@@ -281,6 +281,20 @@ class JournalTests(unittest.TestCase):
         self.devices.execute.side_effect = labels.OutputUncertain()
         connector.step(self.server, self.devices, self.journal)
         self.assertEqual(self.server.post.call_args.args[1]["outcome"], "uncertain")
+
+    def test_scale_failure_sends_only_allowlisted_diagnostic(self):
+        self.job["kind"] = "scale_tare"
+        self.devices.capabilities.return_value = ["scale_tare"]
+        cases = [(0, 0, "no_reports"), (12, 0, "unusable_reports"), (12, 12, "unstable_readings")]
+        for reports, parsed, reason in cases:
+            with self.subTest(reason=reason), self.assertLogs("station", "WARNING"):
+                self.job["id"] = str(uuid4())
+                self.devices.execute.side_effect = scale.NoStableReading(reports, parsed)
+                connector.step(self.server, self.devices, self.journal)
+                self.assertEqual(self.server.post.call_args.args[1], {
+                    "dispatchToken": "example", "outcome": "failed_before_effect", "evidence": None,
+                })
+                self.assertEqual(self.server.post.call_args.kwargs, {"headers": {"X-BrickVault-Scale-Failure": reason}})
 
 
 if __name__ == "__main__":

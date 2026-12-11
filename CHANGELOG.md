@@ -7,6 +7,7 @@
 - Saved minifigures can print one bag label or hold it for deliberate release. Workbench tracks spool submission, operator inspection and reprint separately. [Add Part and workstation qualification](docs/verification/m7-workstation.md)
 - Add Part keeps camera framing, editable identity, counting, pricing and bin choice on one bench. One save records receipt and placement. The operator can register a missing variant in place and retain the purchase and station for the next entry.
 - Add Part remembers favorite and recently received color IDs in the current browser. Operators can reopen a saved bag label from its purchase, release a held label and reconcile its output without leaving the bench.
+- The station measures scale stability over the full observation window at different report rates. Workbench explains when no reports arrived, when reports were unusable, and when readings failed to settle.
 
 ## M6 pricing and profitability
 

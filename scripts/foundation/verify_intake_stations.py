@@ -57,9 +57,10 @@ class Agent:
                                     "capabilities": list(capabilities)}, expected=expected)
         return result["job"] if expected == 200 else result
 
-    def result(self, job, outcome="succeeded", evidence=None, *, expected=200):
+    def result(self, job, outcome="succeeded", evidence=None, *, scale_failure=None, expected=200):
+        headers = {"X-BrickVault-Scale-Failure": scale_failure} if scale_failure is not None else None
         return self.call(f"jobs/{job['id']}/result", {"dispatchToken": job["dispatchToken"],
-                          "outcome": outcome, "evidence": evidence}, expected=expected)
+                          "outcome": outcome, "evidence": evidence}, headers=headers, expected=expected)
 
 
 def enroll(owner, agent, name):
@@ -120,6 +121,7 @@ def qualify_device_jobs(owner, station, different_station):
     assert second.result(job, "uncertain", expected=404)["code"] == "station_target_missing"
     first.result({**job, "dispatchToken": secrets.token_urlsafe(32)}, "uncertain", expected=401)
     first.result(job, evidence={"capturedAt": utc_now(), "candidates": [], "image": "not allowed"}, expected=400)
+    first.result(job, "failed_before_effect", scale_failure="no_reports", expected=400)
     evidence = {"capturedAt": utc_now(), "candidates": [
         {"itemType": "part", "itemNumber": "fiction-303", "name": "Fictional brick", "colorName": "Blue", "confidence": 0.8},
         {"itemType": "part", "itemNumber": "fiction-307", "name": "Fictional slope", "colorName": None, "confidence": 0.2}],
@@ -134,6 +136,28 @@ def qualify_device_jobs(owner, station, different_station):
 
     sample_command = {"kind": SAMPLE, "draftId": draft, "commandId": unique_id()}
     assert owner.call(jobs_route, "POST", sample_command, expected=409)["code"] == "station_tare_mismatch"
+    failed_tare = {"kind": TARE, "draftId": draft, "commandId": unique_id()}
+    problem = owner.call(jobs_route, "POST", failed_tare)
+    claimed = first.poll(CAMERA, TARE, SAMPLE, LABEL)
+    assert claimed["id"] == problem["id"]
+    diagnostic = {"reason": "no_reports"}
+    first.result(claimed, "uncertain", scale_failure="no_reports", expected=400)
+    first.result(claimed, "failed_before_effect", scale_failure="arbitrary_device_text", expected=400)
+    first.result(claimed, "failed_before_effect", diagnostic, scale_failure="no_reports", expected=400)
+    failed = first.result(claimed, "failed_before_effect", scale_failure="no_reports")
+    assert failed["state"] == "failed_before_effect"
+    assert first.result(claimed, "failed_before_effect", scale_failure="no_reports") == failed
+    first.result(claimed, "failed_before_effect", scale_failure="unstable_readings", expected=409)
+    opt_in = {"X-BrickVault-Scale-Diagnostics": "1"}
+    assert owner.call(f"{jobs_route}/{problem['id']}")["evidence"] is None
+    assert owner.call(f"{jobs_route}/{problem['id']}", headers=opt_in)["evidence"] == diagnostic
+    assert owner.call(jobs_route, "POST", failed_tare)["evidence"] is None
+    assert owner.call(jobs_route, "POST", failed_tare, headers=opt_in)["evidence"] == diagnostic
+    for headers, expected_evidence in ((None, None), (opt_in, diagnostic)):
+        row = next(row for row in owner.call(jobs_route, headers=headers)["jobs"] if row["id"] == problem["id"])
+        assert row["evidence"] == expected_evidence
+    assert owner.call(jobs_route, "POST", {**sample_command, "tareJobId": problem["id"]}, expected=409)["code"] == "station_tare_mismatch"
+
     tare_request = {"kind": TARE, "draftId": draft, "commandId": unique_id()}
     tare = owner.call(jobs_route, "POST", tare_request)
     claimed = first.poll(CAMERA, TARE, SAMPLE, LABEL)

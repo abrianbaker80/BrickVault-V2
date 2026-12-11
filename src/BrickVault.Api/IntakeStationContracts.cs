@@ -43,9 +43,16 @@ internal static class IntakeStationContract
         return new StationLabelDetails(notes, $"{currency} {amount.ToString($"F{digits}", CultureInfo.InvariantCulture)}");
     }
 
-    internal static object? ReadEvidence(string kind, StationResultRequest request)
+    internal static object? ReadEvidence(string kind, StationResultRequest request, string? scaleFailure)
     {
         if (request.Outcome is not ("succeeded" or "failed_before_effect" or "uncertain")) throw Invalid();
+        if (scaleFailure is not null)
+        {
+            if (request.Evidence is null && request.Outcome == "failed_before_effect" && (kind is Tare or Sample) &&
+                scaleFailure is "no_reports" or "unusable_reports" or "unstable_readings")
+                return new StationScaleFailureEvidence(scaleFailure);
+            throw Invalid();
+        }
         if (request.Outcome != "succeeded")
         {
             if (request.Evidence is not null) throw Invalid();
@@ -155,6 +162,7 @@ internal sealed record StationCameraColor
     public decimal? Confidence { get; init; }
 }
 internal sealed record StationTareEvidence { public required DateTimeOffset SampledAt { get; init; } }
+internal sealed record StationScaleFailureEvidence(string Reason);
 internal sealed record StationScaleEvidence
 {
     public required Guid TareJobId { get; init; }

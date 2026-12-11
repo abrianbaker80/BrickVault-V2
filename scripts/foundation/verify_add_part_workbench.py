@@ -33,7 +33,7 @@ def qualify_add_part_workbench(lab, port, browser, run_tests):
         stop = Event()
         labels = []
         with ThreadPoolExecutor(1) as pool:
-            thread = pool.submit(respond, agent, stop, labels, lab / "unused-station-restart")
+            thread = pool.submit(respond, agent, stop, labels, lab / "unused-station-restart", initial_tare_failure="no_reports")
             try:
                 run_tests(instance, "add-part-workbench")
             finally:

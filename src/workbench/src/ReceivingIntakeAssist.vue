@@ -22,6 +22,11 @@ const emit = defineEmits<{
   failure: [unknown]; refreshStations: []
 }>()
 type DeviceKind = DeviceRequest['kind']
+const scaleFailure = {
+  no_reports: 'The scale sent no complete weight reports. Check its connection and continuous output.',
+  unusable_reports: 'The scale sent reports without a usable stable weight. Check the displayed units and wait for a steady reading.',
+  unstable_readings: 'Usable readings arrived, but they did not stay stable long enough. Let the scale settle and try again.',
+}
 type UnitWeight = NonNullable<Awaited<ReturnType<typeof unitWeight>>['weight']>
 type CameraJob = { job: StationJob; reading: CameraEvidence }
 const stations = computed(() => props.stations.filter(station =>
@@ -216,7 +221,11 @@ async function run(kind: DeviceKind) {
     if (job.draftId !== command.draftId || job.kind !== kind) throw new ContractFailure()
     if (['queued', 'dispatched'].includes(job.state)) throw new Error('The reading is pending. Check this same station job.')
     unfinished.value = undefined
-    if (job.state !== 'succeeded') { message.value = jobStates[job.state] ?? job.state; return }
+    if (job.state !== 'succeeded') {
+      message.value = job.state === 'failed_before_effect' && kind !== 'camera_recognition' &&
+        valid.IntakeStationScaleFailureEvidence(job.evidence) ? scaleFailure[job.evidence.reason] : jobStates[job.state] ?? job.state
+      return
+    }
     if (kind === 'camera_recognition' && valid.IntakeStationCameraEvidence(job.evidence)) {
       const result = { job, reading: job.evidence }
       const best = props.bench ? clearCandidate(result.reading) : undefined

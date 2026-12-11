@@ -273,7 +273,8 @@ internal sealed partial class IntakeStations
         return dispatch;
     }
 
-    public async Task<StationJobView> Result(string bearer, Guid jobId, StationResultRequest request, Guid correlation, CancellationToken ct)
+    public async Task<StationJobView> Result(string bearer, Guid jobId, StationResultRequest request, string? scaleFailure,
+        Guid correlation, CancellationToken ct)
     {
         if (!Token(request.DispatchToken)) throw Credential();
         await using var conn = await db.OpenConnectionAsync(ct);
@@ -287,7 +288,7 @@ internal sealed partial class IntakeStations
             job.Id, Digest("dispatch", request.DispatchToken))).SingleOrDefault();
         if (!proof.Exists) throw Credential();
 
-        var evidence = ReadEvidence(job.Kind, request);
+        var evidence = ReadEvidence(job.Kind, request, scaleFailure);
         if (evidence is StationScaleEvidence sample && sample.TareJobId != job.TareJobId) throw TareMismatch();
         var encodedEvidence = evidence is null ? null : JsonSerializer.Serialize(evidence, evidence.GetType(), Wire.Json);
         var digest = SHA256.HashData(Encoding.UTF8.GetBytes($"{request.Outcome}\n{encodedEvidence}"));
@@ -301,7 +302,7 @@ internal sealed partial class IntakeStations
 
         var now = DateTime.UtcNow;
         var state = request.Outcome;
-        if (evidence is not null)
+        if (evidence is not null && request.Outcome == "succeeded")
         {
             var observed = EvidenceTime(evidence);
             var invalidScaleTime = false;

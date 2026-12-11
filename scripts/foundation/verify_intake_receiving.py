@@ -162,7 +162,7 @@ def exercise_reassignment(instance, owner, agent, station):
     assert len(owner.call(f"{STATIONS}/jobs?receiptId={receipt}")["jobs"]) == 1
 
 
-def respond(agent, stop, labels, restart):
+def respond(agent, stop, labels, restart, *, initial_tare_failure=None):
     tare = None
     restarted = False
     while not stop.is_set():
@@ -178,6 +178,11 @@ def respond(agent, stop, labels, restart):
         if kind == CAMERA:
             result = camera_reading()
         elif kind == TARE:
+            if initial_tare_failure:
+                failed = agent.result(job, "failed_before_effect", scale_failure=initial_tare_failure)
+                assert failed["state"] == "failed_before_effect"
+                initial_tare_failure = None
+                continue
             result = {"sampledAt": utc_now()}
         elif kind == SAMPLE:
             assert job["payload"]["tareJobId"] == tare

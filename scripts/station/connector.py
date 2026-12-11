@@ -23,7 +23,7 @@ import camera
 import labels
 import scale
 
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 PROTOCOL = 1
 LOG = logging.getLogger("station")
 
@@ -70,8 +70,8 @@ class Server:
         if settings.get("token"):
             self.http.headers["Authorization"] = "Bearer " + decode_token(settings["token"])
 
-    def post(self, path, data):
-        response = self.http.post(self.base + path, json=data, timeout=(4, 12), allow_redirects=False)
+    def post(self, path, data, *, headers=None):
+        response = self.http.post(self.base + path, json=data, headers=headers, timeout=(4, 12), allow_redirects=False)
         if not 200 <= response.status_code < 300:
             raise requests.HTTPError("Station request declined", response=response)
         return response.json() if response.content else None
@@ -156,11 +156,14 @@ class Journal:
             )
         return row.rowcount == 1
 
-    def record(self, job_id, outcome, evidence):
+    def record(self, job_id, outcome, evidence, *, scale_failure=None):
+        result = {"outcome": outcome, "evidence": evidence}
+        if scale_failure:
+            result["scaleFailure"] = scale_failure
         with self.db:
             self.db.execute(
                 "UPDATE dispatch SET result=? WHERE id=? AND result IS NULL",
-                (json.dumps({"outcome": outcome, "evidence": evidence}), job_id),
+                (json.dumps(result), job_id),
             )
 
     def flush(self, server):
@@ -171,11 +174,13 @@ class Journal:
                 # Process stopped after durable claim. Never repeat the hardware operation.
                 self.record(job_id, "uncertain", None)
                 result = self.db.execute("SELECT result FROM dispatch WHERE id=?", (job_id,)).fetchone()[0]
+            payload = json.loads(result)
+            failure = payload.pop("scaleFailure", None)
+            # Older brokers can settle the same failure from the unchanged JSON body.
+            options = {"headers": {"X-BrickVault-Scale-Failure": failure}} if failure else {}
             try:
-                server.post(
-                    "/jobs/" + job_id + "/result",
-                    {"dispatchToken": decode_token(protected), **json.loads(result)},
-                )
+                server.post("/jobs/" + job_id + "/result",
+                            {"dispatchToken": decode_token(protected), **payload}, **options)
             except requests.HTTPError as exc:
                 if exc.response.status_code not in (404, 409, 410):
                     raise
@@ -196,7 +201,7 @@ def step(server, devices, journal):
     job_id = str(UUID(job["id"]))
     if not journal.claim(job_id, job["dispatchToken"]):
         return True
-    outcome, evidence = "failed_before_effect", None
+    outcome, evidence, scale_failure = "failed_before_effect", None, None
     try:
         deadline = datetime.fromisoformat(job["executeBefore"].replace("Z", "+00:00"))
         if deadline > datetime.now(timezone.utc) and job["kind"] in capabilities:
@@ -206,12 +211,17 @@ def step(server, devices, journal):
         outcome = "uncertain"
     except scale.NoStableReading as exc:
         LOG.warning("%s", exc)
+        scale_failure = "unstable_readings"
+        if not exc.reports:
+            scale_failure = "no_reports"
+        elif not exc.parsed:
+            scale_failure = "unusable_reports"
     except Exception as exc:
         # Report failure by class only. Driver/provider text may contain image, port or local account details.
         LOG.warning("Device %s did not complete (%s).", job["kind"], type(exc).__name__)
         if job["kind"] == "camera_recognition":
             outcome = "uncertain"
-    journal.record(job_id, outcome, evidence)
+    journal.record(job_id, outcome, evidence, scale_failure=scale_failure)
     journal.flush(server)
     return True
 

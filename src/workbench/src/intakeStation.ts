@@ -16,6 +16,7 @@ export type LabelMode = NonNullable<StationJob['mode']>
 const stations = 'intake-stations'
 const receiving = 'receiving/intake'
 const scope = (workspaceId: string) => ({ headers: { 'X-Workspace-Id': workspaceId } })
+const scaleDiagnostics = { 'X-BrickVault-Scale-Diagnostics': '1' }
 const write = (context: StationContext, body?: object) => ({
   method: 'POST',
   headers: {
@@ -38,13 +39,16 @@ export const revokeStation = (context: StationContext, id: string) =>
   read(stationPath(id) + '/revoke', valid.IntakeStation, write(context))
 
 export async function queueDevice(context: StationContext, station: string, request: DeviceRequest) {
-  const job = await read(stationPath(station) + '/jobs', valid.IntakeStationJob, write(context, request))
+  const options = write(context, request)
+  const job = await read(stationPath(station) + '/jobs', valid.IntakeStationJob,
+    { ...options, headers: { ...options.headers, ...scaleDiagnostics } })
   if (job.stationId !== station || job.draftId !== request.draftId || job.kind !== request.kind ||
       (request.kind === 'scale_sample' && job.tareJobId !== request.tareJobId)) throw new ContractFailure()
   return job
 }
 export async function getJob(workspaceId: string, station: string, jobId: string) {
-  const job = await read(jobPath(station, jobId), valid.IntakeStationJob, scope(workspaceId))
+  const job = await read(jobPath(station, jobId), valid.IntakeStationJob,
+    { headers: { ...scope(workspaceId).headers, ...scaleDiagnostics } })
   if (job.stationId !== station || job.id !== jobId) throw new ContractFailure()
   return job
 }
