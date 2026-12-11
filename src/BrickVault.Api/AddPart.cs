@@ -64,7 +64,7 @@ internal sealed partial class Receiving
         await using var tx = await connection.BeginTransactionAsync(token);
         await Migration.CheckWithin(connection, tx, token);
         if (await CommandJournal.Replay(connection, tx, request.CommandId, digest, token) is { } replay)
-            return await AddPartReadback(connection, tx, replay, token) ?? throw new InvalidOperationException();
+            return await AddPartReadback(connection, tx, replay, digest, token) ?? throw new InvalidOperationException();
 
         var deliver = new DeliveryCommand
         {
@@ -111,27 +111,27 @@ internal sealed partial class Receiving
         await using var tx = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
         await LocationRegistry.BeginRead(connection, tx, token);
         var delivery = (await Rows(connection, tx, """
-            SELECT entity_id,revision,kind,correlation_id FROM brickvault.commands WHERE command_id=$1 AND kind='delivery'
-            """, row => new Receipt(commandId, row.GetGuid(0), row.GetInt32(1), row.GetString(2), row.GetGuid(3)), token,
-            commandId)).SingleOrDefault();
-        return delivery is not null && await AddPartReadback(connection, tx, delivery, token) is { } saved
+            SELECT entity_id,revision,kind,correlation_id,digest FROM brickvault.commands WHERE command_id=$1 AND kind='delivery'
+            """, row => (Receipt: new Receipt(commandId, row.GetGuid(0), row.GetInt32(1), row.GetString(2), row.GetGuid(3)),
+                Digest: row.GetFieldValue<byte[]>(4)), token, commandId)).SingleOrDefault();
+        return delivery.Receipt is not null && await AddPartReadback(connection, tx, delivery.Receipt, delivery.Digest, token) is { } saved
             ? saved : throw AddPartMissing();
     }
 
     private static async Task<AddPartReceipt?> AddPartReadback(NpgsqlConnection connection, NpgsqlTransaction tx, Receipt delivery,
-        CancellationToken token) => (await Rows(connection, tx, """
-            SELECT d.purchase_id,COALESCE(o_receipt.revision,p_receipt.revision),p.id,o.id
+        byte[] digest, CancellationToken token) => (await Rows(connection, tx, """
+            SELECT d.purchase_id,CASE WHEN o.id IS NULL THEN p_receipt.revision ELSE o_receipt.revision END,p.id,o.id
             FROM brickvault.deliveries d
             JOIN brickvault.placements p ON p.delivery_id=d.id AND p.purchase_id=d.purchase_id AND p.command_id=$3
             JOIN brickvault.commands p_receipt ON p_receipt.command_id=p.command_id AND p_receipt.kind='putaway'
-                AND p_receipt.entity_id=p.id AND p_receipt.revision=$5+1
-            LEFT JOIN brickvault.offers o ON o.purchase_id=d.purchase_id AND o.command_id=$4
-            LEFT JOIN brickvault.commands o_receipt ON o_receipt.command_id=o.command_id AND o_receipt.kind='offer'
-                AND o_receipt.entity_id=o.id AND o_receipt.revision=$5::bigint+2
-            WHERE d.id=$1 AND d.command_id=$2 AND (o.id IS NULL OR o_receipt.command_id IS NOT NULL)
+                AND p_receipt.entity_id=p.id AND p_receipt.revision=$5+1 AND p_receipt.digest=$6
+            LEFT JOIN brickvault.commands o_receipt ON o_receipt.command_id=$4 AND o_receipt.kind='offer'
+                AND o_receipt.revision=$5::bigint+2 AND o_receipt.digest=$6
+            LEFT JOIN brickvault.offers o ON o.purchase_id=d.purchase_id AND o.command_id=o_receipt.command_id AND o.id=o_receipt.entity_id
+            WHERE d.id=$1 AND d.command_id=$2
             """, row => new AddPartReceipt(delivery.CommandId, delivery.CorrelationId, row.GetGuid(0), row.GetInt32(1),
                 delivery.EntityId, row.GetGuid(2), Optional<Guid>(row, 3)), token, delivery.EntityId, delivery.CommandId,
-            AddPartChild(delivery.CorrelationId, "putaway"), AddPartChild(delivery.CorrelationId, "offer"), delivery.Revision)).SingleOrDefault();
+            AddPartChild(delivery.CorrelationId, "putaway"), AddPartChild(delivery.CorrelationId, "offer"), delivery.Revision, digest)).SingleOrDefault();
 
     public async Task<AddPartBins> SuggestAddPartBins(Guid catalogId, int catalogRevision, int quantity, int limit, CancellationToken token)
     {

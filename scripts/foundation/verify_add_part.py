@@ -1,7 +1,9 @@
 """Exercise the single-request Add Part write and advisory reads in disposable PostgreSQL."""
 
 from concurrent.futures import ThreadPoolExecutor
+from hashlib import sha256
 import json
+from uuid import UUID
 
 from verify_focused import isolated_instance
 from verify_intake_receiving import EVIDENCE, PART, WEIGHTS, camera_reading, emit_device, item, purchase, signed_in
@@ -102,6 +104,15 @@ def exercise_atomic_receiving(instance, owner, peer, catalog, guide_station, pre
     assert saved_later["offerId"] is None and saved_later["purchaseRevision"] == 6
     assert owner.call(receipt_route) == stored and save(owner, request) == stored
     assert instance.sql(f"SELECT count(*) FROM brickvault.offers WHERE purchase_id='{first_purchase}'") == "1"
+    # Even an explicitly chosen standalone ID in a missing child slot cannot alter the original result.
+    hashed = bytearray(sha256(f"brickvault/receiving/add-part/{saved_later['correlationId']}/offer".encode()).digest()[:16])
+    hashed[6] = (hashed[6] & 0x0F) | 0x80
+    hashed[8] = (hashed[8] & 0x3F) | 0x80
+    independent = owner.call("receiving/offers", "POST", {"commandId": str(UUID(bytes=bytes(hashed))), "purchaseId": first_purchase,
+        "expectedRevision": 6, "catalogId": catalog, "unitPriceMinor": 100, "currency": "USD",
+        "backing": [{"placementId": saved_later["placementId"], "quantity": 1}]})
+    assert independent["revision"] == 7
+    assert owner.call(f"{ADD_PART}/{later['commandId']}") == saved_later and save(owner, later) == saved_later
     return offer
 
 
