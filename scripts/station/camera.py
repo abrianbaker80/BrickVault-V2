@@ -10,34 +10,29 @@ HIDDEN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 RECOGNITION_URL = "https://api.brickognize.com/predict/"
 
 
-def list_cameras(ffmpeg):
-    found = subprocess.run(
-        [ffmpeg, "-hide_banner", "-list_devices", "true", "-f", "dshow", "-i", "dummy"],
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        creationflags=HIDDEN,
-        timeout=10,
-    )
+def list_cameras():
+    # DirectShow's metadata enumerator does not start video streams or probe
+    # audio drivers. Use its device path rather than an index or friendly name.
+    from cv2_enumerate_cameras import enumerate_cameras
+
     devices = {}
-    pending = None
-    for line in found.stderr.decode("utf-8", "replace").splitlines():
-        item = re.search(r'\]\s+"(.+)"\s+\((video|audio|none)\)\s*$', line)
-        if item:
-            pending = item[1] if item[2] == "video" else None
+    for device in enumerate_cameras(700):  # OpenCV CAP_DSHOW
+        path = device.path
+        if re.search(r"\b(integrated|built[ -]?in|internal|virtual)\b", device.name, re.I):
             continue
-        alt = re.search(r'Alternative name "([^"]+)"', line)
-        if alt and pending:
-            path = alt[1]
-            devices[hashlib.sha256(path.encode()).hexdigest()] = (pending, path)
-            pending = None
+        if path and path.lower().startswith("\\\\?\\usb#"):
+            identity = hashlib.sha256(path.lower().encode()).hexdigest()
+            devices[identity] = (device.name, path)
     return devices
 
 
 def capture(settings):
     ffmpeg = settings["ffmpeg"]
-    entry = list_cameras(ffmpeg).get(settings["identity"])
+    entry = list_cameras().get(settings["identity"])
     if not entry:
         raise ValueError("The selected camera is disconnected.")
+    # FFmpeg's DirectShow API exposes physical PnP monikers under this prefix.
+    moniker = "@device_pnp_" + entry[1]
     result = subprocess.run(
         [
             ffmpeg,
@@ -48,7 +43,7 @@ def capture(settings):
             "-f",
             "dshow",
             "-i",
-            "video=" + entry[1],
+            "video=" + moniker,
             "-map",
             "0:v:0",
             "-frames:v",

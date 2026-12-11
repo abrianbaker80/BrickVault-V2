@@ -91,8 +91,8 @@ class Devices:
             if time.monotonic() >= self.next_camera_check:
                 self.next_camera_check = time.monotonic() + 15
                 try:
-                    self.camera_available = cam["identity"] in camera.list_cameras(cam["ffmpeg"])
-                except (OSError, TimeoutError, camera.subprocess.TimeoutExpired):
+                    self.camera_available = cam["identity"] in camera.list_cameras()
+                except (OSError, RuntimeError):
                     self.camera_available = False
             if self.camera_available:
                 capabilities.append("camera_recognition")
@@ -235,7 +235,7 @@ def serve(state, settings):
     journal = Journal(state / ("jobs-" + str(UUID(settings["stationId"])) + ".sqlite"))
     delay = 1
     LOG.info("Started station connector %s.", VERSION)
-    while True:
+    while not (state / "drain").exists():
         try:
             worked = step(server, devices, journal)
             delay = 1 if worked else 2
@@ -245,14 +245,19 @@ def serve(state, settings):
                 return 3
             LOG.warning("Station unavailable (%s).", type(exc).__name__)
             delay = min(30, max(2, delay * 2))
-        time.sleep(delay)
+        for _ in range(delay):
+            if (state / "drain").exists():
+                break
+            time.sleep(1)
+    LOG.info("Station drained.")
+    return 0
 
 
 def inventory(ffmpeg):
     import win32print
     from serial.tools.list_ports import comports
 
-    cameras = {key: value[0] for key, value in camera.list_cameras(ffmpeg).items()} if ffmpeg else {}
+    cameras = {key: value[0] for key, value in camera.list_cameras().items()} if ffmpeg else {}
     printers = [
         row[2]
         for row in win32print.EnumPrinters(
@@ -261,7 +266,11 @@ def inventory(ffmpeg):
     ]
     return {
         "cameras": cameras,
-        "ports": [{"description": p.description, "identity": p.hwid, "port": p.device} for p in comports()],
+        "ports": [
+            {"description": p.description, "identity": scale.port_identity(p), "port": p.device}
+            for p in comports()
+            if scale.port_identity(p)
+        ],
         "printers": printers,
     }
 

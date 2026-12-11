@@ -46,6 +46,7 @@ if ($StartAtLogon) {
     }
     $owner = [Security.Principal.WindowsIdentity]::GetCurrent().Name
     $taskName = 'BrickVault V2 Intake Station'
+    if ($InstanceName -ne 'intake-station') { $taskName += ' (' + $InstanceName + ')' }
     $description = 'Runs the paired BrickVault V2 intake connector in the interactive user session.'
     $existing = Get-ScheduledTask -TaskPath '\' -TaskName $taskName -ErrorAction SilentlyContinue
     if ($existing -and $existing.Description -ne $description) { throw 'Task name is already in use.' }
@@ -53,8 +54,17 @@ if ($StartAtLogon) {
     $settings = New-ScheduledTaskSettingsSet -RestartCount 20 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
     $principal = New-ScheduledTaskPrincipal -UserId $owner -LogonType Interactive -RunLevel Limited
     $trigger = New-ScheduledTaskTrigger -AtLogOn -User $owner
+    $drain = Join-Path $statePath 'drain'
+    if ($existing -and $existing.State -eq 'Running') {
+        [IO.File]::WriteAllText($drain, 'Finish the current device job before the scheduled task changes.')
+        $deadline = [DateTime]::UtcNow.AddSeconds(90)
+        while ((Get-ScheduledTask -TaskName $taskName).State -eq 'Running') {
+            if ([DateTime]::UtcNow -ge $deadline) { throw 'Current device work has not yet drained. Inspect the station log before updating.' }
+            Start-Sleep -Seconds 1
+        }
+    }
     Register-ScheduledTask -TaskName $taskName -Description $description -Action $action -Settings $settings -Principal $principal -Trigger $trigger -Force | Out-Null
-    if ($existing -and $existing.State -eq 'Running') { Stop-ScheduledTask -TaskName $taskName }
+    if (Test-Path -LiteralPath $drain) { Remove-Item -LiteralPath $drain }
     Start-ScheduledTask -TaskName $taskName
     Get-ScheduledTask -TaskName $taskName | Select-Object TaskName,State
 }

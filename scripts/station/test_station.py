@@ -5,6 +5,7 @@ from decimal import Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from itertools import islice
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
@@ -15,6 +16,15 @@ import scale
 
 
 class DeviceTests(unittest.TestCase):
+    def test_scale_discards_partial_and_overlong_reports_and_accepts_cr_or_lf(self):
+        serial = Mock(in_waiting=128)
+        serial.read.side_effect = [b"3.3g\r\n12g\r", b"12g\n", b"x" * 100 + b"12g\r13g\r\n"]
+        from time import monotonic
+
+        self.assertEqual(
+            list(islice(scale.frames(serial, monotonic() + 1), 5)), [None, b"12g", b"12g", None, b"13g"]
+        )
+
     def test_serial_units_stability_and_identity(self):
         self.assertEqual(scale.reading(b"ST,GS, +12.340 g", False), Decimal("12.340"))
         self.assertEqual(scale.reading(b"0.012 kg", False), Decimal("12"))

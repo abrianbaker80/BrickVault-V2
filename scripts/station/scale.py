@@ -28,26 +28,52 @@ def reading(raw, unitless_grams):
         return None
 
 
+def port_identity(port):
+    if port.vid is not None and port.pid is not None and port.serial_number:
+        return f"usb:{port.vid:04x}:{port.pid:04x}:{port.serial_number}"
+    return port.hwid if port.hwid not in (None, "", "n/a") else None
+
+
 def connected_port(identity):
     from serial.tools.list_ports import comports
 
     # Match the installed hardware identity, never its position in a list or
     # another device which was subsequently assigned the previous COM number.
-    ports = [port.device for port in comports() if port.hwid == identity and identity not in ("", "n/a")]
+    ports = [port.device for port in comports() if identity and port_identity(port) == identity]
     return ports[0] if len(ports) == 1 else None
+
+
+def frames(device, deadline):
+    frame = bytearray()
+    # Resetting the input buffer may cut a report in half. Start at the next
+    # delimiter and drop any overlong report, including its numeric suffix.
+    discard = True
+    device.reset_input_buffer()
+    while time.monotonic() < deadline:
+        for byte in device.read(max(1, min(device.in_waiting, 128))):
+            if byte in (10, 13):
+                if frame or discard:
+                    yield None if discard else bytes(frame)
+                frame.clear()
+                discard = False
+            elif not discard:
+                if len(frame) >= 96:
+                    discard = True
+                else:
+                    frame.append(byte)
 
 
 def stable_grams(device, unitless_grams):
     values = deque(maxlen=10)
-    deadline = time.monotonic() + 7
-    device.reset_input_buffer()
-    while time.monotonic() < deadline:
-        raw = device.read_until(b"\n", size=96)
-        value = reading(raw, unitless_grams) if raw.endswith(b"\n") else None
+    for raw in frames(device, time.monotonic() + 7):
+        value = reading(raw, unitless_grams) if raw is not None else None
         if value is None:
             values.clear()
             continue
-        values.append((time.monotonic(), value))
+        timestamp = time.monotonic()
+        if values and timestamp - values[-1][0] > 1:
+            values.clear()
+        values.append((timestamp, value))
         if len(values) != values.maxlen:
             continue
         weights = [entry[1] for entry in values]
