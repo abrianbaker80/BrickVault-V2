@@ -204,6 +204,36 @@ test('reopens the same saved HTML and PDF following cancel, offline and unconfir
     }
     const firstLabel = await savePdf(page, pdf.getByRole('button', { name: 'Download carrier label' }))
     await expect(pdf).toContainText('Print outcome unconfirmed')
+    const other = await context.newPage()
+    await open(other, 'shipping')
+    const anotherLetter = documents(other).letter
+    const firstLetterButton = letter.getByRole('button', { name: 'Open printable document' })
+    const otherLetterButton = anotherLetter.getByRole('button', { name: 'Open printable document' })
+    let unblock!: () => void
+    const blocked = new Promise<void>(resolve => { unblock = resolve })
+    let observed!: () => void
+    const firstFetch = new Promise<void>(resolve => { observed = resolve })
+    await page.route('**/documents/*/print?workspaceId=*', async route => {
+      observed()
+      await blocked
+      await route.continue()
+    }, { times: 1 })
+    let competingReads = 0
+    other.on('request', request => {
+      if (new URL(request.url()).pathname.endsWith('/print')) competingReads++
+    })
+    const firstPopup = page.waitForEvent('popup')
+    await firstLetterButton.click()
+    await firstFetch
+    await otherLetterButton.click()
+    await expect(anotherLetter.getByRole('status')).toHaveCount(0)
+    unblock()
+    const popup = await firstPopup
+    await expect(popup.getByRole('heading', { name: 'Packing slip' })).toBeVisible()
+    await expect(anotherLetter).toContainText('Print outcome unconfirmed')
+    expect(competingReads).toBe(0)
+    await popup.close()
+    await other.close()
     expect(businessWrites).toEqual([])
     await context.close()
     context = await station(profile)

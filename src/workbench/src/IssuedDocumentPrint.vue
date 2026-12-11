@@ -24,6 +24,7 @@ const action = computed(() => label
 
 function load() {
   try {
+    if (!navigator.locks?.request) throw new Error('Print recovery lock unavailable')
     const value = localStorage.getItem(storageKey)
     if (value !== null && value !== 'unconfirmed' && value !== 'printed' && value !== 'no-output')
       throw new Error('Invalid print outcome')
@@ -47,9 +48,17 @@ function record(value: Outcome) {
     return false
   }
 }
-function resolve(value: 'printed' | 'no-output') {
-  load()
-  if (!storageError.value && outcome.value === 'unconfirmed') record(value)
+async function resolve(value: 'printed' | 'no-output') {
+  if (storageError.value) return
+  try {
+    await navigator.locks.request(storageKey, () => {
+      if (controller.signal.aborted) return
+      load()
+      if (!storageError.value && outcome.value === 'unconfirmed') record(value)
+    })
+  } catch {
+    storageError.value = true
+  }
 }
 
 async function open() {
@@ -69,33 +78,37 @@ async function open() {
   opening.value = true
   let started = false
   try {
-    const mime = label ? 'application/pdf' : 'text/html'
-    const response = await fetch(url, {
-      cache: 'no-store', credentials: 'same-origin', mode: 'same-origin', redirect: 'error',
-      headers: { 'X-Workspace-Id': props.workspaceId, Accept: mime },
-      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)])
-    })
-    if (!response.ok) throw new ApiFailure(response.status)
-    if (response.headers.get('Content-Type')?.split(';', 1)[0] !== mime) throw new Error('Unexpected document type')
-    const pdf = label ? await response.blob() : null
-    // HTML opens on its original protected URL with the server's restrictive document policy.
-    if (!label) await response.body?.cancel()
-    if (!props.connected || controller.signal.aborted || preview?.closed) throw new Error('Preview canceled')
+    await navigator.locks.request(storageKey, { ifAvailable: true }, async lock => {
+      if (!lock) return
+      const latest = load()
+      if (storageError.value || latest === 'unconfirmed' || controller.signal.aborted || !props.connected) return
+      const mime = label ? 'application/pdf' : 'text/html'
+      const response = await fetch(url, {
+        cache: 'no-store', credentials: 'same-origin', mode: 'same-origin', redirect: 'error',
+        headers: { 'X-Workspace-Id': props.workspaceId, Accept: mime },
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)])
+      })
+      if (!response.ok) throw new ApiFailure(response.status)
+      if (response.headers.get('Content-Type')?.split(';', 1)[0] !== mime) throw new Error('Unexpected document type')
+      const pdf = label ? await response.blob() : null
+      // HTML opens on its original protected URL with the server's restrictive document policy.
+      if (!label) await response.body?.cancel()
+      if (!props.connected || controller.signal.aborted || preview?.closed) throw new Error('Preview canceled')
 
-    const latest = load()
-    if (storageError.value || latest === 'unconfirmed' || !record('unconfirmed')) return
-    if (pdf) {
-      const fileUrl = URL.createObjectURL(pdf)
-      try {
-        const download = document.createElement('a')
-        download.href = fileUrl
-        download.download = 'carrier-label-' + props.documentId + '.pdf'
-        download.click()
-      } finally { window.setTimeout(() => URL.revokeObjectURL(fileUrl), 1000) }
-    } else {
-      preview!.location.replace(url)
-    }
-    started = true
+      if (!record('unconfirmed')) return
+      if (pdf) {
+        const fileUrl = URL.createObjectURL(pdf)
+        try {
+          const download = document.createElement('a')
+          download.href = fileUrl
+          download.download = 'carrier-label-' + props.documentId + '.pdf'
+          download.click()
+        } finally { window.setTimeout(() => URL.revokeObjectURL(fileUrl), 1000) }
+      } else {
+        preview!.location.replace(url)
+      }
+      started = true
+    })
   } catch (failure) {
     if (!controller.signal.aborted) {
       error.value = label

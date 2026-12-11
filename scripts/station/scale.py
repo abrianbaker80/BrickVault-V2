@@ -13,6 +13,11 @@ LINE = re.compile(
 GRAMS = {"g": Decimal(1), "kg": Decimal(1000), "oz": Decimal("28.349523125"), "lb": Decimal("453.59237")}
 
 
+class NoStableReading(ValueError):
+    def __init__(self, reports, parsed):
+        super().__init__(f"No stable weight after {reports} complete reports and {parsed} usable values.")
+
+
 def reading(raw, unitless_grams):
     try:
         match = LINE.fullmatch(raw.decode("ascii").strip())
@@ -65,11 +70,14 @@ def frames(device, deadline):
 
 def stable_grams(device, unitless_grams):
     values = deque(maxlen=10)
+    reports = parsed = 0
     for raw in frames(device, time.monotonic() + 7):
         value = reading(raw, unitless_grams) if raw is not None else None
+        reports += raw is not None
         if value is None:
             values.clear()
             continue
+        parsed += 1
         timestamp = time.monotonic()
         if values and timestamp - values[-1][0] > 1:
             values.clear()
@@ -79,7 +87,7 @@ def stable_grams(device, unitless_grams):
         weights = [entry[1] for entry in values]
         if values[-1][0] - values[0][0] >= 0.2 and max(weights) - min(weights) <= Decimal("0.1"):
             return (sum(weights) / len(weights)).quantize(Decimal(".001"))
-    raise ValueError("No fresh stable weight from the configured scale.")
+    raise NoStableReading(reports, parsed)
 
 
 class CountingScale:

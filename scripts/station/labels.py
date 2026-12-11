@@ -1,5 +1,7 @@
 """One minifigure bag label on the configured queue and exact 2.25 by 1.25 inch form."""
 
+from datetime import datetime, timezone
+import logging
 from pathlib import Path
 import os
 
@@ -110,7 +112,7 @@ def printer_dc(queue):
         win32print.ClosePrinter(handle)
 
 
-def submit(queue, job_id, payload):
+def submit(queue, job_id, payload, execute_before):
     import ctypes
     from ctypes import wintypes
     import win32con as wc
@@ -141,6 +143,8 @@ def submit(queue, job_id, payload):
             raise ValueError("The driver printable area is too small.")
         dib = ImageWin.Dib(label_image(payload, printable))
         doc = DocInfo(ctypes.sizeof(DocInfo), "BrickVault bag " + job_id, None, None, 0)
+        if datetime.now(timezone.utc) >= execute_before:
+            raise ValueError("The print authorization expired before spool submission.")
         spool_id = start_doc(dc.GetHandleOutput(), ctypes.byref(doc))
         if spool_id <= 0:
             raise OSError("The printer did not accept the bag label.")
@@ -159,4 +163,7 @@ def submit(queue, job_id, payload):
             raise OutputUncertain("Inspect the paper and print queue before reprinting.") from exc
         raise
     finally:
-        dc.DeleteDC()
+        try:
+            dc.DeleteDC()
+        except Exception:
+            logging.getLogger("station").warning("Printer context cleanup failed.")

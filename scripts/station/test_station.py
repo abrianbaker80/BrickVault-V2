@@ -4,6 +4,9 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+import ctypes
+import json
 import unittest
 from itertools import islice
 from unittest.mock import Mock, patch
@@ -16,6 +19,68 @@ import scale
 
 
 class DeviceTests(unittest.TestCase):
+    def test_driver_setup_cannot_submit_after_expiration_and_cleanup_preserves_spool_id(self):
+        import win32con as wc
+
+        dc = Mock()
+        size = {
+            wc.PHYSICALWIDTH: 456,
+            wc.PHYSICALHEIGHT: 254,
+            wc.LOGPIXELSX: 203,
+            wc.LOGPIXELSY: 203,
+            wc.HORZRES: 456,
+            wc.VERTRES: 254,
+        }
+        dc.GetDeviceCaps.side_effect = size.__getitem__
+        dc.DeleteDC.side_effect = OSError()
+        library = Mock()
+        library.StartDocW.return_value = 51
+        past = datetime.now(timezone.utc) - timedelta(seconds=1)
+        future = datetime.now(timezone.utc) + timedelta(seconds=10)
+        with (
+            patch.object(labels, "printer_dc", return_value=dc),
+            patch.object(ctypes, "WinDLL", return_value=library),
+            patch.object(labels, "label_image"),
+            patch("PIL.ImageWin.Dib"),
+            self.assertLogs("station", "WARNING"),
+        ):
+            with self.assertRaises(ValueError):
+                labels.submit("fixture", "id", {}, past)
+            library.StartDocW.assert_not_called()
+            self.assertEqual(labels.submit("fixture", "id", {}, future), "51")
+            library.StartDocW.assert_called_once()
+
+    def test_repair_requires_rejected_credential_and_preserves_binding(self):
+        with TemporaryDirectory() as folder:
+            state = Path(folder)
+            config = {
+                "stationId": "old",
+                "token": "old-secret",
+                "workspaceId": "workspace",
+                "origin": "https://test",
+                "scale": {"identity": "serial-fixture"},
+                "camera": {"identity": "camera-fixture"},
+            }
+            (state / "station.json").write_text(json.dumps(config))
+            journal = state / "jobs-old.sqlite"
+            journal.touch()
+            args = SimpleNamespace(code_stdin=True)
+            with patch.object(connector, "Server") as server, patch.object(connector, "enroll") as enroll:
+                with self.assertRaises(ValueError):
+                    connector.repair(args, state)
+                enroll.assert_not_called()
+                server.return_value.post.side_effect = connector.requests.HTTPError(
+                    response=SimpleNamespace(status_code=401)
+                )
+                connector.repair(args, state)
+                updated = enroll.call_args.args[2]
+                self.assertNotIn("token", updated)
+                self.assertNotIn("stationId", updated)
+                self.assertEqual(updated["workspaceId"], config["workspaceId"])
+                self.assertEqual(updated["scale"], config["scale"])
+                self.assertEqual(updated["camera"], config["camera"])
+                self.assertTrue(journal.is_file())
+
     def test_capture_opens_only_selected_external_moniker(self):
         chosen = {"identity": "selected", "ffmpeg": "fixture.exe"}
         with (

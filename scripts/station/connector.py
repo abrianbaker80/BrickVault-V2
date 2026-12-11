@@ -135,7 +135,8 @@ class Devices:
                 evidence.update(grams=float(value), stable=True, tareJobId=tare_id)
             return evidence
         if kind == "minifig_label":
-            number = labels.submit(self.settings["printer"], job["id"], job["payload"])
+            deadline = datetime.fromisoformat(job["executeBefore"].replace("Z", "+00:00"))
+            number = labels.submit(self.settings["printer"], job["id"], job["payload"], deadline)
             return {"spoolJobId": number, "submittedAt": now()}
         raise ValueError("Unsupported device job.")
 
@@ -203,6 +204,8 @@ def step(server, devices, journal):
             outcome = "succeeded"
     except labels.OutputUncertain:
         outcome = "uncertain"
+    except scale.NoStableReading as exc:
+        LOG.warning("%s", exc)
     except Exception as exc:
         # Report failure by class only. Driver/provider text may contain image, port or local account details.
         LOG.warning("Device %s did not complete (%s).", job["kind"], type(exc).__name__)
@@ -298,6 +301,28 @@ def pair(args, state):
         settings["printer"] = args.printer
     if not any(settings.get(x) for x in ("camera", "scale", "printer")):
         raise ValueError("Select at least one device.")
+    enroll(args, cfg, settings)
+
+
+def repair(args, state):
+    cfg = state / "station.json"
+    previous = json.loads(cfg.read_text(encoding="utf-8"))
+    try:
+        Server(previous).post(
+            "/poll", {"protocolVersion": PROTOCOL, "agentVersion": VERSION, "capabilities": []}
+        )
+    except requests.HTTPError as exc:
+        if exc.response.status_code != 401:
+            raise
+    else:
+        raise ValueError("Revoke the existing binding in Workbench before enrolling its replacement.")
+    # Preserve the private device binding and old dispatch journal. The new
+    # broker station ID gets its own journal and cannot replay old work.
+    settings = {k: v for k, v in previous.items() if k not in ("token", "stationId")}
+    enroll(args, cfg, settings)
+
+
+def enroll(args, cfg, settings):
     code = (
         sys.stdin.readline(128).strip()
         if args.code_stdin
@@ -308,12 +333,14 @@ def pair(args, state):
     )
     if result["protocolVersion"] != PROTOCOL:
         raise ValueError("Incompatible server protocol.")
+    if settings.get("workspaceId") and result["workspaceId"] != settings["workspaceId"]:
+        raise ValueError("The new pairing code belongs to a different workspace.")
     settings.update(
         stationId=str(UUID(result["stationId"])),
         workspaceId=str(UUID(result["workspaceId"])),
         token=encode_token(result["agentToken"]),
     )
-    tmp = state / "station.json.tmp"
+    tmp = cfg.with_suffix(".json.tmp")
     with tmp.open("w", encoding="utf-8") as file:
         json.dump(settings, file)
         file.flush()
@@ -344,6 +371,10 @@ def main():
     bind.add_argument(
         "--code-stdin", action="store_true", help="Read the one-time code from a private input pipe."
     )
+    fix = tasks.add_parser("repair", help="Enroll a replacement after Workbench revokes the current binding.")
+    fix.add_argument(
+        "--code-stdin", action="store_true", help="Read the one-time code from a private input pipe."
+    )
     tasks.add_parser("run")
     args = parser.parse_args()
     if args.action == "inventory":
@@ -356,8 +387,8 @@ def main():
     LOG.addHandler(logger)
     LOG.setLevel(logging.INFO)
     with exclusive(args.state):
-        if args.action == "pair":
-            pair(args, args.state)
+        if args.action in ("pair", "repair"):
+            (pair if args.action == "pair" else repair)(args, args.state)
             return 0
         return serve(args.state, json.loads((args.state / "station.json").read_text(encoding="utf-8")))
 

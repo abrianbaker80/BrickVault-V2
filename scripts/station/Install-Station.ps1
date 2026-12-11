@@ -40,6 +40,7 @@ if (!(Test-Path -LiteralPath $stamp)) {
 $client = Join-Path $releasePath 'connector.py'
 $interpreter = Join-Path $releasePath 'venv\Scripts\python.exe'
 Write-Output "Station installed. To list devices: & '$interpreter' '$client' inventory"
+Write-Output "Station state: $statePath"
 if ($StartAtLogon) {
     if (!(Test-Path -LiteralPath (Join-Path $statePath 'station.json'))) {
         throw 'Pair this station before enabling startup.'
