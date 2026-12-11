@@ -10,7 +10,8 @@ internal sealed class Receiving(NpgsqlDataSource db)
     public Task<Receipt> Save(ReceivingCommand request, Guid correlationId, CancellationToken token) =>
         Save(request, correlationId, token, priceScaleSupported: false);
 
-    public async Task<Receipt> Save(ReceivingCommand request, Guid correlationId, CancellationToken token, bool priceScaleSupported)
+    public async Task<Receipt> Save(ReceivingCommand request, Guid correlationId, CancellationToken token, bool priceScaleSupported,
+        IntakeStations? intakeStations = null, Guid workspaceId = default)
     {
         request.Validate();
         var digest = request.Digest();
@@ -104,6 +105,14 @@ internal sealed class Receiving(NpgsqlDataSource db)
                 await insert.ExecuteNonQueryAsync(token);
             }
 
+            if (request is DeliveryCommand { IntakeConfirmation: { } proof } delivery)
+            {
+                if (intakeStations is null || workspaceId == Guid.Empty)
+                    throw new Fault(409, "station_evidence_unavailable", "Reconnect to the workspace before using station evidence.");
+                await IntakeReceiptEvidence.Attach(connection, tx, intakeStations, workspaceId, id, delivery, proof, token);
+            }
+            if (request is DeliveryCommand { IntakeLabel: { } label })
+                await IntakeReceiptEvidence.SaveIntent(connection, tx, id, workspaceId, label, token);
             var receipt = new Receipt(request.CommandId, id, revision, request.Kind, correlationId);
             await CommandJournal.Append(connection, tx, receipt, digest, "record-receiving", token);
             await tx.CommitAsync(token);

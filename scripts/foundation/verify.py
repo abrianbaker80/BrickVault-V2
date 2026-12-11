@@ -416,6 +416,13 @@ def migration_test(s):
             and s.sql("SELECT to_regclass('brickvault.intake_stations') IS NULL", db) == "t"
             and s.sql(inspect, db) == expected, "An interrupted intake migration changed the preceding database.")
     s.sql("DROP TABLE brickvault.intake_station_events", db, "bv_migrator")
+    s.migrate(db, to=33)
+    s.sql("CREATE TABLE brickvault.intake_receipt_evidence(test boolean)", db, "bv_migrator")
+    expected_failure(lambda: s.migrate(db))
+    require(s.sql("SELECT max(version) FROM brickvault.schema_version", db) == "33"
+            and s.sql("SELECT to_regclass('brickvault.intake_unit_weights') IS NULL", db) == "t"
+            and s.sql(inspect, db) == expected, "An interrupted receipt-evidence migration changed the preceding database.")
+    s.sql("DROP TABLE brickvault.intake_receipt_evidence", db, "bv_migrator")
     s.migrate(db)
     s.grants(db)
     require(
@@ -599,6 +606,15 @@ def qualify_staged_upgrade(lab, port, source_version):
                     FROM unnest(ARRAY['brickvault.intake_stations','brickvault.intake_station_jobs',
                                       'brickvault.intake_station_events']) AS entries(name)
                     """) == "t", "The intake migration exposed station data or audit mutations.")
+            if source_version == 33 and inst is candidate:
+                require(inst.sql("""
+                    SELECT bool_and(has_table_privilege('bv_api',name,'SELECT,INSERT')
+                        AND NOT has_any_column_privilege('bv_api',name,'UPDATE')
+                        AND NOT has_table_privilege('bv_api',name,'DELETE,TRUNCATE')
+                        AND NOT has_table_privilege('bv_worker',name,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE'))
+                    FROM unnest(ARRAY['brickvault.intake_unit_weights','brickvault.intake_receipt_evidence',
+                                      'brickvault.intake_receipt_label_intents']) AS entries(name)
+                    """) == "t", "Receipt evidence or its weight reference lost append-only operator access.")
             if inst is candidate and source_version >= 3:
                 offer_currency = "IQD" if source_version >= 16 else basis
                 was_verified = "true" if source_version >= 16 else "false"
@@ -1141,7 +1157,7 @@ def verify(port, *, profile="routine", projects=()):
         for source_version in range(2, CURRENT_SCHEMA):
             qualify_staged_upgrade(lab, port, source_version)
         for project in ("fulfillment-orders", "fulfillment-custody", "fulfillment-shipping", "workstation",
-                        "pricing", "financials", "management-exports", "intake-station"):
+                        "pricing", "financials", "management-exports", "intake-station", "intake-receiving"):
             run_project(lab, project, port, Browser, run_workbench_tests, include_recovery=include_recovery)
         from verify_pooled_offers import qualify_set_workspace
         qualify_set_workspace(lab, port, init, Browser, run_workbench_tests, poll, include_recovery=include_recovery)

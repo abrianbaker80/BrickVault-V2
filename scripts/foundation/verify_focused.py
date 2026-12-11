@@ -41,6 +41,10 @@ def run_project(lab, project, port, browser, run_tests, *, include_recovery=Fals
         from verify_intake_stations import qualify_intake_stations
         qualify_intake_stations(lab, port, browser, include_recovery=include_recovery)
         return
+    if project == "intake-receiving":
+        from verify_intake_receiving import qualify_intake_receiving
+        qualify_intake_receiving(lab, port, browser, run_tests)
+        return
     if project == "pricing":
         from verify_pricing import qualify_pricing
         qualify_pricing(lab, port, browser, run_tests, include_recovery=include_recovery)

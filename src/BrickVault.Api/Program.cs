@@ -138,6 +138,7 @@ try
     var locationRegistry = new LocationRegistry(db);
     var capacities = new LocationCapacities(db);
     var receiving = new Receiving(db);
+    var intakeReceipts = new IntakeReceiptEvidence(db);
     var offerTargets = new OfferTargetPreviews(db);
     var observations = new InventoryObservations(db);
     var orderDiscovery = new OrderDiscovery(db);
@@ -474,7 +475,21 @@ try
     api.MapPost("/receiving/invoice-components", (HttpContext c, CancellationToken ct) => Save<InvoiceComponentCommand>(c,
         (request, correlation, token) => receiving.Save(request, correlation, token, OfferPriceScale.Supported(c.Request.Headers)), ct));
     api.MapPost("/receiving/deliveries", (HttpContext c, CancellationToken ct) => Save<DeliveryCommand>(c,
-        (request, correlation, token) => receiving.Save(request, correlation, token, OfferPriceScale.Supported(c.Request.Headers)), ct));
+        (request, correlation, token) => receiving.Save(request, correlation, token, OfferPriceScale.Supported(c.Request.Headers),
+            intakeStations, ((Session)c.Items[typeof(Session)]!).WorkspaceId), ct));
+    var intakeReceives = api.MapGroup("/receiving/intake").AddEndpointFilter(async (context, next) =>
+    {
+        var request = context.HttpContext;
+        ((Session)request.Items[typeof(Session)]!).RequireWorkspace(request.Request.Headers);
+        return await next(context);
+    });
+    intakeReceives.MapGet("/weights/{catalogId:guid}", (Guid catalogId, CancellationToken ct) => intakeReceipts.ReadWeight(catalogId, ct));
+    intakeReceives.MapPost("/weights", (HttpContext c, CancellationToken ct) => Save<IntakeWeightCommand>(c, intakeReceipts.SaveWeight, ct));
+    intakeReceives.MapGet("/receipts/{deliveryId:guid}", (Guid deliveryId, CancellationToken ct) => intakeReceipts.ReadReceipt(deliveryId, ct));
+    intakeReceives.MapPost("/receipts/{deliveryId:guid}/label", async (Guid deliveryId, HttpContext c, CancellationToken ct) =>
+        await intakeReceipts.ResumeLabel(intakeStations, deliveryId, await RequestBody<IntakeLabelResume>(c, ct), (Guid)c.Items[typeof(Guid)]!, ct));
+    intakeReceives.MapPost("/receipts/{deliveryId:guid}/label-reassignment", async (Guid deliveryId, HttpContext c, CancellationToken ct) =>
+        await intakeReceipts.ReassignLabel(intakeStations, deliveryId, await RequestBody<IntakeLabelReassignment>(c, ct), ct));
     api.MapPost("/receiving/putaway", (HttpContext c, CancellationToken ct) => Save<PutawayCommand>(c, receiving.Save, ct));
     api.MapPost("/receiving/offers", (HttpContext c, CancellationToken ct) => Save<OfferCommand>(c,
         (request, correlation, token) => receiving.Save(request, correlation, token, OfferPriceScale.Supported(c.Request.Headers)), ct));

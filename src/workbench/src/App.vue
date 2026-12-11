@@ -305,7 +305,9 @@ function openForm() {
             <InventoryObservations v-else-if="page === 'observations'" :key="session.workspaceId" :workspace="workspace" :workspace-id="session.workspaceId"
               :connected="readState !== 'disconnected'" :sweep-id="hash.slice('#observations/'.length)" @failure="expired" />
             <template v-else-if="page === 'receiving'">
-              <Receiving v-if="receiving" :key="session.workspaceId" :stock="receiving" :workspace="workspace" :workspace-id="session.workspaceId" :ready="readState === 'ready'" :enabled="canCreate" :uncertain="pending.length > 0 && !submitting" :dispatch="record" @failure="expired" @refresh="refresh()" />
+              <Receiving v-if="receiving" :key="session.workspaceId" :stock="receiving" :workspace="workspace" :workspace-id="session.workspaceId"
+                :csrf="session.csrfToken" :ready="readState === 'ready'" :enabled="canCreate" :uncertain="pending.length > 0 && !submitting"
+                :dispatch="record" @failure="expired" @refresh="refresh()" />
               <p v-else role="status">{{ readState === 'loading' ? 'Loading receiving records…' : 'Receiving records are unavailable.' }}</p>
             </template>
             <Register v-else :key="session.workspaceId + page" :page="page" :workspace="workspace" :connected="readState !== 'disconnected'" :workspace-ready="readState === 'ready'" :workspace-loading="readState === 'loading'"

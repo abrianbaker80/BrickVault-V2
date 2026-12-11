@@ -30,6 +30,7 @@ const fulfillmentDispatch = /fulfillment-dispatch-review\.spec\.ts$/
 const fulfillmentDispatchComplete = /fulfillment-dispatch-complete\.spec\.ts$/
 const pricingTests = /pricing\.spec\.ts$/
 const financialTests = /financials\.spec\.ts$/
+const intakeReceiving = /intake-receiving\.spec\.ts$/
 const exportTests = /management-exports\.spec\.ts$/
 const smokeTests = /workbench-smoke\.spec\.ts$/
 
@@ -42,7 +43,8 @@ export default defineConfig({
   timeout: 45_000,
   reporter: 'list',
   projects: process.env.BV_WORKBENCH_SMOKE === '1' ? [{ name: 'smoke', testMatch: smokeTests }] : [
-    { name: 'workbench', testIgnore: [pricingTests, financialTests, exportTests, fulfillmentOrders, fulfillmentCustody, fulfillmentShipping, workstation, fulfillmentDispatch, fulfillmentDispatchComplete, setStockTests, observationTests, orderDiscoveryTests, orderRevisionTests, lotOwnershipTests, setLotReadbackTests, customerDemandTests, customerDemandHistoryTests, smokeTests, publicationTests, reconciliationTests] },
+    { name: 'workbench', testIgnore: [pricingTests, financialTests, intakeReceiving, exportTests, fulfillmentOrders, fulfillmentCustody, fulfillmentShipping, workstation, fulfillmentDispatch, fulfillmentDispatchComplete, setStockTests, observationTests, orderDiscoveryTests, orderRevisionTests, lotOwnershipTests, setLotReadbackTests, customerDemandTests, customerDemandHistoryTests, smokeTests, publicationTests, reconciliationTests] },
+    { name: 'intake-receiving', testMatch: intakeReceiving },
     { name: 'pricing', testMatch: pricingTests },
     { name: 'financials', testMatch: financialTests },
     { name: 'management-exports', testMatch: exportTests },

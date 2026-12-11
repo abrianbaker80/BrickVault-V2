@@ -107,6 +107,7 @@ SCHEMA_FACTS[32] = SCHEMA_FACTS[31] + (
 SCHEMA_FACTS[33] = SCHEMA_FACTS[32] + (
     "intake_stations", "intake_station_jobs", "intake_station_events",
 )
+SCHEMA_FACTS[34] = SCHEMA_FACTS[33] + ("intake_unit_weights", "intake_receipt_evidence", "intake_receipt_label_intents")
 
 
 # Only the stopped-copy upgrade uses these column introductions to reconstruct

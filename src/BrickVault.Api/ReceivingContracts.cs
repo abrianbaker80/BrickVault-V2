@@ -64,9 +64,17 @@ internal sealed record DeliveryCommand : PurchaseChange
     [System.Diagnostics.CodeAnalysis.DisallowNull]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public SetContents? SetContents { get; init; }
+    [System.Diagnostics.CodeAnalysis.DisallowNull]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IntakeDeliveryConfirmation? IntakeConfirmation { get; init; }
+    [System.Diagnostics.CodeAnalysis.DisallowNull]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IntakeLabelIntent? IntakeLabel { get; init; }
 
     protected override bool Valid() => ValidParent && Text(Reference, 64) &&
-        ValidQuantity(Quantity) && CatalogId != Guid.Empty && Money(ItemCostMinor) && ReceiptPrecision.ValidVersion(AmountScaleVersion, ItemCostMinor);
+        ValidQuantity(Quantity) && CatalogId != Guid.Empty && Money(ItemCostMinor) && ReceiptPrecision.ValidVersion(AmountScaleVersion, ItemCostMinor) &&
+        (IntakeConfirmation is null || (CatalogId == IntakeConfirmation.CatalogId && IntakeConfirmation.Valid)) &&
+        (IntakeLabel is null || (CatalogId == IntakeLabel.CatalogId && IntakeLabel.Valid));
 }
 
 internal sealed record PutawayCommand : PurchaseChange

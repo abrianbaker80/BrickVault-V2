@@ -1,11 +1,14 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import type { Dispatch, ReceivingWorkspace, Workspace } from './api'
+import { explain } from './api'
 import ReceivingTask from './ReceivingTask.vue'
 import ReceivingBalance from './ReceivingBalance.vue'
+import IntakeStationManagement from './IntakeStationManagement.vue'
+import { openStations, type Station } from './intakeStation'
 import { parseMoney } from './receiving'
 
-const props = defineProps<{ stock: ReceivingWorkspace; workspace: Workspace; workspaceId: string; ready: boolean; enabled: boolean; uncertain: boolean; dispatch: Dispatch }>()
+const props = defineProps<{ stock: ReceivingWorkspace; workspace: Workspace; workspaceId: string; csrf: string; ready: boolean; enabled: boolean; uncertain: boolean; dispatch: Dispatch }>()
 const emit = defineEmits<{ failure: [reason: unknown]; refresh: [] }>()
 const routeId = () => window.location.hash.startsWith('#receiving/') ? window.location.hash.slice('#receiving/'.length) : ''
 const selected = ref(routeId())
@@ -18,6 +21,33 @@ const ordered = ref<number>()
 const charge = ref('')
 const issue = ref('')
 const first = ref<HTMLInputElement>()
+const intakeContext = computed(() => ({ workspaceId: props.workspaceId, csrf: props.csrf }))
+const stations = ref<Station[]>([])
+const stationRead = ref(false), stationError = ref('')
+const references = computed(() => new Map(props.stock.purchases.flatMap(p => p.deliveries.map(d => [d.id, d.reference] as const))))
+let readingStations = false
+let stationGeneration = 0
+let stationTimer: number | undefined
+async function refreshStations() {
+  if (!props.ready || readingStations) return
+  readingStations = true
+  const request = ++stationGeneration
+  try {
+    const directory = await openStations(props.workspaceId)
+    if (request !== stationGeneration) return
+    stations.value = directory
+    stationRead.value = true
+    stationError.value = ''
+  } catch (error) {
+    if (request === stationGeneration) {
+      stationRead.value = false
+      stationError.value = explain(error)
+      emit('failure', error)
+    }
+  } finally {
+    if (request === stationGeneration) readingStations = false
+  }
+}
 function select(id: string) {
   selected.value = id
   history.replaceState(history.state, '', '#receiving/' + id)
@@ -32,8 +62,23 @@ function readSelection() {
   adding.value = false
   selectDefault()
 }
-onMounted(() => window.addEventListener('hashchange', readSelection))
-onBeforeUnmount(() => window.removeEventListener('hashchange', readSelection))
+onMounted(() => {
+  window.addEventListener('hashchange', readSelection)
+  stationTimer = window.setInterval(() => {
+    if (document.visibilityState === 'visible') void refreshStations()
+  }, 8000)
+})
+onBeforeUnmount(() => {
+  window.removeEventListener('hashchange', readSelection)
+  window.clearInterval(stationTimer)
+  ++stationGeneration
+})
+watch([() => props.ready, () => props.workspaceId], () => {
+  ++stationGeneration
+  readingStations = false
+  stationRead.value = false
+  if (props.ready) void refreshStations()
+}, { immediate: true })
 watch(() => props.stock, selectDefault, { immediate: true })
 async function openPurchase() {
   adding.value = true
@@ -68,6 +113,8 @@ async function savePurchase() {
     <div v-else><h2>{{ stock.complete ? 'No purchases yet' : 'No purchases in this read' }}</h2><p>Record a purchase to start receiving its deliveries.</p></div>
     <button type="button" class="primary add" :disabled="!enabled || adding" @click="openPurchase"><span aria-hidden="true">+</span> New purchase</button>
   </section>
+  <IntakeStationManagement :context="intakeContext" :ready="ready && stationRead" :stations="stations"
+    :directory-error="stationError" :references="references" @refresh="refreshStations" @failure="emit('failure',$event)" />
   <p v-if="selected && !purchase" role="status" class="warning">The selected purchase is unavailable in this read.</p>
   <section v-if="adding" class="panel purchase-form" role="region" aria-labelledby="new-purchase">
     <header class="panel-head"><h2 id="new-purchase">New purchase</h2></header>
@@ -87,9 +134,11 @@ async function savePurchase() {
     </form>
   </section>
   <div v-else-if="purchase" class="receiving-grid">
-    <ReceivingTask :key="purchase.id" :purchase="purchase" :stock="stock" :workspace="workspace" :workspace-id="workspaceId" :enabled="enabled" :dispatch="dispatch" />
+    <ReceivingTask :key="purchase.id" :purchase="purchase" :stock="stock" :workspace="workspace" :workspace-id="workspaceId" :enabled="enabled" :dispatch="dispatch"
+      :stations="stations" :intake-context="intakeContext" :intake-ready="ready && stationRead" @failure="emit('failure',$event)" />
     <ReceivingBalance :key="purchase.id" :purchase="purchase" :stock="stock" :catalog="workspace.catalog" :workspace-id="workspaceId"
       :ready="ready && stock.complete && workspace.complete" :enabled="enabled" :uncertain="uncertain" :dispatch="dispatch"
+      :stations="stations" :intake-context="intakeContext" :intake-ready="ready && stationRead" @refresh-stations="refreshStations"
       @failure="emit('failure', $event)" @refresh="emit('refresh')" />
   </div>
 </template>

@@ -1078,6 +1078,286 @@
         }
       }
     },
+    "/api/v1/receiving/intake/weights/{catalogId}": {
+      "get": {
+        "operationId": "readIntakeUnitWeight",
+        "parameters": [
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "catalogId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntakeWeightReadback"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/receiving/intake/weights": {
+      "post": {
+        "operationId": "saveIntakeUnitWeight",
+        "parameters": [
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IntakeWeightCommand"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntakeWeightReceipt"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/receiving/intake/receipts/{deliveryId}": {
+      "get": {
+        "operationId": "readDeliveryIntakeEvidence",
+        "parameters": [
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "deliveryId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntakeReceiptReadback"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/receiving/intake/receipts/{deliveryId}/label": {
+      "post": {
+        "operationId": "resumeSavedIntakeLabel",
+        "parameters": [
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "deliveryId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IntakeLabelResume"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The separate station label record",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntakeStationJob"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/receiving/intake/receipts/{deliveryId}/label-reassignment": {
+      "post": {
+        "operationId": "reassignSavedIntakeLabel",
+        "parameters": [
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "deliveryId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IntakeLabelReassignment"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "New immutable station assignment for this label",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntakeLabelReadback"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/receiving/putaway": {
       "post": {
         "operationId": "confirmPutaway",
@@ -12553,6 +12833,520 @@
         ],
         "additionalProperties": false
       },
+      "IntakeCameraConfirmation": {
+        "type": "object",
+        "properties": {
+          "stationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "jobId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "candidateIndex": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 11
+          }
+        },
+        "required": [
+          "stationId",
+          "jobId",
+          "candidateIndex"
+        ],
+        "additionalProperties": false
+      },
+      "IntakeScaleConfirmation": {
+        "type": "object",
+        "properties": {
+          "stationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "tareJobId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sampleJobId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "weightId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "stationId",
+          "tareJobId",
+          "sampleJobId",
+          "weightId"
+        ],
+        "additionalProperties": false
+      },
+      "IntakeDeliveryConfirmation": {
+        "type": "object",
+        "properties": {
+          "draftId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "catalogId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "catalogRevision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "camera": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/IntakeCameraConfirmation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "scale": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/IntakeScaleConfirmation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "draftId",
+          "catalogId",
+          "catalogRevision"
+        ],
+        "additionalProperties": false
+      },
+      "IntakeLabelIntent": {
+        "type": "object",
+        "properties": {
+          "catalogId": { "type": "string", "format": "uuid" },
+          "catalogRevision": { "type": "integer", "minimum": 1 },
+          "stationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "direct",
+              "queued"
+            ]
+          },
+          "confirmedMedia": {
+            "oneOf": [
+              {
+                "const": "2.25x1.25-inch"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "labelNotes": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "labelPrice": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 1000000
+          },
+          "labelCurrency": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[A-Z]{3}$"
+          }
+        },
+        "required": [
+          "catalogId",
+          "catalogRevision",
+          "stationId",
+          "mode"
+        ],
+        "additionalProperties": false
+      },
+      "IntakeLabelResume": {
+        "type": "object",
+        "properties": {
+          "confirmedMedia": {
+            "oneOf": [
+              {
+                "const": "2.25x1.25-inch"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "IntakeLabelReassignment": {
+        "type": "object",
+        "properties": {
+          "expectedJobId": { "type": "string", "format": "uuid" },
+          "stationId": { "type": "string", "format": "uuid" },
+          "confirmedNoSubmission": { "const": true }
+        },
+        "required": ["expectedJobId", "stationId", "confirmedNoSubmission"],
+        "additionalProperties": false
+      },
+      "IntakeLabelReadback": {
+        "type": "object",
+        "properties": {
+          "jobId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "replacesJobId": { "type": ["string", "null"], "format": "uuid" },
+          "stationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "direct",
+              "queued"
+            ]
+          },
+          "labelNotes": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "labelPrice": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 1000000
+          },
+          "labelCurrency": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[A-Z]{3}$"
+          }
+        },
+        "required": [
+          "jobId",
+          "replacesJobId",
+          "stationId",
+          "mode",
+          "labelNotes",
+          "labelPrice",
+          "labelCurrency"
+        ],
+        "additionalProperties": false
+      },
+      "IntakeWeightCommand": {
+        "type": "object",
+        "properties": {
+          "commandId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "expectedRevision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "catalogId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "catalogRevision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "gramsPerPiece": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "exclusiveMaximum": 1000000
+          },
+          "source": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
+          }
+        },
+        "required": [
+          "commandId",
+          "expectedRevision",
+          "catalogId",
+          "catalogRevision",
+          "gramsPerPiece",
+          "source"
+        ],
+        "additionalProperties": false
+      },
+      "IntakeUnitWeight": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "catalogId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "catalogRevision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "gramsPerPiece": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "exclusiveMaximum": 1000000
+          },
+          "source": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
+          },
+          "recordedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "catalogId",
+          "catalogRevision",
+          "version",
+          "gramsPerPiece",
+          "source",
+          "recordedAt"
+        ],
+        "additionalProperties": false
+      },
+      "IntakeWeightReadback": {
+        "type": "object",
+        "properties": {
+          "catalogId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "catalogRevision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "weight": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/IntakeUnitWeight"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "catalogId",
+          "catalogRevision",
+          "weight"
+        ],
+        "additionalProperties": false
+      },
+      "IntakeWeightReceipt": {
+        "type": "object",
+        "properties": {
+          "commandId": { "type": "string", "format": "uuid" },
+          "entityId": { "type": "string", "format": "uuid" },
+          "kind": { "const": "intake-unit-weight" },
+          "revision": { "type": "integer", "minimum": 1 },
+          "correlationId": { "type": "string", "format": "uuid" }
+        },
+        "required": ["commandId", "entityId", "kind", "revision", "correlationId"],
+        "additionalProperties": false
+      },
+      "IntakeCameraReadback": {
+        "type": "object",
+        "properties": {
+          "stationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "jobId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "capturedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "itemType": {
+            "type": "string",
+            "enum": [
+              "part",
+              "minifig",
+              "set"
+            ]
+          },
+          "itemNumber": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
+          },
+          "colorName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "suggestedColors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "confirmedColorId": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          }
+        },
+        "required": [
+          "stationId",
+          "jobId",
+          "capturedAt",
+          "itemType",
+          "itemNumber",
+          "name",
+          "colorName",
+          "suggestedColors",
+          "confirmedColorId"
+        ],
+        "additionalProperties": false
+      },
+      "IntakeScaleReadback": {
+        "type": "object",
+        "properties": {
+          "stationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "tareJobId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sampleJobId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "taredAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "sampledAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "netGrams": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "exclusiveMaximum": 1000000
+          },
+          "unitWeight": {
+            "$ref": "#/components/schemas/IntakeUnitWeight"
+          },
+          "confirmedQuantity": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000000
+          }
+        },
+        "required": [
+          "stationId",
+          "tareJobId",
+          "sampleJobId",
+          "taredAt",
+          "sampledAt",
+          "netGrams",
+          "unitWeight",
+          "confirmedQuantity"
+        ],
+        "additionalProperties": false
+      },
+      "IntakeReceiptReadback": {
+        "type": "object",
+        "properties": {
+          "deliveryId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "camera": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/IntakeCameraReadback"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "scale": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/IntakeScaleReadback"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "labelIntent": {
+            "oneOf": [
+              { "$ref": "#/components/schemas/IntakeLabelReadback" },
+              { "type": "null" }
+            ]
+          }
+        },
+        "required": [
+          "deliveryId",
+          "camera",
+          "scale",
+          "labelIntent"
+        ],
+        "additionalProperties": false
+      },
       "DeliveryCommand": {
         "type": "object",
         "properties": {
@@ -12596,6 +13390,12 @@
           },
           "setContents": {
             "$ref": "#/components/schemas/SetContents"
+          },
+          "intakeConfirmation": {
+            "$ref": "#/components/schemas/IntakeDeliveryConfirmation"
+          },
+          "intakeLabel": {
+            "$ref": "#/components/schemas/IntakeLabelIntent"
           },
           "amountScaleVersion": {
             "const": 1,

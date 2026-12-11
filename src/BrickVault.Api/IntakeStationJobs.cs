@@ -119,7 +119,7 @@ internal sealed partial class IntakeStations
         var sample = request.Kind == Sample ? await SamplePayload(conn, tx, stationId, request.DraftId!.Value, request.TareJobId, ct) : null;
         var payload = sample is not null ? JsonSerializer.Serialize(sample, Wire.Json) :
             request.ReceiptId is Guid receiptId
-                ? JsonSerializer.Serialize(await LabelPayload(conn, tx, receiptId, request.ReplacesJobId, labelDetails, ct), Wire.Json)
+                ? JsonSerializer.Serialize(await LabelPayload(conn, tx, receiptId, stationId, request, labelDetails, ct), Wire.Json)
                 : "{}";
         var job = (await Rows(conn, tx, $"""
             INSERT INTO brickvault.intake_station_jobs(id,station_id,kind,draft_id,receipt_id,mode,replaces_job_id,payload,state,queued_until,tare_job_id)
@@ -191,12 +191,18 @@ internal sealed partial class IntakeStations
     private static Fault HeldLabelConflict() => Conflict("label_queue_state_changed",
         "Refresh the label queue. A claimed attempt requires physical review.");
 
-    private static async Task<StationLabelPayload> LabelPayload(NpgsqlConnection conn, NpgsqlTransaction tx,
-        Guid receiptId, Guid? replacesJobId, StationLabelDetails details, CancellationToken ct)
+    internal static async Task LockLabelReceipt(NpgsqlConnection conn, NpgsqlTransaction tx, Guid receiptId, CancellationToken ct)
     {
         // Serialize label attempts across stations for one saved delivery. No delivery row needs to change.
-        await using (var receiptLock = Query(conn, tx, "SELECT pg_advisory_xact_lock(471144,hashtext($1::text))", receiptId))
-            await receiptLock.ExecuteNonQueryAsync(ct);
+        await using var receiptLock = Query(conn, tx, "SELECT pg_advisory_xact_lock(471144,hashtext($1::text))", receiptId);
+        await receiptLock.ExecuteNonQueryAsync(ct);
+    }
+
+    private static async Task<StationLabelPayload> LabelPayload(NpgsqlConnection conn, NpgsqlTransaction tx,
+        Guid receiptId, Guid stationId, StationJobRequest request, StationLabelDetails details, CancellationToken ct)
+    {
+        await LockLabelReceipt(conn, tx, receiptId, ct);
+        var replacesJobId = request.ReplacesJobId;
         var tail = (await Rows(conn, tx, """
             SELECT id,state,payload FROM brickvault.intake_station_jobs j WHERE receipt_id=$1
             AND NOT EXISTS (SELECT 1 FROM brickvault.intake_station_jobs successor WHERE successor.replaces_job_id=j.id)
@@ -205,6 +211,14 @@ internal sealed partial class IntakeStations
             tail.State is not ("confirmed_printed" or "confirmed_not_printed" or "failed_before_effect" or "cancelled")))
             throw Conflict("label_recovery_required", "Use the existing label job and reconcile its outcome before authorizing another copy.");
         if (tail.Id == Guid.Empty && replacesJobId is not null) throw Missing();
+        if (await IntakeReceiptEvidence.ActiveLabel(conn, tx, receiptId, ct) is { HasJob: false } saved)
+        {
+            if (saved.Assigned.JobId != request.CommandId || saved.Assigned.StationId != stationId ||
+                saved.Assigned.Mode != request.Mode || saved.Assigned.ReplacesJobId != replacesJobId ||
+                (replacesJobId is null && (details.Notes != saved.Snapshot.Notes || details.Price != saved.Snapshot.Price)))
+                throw IntakeReceiptEvidence.LabelAssignmentChanged();
+            return saved.Snapshot;
+        }
         if (tail.Id != Guid.Empty)
             return JsonSerializer.Deserialize<StationLabelPayload>(tail.Payload!, Wire.Json) ?? throw new InvalidOperationException();
 
