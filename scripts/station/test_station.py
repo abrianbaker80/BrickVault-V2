@@ -1,0 +1,142 @@
+"""Station boundary tests. Physical devices, paper and cloud recognition are checked separately."""
+
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import Mock, patch
+from uuid import uuid4
+
+import camera
+import connector
+import labels
+import scale
+
+
+class DeviceTests(unittest.TestCase):
+    def test_serial_units_stability_and_identity(self):
+        self.assertEqual(scale.reading(b"ST,GS, +12.340 g", False), Decimal("12.340"))
+        self.assertEqual(scale.reading(b"0.012 kg", False), Decimal("12"))
+        self.assertEqual(scale.reading(b"- 2.00", True), Decimal("-2"))
+        for bad in (b"US,GS,13.4g", b"OL,GS,3 g", b"battery 2 ok", b"3.2", b"2.5 gr", b"nan", b"12g 1"):
+            self.assertIsNone(scale.reading(bad, False))
+        device = scale.CountingScale({"identity": "fixture", "unitlessGrams": False})
+        with self.assertRaises(ValueError):
+            device.measure(False)
+
+    def test_camera_retains_alternatives_and_unknown_color(self):
+        rows = [
+            dict(type="part", id="3001", name="Brick", score=0.95),
+            dict(type="fig", id="figure", name="Figure", score=0.8),
+        ]
+        suggestions = camera.candidates({"items": rows, "colors": [{"name": "Red", "score": 0.7}]})
+        self.assertEqual(
+            [(r["itemType"], r["colorName"]) for r in suggestions], [("part", "Red"), ("minifig", None)]
+        )
+        self.assertEqual(camera.candidates({"items": rows})[0]["colorName"], None)
+        self.assertEqual(camera.candidates({"items": []}), [])
+
+    def test_restricted_origin(self):
+        self.assertEqual(connector.origin("https://station.example:25440/"), "https://station.example:25440")
+        for value in (
+            "http://remote.test",
+            "https://a:b@test",
+            "https://a.test/path",
+            "https://a.test/?id=x",
+        ):
+            with self.assertRaises(ValueError):
+                connector.origin(value)
+
+    def test_restarted_agent_has_no_tare(self):
+        a = scale.CountingScale({"identity": "fixture", "unitlessGrams": False})
+        serial = Mock(port="COM9")
+        with (
+            patch.object(scale, "connected_port", return_value="COM9"),
+            patch("serial.Serial", return_value=serial),
+            patch.object(scale, "stable_grams", side_effect=[Decimal("3.25"), Decimal("9.00")]),
+        ):
+            self.assertEqual(a.measure(True), 0)
+            self.assertEqual(a.measure(False), Decimal("5.75"))
+            with patch.object(scale, "connected_port", return_value=None):
+                self.assertFalse(a.present())
+        self.assertIsNone(a.zero)
+        with self.assertRaises(ValueError):
+            a.measure(False)
+
+
+class JournalTests(unittest.TestCase):
+    def setUp(self):
+        self.directory = TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.key = str(uuid4())
+        self.job = {
+            "id": self.key,
+            "kind": "minifig_label",
+            "dispatchToken": "example",
+            "executeBefore": (datetime.now(timezone.utc) + timedelta(seconds=15)).isoformat(),
+            "payload": {},
+        }
+        self.devices = Mock()
+        self.devices.capabilities.return_value = ["minifig_label"]
+        self.devices.execute.return_value = {"spoolJobId": "17", "submittedAt": connector.now()}
+        self.server = Mock()
+        self.server.post.side_effect = lambda path, data: {"job": self.job} if path == "/poll" else {}
+        for function in ("encode_token", "decode_token"):
+            handle = patch.object(connector, function, side_effect=lambda value: value)
+            handle.start()
+            self.addCleanup(handle.stop)
+        self.path = Path(self.directory.name) / "station.sqlite"
+        self.journal = connector.Journal(self.path)
+        self.addCleanup(lambda: self.journal.db.close())
+
+    def test_duplicate_dispatch_prints_once(self):
+        for _ in range(2):
+            connector.step(self.server, self.devices, self.journal)
+        self.devices.execute.assert_called_once()
+        results = [c.args[1] for c in self.server.post.call_args_list if c.args[0].endswith("/result")]
+        self.assertEqual([r["outcome"] for r in results], ["succeeded"])
+
+    def test_restart_after_claim_reports_uncertainty(self):
+        self.journal.claim(self.key, "example")
+        self.journal.db.close()
+        self.journal = connector.Journal(self.path)
+        connector.step(self.server, self.devices, self.journal)
+        self.devices.execute.assert_not_called()
+        self.assertEqual(self.server.post.call_args_list[0].args[1]["outcome"], "uncertain")
+
+    def test_lost_ack_reposts_result_only(self):
+        requests = []
+
+        def lost_ack(path, data):
+            if path == "/poll":
+                return {"job": self.job}
+            requests.append(data.copy())
+            if len(requests) == 1:
+                raise connector.requests.ConnectionError()
+            return {}
+
+        self.server.post.side_effect = lost_ack
+        with self.assertRaises(connector.requests.ConnectionError):
+            connector.step(self.server, self.devices, self.journal)
+        self.journal.db.close()
+        self.journal = connector.Journal(self.path)
+        connector.step(self.server, self.devices, self.journal)
+        self.devices.execute.assert_called_once()
+        self.assertEqual(len(requests), 2)
+        self.assertEqual(requests[0], requests[1])
+
+    def test_expired_dispatch_never_acts(self):
+        self.job["executeBefore"] = (datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat()
+        connector.step(self.server, self.devices, self.journal)
+        self.devices.execute.assert_not_called()
+        self.assertEqual(self.server.post.call_args.args[1]["outcome"], "failed_before_effect")
+
+    def test_driver_error_after_spool_is_uncertain(self):
+        self.devices.execute.side_effect = labels.OutputUncertain()
+        connector.step(self.server, self.devices, self.journal)
+        self.assertEqual(self.server.post.call_args.args[1]["outcome"], "uncertain")
+
+
+if __name__ == "__main__":
+    unittest.main()

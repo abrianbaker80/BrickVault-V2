@@ -1,0 +1,22 @@
+# Add Part and workstation qualification
+
+## Scope
+
+The owner selected camera-assisted part and color identification, counting identical pieces by weight, and immediate or queued labels for saved minifigures. Intake uses the purchase, delivery and putaway workflow. The shipping bench uses a Letter packing slip and the original 4 × 6 inch carrier label. A minifigure bag label uses separate 2¼ × 1¼ inch stock. [Owner decision and paper observations](https://github.com/abrianbaker80/BrickVault-V2/issues/91#issuecomment-7606448795)
+
+## Windows connector
+
+The connector runs under the signed-in Windows user and makes outbound HTTPS requests to the private Workbench. The local installation binds an exact camera, serial scale and label queue to a station. The connector never receives a shell command, file path or network target from a job. Pair the station using the private Workbench origin and its public TLS root certificate obtained from the administrator. A short-lived code links the station to the workspace. Windows protects the resulting credential under the current user account.
+
+1. Install with `pwsh -File scripts/station/Install-Station.ps1`. Include `-Camera` for a camera workstation. The installer reports the private interpreter and client paths.
+2. Run the reported inventory command. Match the camera name and hardware identity to the external camera, the serial identity to the counting scale, and the queue to the minifigure bag printer. Leave an unused device unconfigured. If the camera or scale is unplugged, reconnect it before pairing.
+3. Create the named station in Workbench. Run the installed client with `pair --origin <private-https-origin> --ca <public-root-certificate> --camera <camera-identity> --send-captures-to-brickognize --scale <serial-identity> --printer <queue>` and enter the single-use code at the prompt. Only enable `--unitless-grams` on an instrument verified to send grams without a unit suffix. The camera action sends one operator-requested image to Brickognize. The connector keeps no camera image on disk. [Recognition API](https://api.brickognize.com/docs)
+4. Run the installer again with `-StartAtLogon`. The Windows task runs with ordinary user privileges and opens no desktop window. After maintenance or reconnecting a scale, tare it again before counting. Use the Windows scheduled task to stop or start this instance. Revoke its credential in Workbench before moving it to a different station.
+
+## Physical checks
+
+Use a fictional saved order. Open its issued packing slip and saved carrier PDF. Select the intended printer, load the matching paper and print one copy at actual size. Record the printed identifier, media size, legibility and a measured length where the sample provides one. If output is uncertain, inspect the printer, its queue and its output tray before deliberately reopening the same saved document. Preserve the original document, postage and stock records.
+
+For intake, use a known part and color, a known reference weight and counted identical pieces. Check the camera suggestion, alternatives, an unknown image and manual entry. Confirm tare, repeated readings, units, the accepted count and the resulting delivery. Unplug and reconnect the selected device. Verify that stale readings cannot become a delivery. Load the small bag stock before printing one saved minifigure label. Confirm the item and condition on paper and reconcile a pending or uncertain label before requesting another copy.
+
+Keep identifying device paths, driver inventories, private service locations and diagnostic files in private station evidence. [M7 issue and verification status](https://github.com/abrianbaker80/BrickVault-V2/issues/91)
