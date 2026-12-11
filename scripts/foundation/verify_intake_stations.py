@@ -156,6 +156,7 @@ def qualify_device_jobs(owner, station, different_station):
     for headers, expected_evidence in ((None, None), (opt_in, diagnostic)):
         row = next(row for row in owner.call(jobs_route, headers=headers)["jobs"] if row["id"] == problem["id"])
         assert row["evidence"] == expected_evidence
+    assert first.poll(CAMERA, TARE, SAMPLE, LABEL) is None
     assert owner.call(jobs_route, "POST", {**sample_command, "tareJobId": problem["id"]}, expected=409)["code"] == "station_tare_mismatch"
 
     tare_request = {"kind": TARE, "draftId": draft, "commandId": unique_id()}
