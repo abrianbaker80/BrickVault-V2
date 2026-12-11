@@ -133,6 +133,7 @@ try
     if (args is not ["serve"]) throw new InvalidOperationException("Unknown invocation.");
     var settings = Foundation.Gateway();
     var sessions = new Sessions(db, settings);
+    using var intakeStations = new IntakeStations(db, settings);
     var references = new References(db);
     var locationRegistry = new LocationRegistry(db);
     var capacities = new LocationCapacities(db);
@@ -190,10 +191,18 @@ try
             if (ctx.Request.Path.StartsWithSegments("/api"))
             {
                 var isRead = HttpMethods.IsGet(ctx.Request.Method) || HttpMethods.IsHead(ctx.Request.Method);
-                if (!isRead) sessions.RequireOrigin(ctx);
-                if (!(ctx.Request.Path == "/api/v1/session" && HttpMethods.IsPost(ctx.Request.Method)))
-                    ctx.Items[typeof(Session)] = await sessions.Authenticate(ctx, !isRead, ctx.RequestAborted);
-                await Migration.Check(db, ctx.RequestAborted);
+                if (ctx.Request.Path.StartsWithSegments(IntakeStationRoutes.AgentPath))
+                {
+                    if (ctx.Request.Headers.ContainsKey("Origin") || ctx.Request.Headers.ContainsKey("Cookie"))
+                        throw IntakeStationContract.Credential();
+                }
+                else
+                {
+                    if (!isRead) sessions.RequireOrigin(ctx);
+                    if (!(ctx.Request.Path == "/api/v1/session" && HttpMethods.IsPost(ctx.Request.Method)))
+                        ctx.Items[typeof(Session)] = await sessions.Authenticate(ctx, !isRead, ctx.RequestAborted);
+                    await Migration.Check(db, ctx.RequestAborted);
+                }
             }
             await next(ctx);
         }
@@ -234,6 +243,7 @@ try
         return Results.NoContent();
     });
     var api = app.MapGroup("/api/v1");
+    IntakeStationRoutes.Map(api, intakeStations);
     api.MapPost("/session", (HttpContext c, CancellationToken ct) => sessions.Login(c, ct));
     api.MapGet("/session", (HttpContext c) => (Session)c.Items[typeof(Session)]!);
     api.MapDelete("/session", async (HttpContext c, CancellationToken ct) =>

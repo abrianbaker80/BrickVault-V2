@@ -8344,6 +8344,400 @@
           }
         ]
       }
+    },
+    "/api/v1/intake-stations": {
+      "get": {
+        "operationId": "listIntakeStations",
+        "description": "List operator-owned stations in the current workspace.",
+        "parameters": [
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {"type": "string", "format": "uuid"}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["stations"],
+                  "properties": {
+                    "stations": {"type": "array", "items": {"$ref": "#/components/schemas/IntakeStation"}, "maxItems": 200}
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          }
+        }
+      },
+      "post": {
+        "operationId": "createIntakeStation",
+        "description": "Create a private station enrollment with a single-use ten-minute code. Save the displayed code only long enough to enter it into the agent.",
+        "parameters": [
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {"type": "string", "format": "uuid"}
+          },
+          {"name": "X-CSRF-Token", "in": "header", "required": true, "schema": {"type": "string"}}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/IntakeStationCreate"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/IntakeStationEnrollment"}}}
+          },
+          "default": {
+            "description": "Application error",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          }
+        }
+      }
+    },
+    "/api/v1/intake-stations/{stationId}/revoke": {
+      "post": {
+        "operationId": "revokeIntakeStation",
+        "description": "Revoke the station credential and reconcile its pending dispatches.",
+        "parameters": [
+          {"name": "stationId", "in": "path", "required": true, "schema": {"type": "string", "format": "uuid"}},
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {"type": "string", "format": "uuid"}
+          },
+          {"name": "X-CSRF-Token", "in": "header", "required": true, "schema": {"type": "string"}}
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/IntakeStation"}}}
+          },
+          "default": {
+            "description": "Application error",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          }
+        }
+      }
+    },
+    "/api/v1/intake-stations/jobs": {
+      "get": {
+        "operationId": "listIntakeReceiptLabelJobs",
+        "description": "Read jobs for the saved receipt across all stations in the signed-in workspace.",
+        "parameters": [
+          {"name": "receiptId", "in": "query", "required": true, "schema": {"type": "string", "format": "uuid"}},
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {"type": "string", "format": "uuid"}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/IntakeStationJobs"}}}
+          },
+          "default": {
+            "description": "Application error",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          }
+        }
+      }
+    },
+    "/api/v1/intake-stations/{stationId}/jobs": {
+      "get": {
+        "operationId": "listIntakeStationJobs",
+        "description": "Read the most recent jobs for the selected station and reconcile expired dispatches.",
+        "parameters": [
+          {
+            "name": "receiptId",
+            "in": "query",
+            "required": false,
+            "schema": {"type": "string", "format": "uuid"}
+          },
+          {"name": "stationId", "in": "path", "required": true, "schema": {"type": "string", "format": "uuid"}},
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {"type": "string", "format": "uuid"}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/IntakeStationJobs"}}}
+          },
+          "default": {
+            "description": "Application error",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          }
+        }
+      },
+      "post": {
+        "operationId": "queueIntakeStationJob",
+        "description": "Request a typed job for the exact station. Use the same command ID to retry. A queued minifigure label is held until explicitly released, and a replacement requires a settled prior attempt.",
+        "parameters": [
+          {"name": "stationId", "in": "path", "required": true, "schema": {"type": "string", "format": "uuid"}},
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {"type": "string", "format": "uuid"}
+          },
+          {"name": "X-CSRF-Token", "in": "header", "required": true, "schema": {"type": "string"}}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {"$ref": "#/components/schemas/IntakeStationDeviceJob"},
+                  {"$ref": "#/components/schemas/IntakeStationLabelJob"}
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/IntakeStationJob"}}}
+          },
+          "default": {
+            "description": "Application error",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          }
+        }
+      }
+    },
+    "/api/v1/intake-stations/{stationId}/jobs/{jobId}": {
+      "get": {
+        "operationId": "readIntakeStationJob",
+        "description": "Read the selected job and its recorded evidence.",
+        "parameters": [
+          {"name": "stationId", "in": "path", "required": true, "schema": {"type": "string", "format": "uuid"}},
+          {"name": "jobId", "in": "path", "required": true, "schema": {"type": "string", "format": "uuid"}},
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {"type": "string", "format": "uuid"}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/IntakeStationJob"}}}
+          },
+          "default": {
+            "description": "Application error",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          }
+        }
+      }
+    },
+    "/api/v1/intake-stations/{stationId}/jobs/{jobId}/release": {
+      "post": {
+        "operationId": "releaseHeldIntakeLabel",
+        "description": "Attest that the selected station has the matching label media loaded and release one held label. Retrying the same job cannot create another copy.",
+        "parameters": [
+          {"name": "stationId", "in": "path", "required": true, "schema": {"type": "string", "format": "uuid"}},
+          {"name": "jobId", "in": "path", "required": true, "schema": {"type": "string", "format": "uuid"}},
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {"type": "string", "format": "uuid"}
+          },
+          {"name": "X-CSRF-Token", "in": "header", "required": true, "schema": {"type": "string"}}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/IntakeStationRelease"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/IntakeStationJob"}}}
+          },
+          "default": {
+            "description": "Application error",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          }
+        }
+      }
+    },
+    "/api/v1/intake-stations/{stationId}/jobs/{jobId}/cancel": {
+      "post": {
+        "operationId": "cancelUnclaimedIntakeLabel",
+        "description": "Cancel a held or unclaimed label. A claimed label requires reconciliation.",
+        "parameters": [
+          {"name": "stationId", "in": "path", "required": true, "schema": {"type": "string", "format": "uuid"}},
+          {"name": "jobId", "in": "path", "required": true, "schema": {"type": "string", "format": "uuid"}},
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {"type": "string", "format": "uuid"}
+          },
+          {"name": "X-CSRF-Token", "in": "header", "required": true, "schema": {"type": "string"}}
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/IntakeStationJob"}}}
+          },
+          "default": {
+            "description": "Application error",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          }
+        }
+      }
+    },
+    "/api/v1/intake-stations/{stationId}/jobs/{jobId}/review": {
+      "post": {
+        "operationId": "reviewIntakeStationLabel",
+        "description": "Record the operator’s physical observation after checking paper output and the printer queue. A negative observation requires ensuring the previous attempt can no longer print.",
+        "parameters": [
+          {"name": "stationId", "in": "path", "required": true, "schema": {"type": "string", "format": "uuid"}},
+          {"name": "jobId", "in": "path", "required": true, "schema": {"type": "string", "format": "uuid"}},
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {"type": "string", "format": "uuid"}
+          },
+          {"name": "X-CSRF-Token", "in": "header", "required": true, "schema": {"type": "string"}}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/IntakeStationReview"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/IntakeStationJob"}}}
+          },
+          "default": {
+            "description": "Application error",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          }
+        }
+      }
+    },
+    "/api/v1/intake-station-agent/pair": {
+      "post": {
+        "operationId": "pairIntakeStationAgent",
+        "description": "Exchange the owner’s unused code for a station-only credential over the private HTTPS gateway.",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/IntakeStationPair"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/IntakeStationPairing"}}}
+          },
+          "default": {
+            "description": "Application error",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          }
+        }
+      }
+    },
+    "/api/v1/intake-station-agent/poll": {
+      "post": {
+        "operationId": "pollIntakeStationAgent",
+        "description": "Report available devices and claim at most one job. A committed dispatch is never returned again. Respect its execute-before time for physical actions.",
+        "security": [{"stationBearer": []}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/IntakeStationPoll"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["job"],
+                  "properties": {"job": {"anyOf": [{"$ref": "#/components/schemas/IntakeStationDispatch"}, {"type": "null"}]}}
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          }
+        }
+      }
+    },
+    "/api/v1/intake-station-agent/jobs/{jobId}/result": {
+      "post": {
+        "operationId": "settleIntakeStationAgentJob",
+        "description": "Submit fresh device evidence or a classified failure for a previously claimed job. Resend identical result data if its acknowledgement is lost.",
+        "parameters": [{"name": "jobId", "in": "path", "required": true, "schema": {"type": "string", "format": "uuid"}}],
+        "security": [{"stationBearer": []}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/IntakeStationResult"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["jobId", "state"],
+                  "properties": {
+                    "jobId": {"type": "string", "format": "uuid"},
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "queued",
+                        "dispatched",
+                        "succeeded",
+                        "failed_before_effect",
+                        "uncertain",
+                        "submitted",
+                        "confirmed_printed",
+                        "confirmed_not_printed",
+                        "cancelled"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          }
+        }
+      }
     }
   },
   "components": {
@@ -25230,9 +25624,289 @@
           }
         },
         "additionalProperties": false
+      },
+      "IntakeStation": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "name", "state", "lastSeenAt", "agentVersion", "protocolVersion", "capabilities"],
+        "properties": {
+          "id": {"type": "string", "format": "uuid"},
+          "name": {"type": "string", "minLength": 1, "maxLength": 80},
+          "state": {
+            "type": "string",
+            "enum": ["pairing", "pairing_expired", "offline", "online", "revoked", "recovery_required"]
+          },
+          "lastSeenAt": {"anyOf": [{"type": "string", "format": "date-time"}, {"type": "null"}]},
+          "agentVersion": {"type": ["string", "null"], "minLength": 1, "maxLength": 40},
+          "protocolVersion": {"anyOf": [{"type": "integer", "const": 1}, {"type": "null"}]},
+          "capabilities": {
+            "type": "array",
+            "items": {"type": "string", "enum": ["camera_recognition", "scale_tare", "scale_sample", "minifig_label"]},
+            "maxItems": 4
+          }
+        }
+      },
+      "IntakeStationCreate": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name"],
+        "properties": {"name": {"type": "string", "minLength": 1, "maxLength": 80}}
+      },
+      "IntakeStationEnrollment": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["station", "pairingCode", "expiresAt"],
+        "properties": {
+          "station": {"$ref": "#/components/schemas/IntakeStation"},
+          "pairingCode": {"type": "string", "pattern": "^[A-Za-z0-9_-]{43}$"},
+          "expiresAt": {"type": "string", "format": "date-time"}
+        }
+      },
+      "IntakeStationPair": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["pairingCode", "protocolVersion", "agentVersion"],
+        "properties": {
+          "pairingCode": {"type": "string", "pattern": "^[A-Za-z0-9_-]{43}$"},
+          "protocolVersion": {"type": "integer", "const": 1},
+          "agentVersion": {"type": "string", "minLength": 1, "maxLength": 40}
+        }
+      },
+      "IntakeStationPairing": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["stationId", "workspaceId", "agentToken", "protocolVersion"],
+        "properties": {
+          "stationId": {"type": "string", "format": "uuid"},
+          "workspaceId": {"type": "string", "format": "uuid"},
+          "agentToken": {"type": "string", "pattern": "^[A-Za-z0-9_-]{43}$"},
+          "protocolVersion": {"type": "integer", "const": 1}
+        }
+      },
+      "IntakeStationPoll": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["protocolVersion", "agentVersion", "capabilities"],
+        "properties": {
+          "protocolVersion": {"type": "integer", "const": 1},
+          "agentVersion": {"type": "string", "minLength": 1, "maxLength": 40},
+          "capabilities": {
+            "type": "array",
+            "items": {"type": "string", "enum": ["camera_recognition", "scale_tare", "scale_sample", "minifig_label"]},
+            "maxItems": 4,
+            "uniqueItems": true
+          }
+        }
+      },
+      "IntakeStationDispatch": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "kind", "dispatchToken", "executeBefore", "payload"],
+        "properties": {
+          "id": {"type": "string", "format": "uuid"},
+          "kind": {"type": "string", "enum": ["camera_recognition", "scale_tare", "scale_sample", "minifig_label"]},
+          "dispatchToken": {"type": "string", "pattern": "^[A-Za-z0-9_-]{43}$"},
+          "executeBefore": {"type": "string", "format": "date-time"},
+          "payload": {
+            "oneOf": [
+              {"type": "object", "additionalProperties": false, "required": [], "properties": {}},
+              {"$ref": "#/components/schemas/IntakeStationLabelPayload"}
+            ]
+          }
+        }
+      },
+      "IntakeStationLabelPayload": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["receiptId", "itemNumber", "itemName", "condition", "quantity"],
+        "properties": {
+          "receiptId": {"type": "string", "format": "uuid"},
+          "itemNumber": {"type": "string", "minLength": 1, "maxLength": 64},
+          "itemName": {"type": "string", "minLength": 1, "maxLength": 160},
+          "condition": {"type": "string", "enum": ["new", "used", "unknown"]},
+          "quantity": {"type": "integer", "minimum": 1}
+        }
+      },
+      "IntakeStationDeviceJob": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["commandId", "kind", "draftId"],
+        "properties": {
+          "commandId": {"type": "string", "format": "uuid"},
+          "kind": {"type": "string", "enum": ["camera_recognition", "scale_tare", "scale_sample"]},
+          "draftId": {"type": "string", "format": "uuid"}
+        }
+      },
+      "IntakeStationLabelJob": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["commandId", "kind", "receiptId", "mode"],
+        "properties": {
+          "commandId": {"type": "string", "format": "uuid"},
+          "kind": {"type": "string", "enum": ["minifig_label"]},
+          "receiptId": {"type": "string", "format": "uuid"},
+          "mode": {"type": "string", "enum": ["direct", "queued"]},
+          "replacesJobId": {"type": "string", "format": "uuid"}
+        }
+      },
+      "IntakeStationJobs": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["jobs"],
+        "properties": {"jobs": {"type": "array", "items": {"$ref": "#/components/schemas/IntakeStationJob"}, "maxItems": 100}}
+      },
+      "IntakeStationJob": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "stationId",
+          "kind",
+          "state",
+          "draftId",
+          "receiptId",
+          "mode",
+          "replacesJobId",
+          "createdAt",
+          "releasedAt",
+          "dispatchedAt",
+          "executeBefore",
+          "completedAt",
+          "evidence",
+          "reviewNote"
+        ],
+        "properties": {
+          "id": {"type": "string", "format": "uuid"},
+          "stationId": {"type": "string", "format": "uuid"},
+          "kind": {"type": "string", "enum": ["camera_recognition", "scale_tare", "scale_sample", "minifig_label"]},
+          "state": {
+            "type": "string",
+            "enum": [
+              "held",
+              "queued",
+              "dispatched",
+              "succeeded",
+              "failed_before_effect",
+              "uncertain",
+              "submitted",
+              "confirmed_printed",
+              "confirmed_not_printed",
+              "cancelled"
+            ]
+          },
+          "draftId": {"anyOf": [{"type": "string", "format": "uuid"}, {"type": "null"}]},
+          "receiptId": {"anyOf": [{"type": "string", "format": "uuid"}, {"type": "null"}]},
+          "mode": {"anyOf": [{"type": "string", "enum": ["direct", "queued"]}, {"type": "null"}]},
+          "replacesJobId": {"anyOf": [{"type": "string", "format": "uuid"}, {"type": "null"}]},
+          "createdAt": {"type": "string", "format": "date-time"},
+          "releasedAt": {"type": ["string", "null"], "format": "date-time"},
+          "dispatchedAt": {"anyOf": [{"type": "string", "format": "date-time"}, {"type": "null"}]},
+          "executeBefore": {"anyOf": [{"type": "string", "format": "date-time"}, {"type": "null"}]},
+          "completedAt": {"anyOf": [{"type": "string", "format": "date-time"}, {"type": "null"}]},
+          "evidence": {"anyOf": [{"$ref": "#/components/schemas/IntakeStationEvidence"}, {"type": "null"}]},
+          "reviewNote": {"type": ["string", "null"], "minLength": 1, "maxLength": 240}
+        }
+      },
+      "IntakeStationRelease": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["confirmedMedia"],
+        "properties": {"confirmedMedia": {"type": "string", "const": "2.25x1.25-inch"}}
+      },
+      "IntakeStationReview": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["outcome", "note"],
+        "properties": {
+          "outcome": {"type": "string", "enum": ["confirmed_printed", "confirmed_not_printed"]},
+          "note": {"type": "string", "minLength": 1, "maxLength": 240}
+        }
+      },
+      "IntakeStationResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["dispatchToken", "outcome"],
+        "properties": {
+          "dispatchToken": {"type": "string", "pattern": "^[A-Za-z0-9_-]{43}$"},
+          "outcome": {"type": "string", "enum": ["succeeded", "failed_before_effect", "uncertain"]},
+          "evidence": {"anyOf": [{"$ref": "#/components/schemas/IntakeStationEvidence"}, {"type": "null"}]}
+        }
+      },
+      "IntakeStationEvidence": {
+        "oneOf": [
+          {"$ref": "#/components/schemas/IntakeStationCameraEvidence"},
+          {"$ref": "#/components/schemas/IntakeStationTareEvidence"},
+          {"$ref": "#/components/schemas/IntakeStationScaleEvidence"},
+          {"$ref": "#/components/schemas/IntakeStationLabelEvidence"}
+        ]
+      },
+      "IntakeStationCameraEvidence": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["capturedAt", "candidates"],
+        "properties": {
+          "capturedAt": {"type": "string", "format": "date-time", "pattern": "(?:Z|\\+00:00)$"},
+          "candidates": {
+            "type": "array",
+            "items": {"$ref": "#/components/schemas/IntakeStationCameraCandidate"},
+            "maxItems": 12
+          },
+          "colors": {
+            "type": ["array", "null"],
+            "items": {"$ref": "#/components/schemas/IntakeStationCameraColor"},
+            "maxItems": 5
+          }
+        }
+      },
+      "IntakeStationCameraCandidate": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["itemType", "itemNumber", "name"],
+        "properties": {
+          "itemType": {"type": "string", "enum": ["part", "minifig", "set"]},
+          "itemNumber": {"type": "string", "minLength": 1, "maxLength": 64},
+          "name": {"type": "string", "minLength": 1, "maxLength": 160},
+          "colorName": {"type": ["string", "null"], "minLength": 1, "maxLength": 80},
+          "confidence": {"anyOf": [{"type": "number", "minimum": 0, "maximum": 1}, {"type": "null"}]}
+        }
+      },
+      "IntakeStationCameraColor": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name"],
+        "properties": {
+          "name": {"type": "string", "minLength": 1, "maxLength": 80},
+          "confidence": {"type": ["number", "null"], "minimum": 0, "maximum": 1}
+        }
+      },
+      "IntakeStationTareEvidence": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["sampledAt"],
+        "properties": {"sampledAt": {"type": "string", "format": "date-time", "pattern": "(?:Z|\\+00:00)$"}}
+      },
+      "IntakeStationScaleEvidence": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["sampledAt", "grams", "stable"],
+        "properties": {
+          "sampledAt": {"type": "string", "format": "date-time", "pattern": "(?:Z|\\+00:00)$"},
+          "grams": {"type": "number", "minimum": -100000, "maximum": 100000},
+          "stable": {"type": "boolean"}
+        }
+      },
+      "IntakeStationLabelEvidence": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["submittedAt", "spoolJobId"],
+        "properties": {
+          "submittedAt": {"type": "string", "format": "date-time", "pattern": "(?:Z|\\+00:00)$"},
+          "spoolJobId": {"type": "string", "minLength": 1, "maxLength": 80}
+        }
       }
     },
     "securitySchemes": {
+      "stationBearer": {"type":"http","scheme":"bearer"},
       "basic": {
         "type": "http",
         "scheme": "basic"

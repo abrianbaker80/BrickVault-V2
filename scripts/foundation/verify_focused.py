@@ -37,6 +37,10 @@ def seed_order_collection_hold(client):
 def run_project(lab, project, port, browser, run_tests, *, include_recovery=False):
     from verify_lot_ownership import qualify_lot_workspace, signed_in
 
+    if project == "intake-station":
+        from verify_intake_stations import qualify_intake_stations
+        qualify_intake_stations(lab, port, browser, include_recovery=include_recovery)
+        return
     if project == "pricing":
         from verify_pricing import qualify_pricing
         qualify_pricing(lab, port, browser, run_tests, include_recovery=include_recovery)

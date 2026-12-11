@@ -392,7 +392,7 @@ def migration_test(s):
             and s.sql("SELECT to_regclass('brickvault.sim_marketplace_policy') IS NULL", db) == "t"
             and s.sql(inspect, db) == expected, "A failed admission migration changed the prior database.")
     s.sql("DROP TABLE brickvault.sim_marketplace_calls", db, "bv_migrator")
-    for version in (30, 31, CURRENT_SCHEMA):
+    for version in (30, 31, 32):
         s.migrate(db, to=version)
         s.grants(db)
         # Starting with schema 31, signed-in guide reads journal their request and outcome.
@@ -410,6 +410,14 @@ def migration_test(s):
             FROM unnest(ARRAY['brickvault.sim_marketplace_calls',
                               'brickvault.sim_marketplace_call_outcomes']) AS ledgers(ledger)
             """, db) == "t", f"Schema {version} changed admission evidence or its append-only permissions.")
+    s.sql("CREATE TABLE brickvault.intake_station_events(test boolean)", db, "bv_migrator")
+    expected_failure(lambda: s.migrate(db))
+    require(s.sql("SELECT max(version) FROM brickvault.schema_version", db) == "32"
+            and s.sql("SELECT to_regclass('brickvault.intake_stations') IS NULL", db) == "t"
+            and s.sql(inspect, db) == expected, "An interrupted intake migration changed the preceding database.")
+    s.sql("DROP TABLE brickvault.intake_station_events", db, "bv_migrator")
+    s.migrate(db)
+    s.grants(db)
     require(
         s.sql(inspect, db, "bv_api") == expected,
         "Retried upgrade lost the original record.",
@@ -583,6 +591,14 @@ def qualify_staged_upgrade(lab, port, source_version):
                         AND NOT has_table_privilege('bv_worker','brickvault.financial_invoice_allocation_closures','SELECT')
                     FROM unnest(ARRAY[{names}]) AS entries(name)
                     """) == "t", "The M6 migration changed append-only evidence or worker access.")
+            if source_version == 32 and inst is candidate:
+                require(inst.sql("""
+                    SELECT bool_and(NOT has_table_privilege('bv_worker', name, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE')
+                        AND NOT has_table_privilege('bv_api', name, 'DELETE,TRUNCATE'))
+                      AND NOT has_any_column_privilege('bv_api','brickvault.intake_station_events','UPDATE')
+                    FROM unnest(ARRAY['brickvault.intake_stations','brickvault.intake_station_jobs',
+                                      'brickvault.intake_station_events']) AS entries(name)
+                    """) == "t", "The intake migration exposed station data or audit mutations.")
             if inst is candidate and source_version >= 3:
                 offer_currency = "IQD" if source_version >= 16 else basis
                 was_verified = "true" if source_version >= 16 else "false"
@@ -1096,9 +1112,9 @@ def verify(port, *, profile="routine", projects=()):
     projects = tuple(dict.fromkeys(projects))
     if profile == "focused":
         if not projects or any(project not in FOCUSED_PROJECTS for project in projects):
-            raise ValueError("Select at least one supported Playwright project for focused qualification.")
+            raise ValueError("Select at least one supported project for focused qualification.")
     elif projects:
-        raise ValueError("Playwright project selection requires focused qualification.")
+        raise ValueError("Project selection requires focused qualification.")
     if profile in ("smoke", "focused"):
         if not 1024 <= port <= 65533:
             raise ValueError("Qualification needs three consecutive unprivileged ports.")
@@ -1124,7 +1140,8 @@ def verify(port, *, profile="routine", projects=()):
         lab = Path(tmp)
         for source_version in range(2, CURRENT_SCHEMA):
             qualify_staged_upgrade(lab, port, source_version)
-        for project in ("fulfillment-orders", "fulfillment-custody", "fulfillment-shipping", "workstation", "pricing", "financials", "management-exports"):
+        for project in ("fulfillment-orders", "fulfillment-custody", "fulfillment-shipping", "workstation",
+                        "pricing", "financials", "management-exports", "intake-station"):
             run_project(lab, project, port, Browser, run_workbench_tests, include_recovery=include_recovery)
         from verify_pooled_offers import qualify_set_workspace
         qualify_set_workspace(lab, port, init, Browser, run_workbench_tests, poll, include_recovery=include_recovery)

@@ -104,6 +104,9 @@ SCHEMA_FACTS[31] = SCHEMA_FACTS[30] + (
 SCHEMA_FACTS[32] = SCHEMA_FACTS[31] + (
     "financial_settlement_entries", "financial_invoice_allocations", "financial_invoice_allocation_closures",
 )
+SCHEMA_FACTS[33] = SCHEMA_FACTS[32] + (
+    "intake_stations", "intake_station_jobs", "intake_station_events",
+)
 
 
 # Only the stopped-copy upgrade uses these column introductions to reconstruct
@@ -447,6 +450,7 @@ def activate(s, target):
                 s.config["publicationStoreId"] = store
             s.config["workspaceId"] = proof["workspaceId"]
             s.config["database"] = target
+            s.config["intakeGeneration"] = str(uuid.uuid4())
             s.save()
             s.database = target
         finally:

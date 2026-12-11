@@ -125,7 +125,7 @@ public sealed class ContractTests
         var origin = "https://localhost:443";
         var gateway = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
         var sessions = new Sessions(db, new GatewaySettings(origin, gateway, new byte[32],
-            new IPEndPoint(IPAddress.Loopback, 0), Guid.NewGuid()));
+            new IPEndPoint(IPAddress.Loopback, 0), Guid.NewGuid(), Guid.NewGuid()));
         var ctx = new DefaultHttpContext();
         Assert.False(sessions.TrustedGateway(ctx));
         ctx.Request.Headers["X-BrickVault-Gateway"] = gateway;

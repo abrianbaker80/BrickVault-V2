@@ -5,6 +5,7 @@ from pathlib import Path
 import shutil
 import stat
 import tempfile
+import uuid
 
 from instance import Instance, RELEASE, ROOT, private_dir
 from inventory_reconciliation_worker import SETTINGS as INVENTORY_RECONCILIATION_SETTINGS
@@ -118,6 +119,9 @@ def stage_upgrade(source, output, release=RELEASE):
                         shutil.copytree(source.path / name, stage / name)
                 shutil.copytree(release, stage / "release")
                 candidate = Instance(stage)
+                # The old instance remains available for rollback. Its station credentials must not open this copy.
+                candidate.config["intakeGeneration"] = str(uuid.uuid4())
+                candidate.save()
                 try:
                     candidate.pg_start()
                     before = signatures(candidate, candidate.database)
