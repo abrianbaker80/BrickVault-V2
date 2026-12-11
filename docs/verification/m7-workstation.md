@@ -1,5 +1,13 @@
 # Add Part and workstation qualification
 
+## Add Part workflow acceptance
+
+Use the signed-in Add Part workspace to process several different parts against one purchase. Choose an intake station once. Frame and capture the first part, review the suggested identity and color, confirm the count and destination bin, and save. The purchase and station stay selected. The next entry starts where the operator can type or capture without reopening the intake controls. Keep the camera and form together on a desktop and check the same actions at a narrower viewport.
+
+Repeat with the same part in another color. Verify which fields carry over and which require the next physical observation. Check typed identity, another recognition match, an unknown item, both quantity methods, an existing matching bin and a full bin. Verify that a changed or missing reading leaves manual entry available, and that a repeated or interrupted Save creates one delivery and placement. Price suggestions use the recorded guide and currency context. A draft price stays attached to the exact stock and awaits normal offer review.
+
+Check the minifigure and set paths independently. Bag label handling follows the saved figure and uses the existing station queue and output review. Record actual box and instructions with each set.
+
 ## Scope
 
 The owner selected camera-assisted part and color identification, counting identical pieces by weight, and immediate or queued labels for saved minifigures. Intake uses the purchase, delivery and putaway workflow. The shipping bench uses a Letter packing slip and the original 4 × 6 inch carrier label. A minifigure bag label uses separate 2¼ × 1¼ inch stock. [Owner decision and paper observations](https://github.com/abrianbaker80/BrickVault-V2/issues/91#issuecomment-7606448795)
@@ -28,3 +36,5 @@ Use a fictional saved order. Open its issued packing slip and saved carrier PDF.
 For intake, use a known part and color, a known reference weight and counted identical pieces. Check the camera suggestion, alternatives, an unknown image and manual entry. Confirm tare, repeated readings, units, the accepted count and the resulting delivery. Unplug and reconnect the selected device. Verify that stale readings cannot become a delivery. Load the small bag stock before printing one saved minifigure label. Confirm the item and condition on paper and reconcile a pending or uncertain label before requesting another copy.
 
 Keep identifying device paths, driver inventories, private service locations and diagnostic files in private station evidence. [M7 issue and verification status](https://github.com/abrianbaker80/BrickVault-V2/issues/91)
+
+The operator framed a part in the signed-in Windows test workspace and reported recognition. The saved camera job included one item candidate and three color suggestions. The counting-scale attempt produced no stable tare. Scale accuracy, reconnection and physical bag label output still need qualification on the dedicated Add Part workflow.
