@@ -1,9 +1,89 @@
 import { expect as configured, type Page, type Request } from '@playwright/test'
+import { randomUUID } from 'node:crypto'
 import { signIn, audit } from './bin-fixture'
 import { test } from './trusted'
 
 const expect = configured.configure({ timeout: 25000 })
 const part = 'TRAINING-INTAKE-PART'
+const figure = 'TRAINING-INTAKE-FIG'
+
+test('recovers and deliberately reprints a saved Add Part minifigure label', async ({ page }) => {
+  test.setTimeout(150000)
+  await page.goto('/#add-part')
+  await signIn(page)
+  const batch = page.getByRole('combobox', { name: 'Purchase or batch', exact: true })
+  await batch.selectOption({ label: 'Add Part label batch · 3 remaining' })
+  const identity = page.getByRole('region', { name: 'Item identity' })
+  await identity.getByRole('combobox', { name: 'Item type' }).selectOption('minifigure')
+  await identity.getByRole('textbox', { name: 'Search catalog' }).fill(figure)
+  await identity.getByRole('list', { name: 'Catalog matches' }).getByRole('button', { name: new RegExp(figure) }).click()
+  await page.getByRole('spinbutton', { name: 'Quantity', exact: true }).fill('1')
+  const destination = page.getByRole('region', { name: 'Destination bin' })
+  await destination.getByRole('group', { name: 'Ranked bins' }).getByRole('button', { name: /^AP-B01/ }).click()
+  const label = page.getByRole('group', { name: 'Label after receiving' })
+  await label.getByRole('combobox', { name: 'Minifigure label after saving' }).selectOption('queued')
+  await label.getByRole('combobox', { name: 'Label station', exact: true }).selectOption({ label: 'Training intake bench · Online' })
+  await label.getByRole('textbox', { name: 'Bag notes (optional)' }).fill('Fictional accessories inspected')
+  await label.getByRole('textbox', { name: 'Selling price (optional)' }).fill('12.50')
+  await label.getByRole('textbox', { name: 'Price currency (optional)' }).fill('USD')
+
+  let issuedReceipt = ''
+  await page.route('**/receiving/intake/receipts/*/label', async route => {
+    const response = await route.fetch()
+    expect(response.ok(), await response.text()).toBe(true)
+    issuedReceipt = (await response.json()).receiptId
+    await response.dispose()
+    await route.abort('connectionreset')
+  }, { times: 1 })
+  await page.getByRole('button', { name: 'Save 1 to AP-B01', exact: true }).click()
+  const saved = page.getByRole('region', { name: 'Last Add Part save' })
+  await expect(saved).toContainText('Stock saved. Read the saved label request to continue.')
+  await saved.getByRole('button', { name: 'Review saved minifigure label' }).click()
+  const receipt = page.getByRole('combobox', { name: 'Minifigure receipt', exact: true })
+  await expect(receipt).toHaveValue(issuedReceipt)
+  const { workspaceId, csrfToken } = await (await page.request.get('/api/v1/session')).json()
+  const headers = { Origin: new URL(page.url()).origin, 'X-CSRF-Token': csrfToken, 'X-Workspace-Id': workspaceId }
+  const workspace = await (await page.request.get('/api/v1/workspace', { headers })).json()
+  const original = workspace.catalog.find((entry: { itemNumber: string }) => entry.itemNumber === figure)
+  const edit = await page.request.post('/api/v1/catalog', { headers, data: {
+    commandId: randomUUID(), id: original.id, expectedRevision: original.revision, itemType: 'part',
+    itemNumber: figure, name: 'Edited training part', variant: null, colorId: 7, colorState: 'known',
+    condition: 'used', completeness: 'complete', source: 'Fictional catalog correction',
+    license: 'operator-owned', mapping: 'confirmed',
+  } })
+  expect(edit.status(), await edit.text()).toBe(200)
+  await page.reload()
+
+  await page.getByText('Saved minifigure labels', { exact: true }).click()
+  const historical = receipt.getByRole('option', { name: /Recorded catalog revision 1/ })
+  await expect(historical).toHaveAttribute('value', issuedReceipt)
+  await expect(historical).not.toContainText('Edited training part')
+  await receipt.selectOption(issuedReceipt)
+  const tools = page.locator('details.receipt-tools')
+  await expect(tools).toContainText('Held for the print queue')
+  await expect(tools).toContainText('Bag notes · Fictional accessories inspected')
+  const printHeld = tools.getByRole('button', { name: 'Print held label', exact: true })
+  const media = tools.getByRole('checkbox', { name: /I verified that 2.25 × 1.25 in labels are loaded/ })
+  await expect(printHeld).toBeDisabled()
+  await media.check()
+  await printHeld.click()
+  await expect(tools).toContainText('Submitted to printer')
+  await expect(tools.getByRole('button', { name: 'Print same label again' })).toHaveCount(0)
+  const inspection = tools.getByRole('textbox', { name: 'Printer inspection note' })
+  await inspection.fill('Fictional station reported no paper output')
+  await tools.getByRole('button', { name: 'Confirm no label printed' }).click()
+  await expect(tools).toContainText('No output confirmed')
+  await tools.getByRole('combobox', { name: 'Label mode' }).selectOption('direct')
+  await tools.getByRole('combobox', { name: 'Label station', exact: true }).selectOption({ label: 'Training intake bench · Online' })
+  const reprint = tools.getByRole('button', { name: 'Print same label again' })
+  await expect(reprint).toBeDisabled()
+  await media.check()
+  await reprint.click()
+  await expect(tools).toContainText('Submitted to printer')
+  await inspection.fill('Fictional station confirmed the original bag label')
+  await tools.getByRole('button', { name: 'Confirm printed label' }).click()
+  await expect(tools).toContainText('Printed output confirmed')
+})
 
 async function fakeCamera(page: Page) {
   await page.addInitScript(() => {

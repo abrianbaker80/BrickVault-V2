@@ -5,7 +5,7 @@ from threading import Event
 
 from verify_add_part import bin_with_capacity
 from verify_focused import isolated_instance
-from verify_intake_receiving import EVIDENCE, PART, WEIGHTS, item, purchase, respond, signed_in
+from verify_intake_receiving import EVIDENCE, MINIFIG, PART, WEIGHTS, item, purchase, respond, signed_in
 from verify_intake_stations import Agent, enroll, unique_id, write
 
 
@@ -18,6 +18,8 @@ def qualify_add_part_workbench(lab, port, browser, run_tests):
             colorState="known", condition="new", completeness="complete", source="Fictional bench catalog",
             license="operator-owned", mapping="confirmed")
         batch = purchase(owner, "December workbench batch", 14)
+        figure = item(owner, "minifigure", MINIFIG, "Training figure with accessories")
+        figure_batch = purchase(owner, "Add Part label batch", 3)
         preferred = bin_with_capacity(owner, "AP-OLD", 40)
         existing = owner.call("locations/lookup?label=AP-OLD")["bin"]["location"]
         write(owner, "locations", existing["revision"], id=preferred, code="AP-A01", name="Renamed fictional Add Part bin")
@@ -36,7 +38,14 @@ def qualify_add_part_workbench(lab, port, browser, run_tests):
                 stop.set()
                 thread.result()
 
-        assert not labels
+        assert len(labels) == 2 and labels[0] == labels[1]
+        label = labels[0]
+        assert label["itemNumber"] == MINIFIG and label["quantity"] == 1
+        assert label["notes"] == "Fictional accessories inspected" and label["price"] == "USD 12.50"
+        saved_figure = next(row for row in owner.call("receiving/current")['purchases'] if row["id"] == figure_batch)
+        assert saved_figure["revision"] == 3 and len(saved_figure["deliveries"]) == 1
+        assert saved_figure["deliveries"][0]["id"] == label["receiptId"] and saved_figure["deliveries"][0]["catalogId"] == figure
+        assert len(saved_figure["deliveries"][0]["placements"]) == 1
         assert instance.sql("SELECT count(*) FROM brickvault.intake_station_jobs WHERE kind='camera_recognition'").strip() == "3"
         rows = instance.sql(f"""
             SELECT d.id,p.location_id,p.quantity,d.item_cost_minor,(o.id IS NOT NULL),o.unit_price_minor

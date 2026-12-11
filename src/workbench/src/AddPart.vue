@@ -49,6 +49,28 @@ const { stations, confirmed: stationRead, error: stationError, refresh: refreshS
   useIntakeStationDirectory(() => props.workspaceId, () => props.ready, error => emit('failure', error))
 const references = computed(() => new Map(props.stock.purchases.flatMap(p => p.deliveries.map(d => [d.id, d.reference] as const))))
 const purchase = computed(() => props.stock.purchases.find(p => p.id === preferences.value.purchase))
+const figureReceipts = computed(() => {
+  const items = new Map(props.workspace.catalog.map(item => [item.id, item]))
+  return purchase.value?.deliveries.flatMap(delivery => {
+    if (!delivery.catalogId) return []
+    const item = items.get(delivery.catalogId)
+    if (item && item.revision === delivery.catalogRevision) {
+      return item.itemType === 'minifigure'
+        ? [{ id: delivery.id, minifigure: true, label: `${item.itemNumber} · ${item.name} · ${delivery.quantity} received · ${delivery.reference}` }]
+        : []
+    }
+    const revision = delivery.catalogRevision ? ` · Recorded catalog revision ${delivery.catalogRevision}` : ''
+    return [{ id: delivery.id, minifigure: false, label: `${delivery.reference} · ${delivery.quantity} received${revision}` }]
+  }) ?? []
+})
+const labelReceipt = ref('')
+const labelDetails = ref<HTMLDetailsElement>(), labelSelector = ref<HTMLSelectElement>()
+const reviewedReceipt = computed(() => figureReceipts.value.find(receipt => receipt.id === labelReceipt.value))
+function reviewSavedLabel(deliveryId: string) {
+  labelReceipt.value = deliveryId
+  if (labelDetails.value) labelDetails.value.open = true
+  void nextTick(() => labelSelector.value?.focus())
+}
 const remaining = (p: ReceivingWorkspace['purchases'][number]) => p.orderedQuantity - p.deliveries.reduce((total, row) => total + row.quantity, 0)
 const remainingQuantity = computed(() => purchase.value ? remaining(purchase.value) : 0)
 const currency = computed(() => purchase.value?.currency ?? '')
@@ -191,7 +213,7 @@ watch(catalogBasis, key => {
   box.value = ''; instructions.value = ''
   price.value = ''; draft.value = false
 })
-watch(() => preferences.value.purchase, () => resetEntry(false))
+watch(() => preferences.value.purchase, () => { labelReceipt.value = ''; resetEntry(false) })
 watch(() => props.csrf, () => resetEntry(false))
 
 watch([catalogBasis, priceCurrency, () => props.ready], (_, __, cleanup) => {
@@ -442,10 +464,19 @@ onBeforeUnmount(() => {
           <p v-if="last.receipt.offerId">Unpublished draft offer saved.</p>
           <a :href="'#inventory/lot/' + last.receipt.deliveryId">Open receipt layer</a>
           <p v-if="labelMessage" role="status">{{ labelMessage }}</p>
-          <IntakeReceiptTools v-if="workspace.catalog.some(item => item.id === last?.catalogId && item.itemType === 'minifigure')"
-            :key="last.receipt.deliveryId" :context="context" :delivery-id="last.receipt.deliveryId" minifigure
-            :stations="stations" :ready="ready && stationRead" @refresh-stations="refreshStations" @failure="emit('failure',$event)" />
+          <button v-if="figureReceipts.some(receipt => receipt.id === last?.receipt.deliveryId)" type="button"
+            @click="reviewSavedLabel(last.receipt.deliveryId)">Review saved minifigure label</button>
         </section>
+        <details v-if="figureReceipts.length" ref="labelDetails" class="panel pane saved-labels">
+          <summary>Saved minifigure labels</summary>
+          <label>Minifigure receipt<select ref="labelSelector" v-model="labelReceipt">
+            <option value="">Choose a receipt from this purchase</option>
+            <option v-for="receipt in figureReceipts" :key="receipt.id" :value="receipt.id">{{ receipt.label }}</option>
+          </select></label>
+          <IntakeReceiptTools v-if="reviewedReceipt" :key="reviewedReceipt.id" :context="context" :delivery-id="reviewedReceipt.id"
+            :minifigure="reviewedReceipt.minifigure" expanded
+            :stations="stations" :ready="ready && stationRead" @refresh-stations="refreshStations" @failure="emit('failure',$event)" />
+        </details>
       </div>
       <div class="bench-entry" @input.capture="manualEntryStarted" @change.capture="manualEntryStarted">
         <section class="panel pane entry" aria-label="Item identity">
@@ -532,6 +563,7 @@ onBeforeUnmount(() => {
 .capture-prompt{background:#f4efe2;border:1px solid var(--line);border-radius:.4rem;padding:.55rem .65rem;margin-bottom:.55rem}
 .capture-prompt p{margin:0 0 .4rem}.capture-prompt div{display:flex;flex-wrap:wrap;gap:.4rem}
 .bench-preferences summary{cursor:pointer;font-weight:600}.bench-preferences button{margin-top:.5rem}
+.saved-labels summary{cursor:pointer;font-weight:600}.saved-labels>label{display:grid;gap:.25rem;margin-top:.5rem}.saved-labels select{min-width:0;width:100%}
 .pane h2{font-size:1rem;margin:0 0 .3rem}.fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr));gap:.55rem}
 .fields input,.fields select{min-width:0;width:100%}
 .check{display:flex;align-items:center;gap:.45rem}.check input{width:auto;min-height:0}

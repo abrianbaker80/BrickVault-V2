@@ -3,14 +3,15 @@ import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { ApiFailure, explain } from './api'
 import { time } from './presentation'
 import {
-  cancelLabel, jobStates, labelMedia, queueLabel, reassignSavedLabel, receiptEvidence, receiptJobs, resumeSavedLabel, reviewLabel, stationStates,
+  cancelLabel, jobStates, labelMedia, queueLabel, reassignSavedLabel, receiptEvidence, receiptJobs, releaseLabel, resumeSavedLabel, reviewLabel, stationStates,
   type LabelMode, type Station, type StationContext, type StationJob
 } from './intakeStation'
 
-const props = defineProps<{ context: StationContext; deliveryId: string; minifigure: boolean; ready: boolean; stations: Station[] }>()
+const props = defineProps<{ context: StationContext; deliveryId: string; minifigure: boolean; ready: boolean; stations: Station[]; expanded?: boolean }>()
 const emit = defineEmits<{ failure: [unknown]; refreshStations: [] }>()
-const open = ref(false), reading = ref(false), loaded = ref(false), busy = ref(false), message = ref('')
+const open = ref(!!props.expanded), reading = ref(false), loaded = ref(false), busy = ref(false), message = ref('')
 const stationId = ref(''), mode = ref<LabelMode>('queued'), media = ref(false), note = ref('')
+const heldMedia = ref(false)
 const reassigning = ref(false), newStation = ref(''), noSubmission = ref(false)
 const evidence = shallowRef<Awaited<ReturnType<typeof receiptEvidence>>>()
 const jobs = ref<StationJob[]>([])
@@ -21,6 +22,8 @@ const isReview = computed(() => latest.value?.state === 'submitted' || latest.va
 const printers = computed(() => props.stations.filter(station => station.capabilities.includes('minifig_label') &&
   (station.state === 'online' || station.state === 'offline')))
 const station = computed(() => printers.value.find(item => item.id === stationId.value))
+const heldReady = computed(() => props.ready && loaded.value && !reading.value && !busy.value && latest.value?.state === 'held' &&
+  printers.value.some(item => item.id === latest.value?.stationId && item.state === 'online'))
 const replacements = computed(() => printers.value.filter(item => item.state === 'online' && item.id !== activeIntent.value?.stationId))
 const canReassign = computed(() => !!activeIntent.value && (savedRequest.value
   ? props.stations.find(item => item.id === activeIntent.value?.stationId)?.state !== 'online'
@@ -60,10 +63,11 @@ watch([open, () => props.ready], () => {
   loaded.value = false
   reading.value = false
   if (open.value && props.ready) void refresh()
-})
+}, { immediate: true })
 watch([stationId, mode], () => { media.value = false })
 watch(() => activeIntent.value?.jobId, () => { reassigning.value = false; newStation.value = ''; noSubmission.value = false; media.value = false })
 watch(() => latest.value?.id, () => { note.value = '' })
+watch([() => latest.value?.id, heldReady], () => { heldMedia.value = false })
 onBeforeUnmount(() => { ++generation; cancelTimer() })
 
 async function issue() {
@@ -112,14 +116,17 @@ async function reassign() {
   finally { await refresh(); busy.value = false }
 }
 
-async function settle(outcome: 'cancel' | 'confirmed_printed' | 'confirmed_not_printed') {
+async function settle(outcome: 'release' | 'cancel' | 'confirmed_printed' | 'confirmed_not_printed') {
   const job = latest.value
-  if (!job || !loaded.value || !props.ready || busy.value || (outcome !== 'cancel' && !note.value.trim())) return
+  if (!job || !loaded.value || !props.ready || busy.value) return
+  if (outcome === 'release' && (!heldReady.value || !heldMedia.value)) return
+  if ((outcome === 'confirmed_printed' || outcome === 'confirmed_not_printed') && !note.value.trim()) return
   busy.value = true
   cancelTimer()
   message.value = ''
   try {
-    if (outcome === 'cancel') await cancelLabel(props.context, job)
+    if (outcome === 'release') await releaseLabel(props.context, job)
+    else if (outcome === 'cancel') await cancelLabel(props.context, job)
     else await reviewLabel(props.context, job, outcome, note.value.trim())
   } catch (error) { failure(error) }
   finally { await refresh(); busy.value = false }
@@ -127,7 +134,7 @@ async function settle(outcome: 'cancel' | 'confirmed_printed' | 'confirmed_not_p
 </script>
 
 <template>
-  <details class="receipt-tools" @toggle="open = ($event.target as HTMLDetailsElement).open">
+  <details class="receipt-tools" :open="open" @toggle="open = ($event.target as HTMLDetailsElement).open">
     <summary>{{ minifigure ? 'Intake evidence and minifigure label' : 'Intake evidence' }}</summary>
     <p v-if="message" class="warning" role="alert">{{ message }}</p>
     <p v-if="!ready" role="status">Reconnect to read this receipt’s evidence.</p>
@@ -147,7 +154,12 @@ async function settle(outcome: 'cancel' | 'confirmed_printed' | 'confirmed_not_p
       <button type="button" :disabled="!ready || busy || reading" @click="refresh">Read saved label status</button>
       <template v-if="loaded">
         <p v-if="latest" role="status">{{ jobStates[latest.state] }} · {{ stations.find(item => item.id === latest?.stationId)?.name ?? latest.stationId }}</p>
-        <p v-if="latest?.state === 'held'">Use the station’s label queue to print this held label.</p>
+        <div v-if="latest?.state === 'held'" class="label-actions">
+          <label class="check"><input type="checkbox" v-model="heldMedia" :disabled="!heldReady">
+            I verified that 2.25 × 1.25 in labels are loaded.
+          </label>
+          <button type="button" :disabled="!heldReady || !heldMedia" @click="settle('release')">Print held label</button>
+        </div>
         <button v-if="latest?.state === 'held' || latest?.state === 'queued'" type="button" :disabled="busy || !ready" @click="settle('cancel')">Cancel label job</button>
         <template v-if="isReview">
           <p>Check the paper and printer queue before confirming the output.</p>
