@@ -545,6 +545,12 @@ def qualify_staged_upgrade(lab, port, source_version):
                 SELECT brickvault.record_sim_inventory_scope('{previous_sweep}','Y','read',NULL,'{json.dumps([prior_lot])}'::jsonb);
                 SELECT brickvault.record_sim_inventory_scope('{previous_sweep}','S','read',NULL,'[]'::jsonb);
             """, role="bv_worker")
+        if source_version == 34:
+            original.sql(f"""
+                INSERT INTO brickvault.intake_receipt_evidence(delivery_id,draft_id,camera_job_id,camera)
+                SELECT id,'{fixture}','{fixture}',jsonb_build_object('itemNumber','Prior training part')
+                FROM brickvault.deliveries WHERE purchase_id='{records[0]}' ORDER BY id LIMIT 1
+                """, role="bv_migrator")
         expected_failure(lambda: stage_upgrade(original, output))
         require(not output.exists(), "Running source created a staged directory.")
     finally:
@@ -573,6 +579,15 @@ def qualify_staged_upgrade(lab, port, source_version):
                 inst.sql(query, role="bv_api") == "OLD-01",
                 "Upgrade lost a baseline location.",
             )
+            if source_version == 34:
+                evidence = inst.sql(f"""
+                    SELECT camera->>'itemNumber', EXISTS (
+                        SELECT 1 FROM pg_constraint WHERE conname='intake_receipt_evidence_tare_job_id_key'
+                        AND conrelid='brickvault.intake_receipt_evidence'::regclass)
+                    FROM brickvault.intake_receipt_evidence WHERE draft_id='{fixture}'
+                    """, role="bv_api")
+                require(evidence == ("Prior training part|f" if inst is candidate else "Prior training part|t"),
+                        "The stopped-copy upgrade changed prior intake evidence or the source tare constraint.")
             if source_version == 22:
                 check = " AND protected_buyer_quantity IS NULL" if inst is candidate else ""
                 require(inst.sql(f"SELECT lost_quantity=1{check} FROM brickvault.stock_loss_postings WHERE id='{prior_loss}'",

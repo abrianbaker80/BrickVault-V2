@@ -9154,7 +9154,7 @@
           "quantity": {"type":"integer","minimum":1,"maximum":1000000},
           "itemCostMinor": {"anyOf":[{"type":"integer","minimum":0,"maximum":100000000},{"type":"null"}]},
           "reference": {"anyOf":[{"type":"string","minLength":1,"maxLength":64},{"type":"null"}]},
-          "amountScaleVersion": {"anyOf":[{"type":"integer","const":1},{"type":"null"}]},
+          "amountScaleVersion": {"description":"Include version 1 with a documented item cost in the purchase currency's minor units.","anyOf":[{"type":"integer","const":1},{"type":"null"}]},
           "setContents": {"anyOf":[{"$ref":"#/components/schemas/SetContents"},{"type":"null"}]},
           "intakeConfirmation": {"anyOf":[{"$ref":"#/components/schemas/IntakeDeliveryConfirmation"},{"type":"null"}]},
           "intakeLabel": {"anyOf":[{"$ref":"#/components/schemas/IntakeLabelIntent"},{"type":"null"}]},

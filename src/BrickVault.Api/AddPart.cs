@@ -29,7 +29,7 @@ internal sealed record AddPartCommand : PurchaseChange
     protected override bool Valid() => ValidParent && ExpectedRevision <= int.MaxValue - (DraftPrice is null ? 2 : 3) &&
         CatalogId != Guid.Empty && CatalogRevision > 0 && LocationId != Guid.Empty && Text(ConfirmedLocationCode, 48) &&
         ValidQuantity(Quantity) && Money(ItemCostMinor) && (Reference is null || Text(Reference, 64)) &&
-        ReceiptPrecision.ValidVersion(AmountScaleVersion, ItemCostMinor) &&
+        (ItemCostMinor is null ? AmountScaleVersion is null : AmountScaleVersion == 1) &&
         (IntakeConfirmation is null || (IntakeConfirmation.Valid && IntakeConfirmation.CatalogId == CatalogId &&
             IntakeConfirmation.CatalogRevision == CatalogRevision)) &&
         (IntakeLabel is null || (IntakeLabel.Valid && IntakeLabel.CatalogId == CatalogId && IntakeLabel.CatalogRevision == CatalogRevision)) &&
@@ -70,7 +70,7 @@ internal sealed partial class Receiving
         {
             CommandId = request.CommandId, PurchaseId = request.PurchaseId, ExpectedRevision = request.ExpectedRevision,
             CatalogId = request.CatalogId, Quantity = request.Quantity, ItemCostMinor = request.ItemCostMinor,
-            AmountScaleVersion = request.ItemCostMinor is null ? null : 1,
+            AmountScaleVersion = request.AmountScaleVersion,
             Reference = request.Reference ?? $"INTAKE-{request.CommandId:N}"
         };
         if (request.SetContents is { } contents) deliver = deliver with { SetContents = contents };

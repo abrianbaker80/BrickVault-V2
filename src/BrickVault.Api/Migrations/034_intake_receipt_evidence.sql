@@ -24,7 +24,7 @@ CREATE TABLE brickvault.intake_receipt_evidence (
     delivery_id uuid PRIMARY KEY REFERENCES brickvault.deliveries(id),
     draft_id uuid NOT NULL UNIQUE,
     camera_job_id uuid UNIQUE,
-    tare_job_id uuid,
+    tare_job_id uuid UNIQUE,
     sample_job_id uuid UNIQUE,
     weight_id uuid REFERENCES brickvault.intake_unit_weights(id),
     camera jsonb,

@@ -174,7 +174,7 @@ def exercise_tare_invalidation(instance, owner, agent, station, catalog, preferr
 def exercise_contents_and_label(instance, owner, active_bin):
     set_id = item(owner, "set", "FICTIONAL-BOXED-SET", "Fictional boxed set")
     purchase_id = purchase(owner, "Combined boxed set receipt", 3)
-    request = {**base_request(set_id, purchase_id, active_bin, "INTAKE-ROOM"), "itemCostMinor": 175,
+    request = {**base_request(set_id, purchase_id, active_bin, "INTAKE-ROOM"), "itemCostMinor": 175, "amountScaleVersion": 1,
         "draftPrice": {"currency": "USD", "unitPriceMinor": 600}, "setContents": FULL_SET}
     boxed = save(owner, request)
     assert instance.sql(f"""
@@ -182,6 +182,18 @@ def exercise_contents_and_label(instance, owner, active_bin):
         FROM brickvault.deliveries d JOIN brickvault.placements p ON p.delivery_id=d.id
         JOIN brickvault.offers o ON o.id='{boxed['offerId']}' WHERE d.id='{boxed['deliveryId']}'
         """) == "3|3|3|175|t"
+
+    dinar_purchase = write(owner, "receiving/purchases", 0, reference="Fictional IQD cost precision",
+        source="Fictional supplier", currency="IQD", orderedQuantity=3, pendingChargeMinor=None)
+    dinar = {**base_request(set_id, dinar_purchase, active_bin, "INTAKE-ROOM"), "itemCostMinor": 175,
+        "setContents": FULL_SET}
+    assert save(owner, dinar, expected=400)["code"] == "invalid_receiving"
+    assert instance.sql(f"SELECT count(*) FROM brickvault.deliveries WHERE purchase_id='{dinar_purchase}'") == "0"
+    precise = save(owner, {**dinar, "amountScaleVersion": 1})
+    assert instance.sql(f"""
+        SELECT p.currency,d.item_cost_minor,d.item_cost_scale_verified FROM brickvault.deliveries d
+        JOIN brickvault.purchases p ON p.id=d.purchase_id WHERE d.id='{precise['deliveryId']}'
+        """) == "IQD|175|t"
 
     disconnected = Agent(instance)
     _, station = enroll(owner, disconnected, "Fictional disconnected minifigure printer")
