@@ -238,6 +238,13 @@ def qualify_label_jobs(instance, owner, station, different_station):
 
     held = owner.call(jobs_route, "POST", {"commandId": unique_id(), "kind": LABEL, "mode": "queued",
                                           "receiptId": receipt(owner, "minifigure", "FICTION-CANCEL")})
+    instance.sql(f"""
+        INSERT INTO brickvault.intake_station_jobs(id,station_id,kind,draft_id,payload,state,queued_until,completed_at)
+        SELECT gen_random_uuid(),'{first_id}','camera_recognition',gen_random_uuid(),'{{}}','cancelled',
+               clock_timestamp(),clock_timestamp() FROM generate_series(1, 102);
+        """, role="bv_migrator")
+    snapshot = owner.call(jobs_route)["jobs"]
+    assert len(snapshot) == 100 and snapshot[0]["id"] == held["id"], "Recent history hid a held label."
     cancel_route = f"{jobs_route}/{held['id']}/cancel"
     canceled = owner.call(cancel_route, "POST")
     assert canceled["state"] == "cancelled" and owner.call(cancel_route, "POST") == canceled

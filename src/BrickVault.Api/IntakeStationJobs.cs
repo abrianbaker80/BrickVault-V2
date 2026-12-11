@@ -20,7 +20,7 @@ internal sealed partial class IntakeStations
         await Reconcile(conn, tx, station, correlation, ct);
         var jobs = await Rows(conn, tx, $"""
             SELECT {JobColumns} FROM brickvault.intake_station_jobs WHERE station_id=$1 AND ($2 IS NULL OR receipt_id=$2)
-            ORDER BY created_at DESC,id LIMIT 100
+            ORDER BY ($2 IS NULL AND state='held') DESC,created_at DESC,id LIMIT 100
             """, ReadJob, ct, stationId, Nullable(NpgsqlDbType.Uuid, receiptId));
         await tx.CommitAsync(ct);
         return jobs;

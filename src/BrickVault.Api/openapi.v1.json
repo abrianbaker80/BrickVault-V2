@@ -8461,7 +8461,7 @@
     "/api/v1/intake-stations/{stationId}/jobs": {
       "get": {
         "operationId": "listIntakeStationJobs",
-        "description": "Read the most recent jobs for the selected station and reconcile expired dispatches.",
+        "description": "Read the selected station’s jobs and reconcile expired dispatches. Without a receipt filter, held labels appear first.",
         "parameters": [
           {
             "name": "receiptId",
