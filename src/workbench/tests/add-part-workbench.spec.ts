@@ -1,4 +1,4 @@
-import { expect as configured, type Page } from '@playwright/test'
+import { expect as configured, type Page, type Request } from '@playwright/test'
 import { signIn, audit } from './bin-fixture'
 import { test } from './trusted'
 
@@ -208,4 +208,59 @@ test('runs the repeat intake loop and recovers the exact stock save after a lost
   await audit(page)
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   await page.screenshot({ path: info.outputPath('add-part-narrow.png'), fullPage: true })
+
+  const shutter = capture.getByRole('button', { name: 'Capture item', exact: true })
+  const isCameraCommand = (request: Request) => request.method() === 'POST' &&
+    /\/intake-stations\/[^/]+\/jobs$/.test(request.url()) && request.postDataJSON().kind === 'camera_recognition'
+  async function prepareSaveAndCapture() {
+    await identity.getByRole('checkbox', { name: /I verified this item/ }).focus()
+    await page.keyboard.press('Space')
+    await expect(capture).toContainText('Camera match confirmed')
+    await qty.fill('1')
+    await placement.getByRole('group', { name: 'Ranked bins' }).getByRole('button', { name: /AP-B01/ }).click()
+    await expect(shutter).toBeEnabled()
+    await page.keyboard.press('Control+Shift+C')
+    await expect(recapture.getByRole('button', { name: 'Save and capture' })).toBeEnabled()
+  }
+  async function holdDirectory() {
+    let resume!: () => void
+    let ready!: () => void
+    const pending = new Promise<void>(resolve => { ready = resolve })
+    const hold = new Promise<void>(resolve => { resume = resolve })
+    await page.route('**/api/v1/intake-stations', async route => {
+      ready()
+      await hold
+      await route.continue()
+    })
+    return { pending, resume }
+  }
+
+  await prepareSaveAndCapture()
+  const held = await holdDirectory()
+  const freshCapture = page.waitForRequest(isCameraCommand)
+  try {
+    await recapture.getByRole('button', { name: 'Save and capture' }).click()
+    await expect(saved).toContainText('AP-B01')
+    await held.pending
+    await expect(capture).toContainText('Waiting to start the next capture')
+  } finally { held.resume() }
+  await freshCapture
+  await expect(qty).toHaveValue('')
+  await expect(identity).toContainText('Camera suggestion · confirm the physical variant.')
+  await expect(identity.getByRole('checkbox', { name: /I verified this item/ })).not.toBeChecked()
+
+  await prepareSaveAndCapture()
+  const delayed = await holdDirectory()
+  const cameraRequests: Request[] = []
+  page.on('request', request => { if (isCameraCommand(request)) cameraRequests.push(request) })
+  try {
+    await recapture.getByRole('button', { name: 'Save and capture' }).click()
+    await delayed.pending
+    await expect(capture).toContainText('Waiting to start the next capture')
+    await catalogSearch.fill('Manual entry while station reconnects')
+    await expect(footer).toContainText('Next capture canceled.')
+  } finally { delayed.resume() }
+  await expect(shutter).toBeEnabled()
+  await expect(catalogSearch).toHaveValue('Manual entry while station reconnects')
+  expect(cameraRequests).toHaveLength(0)
 })

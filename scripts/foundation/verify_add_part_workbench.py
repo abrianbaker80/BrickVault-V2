@@ -21,7 +21,7 @@ def qualify_add_part_workbench(lab, port, browser, run_tests):
         preferred = bin_with_capacity(owner, "AP-OLD", 40)
         existing = owner.call("locations/lookup?label=AP-OLD")["bin"]["location"]
         write(owner, "locations", existing["revision"], id=preferred, code="AP-A01", name="Renamed fictional Add Part bin")
-        bin_with_capacity(owner, "AP-B01", 80)
+        other = bin_with_capacity(owner, "AP-B01", 80)
         owner.call(WEIGHTS, "POST", {"commandId": unique_id(), "expectedRevision": 0, "catalogId": part,
             "catalogRevision": 1, "gramsPerPiece": 3.125, "source": "Fictional bench reference"})
         agent = Agent(instance)
@@ -37,17 +37,19 @@ def qualify_add_part_workbench(lab, port, browser, run_tests):
                 thread.result()
 
         assert not labels
+        assert instance.sql("SELECT count(*) FROM brickvault.intake_station_jobs WHERE kind='camera_recognition'").strip() == "3"
         rows = instance.sql(f"""
             SELECT d.id,p.location_id,p.quantity,d.item_cost_minor,(o.id IS NOT NULL),o.unit_price_minor
             FROM brickvault.deliveries d JOIN brickvault.placements p ON p.delivery_id=d.id
             LEFT JOIN brickvault.offer_backing b ON b.placement_id=p.id
             LEFT JOIN brickvault.offers o ON o.id=b.offer_id
-            WHERE d.purchase_id='{batch}' ORDER BY o.id NULLS LAST
+            WHERE d.purchase_id='{batch}' ORDER BY o.id NULLS LAST,p.quantity DESC
         """).splitlines()
-        assert len(rows) == 2
-        first, second = (row.split("|") for row in rows)
+        assert len(rows) == 4
+        first, second, third, fourth = (row.split("|") for row in rows)
         assert first[1:] == [preferred, "2", "1", "t", "215"]
         assert second[1:] == [preferred, "2", "1", "f", ""]
+        assert third[1:] == fourth[1:] == [other, "1", "7", "f", ""]
         evidence = owner.call(f"{EVIDENCE}/{first[0]}")
         assert evidence["camera"]["confirmedColorId"] == 7 and evidence["scale"]["confirmedQuantity"] == 2
         repeated = owner.call(f"{EVIDENCE}/{second[0]}")

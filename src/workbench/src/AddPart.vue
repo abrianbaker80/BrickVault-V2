@@ -101,7 +101,10 @@ const reset = ref(0)
 const nonce = computed(() => JSON.stringify([purchase.value?.id, purchase.value?.revision, reset.value]))
 const message = ref(''), labelMessage = ref(''), saving = ref(false)
 const last = shallowRef<AddPartNotice>()
-const capturePrompt = ref(false), captureAfterCommand = ref('')
+const capturePrompt = ref(false)
+type NextCapture = { commandId: string; stationId: string; condition: Condition; entry?: number }
+const nextCapture = shallowRef<NextCapture>()
+const nextStationName = computed(() => stations.value.find(station => station.id === nextCapture.value?.stationId)?.name)
 const continueEditing = ref<HTMLButtonElement>(), captureOrigin = shallowRef<HTMLElement>()
 const retainedNumber = ref(''), retainedBin = ref('')
 const substantive = computed(() => !!((filter.value.trim() && filter.value.trim() !== retainedNumber.value) || catalogId.value || quantity.value ||
@@ -260,6 +263,7 @@ const missing = computed(() => {
 })
 
 function resetEntry(keep: boolean) {
+  nextCapture.value = undefined
   retainedNumber.value = keep ? candidate.value?.itemNumber ?? filter.value : ''
   retainedBin.value = keep ? selectedBin.value : ''
   capturePrompt.value = false
@@ -286,17 +290,42 @@ watch(() => props.saved, saved => {
   if (!saved || last.value?.receipt.commandId === saved.receipt.commandId) return
   last.value = saved
   preferences.value.recent = [saved.catalogId, ...preferences.value.recent.filter(id => id !== saved.catalogId)].slice(0, 8)
-  resetEntry(captureAfterCommand.value !== saved.receipt.commandId && preferences.value.keep && kind.value === 'part')
+  const requested = nextCapture.value
+  const captureSaved = requested?.commandId === saved.receipt.commandId
+  resetEntry(!captureSaved && preferences.value.keep && kind.value === 'part')
+  if (captureSaved && requested) nextCapture.value = { ...requested, entry: reset.value }
 }, { immediate: true })
 
-watch([() => props.saved, () => props.enabled, captureAfterCommand], async ([saved, enabled, requested]) => {
-  if (!requested || !enabled || saved?.receipt.commandId !== requested) return
-  captureAfterCommand.value = ''
+function cancelNextCapture() {
+  if (!nextCapture.value) return
+  nextCapture.value = undefined
+  message.value = 'Next capture canceled. You can continue with manual entry or capture again.'
+}
+function manualEntryStarted() {
+  if (nextCapture.value?.entry !== undefined) cancelNextCapture()
+}
+watch([() => props.enabled, stationRead, nextCapture, () => preferences.value.station,
+  () => preferences.value.condition, substantive], async ([enabled, confirmed, requested, stationId, condition, started]) => {
+  if (!requested) return
+  if (stationId !== requested.stationId || condition !== requested.condition ||
+      (requested.entry !== undefined && (started || requested.entry !== reset.value))) {
+    cancelNextCapture()
+    return
+  }
+  if (requested.entry === undefined || !enabled || !confirmed) return
   await nextTick()
-  if (live) void intake.value?.capture()
+  if (!live || nextCapture.value !== requested) return
+  nextCapture.value = undefined
+  const station = stations.value.find(row => row.id === requested.stationId)
+  if (station?.state !== 'online' || !station.capabilities.includes('camera_recognition')) {
+    message.value = 'Stock saved. The selected camera is unavailable. Reconnect it or enter the next item manually.'
+    return
+  }
+  void intake.value?.capture()
 })
 function requestCapture() {
   if (!intake.value?.canCapture || capturePrompt.value) return
+  manualEntryStarted()
   if (!substantive.value) return void intake.value.capture()
   captureOrigin.value = document.activeElement instanceof HTMLElement ? document.activeElement : undefined
   capturePrompt.value = true
@@ -307,7 +336,6 @@ function closeCapturePrompt() {
   captureOrigin.value?.focus()
 }
 async function discardAndCapture() {
-  captureAfterCommand.value = ''
   resetEntry(false)
   await nextTick()
   if (live) void intake.value?.capture()
@@ -327,7 +355,9 @@ async function save(andCapture = false) {
     ...(amounts.value.draft ? { draftPrice: amounts.value.draft } : {}),
     ...(confirmation ? { intakeConfirmation: confirmation } : {}), ...(label ? { intakeLabel: label } : {}) }
   capturePrompt.value = false
-  captureAfterCommand.value = andCapture ? body.commandId : ''
+  nextCapture.value = andCapture
+    ? { commandId: body.commandId, stationId: preferences.value.station, condition: preferences.value.condition }
+    : undefined
   saving.value = true
   message.value = ''
   labelMessage.value = ''
@@ -389,6 +419,10 @@ onBeforeUnmount(() => {
               <button ref="continueEditing" type="button" @click="closeCapturePrompt">Continue editing</button>
             </div>
           </div>
+          <div v-if="nextCapture?.entry !== undefined" class="capture-prompt">
+            <p role="status">Stock saved. Waiting to start the next capture on {{ nextStationName ?? 'the selected station' }}. You can enter the next item manually.</p>
+            <button type="button" @click="cancelNextCapture">Cancel next capture</button>
+          </div>
           <ReceivingIntakeAssist ref="intake" v-model:station-id="preferences.station" v-model:preview-enabled="preferences.preview" bench
             :context="context" :scope-key="nonce" :enabled="ready && stationRead && enabled" :stations="stations" :catalog="conditionCatalog"
             :catalog-id="candidate?.id ?? ''" :quantity="pieces" :remaining="remainingQuantity" @suggest="id => chooseItem(id, true)"
@@ -413,7 +447,7 @@ onBeforeUnmount(() => {
             :stations="stations" :ready="ready && stationRead" @refresh-stations="refreshStations" @failure="emit('failure',$event)" />
         </section>
       </div>
-      <div class="bench-entry">
+      <div class="bench-entry" @input.capture="manualEntryStarted" @change.capture="manualEntryStarted">
         <section class="panel pane entry" aria-label="Item identity">
           <h2>Item identity</h2>
           <div class="fields">
