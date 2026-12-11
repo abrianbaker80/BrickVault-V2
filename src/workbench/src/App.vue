@@ -259,9 +259,11 @@ function openForm() {
           <ManagementExports v-else-if="page === 'exports'" :key="session.workspaceId" :workspace-id="session.workspaceId" />
           <template v-else-if="page === 'fulfillment'">
             <FulfillmentCustody v-if="fulfillmentRoute?.[2] === 'custody'" :key="session.workspaceId + hash"
-              :workspace-id="session.workspaceId" :order-id="fulfillmentRoute[1]" :enabled="canCreate" :refresh-key="ownershipRefresh" :csrf="session.csrfToken" @failure="expired" />
-            <FulfillmentShipping v-else-if="fulfillmentRoute?.[2] === 'shipping'" :key="session.workspaceId + hash"
-              :workspace-id="session.workspaceId" :order-id="fulfillmentRoute[1]" :enabled="canCreate" :refresh-key="ownershipRefresh" :csrf="session.csrfToken" @failure="expired" />
+              :workspace-id="session.workspaceId" :order-id="fulfillmentRoute[1]" :connected="readState === 'ready'"
+              :enabled="canCreate" :refresh-key="ownershipRefresh" :csrf="session.csrfToken" @failure="expired" />
+            <FulfillmentShipping v-else-if="fulfillmentRoute?.[2] === 'shipping'" :key="session.workspaceId + ':' + session.actor + hash"
+              :workspace-id="session.workspaceId" :actor="session.actor" :order-id="fulfillmentRoute[1]" :connected="readState === 'ready'"
+              :enabled="canCreate" :refresh-key="ownershipRefresh" :csrf="session.csrfToken" @failure="expired" />
             <FulfillmentOrders v-else-if="fulfillmentRoute" :key="session.workspaceId" :workspace-id="session.workspaceId"
               :order-id="fulfillmentRoute[1]" :enabled="canCreate" :refresh-key="ownershipRefresh" :csrf="session.csrfToken" @failure="expired" />
             <p v-else class="warning" role="alert">Invalid order link. <a href="#fulfillment">Open the order queue</a></p>

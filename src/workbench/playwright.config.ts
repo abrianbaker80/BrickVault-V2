@@ -25,6 +25,7 @@ const customerDemandTests = /customer-demand\.spec\.ts$/
 const fulfillmentOrders = /fulfillment-orders\.spec\.ts$/
 const fulfillmentCustody = /fulfillment-custody\.spec\.ts$/
 const fulfillmentShipping = /fulfillment-shipping\.spec\.ts$/
+const workstation = /workstation\.spec\.ts$/
 const fulfillmentDispatch = /fulfillment-dispatch-review\.spec\.ts$/
 const fulfillmentDispatchComplete = /fulfillment-dispatch-complete\.spec\.ts$/
 const pricingTests = /pricing\.spec\.ts$/
@@ -41,13 +42,14 @@ export default defineConfig({
   timeout: 45_000,
   reporter: 'list',
   projects: process.env.BV_WORKBENCH_SMOKE === '1' ? [{ name: 'smoke', testMatch: smokeTests }] : [
-    { name: 'workbench', testIgnore: [pricingTests, financialTests, exportTests, fulfillmentOrders, fulfillmentCustody, fulfillmentShipping, fulfillmentDispatch, fulfillmentDispatchComplete, setStockTests, observationTests, orderDiscoveryTests, orderRevisionTests, lotOwnershipTests, setLotReadbackTests, customerDemandTests, customerDemandHistoryTests, smokeTests, publicationTests, reconciliationTests] },
+    { name: 'workbench', testIgnore: [pricingTests, financialTests, exportTests, fulfillmentOrders, fulfillmentCustody, fulfillmentShipping, workstation, fulfillmentDispatch, fulfillmentDispatchComplete, setStockTests, observationTests, orderDiscoveryTests, orderRevisionTests, lotOwnershipTests, setLotReadbackTests, customerDemandTests, customerDemandHistoryTests, smokeTests, publicationTests, reconciliationTests] },
     { name: 'pricing', testMatch: pricingTests },
     { name: 'financials', testMatch: financialTests },
     { name: 'management-exports', testMatch: exportTests },
     { name: 'fulfillment-orders', testMatch: fulfillmentOrders },
     { name: 'fulfillment-custody', testMatch: fulfillmentCustody },
     { name: 'fulfillment-shipping', testMatch: fulfillmentShipping },
+    { name: 'workstation', testMatch: workstation },
     { name: 'fulfillment-dispatch-review', testMatch: fulfillmentDispatch },
     { name: 'fulfillment-dispatch-complete', testMatch: fulfillmentDispatchComplete },
     { name: 'publication', testMatch: publicationTests },

@@ -61,6 +61,10 @@ def run_project(lab, project, port, browser, run_tests, *, include_recovery=Fals
         from verify_fulfillment_shipping import qualify_shipping_workbench
         qualify_shipping_workbench(lab, port, browser, run_tests, include_recovery=include_recovery)
         return
+    if project == "workstation":
+        from verify_workstation import qualify_workstation
+        qualify_workstation(lab, port, browser, run_tests)
+        return
     if project == "inventory-reconciliation":
         from verify_inventory_reconciliation import qualify_inventory_reconciliation
         qualify_inventory_reconciliation(lab, port, browser, run_tests=run_tests)

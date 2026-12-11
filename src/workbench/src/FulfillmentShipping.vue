@@ -7,10 +7,11 @@ import { time } from './presentation'
 import { useFulfillmentCommand } from './useFulfillmentCommand'
 import ShipmentReview from './ShipmentReview.vue'
 import FulfillmentPending from './FulfillmentPending.vue'
+import IssuedDocumentPrint from './IssuedDocumentPrint.vue'
 
 type Schema = components['schemas']
 type Shipping = Schema['FulfillmentShippingPage']
-const props = defineProps<{ workspaceId: string; orderId: string; csrf: string; enabled: boolean; refreshKey: number }>()
+const props = defineProps<{ workspaceId: string; actor: string; orderId: string; csrf: string; connected: boolean; enabled: boolean; refreshKey: number }>()
 const emit = defineEmits<{ failure: [unknown] }>()
 const journal = useFulfillmentCommand(props)
 const { busy, submit, pending, storageError } = journal
@@ -58,7 +59,8 @@ function resetPostage() {
 }
 watch([parcelId, () => page.value?.revision, () => parcel.value?.packVersion, () => page.value?.addressReviewId], resetPostage)
 function failure(e: unknown) { error.value = explain(e); emit('failure', e) }
-watch([() => props.refreshKey, revision], async (_, __, cleanup) => {
+watch([() => props.connected, () => props.refreshKey, revision], async (_, __, cleanup) => {
+  if (!props.connected) { loading.value = false; return }
   let active = true
   cleanup(() => { active = false })
   loading.value = true; error.value = ''; checked.value = false
@@ -133,7 +135,6 @@ function confirmed(commandId: string) {
   notice.value = 'Verified saved request ' + commandId + '.'
   revision.value++
 }
-const documentUrl = (id: string, view: string) => '/api/v1/' + route + 'documents/' + id + '/' + view + '?workspaceId=' + encodeURIComponent(props.workspaceId)
 </script>
 <template>
   <div class="shipping">
@@ -170,12 +171,15 @@ const documentUrl = (id: string, view: string) => '/api/v1/' + route + 'document
         </form>
       </section>
       <section class="panel" aria-label="Issued documents"><h2>Issued documents</h2><p v-if="!documents.length">No documents issued.</p>
+        <p v-if="!connected" role="status">Reconnect to reopen or download a saved document.</p>
         <ul class="documents"><li v-for="d in documents" :key="d.id"><strong>{{ { pick:'Pick list', packing:'Packing slip', postage:'Postage record' }[d.kind] ?? d.kind }}</strong> · {{ d.format }} · revision {{ d.orderRevision }}
           <span v-if="d.parcelId"> · {{ page.parcels.find(p => p.id === d.parcelId)?.label }}</span>
           <small class="issued">{{ time(d.issuedAt) }}</small>
           <div v-if="d.trackingNumber">{{ d.carrier }} · {{ d.trackingNumber }} · {{ d.currency }} {{ d.actualCost }} · {{ d.purchaseReference }}</div>
-          <div class="document-actions"><a :href="documentUrl(d.id,'print')" target="_blank" rel="noopener">Open printable document</a>
-          <span v-if="d.labelAvailable"> · <a :href="documentUrl(d.id,'label')" download>Download carrier label</a></span></div></li></ul>
+          <IssuedDocumentPrint :workspace-id="workspaceId" :actor="actor" :order-id="orderId" :document-id="d.id"
+            view="print" :connected="connected && !loading" @failure="emit('failure',$event)" />
+          <IssuedDocumentPrint v-if="d.labelAvailable" :workspace-id="workspaceId" :actor="actor" :order-id="orderId" :document-id="d.id"
+            view="label" :connected="connected && !loading" @failure="emit('failure',$event)" /></li></ul>
         <button v-if="cursor" :disabled="moreBusy" @click="more">Earlier documents</button>
       </section>
       <ShipmentReview v-if="dispatch && refunds" :dispatch="dispatch" :refunds="refunds" :enabled="ready" :revision="page.revision" :order-id="orderId" @save="save" />
@@ -186,12 +190,11 @@ const documentUrl = (id: string, view: string) => '/api/v1/' + route + 'document
 .shipping{display:grid;gap:1rem}.panel{padding:1rem}h2{margin-top:0}form,fieldset{display:grid;gap:.7rem}
 fieldset{border:0;padding:0}legend{font-weight:600;margin-bottom:.5rem}label{display:grid;gap:.25rem;max-width:32rem}
 .check{display:flex;align-items:center;gap:.6rem}button{width:fit-content;margin:.3rem 0}address{white-space:pre-line;font-style:normal}li{padding:.45rem 0;overflow-wrap:anywhere}
-.shipping a{color:#24573b;text-underline-offset:.15em}.print-options,.print-actions,.document-actions{display:flex;flex-wrap:wrap;gap:.8rem}
+.shipping a{color:#24573b;text-underline-offset:.15em}.print-options,.print-actions{display:flex;flex-wrap:wrap;gap:.8rem}
 .print-options{margin:.75rem 0}.print-options label{flex:1 1 12rem;max-width:20rem}
 .postage-fields{grid-template-columns:repeat(2,minmax(0,1fr));max-width:60rem;gap:1rem}
 .postage-fields label{max-width:none}.postage-fields .wide{grid-column:1/-1}.postage-fields .check{justify-content:flex-start}
 .check input[type=checkbox]{width:1.05rem;height:1.05rem;min-height:0;flex:0 0 1.05rem;margin:0}
 .documents{padding:0;list-style:none}.documents li+li{border-top:1px solid var(--line)}.issued{display:block;color:var(--muted)}
-.document-actions{gap:.4rem;margin-top:.35rem}
 @media(max-width:650px){.postage-fields{grid-template-columns:1fr}.print-options{display:grid}.print-options label{max-width:none}}
 </style>

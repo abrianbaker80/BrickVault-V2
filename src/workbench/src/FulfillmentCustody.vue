@@ -9,7 +9,7 @@ import FulfillmentPending from './FulfillmentPending.vue'
 import FulfillmentCustodyForm from './FulfillmentCustodyForm.vue'
 import { useFulfillmentCommand } from './useFulfillmentCommand'
 
-const props = defineProps<{ orderId: string; workspaceId: string; csrf: string; enabled: boolean; refreshKey: number }>()
+const props = defineProps<{ orderId: string; workspaceId: string; csrf: string; connected: boolean; enabled: boolean; refreshKey: number }>()
 const emit = defineEmits<{ failure: [unknown] }>()
 const page = shallowRef<Custody>(), detail = shallowRef<OrderDetail>(), selected = shallowRef<CustodyTarget>()
 const loading = ref(false), error = ref(''), message = ref(''), refresh = ref(0)
@@ -28,7 +28,8 @@ watch([() => props.workspaceId, () => props.orderId], () => {
   selected.value = undefined
   message.value = ''
 }, { immediate:true })
-watch([() => props.workspaceId, () => props.orderId, () => props.refreshKey, refresh], async (_, __, clean) => {
+watch([() => props.workspaceId, () => props.orderId, () => props.connected, () => props.refreshKey, refresh], async (_, __, clean) => {
+  if (!props.connected) { loading.value = false; return }
   let active = true
   clean(() => { active = false })
   loading.value = true
