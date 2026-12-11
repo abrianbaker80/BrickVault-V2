@@ -6,11 +6,11 @@ Use the signed-in Add Part workspace to process several different parts against 
 
 Repeat with the same part in another color. Verify which fields carry over and which require the next physical observation. Check typed identity, another recognition match, an unknown item, both quantity methods, an existing matching bin and a full bin. Verify that a changed or missing reading leaves manual entry available, and that a repeated or interrupted Save creates one delivery and placement. Price suggestions use the recorded guide and currency context. A draft price stays attached to the exact stock and awaits normal offer review.
 
-Check the minifigure and set paths independently. Bag label handling follows the saved figure and uses the existing station queue and output review. Record actual box and instructions with each set.
+Check the minifigure and set paths independently. Reopen a minifigure label from the saved receipt after a lost response and a reload. Release the held job only after verifying the media. Reconcile output before issuing another copy of the same label. Check that a catalog edit leaves the original receipt and label available. Record actual box and instructions with each set.
 
 ### Remaining V1 intake behavior
 
-Keep ordinary part entry on the main bench. Show the selected item's reference image and exact color name alongside its catalog number when those references are available. A color picker should put favorites and recent matches first, preserve access to every valid color, and show visually similar colors when the operator asks. Keep a pinned bin scoped to the exact part and color. The existing scope and capacity checks still apply to that bin. Keep condition details and buyer-visible notes attached to the exact stock. A proposed price should remain editable. Repricing stock already on sale requires its own explicit review.
+Keep ordinary part entry on the main bench. Show the selected item's reference image and exact color name once suitable catalog data is available. Visually similar colors require reliable color reference data. V1 can restrict a bin's recommendations to one part and color. A V2 bin restriction needs the corresponding shared location rule and must preserve scope and capacity checks. Keep condition details and buyer-visible notes attached to the exact stock. A proposed price remains editable. Repricing stock already on sale requires its own explicit review.
 
 When a confirmed scan identifies a minifigure, open **Verify pieces** with the reference image and required components. Keep one inspection per physical figure, with present, damaged, wrong, missing and unchecked counts. Use the version of the component list that the operator inspected, including any confirmed alternatives. Allow the operator to close the inspection and resume it from Add Part. Show component valuation only when price evidence is available.
 
@@ -35,7 +35,9 @@ Open **Add Part**, choose the purchase or batch and select the paired station fo
 
 For identical pieces, use a documented reference weight for the selected catalog revision. Tare the empty pan or container, add the pieces, then read the net grams. Confirm the proposed count after inspection. Tare again after reconnecting, restarting or changing the empty container. Choose an active bin from the ranked suggestions, or type or scan its code. **Save Part** records the delivery and confirmed placement together. The bench keeps your purchase and station selected for the next entry. When processing another color of the same part, enable **Keep current part after save**.
 
-For a minifigure, choose **No label**, **Print when saved** or **Hold when saved**. Direct printing asks you to verify 2¼ × 1¼ inch bag stock. In **Intake stations**, select the target station and release the held labels once the right stock is loaded. When a job is submitted, check the paper and queue before confirming output or requesting another copy. The label is linked to the delivery. A printing error leaves the receipt available with its original label request.
+Favorite a color from the catalog matches to put it first among variants of the same part. Recently received colors follow favorites. Use a search such as `3001 color ID 7` to narrow to an exact color, or choose **Show more matches** to browse the remaining variants. The preferences are kept in this browser.
+
+For a minifigure, choose **No label**, **Print when saved** or **Hold when saved**. Direct printing asks you to verify 2¼ × 1¼ inch bag stock. Open **Saved minifigure labels** for the selected purchase to reopen a receipt or release its held label. For several held labels, open the station queue in **Intake stations**. When a job is submitted, check the paper and queue before confirming output or requesting another copy. The delivery retains the original label history.
 
 ## Physical checks
 

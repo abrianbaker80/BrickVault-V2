@@ -7,6 +7,25 @@ const expect = configured.configure({ timeout: 25000 })
 const part = 'TRAINING-INTAKE-PART'
 const figure = 'TRAINING-INTAKE-FIG'
 
+test('returns focus to the next results action when an unfavorited color leaves the visible page', async ({ page }) => {
+  await page.goto('/#add-part')
+  await signIn(page)
+  const identity = page.getByRole('region', { name: 'Item identity' })
+  const search = identity.getByRole('textbox', { name: 'Search catalog' })
+  const lastFavorite = identity.getByRole('button', { name: 'Favorite color ID 113', exact: true })
+  await search.fill('TRAINING-COLOR-PAGER color ID 113')
+  await lastFavorite.press('Space')
+  await expect(lastFavorite).toHaveAttribute('aria-pressed', 'true')
+  await search.fill('TRAINING-COLOR-PAGER')
+  await expect(lastFavorite).toBeVisible()
+  const more = identity.getByRole('button', { name: 'Show more matches (1 remaining)' })
+  await lastFavorite.press('Space')
+  await expect(lastFavorite).toHaveCount(0)
+  await expect(more).toBeFocused()
+  await more.press('Enter')
+  await expect(identity.getByRole('button', { name: /Training color variant 13.*Color ID 113/ })).toBeFocused()
+})
+
 test('recovers and deliberately reprints a saved Add Part minifigure label', async ({ page }) => {
   test.setTimeout(150000)
   await page.goto('/#add-part')

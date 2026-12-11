@@ -14,6 +14,8 @@ def qualify_add_part_workbench(lab, port, browser, run_tests):
         owner = signed_in(browser, instance)
         part = item(owner, "part", PART, "Long training plate with an extended descriptive catalog name and several distinguishing details", 7)
         item(owner, "part", PART, "Alternative catalog variant of the training plate", 12)
+        for number in range(1, 14):
+            item(owner, "part", "TRAINING-COLOR-PAGER", f"Training color variant {number:02}", 100 + number)
         write(owner, "catalog", 0, itemType="part", itemNumber=PART, variant=None, name="New training plate", colorId=7,
             colorState="known", condition="new", completeness="complete", source="Fictional bench catalog",
             license="operator-owned", mapping="confirmed")

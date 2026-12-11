@@ -22,11 +22,11 @@ type Condition = 'new' | 'used'
 type ItemType = 'part' | 'minifigure' | 'set'
 type Preferences = {
   purchase: string; station: string; condition: Condition; keep: boolean; preview: boolean; costs: Record<string, string>; recent: string[];
-  favoriteColors: number[]
+  favoriteColors: number[]; recentColors: number[]
 }
 const preferenceKey = 'bv2:add-part:' + props.workspaceId + ':' + encodeURIComponent(props.actor)
 function readPreferences(): Preferences {
-  const defaults: Preferences = { purchase: '', station: '', condition: 'used', keep: false, preview: false, costs: {}, recent: [], favoriteColors: [] }
+  const defaults: Preferences = { purchase: '', station: '', condition: 'used', keep: false, preview: false, costs: {}, recent: [], favoriteColors: [], recentColors: [] }
   try {
     const saved: Partial<Preferences> = JSON.parse(localStorage.getItem(preferenceKey) ?? '{}')
     return { ...defaults, purchase: typeof saved.purchase === 'string' ? saved.purchase : '',
@@ -35,10 +35,12 @@ function readPreferences(): Preferences {
       costs: Object.fromEntries(Object.entries(saved.costs ?? {}).filter(([key, value]) =>
         /^[A-Z]{3}:(new|used)$/.test(key) && typeof value === 'string' && /^(?:[0-9]+(?:\.[0-9]+)?)?$/.test(value))),
       recent: Array.isArray(saved.recent) ? saved.recent.filter(id => typeof id === 'string').slice(0, 8) : [],
-      favoriteColors: Array.isArray(saved.favoriteColors)
-        ? [...new Set(saved.favoriteColors.filter(id => Number.isInteger(id) && id >= 0 && id <= 2147483647))]
-        : [] }
+      favoriteColors: storedColors(saved.favoriteColors), recentColors: storedColors(saved.recentColors).slice(0, 8) }
   } catch { return defaults }
+}
+
+function storedColors(value: unknown): number[] {
+  return Array.isArray(value) ? [...new Set(value.filter(id => Number.isInteger(id) && id >= 0 && id <= 2147483647))] : []
 }
 
 const preferences = ref(readPreferences())
@@ -98,14 +100,7 @@ function colorLabel(item: Catalog) {
   return item.colorState === 'unknown' ? 'Color unknown' : ''
 }
 const favoriteColors = computed(() => new Set(preferences.value.favoriteColors))
-const recentColors = computed(() => {
-  const colors = new Map<number, number>()
-  for (const id of preferences.value.recent) {
-    const color = partColor(eligible.value.find(item => item.id === id))
-    if (color !== undefined && !colors.has(color)) colors.set(color, colors.size)
-  }
-  return colors
-})
+const recentColors = computed(() => new Map(preferences.value.recentColors.map((id, index) => [id, index])))
 function toggleFavoriteColor(item: Catalog, event: MouseEvent) {
   const color = partColor(item)
   if (color === undefined) return
@@ -114,7 +109,9 @@ function toggleFavoriteColor(item: Catalog, event: MouseEvent) {
   const current = preferences.value.favoriteColors
   preferences.value.favoriteColors = favoriteColors.value.has(color) ? current.filter(id => id !== color) : [...current, color]
   if (restoreFocus) void nextTick(() => {
-    if (button.isConnected && document.activeElement === document.body) button.focus({ preventScroll: true })
+    if (document.activeElement !== document.body) return
+    if (button.isConnected) button.focus({ preventScroll: true })
+    else (moreMatches.value ?? searchField.value)?.focus()
   })
 }
 function favoriteColor(item: Catalog) {
@@ -151,6 +148,7 @@ const matches = computed(() => {
     a.name.localeCompare(b.name))
 })
 const catalogResults = ref<HTMLUListElement>()
+const moreMatches = ref<HTMLButtonElement>()
 const matchPageSize = 12
 const matchLimit = ref(matchPageSize)
 const visibleMatches = computed(() => matches.value.slice(0, matchLimit.value))
@@ -372,6 +370,10 @@ watch(() => props.saved, saved => {
   if (!saved || last.value?.receipt.commandId === saved.receipt.commandId) return
   last.value = saved
   preferences.value.recent = [saved.catalogId, ...preferences.value.recent.filter(id => id !== saved.catalogId)].slice(0, 8)
+  const savedColor = partColor(eligible.value.find(item => item.id === saved.catalogId && item.revision === saved.catalogRevision))
+  if (savedColor !== undefined) {
+    preferences.value.recentColors = [savedColor, ...preferences.value.recentColors.filter(id => id !== savedColor)].slice(0, 8)
+  }
   const requested = nextCapture.value
   const captureSaved = requested?.commandId === saved.receipt.commandId
   resetEntry(!captureSaved && preferences.value.keep && kind.value === 'part')
@@ -561,7 +563,7 @@ onBeforeUnmount(() => {
               </button>
             </li>
           </ul>
-          <button v-if="showMatches && matches.length > visibleMatches.length" type="button" class="register-variant"
+          <button v-if="showMatches && matches.length > visibleMatches.length" ref="moreMatches" type="button" class="register-variant"
             @click="showMoreMatches">Show more matches ({{ matches.length - visibleMatches.length }} remaining)</button>
           <p v-if="filter && !matches.length && !candidate">No eligible catalog variants match.</p>
           <button v-if="filter && !candidate" type="button" class="register-variant" :disabled="!enabled" @click="registerItem()">Register catalog variant</button>

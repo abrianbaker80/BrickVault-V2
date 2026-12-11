@@ -400,7 +400,8 @@ export function useWorkbench(page: Ref<string>) {
       loadPending()
       const savedNotice = { message: 'Saved ' + commandLabel(command) + ' · revision ' + receipt.revision + '.',
         addPart: command.kind === 'add-part' && 'addPart' in receipt ? { receipt: receipt.addPart,
-          catalogId: command.body.catalogId, quantity: command.body.quantity, binCode: command.body.confirmedLocationCode } : undefined,
+          catalogId: command.body.catalogId, catalogRevision: command.body.catalogRevision, quantity: command.body.quantity,
+          binCode: command.body.confirmedLocationCode } : undefined,
         setReceipt: command.kind==='set-inspection' ? inspectionLink(command.body.positionId,receipt.entityId) : undefined,
         capacityReceipt: command.kind==='location-capacity' ? capacityLink(command.body.locationId,receipt.entityId) : undefined,
         registryReceipt: command.kind==='location-label' || command.kind==='location-archive' ? registryLink(command.body.locationId,receipt.entityId) : undefined,
