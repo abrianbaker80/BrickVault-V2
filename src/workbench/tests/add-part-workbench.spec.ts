@@ -61,6 +61,12 @@ test('runs the repeat intake loop and recovers the exact stock save after a lost
   const preview = capture.locator('video[aria-label="Live IPEVO camera preview"]')
   await expect(preview).toBeVisible()
   await page.evaluate(() => window.scrollTo(0, 0))
+  await expect(capture.getByRole('button', { name: 'Capture item' })).toBeInViewport()
+  await preview.evaluate((video: HTMLVideoElement) => video.readyState >= 2
+    ? Promise.resolve() : new Promise<void>(resolve => video.addEventListener('loadeddata', () => resolve(), { once: true })))
+  const topFrame = await preview.boundingBox()
+  const topSave = await footer.boundingBox()
+  expect(topFrame && topSave && topFrame.y + topFrame.height <= topSave.y).toBe(true)
   await page.screenshot({ path: info.outputPath('add-part-desktop-top.png') })
   await page.keyboard.press('Control+Shift+C')
   await expect(catalogSearch).toHaveValue(part)

@@ -391,7 +391,7 @@ defineExpose({ canCapture, capture: () => run('camera_recognition'), confirmSugg
 .intake-assist summary{cursor:pointer;font-weight:600}.intake-assist section,.intake-assist p,.intake-assist button{margin:.4rem 0}
 .intake-assist label{display:grid;gap:.25rem;max-width:23rem}.intake-actions,.intake-weights{display:flex;flex-wrap:wrap;align-items:end;gap:.55rem}
 .bench{border:0;padding:0}.bench section+section{margin-top:1rem;padding-top:.6rem;border-top:1px solid var(--line)}
-.bench ul{padding-left:1.25rem}.capture-frame{display:grid;place-items:center;height:clamp(11rem,34vh,19rem);background:#181f1b;color:#e5eee8;border-radius:.4rem}
+.bench ul{padding-left:1.25rem}.capture-frame{display:grid;place-items:center;height:clamp(10rem,27vh,18rem);background:#181f1b;color:#e5eee8;border-radius:.4rem}
 .bench .capture-result{display:flex;align-items:center;gap:.4rem .65rem;flex-wrap:wrap}
 .bench .reference-weight{margin-top:.4rem}.bench .reference-weight .intake-weights{margin-top:.4rem}
 @media(max-width:600px){.capture-frame{height:auto;aspect-ratio:4/3}}
