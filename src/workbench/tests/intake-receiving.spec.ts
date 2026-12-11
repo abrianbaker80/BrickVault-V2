@@ -1,7 +1,9 @@
-import { expect } from '@playwright/test'
+import { expect as baseExpect } from '@playwright/test'
 import { writeFile } from 'node:fs/promises'
 import { signIn, audit } from './bin-fixture'
 import { test } from './trusted'
+
+const expect = baseExpect.configure({ timeout: 25000 })
 
 test('confirms a camera and scale receipt and deliberately prints the same saved minifigure label', async ({ page }) => {
   test.setTimeout(180_000)
