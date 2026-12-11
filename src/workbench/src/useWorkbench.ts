@@ -8,6 +8,7 @@ import { registryLink, sameLabel } from './binLabels'
 import { recoverInspection } from './recoverInspection'
 import { partOutLink, recoveryLink, closureLink, countReceiptLink, lossReceiptLink, draftBackingLink, quarantineLink } from './countLinks'
 import { recoverStockLoss } from './stockLoss'
+import { addPartReadback, type AddPartNotice } from './addPart'
 import type { CatalogInput, Command, Held, LocationInput, ReceivingWorkspace, Session, Workspace } from './api'
 
 type ReadState = 'loading' | 'ready' | 'disconnected' | 'partial'
@@ -20,7 +21,7 @@ export function useWorkbench(page: Ref<string>) {
   const signedOut = ref(false)
   const readState = ref<ReadState>('loading')
   const error = ref('')
-  const notice = ref<{ message: string; correlationId: string; sourceLocationId?: string; countLink?: string; lossLink?: string; recountLink?: string; quarantineReceipt?: string; withdrawalLink?: string; closureReceipt?:string; recoveryReceipt?:string; partOutReceipt?:string; registryReceipt?:string; capacityReceipt?:string; setReceipt?:string } | null>(null)
+  const notice = ref<{ message: string; correlationId: string; sourceLocationId?: string; countLink?: string; lossLink?: string; recountLink?: string; quarantineReceipt?: string; withdrawalLink?: string; closureReceipt?:string; recoveryReceipt?:string; partOutReceipt?:string; registryReceipt?:string; capacityReceipt?:string; setReceipt?:string; addPart?:AddPartNotice } | null>(null)
   const pending = shallowRef<Command[]>([])
   const held = shallowRef<Held[]>([])
   const journalError = ref('')
@@ -28,6 +29,7 @@ export function useWorkbench(page: Ref<string>) {
   const submitting = ref(false)
   let generation = 0
   let timer: number | undefined
+  const needsReceiving = () => page.value === 'receiving' || page.value === 'add-part'
 
   function loadPending() {
     if (!session.value) return
@@ -79,7 +81,7 @@ export function useWorkbench(page: Ref<string>) {
       const allAudit = page.value === 'activity'
       const finished = Promise.all([
         (page.value === 'catalog' || page.value === 'locations' ? verified?.references : undefined) ?? api.workspace(allAudit),
-        page.value === 'receiving' ? api.receiving() : null
+        needsReceiving() ? api.receiving() : null
       ]).then(([result, stock]) => {
         if (current !== generation) return
         if (result.complete && stock?.complete && !validOfferCatalog(stock,result.catalog)) throw new ContractFailure()
@@ -138,7 +140,7 @@ export function useWorkbench(page: Ref<string>) {
     if (document.visibilityState === 'visible' && session.value && readState.value === 'ready' &&
         !submitting.value && !authBusy.value) void refresh(true)
   }
-  watch(() => page.value === 'receiving' || page.value === 'activity' ? page.value : 'references',
+  watch(() => needsReceiving() ? 'receiving' : page.value === 'activity' ? 'activity' : 'references',
     () => { if (session.value) void refresh() })
   onMounted(() => {
     loadPending()
@@ -387,10 +389,18 @@ export function useWorkbench(page: Ref<string>) {
     notice.value = null
     error.value = ''
     try {
-      const receipt = await api.save(command, session.value.csrfToken)
+      const csrf = session.value.csrfToken
+      const receipt = !firstAttempt && command.kind === 'add-part'
+        ? await addPartReadback(command.workspaceId, command.body).catch(reason => {
+          if (reason instanceof ApiFailure && reason.status === 404 && reason.detail?.code === 'add_part_receipt_missing')
+            return api.save(command, csrf)
+          throw reason
+        }) : await api.save(command, csrf)
       forget(command)
       loadPending()
       const savedNotice = { message: 'Saved ' + commandLabel(command) + ' · revision ' + receipt.revision + '.',
+        addPart: command.kind === 'add-part' && 'addPart' in receipt ? { receipt: receipt.addPart,
+          catalogId: command.body.catalogId, quantity: command.body.quantity, binCode: command.body.confirmedLocationCode } : undefined,
         setReceipt: command.kind==='set-inspection' ? inspectionLink(command.body.positionId,receipt.entityId) : undefined,
         capacityReceipt: command.kind==='location-capacity' ? capacityLink(command.body.locationId,receipt.entityId) : undefined,
         registryReceipt: command.kind==='location-label' || command.kind==='location-archive' ? registryLink(command.body.locationId,receipt.entityId) : undefined,
@@ -476,9 +486,10 @@ export function useWorkbench(page: Ref<string>) {
         loadPending()
         await refresh()
         error.value = explain(reason) + ' Review current lot ownership before confirming again.'
-      } else if ((isOwnershipCommand(command) || command.kind === 'customer-demand-hold-release') &&
+      } else if ((isOwnershipCommand(command) || command.kind === 'customer-demand-hold-release' || command.kind === 'add-part') &&
           reason instanceof ApiFailure && reason.detail?.code === 'command_mismatch') {
-        const original = command.kind === 'customer-demand-hold-release' ? 'buyer hold release' : 'lot ownership command'
+        const original = command.kind === 'add-part' ? 'Add Part save'
+          : command.kind === 'customer-demand-hold-release' ? 'buyer hold release' : 'lot ownership command'
         error.value = 'Confirmation is still pending. The recorded request differs from the original ' + original + '. Reference ' + reason.detail.correlationId + '.'
         readState.value = 'disconnected'
       } else if ((command.kind === 'pooled-offer' || command.kind === 'invoice-component') && !firstAttempt && reason instanceof ApiFailure &&

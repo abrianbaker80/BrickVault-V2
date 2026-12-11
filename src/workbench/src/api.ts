@@ -4,6 +4,7 @@ import { sameLabel } from './binLabels'
 import { validOfferSources } from './pooledOffers'
 import { componentNames, validInvoice } from './purchaseInvoice'
 import { validSweep, validSweepLots } from './observationChecks'
+import type { AddPartBody, AddPartReceipt, AddPartSaved } from './addPart'
 
 type Schema = components['schemas']
 export type Session = Schema['Session']
@@ -100,6 +101,7 @@ export type ReceivingCommand = { workspaceId: string } & (
   | { kind: 'purchase'; body: Schema['PurchaseCommand'] }
   | { kind: 'invoice-component'; body: Schema['InvoiceComponentCommand'] }
   | { kind: 'delivery'; body: Schema['DeliveryCommand'] }
+  | { kind: 'add-part'; body: Schema['AddPartCommand'] }
   | { kind: 'putaway'; body: Schema['PutawayCommand'] }
   | { kind: 'offer'; body: Schema['OfferCommand'] }
   | { kind: 'pooled-offer'; body: Schema['PooledOfferCommand'] }
@@ -124,7 +126,7 @@ export function isOwnershipCommand(command: Command): command is OwnershipComman
   return command.kind === 'sim-lot-bind' || command.kind === 'sim-lot-retire' || command.kind === 'sim-order-lot-resolve'
 }
 export type Held = { workspaceId: string | null; commandId: string }
-export type Dispatch = (command: ReceivingCommand) => Promise<Schema['SetInspectionReceipt'] | Schema['Receipt'] | Schema['ReceivingReceipt'] | Schema['TransferReceipt'] | Schema['StockCountReceipt'] | Schema['StockHoldReceipt'] | Schema['StockLossReceipt'] | Schema['RecountReceipt'] | Schema['StockQuarantineReceipt'] | Schema['DraftBackingWithdrawalReceipt'] | Schema['StockShortageClosureReceipt'] | Schema['StockLossRecoveryReceipt'] | Schema['StockPartOutReceipt'] | Schema['LocationLabelReceipt'] | Schema['LocationArchiveReceipt'] | Schema['LocationCapacityReceipt'] | Schema['LotOwnershipReceipt'] | undefined>
+export type Dispatch = (command: ReceivingCommand) => Promise<Schema['SetInspectionReceipt'] | Schema['Receipt'] | Schema['ReceivingReceipt'] | Schema['TransferReceipt'] | Schema['StockCountReceipt'] | Schema['StockHoldReceipt'] | Schema['StockLossReceipt'] | Schema['RecountReceipt'] | Schema['StockQuarantineReceipt'] | Schema['DraftBackingWithdrawalReceipt'] | Schema['StockShortageClosureReceipt'] | Schema['StockLossRecoveryReceipt'] | Schema['StockPartOutReceipt'] | Schema['LocationLabelReceipt'] | Schema['LocationArchiveReceipt'] | Schema['LocationCapacityReceipt'] | Schema['LotOwnershipReceipt'] | AddPartSaved | undefined>
 
 export function commandLabel(command: Command) {
   switch (command.kind) {
@@ -139,6 +141,7 @@ export function commandLabel(command: Command) {
     case 'purchase': return 'Purchase ' + command.body.reference
     case 'invoice-component': return componentNames[command.body.componentKind] + ' · ' + command.body.source
     case 'delivery': return 'Delivery ' + command.body.reference
+    case 'add-part': return 'Add Part to ' + command.body.confirmedLocationCode
     case 'putaway': return 'Putaway to ' + command.body.confirmedLocationCode
     case 'offer': return 'Unpublished offer'
     case 'pooled-offer': return 'Unpublished offer from multiple purchases'
@@ -159,6 +162,7 @@ export function commandLabel(command: Command) {
   }
 }
 
+export const addPartPath = 'receiving/intake/add-part'
 const commands = {
   'location-capacity': {path:'locations/capacities',valid:valid.LocationCapacityCommand},
   'location-label': {path:'locations/labels',valid:valid.LocationLabelCommand},
@@ -172,6 +176,7 @@ const commands = {
   purchase: { path: 'receiving/purchases', valid: valid.PurchaseCommand },
   'invoice-component': { path: 'receiving/invoice-components', valid: valid.InvoiceComponentCommand },
   delivery: { path: 'receiving/deliveries', valid: valid.DeliveryCommand },
+  'add-part': { path: addPartPath, valid: valid.AddPartCommand },
   putaway: { path: 'receiving/putaway', valid: valid.PutawayCommand },
   offer: { path: 'receiving/offers', valid: valid.OfferCommand },
   'pooled-offer': { path: 'receiving/pooled-offers', valid: valid.PooledOfferCommand },
@@ -198,6 +203,13 @@ export class ApiFailure extends Error {
 
 export class ContractFailure extends Error {
   constructor() { super('This Workbench could not verify the server response. Check the application version.') }
+}
+export function checkedAddPart(receipt: AddPartReceipt, body: AddPartBody): AddPartSaved {
+  if (receipt.commandId !== body.commandId || receipt.purchaseId !== body.purchaseId ||
+      receipt.purchaseRevision !== body.expectedRevision + (body.draftPrice ? 3 : 2) || Boolean(receipt.offerId) !== Boolean(body.draftPrice))
+    throw new ContractFailure()
+  return { commandId: receipt.commandId, entityId: receipt.deliveryId, revision: receipt.purchaseRevision,
+    correlationId: receipt.correlationId, kind: 'add-part', addPart: receipt }
 }
 
 export class InvalidCommand extends Error {}
@@ -1032,12 +1044,13 @@ export const api = {
   },
   async save(command: Command, csrf: string) {
     const headers:Record<string,string>={'Content-Type':'application/json','X-CSRF-Token':csrf,'X-Workspace-Id':command.workspaceId}
-    if(command.kind==='location' || command.kind==='putaway' || command.kind==='transfer' || command.kind==='part-out')headers['X-BV-Location-Contract']='2'
+    if(command.kind==='location' || command.kind==='putaway' || command.kind==='transfer' || command.kind==='part-out' || command.kind==='add-part')headers['X-BV-Location-Contract']='2'
     const options = {
       method: 'POST', headers,
       body: JSON.stringify(command.body)
     }
     const path = commands[command.kind].path
+    if (command.kind === 'add-part') return checkedAddPart(await read(path, valid.AddPartReceipt, options), command.body)
     const receipt = command.kind === 'catalog' || command.kind === 'location'
       ? await read(path, valid.Receipt, options)
       : isOwnershipCommand(command) ? await read(path, valid.LotOwnershipReceipt, options)

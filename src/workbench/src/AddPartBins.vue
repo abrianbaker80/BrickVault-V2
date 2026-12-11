@@ -1,0 +1,105 @@
+<script setup lang="ts">
+import { computed, ref, shallowRef, watch } from 'vue'
+import { explain, type Catalog, type Location } from './api'
+import { suggestAddPartBins, type AddPartBins } from './addPart'
+import { capacityLabel, exceedsCapacity } from './binCapacity'
+import { useBinRegistry } from './useBinRegistry'
+
+const props = defineProps<{ workspaceId: string; catalog?: Catalog; quantity?: number; connected: boolean; reset: number }>()
+const emit = defineEmits<{ choice: [bin: Location | undefined]; failure: [unknown] }>()
+const selected = defineModel<string>({ default: '' })
+const bins = useBinRegistry()
+const suggestions = shallowRef<AddPartBins>(), busy = ref(false), error = ref('')
+const filter = ref(''), scan = ref(''), scanField = ref<HTMLInputElement>()
+const active = computed(() => bins.destinations.value)
+const chosen = computed(() => active.value.find(bin => bin.id === selected.value))
+const rows = computed(() => bins.rows.value)
+const scanCode = computed(() => scan.value.trim().toUpperCase())
+const matches = computed(() => {
+  const query = filter.value.trim().toUpperCase()
+  return active.value.filter(bin => (bin.code + ' ' + bin.name).toUpperCase().includes(query)).slice(0, 10)
+})
+const scanBin = computed(() => active.value.find(bin => bin.code.toUpperCase() === scanCode.value))
+const invalidScan = computed(() => !!scanCode.value && (!scanBin.value || scanBin.value.id !== chosen.value?.id))
+const full = computed(() => !!chosen.value && exceedsCapacity(rows.value.get(chosen.value.id), props.quantity ?? 0))
+const validChoice = computed(() => props.connected && chosen.value && bins.isActive(chosen.value.id) && !full.value && !invalidScan.value
+  ? chosen.value : undefined)
+watch(validChoice, selection => emit('choice', selection), { immediate: true })
+watch(() => props.reset, () => { scan.value = ''; filter.value = '' })
+
+watch([() => props.workspaceId, () => props.catalog?.id, () => props.catalog?.revision, () => props.quantity, () => props.connected], (_, __, cleanup) => {
+  suggestions.value = undefined
+  busy.value = false
+  error.value = ''
+  const item = props.catalog
+  const quantity = props.quantity
+  if (!item || !quantity || !Number.isSafeInteger(quantity) || quantity < 1 || !props.connected) return
+  let current = true
+  busy.value = true
+  const timer = window.setTimeout(async () => {
+    try {
+      const page = await suggestAddPartBins(props.workspaceId, item.id, item.revision, quantity)
+      if (current) suggestions.value = page
+    } catch (reason) {
+      if (current) { error.value = explain(reason); emit('failure', reason) }
+    } finally { if (current) busy.value = false }
+  }, 180)
+  cleanup(() => { current = false; window.clearTimeout(timer) })
+}, { immediate: true })
+
+function choose(bin: Location) {
+  selected.value = bin.id
+  scan.value = ''
+  filter.value = ''
+}
+function confirmScan() {
+  if (!scanBin.value || !bins.isActive(scanBin.value.id)) return
+  selected.value = scanBin.value.id
+}
+defineExpose({ focus: () => scanField.value?.focus() })
+</script>
+
+<template>
+  <section aria-label="Destination bin" class="destination">
+    <header><h2>Destination bin</h2><span v-if="chosen" class="selected-code">{{ chosen.code }}</span></header>
+    <p v-if="busy" role="status">Checking active bins…</p>
+    <p v-if="error" class="warning" role="status">{{ error }}</p>
+    <div v-if="suggestions?.bins.length" role="group" aria-label="Ranked bins" class="ranked">
+      <button v-for="row in suggestions.bins" :key="row.location.id" type="button" class="bin-card"
+        :aria-pressed="selected === row.location.id" @click="choose(row.location)">
+        <strong>{{ row.location.code }}</strong><span>{{ row.location.name }}</span>
+        <small>{{ row.matchingQuantity ? row.matchingQuantity + ' matching pieces' : 'No matching pieces' }}
+          · {{ row.remainingQuantity === null ? 'No piece limit set' : row.remainingQuantity + ' spaces' }}</small>
+      </button>
+    </div>
+    <p v-else-if="suggestions && !busy">No bins match the current quantity.</p>
+    <div class="bin-inputs">
+      <label>Search active bins<input v-model="filter" maxlength="72" placeholder="Bin code or name" autocomplete="off"></label>
+      <label>Scan or type bin code<input v-model="scan" ref="scanField" maxlength="48" autocomplete="off" :placeholder="chosen?.code ?? 'Scan bin'"
+        @keydown.enter.exact.prevent="confirmScan"></label>
+    </div>
+    <ul v-if="filter" class="bin-matches" aria-label="Active bins">
+      <li v-for="bin in matches" :key="bin.id">
+        <button type="button" :aria-pressed="selected === bin.id" @click="choose(bin)"><strong>{{ bin.code }}</strong> · {{ bin.name }}</button>
+      </li>
+    </ul>
+    <p v-if="filter && !matches.length">No active bins match.</p>
+    <p v-if="chosen" class="capacity">{{ capacityLabel(rows.get(chosen.id)) }}</p>
+    <p v-if="invalidScan" class="warning" role="status">
+      {{ scanBin ? 'Press Enter to choose the scanned bin ' + scanBin.code + '.' : 'The scanned code is not an active bin.' }}
+    </p>
+    <p v-if="full" class="warning" role="status">Choose a bin with room for the current quantity.</p>
+  </section>
+</template>
+
+<style scoped>
+.destination{display:grid;gap:.55rem;min-width:0}.destination header{display:flex;justify-content:space-between;align-items:center;gap:.5rem}
+.destination h2,.destination p{margin:0}.selected-code{font-weight:750;color:#24573b}
+.ranked{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,11rem),1fr));gap:.4rem}
+.bin-card{display:grid;text-align:left;gap:.12rem;padding:.55rem .65rem;white-space:normal;overflow-wrap:anywhere;min-width:0}
+.bin-card[aria-pressed=true],.bin-matches button[aria-pressed=true]{border-color:var(--green,#286448);background:#eaf5ed;color:#173d2b}
+.bin-card strong{font-size:1.08rem}.bin-card small,.capacity{color:var(--muted)}
+.bin-inputs{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,10.5rem),1fr));gap:.5rem}
+.bin-inputs label{display:grid;gap:.25rem;min-width:0}.bin-inputs input{min-width:0;width:100%}
+.bin-matches{list-style:none;padding:0;margin:0;display:flex;flex-wrap:wrap;gap:.35rem}
+</style>

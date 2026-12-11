@@ -7,15 +7,19 @@ import {
   type StationJob, type TareEvidence
 } from './intakeStation'
 import { itemLabel } from './receiving'
+import type { CatalogSeed } from './addPart'
 import IntakeCameraPreview from './IntakeCameraPreview.vue'
 import * as valid from './validators.cjs'
 
 const props = defineProps<{
   context: StationContext; scopeKey: string; enabled: boolean; stations: Station[]; catalog: Catalog[];
-  catalogId: string; quantity?: number; remaining: number
+  catalogId: string; quantity?: number; remaining: number; bench?: boolean
 }>()
 const emit = defineEmits<{
-  identify: [id: string]; count: [quantity: number]; evidence: [IntakeConfirmation | null]; failure: [unknown]
+  identify: [id: string]; suggest: [id: string]; count: [quantity: number]; evidence: [IntakeConfirmation | null];
+  narrow: [itemNumber: string, type: string, color: string];
+  registerItem: [seed: CatalogSeed];
+  failure: [unknown]; refreshStations: []
 }>()
 type DeviceKind = DeviceRequest['kind']
 type UnitWeight = NonNullable<Awaited<ReturnType<typeof unitWeight>>['weight']>
@@ -23,7 +27,8 @@ type CameraJob = { job: StationJob; reading: CameraEvidence }
 const stations = computed(() => props.stations.filter(station =>
   station.capabilities.includes('camera_recognition') || station.capabilities.includes('scale_tare') ||
   station.capabilities.includes('scale_sample')))
-const stationId = ref('')
+const stationId = defineModel<string>('stationId', { default: '' })
+const previewEnabled = defineModel<boolean>('previewEnabled', { default: false })
 const chosen = computed(() => stations.value.find(station => station.id === stationId.value))
 const canTare = computed(() => chosen.value?.capabilities.includes('scale_tare') ?? false)
 const canSample = computed(() => chosen.value?.capabilities.includes('scale_sample') ?? false)
@@ -35,7 +40,9 @@ const draft = ref(crypto.randomUUID())
 const working = ref(false), weightBusy = ref(false), message = ref(''), weightIssue = ref('')
 const unfinished = shallowRef<DeviceRequest>()
 const camera = shallowRef<CameraJob>()
+const suggested = shallowRef<{ index: number; catalogId: string }>()
 const preview = ref<InstanceType<typeof IntakeCameraPreview>>()
+const canPreview = computed(() => props.bench ? unfinished.value?.kind !== 'camera_recognition' : !working.value && !unfinished.value)
 function closePreviewWhenCollapsed(event: Event) {
   if (event.target instanceof HTMLDetailsElement && !event.target.open) preview.value?.stop()
 }
@@ -72,24 +79,33 @@ const evidence = computed<IntakeConfirmation | null>(() => {
 })
 watch(evidence, value => emit('evidence', value), { flush: 'sync' })
 
-function clearReading() {
+function canKeepTare() {
+  return props.bench && canSample.value && tare.value?.job.stationId === stationId.value &&
+    Date.now() - Date.parse(tare.value.reading.sampledAt) < 10 * 60 * 1000
+}
+function clearReading(keepTare = false) {
   ++generation
   working.value = false
   unfinished.value = undefined
   camera.value = undefined
+  suggested.value = undefined
   acceptedCamera.value = undefined
   cameraLabel.value = ''
-  tare.value = undefined
+  if (!keepTare) tare.value = undefined
   sample.value = undefined
   acceptedScale.value = undefined
   acceptedQuantity.value = undefined
   message.value = ''
 }
-watch([() => props.scopeKey, () => props.context.workspaceId, () => props.context.csrf, stationId], () => {
+watch(() => props.scopeKey, () => {
+  draft.value = crypto.randomUUID()
+  clearReading(!!canKeepTare())
+}, { flush: 'sync' })
+watch([() => props.context.workspaceId, () => props.context.csrf, stationId], () => {
   draft.value = crypto.randomUUID()
   clearReading()
 }, { flush: 'sync' })
-watch(catalogKey, clearReading, { flush: 'sync' })
+watch(catalogKey, () => clearReading(!!canKeepTare()), { flush: 'sync' })
 watch(canSample, (available, previouslyAvailable) => {
   if (available || !previouslyAvailable) return
   tare.value = undefined
@@ -164,6 +180,12 @@ async function run(kind: DeviceKind) {
   if (!station || !ready.value || working.value || weightBusy.value || !station.capabilities.includes(kind) ||
       (kind === 'camera_recognition' && preview.value?.pending) ||
       (unfinished.value && unfinished.value.kind !== kind)) return
+  if (kind === 'scale_sample' && tare.value && Date.now() - Date.parse(tare.value.reading.sampledAt) >= 10 * 60 * 1000) {
+    tare.value = undefined
+    unfinished.value = undefined
+    message.value = 'The tare expired. Empty the scale and tare again.'
+    return
+  }
   const request = generation
   const context = props.context
   const identifiers = { commandId: crypto.randomUUID(), draftId: draft.value }
@@ -175,6 +197,7 @@ async function run(kind: DeviceKind) {
   if (kind === 'camera_recognition') {
     preview.value?.stop()
     camera.value = undefined
+    suggested.value = undefined
     acceptedCamera.value = undefined
     cameraLabel.value = ''
   } else {
@@ -195,8 +218,24 @@ async function run(kind: DeviceKind) {
     if (['queued', 'dispatched'].includes(job.state)) throw new Error('The reading is pending. Check this same station job.')
     unfinished.value = undefined
     if (job.state !== 'succeeded') { message.value = jobStates[job.state] ?? job.state; return }
-    if (kind === 'camera_recognition' && valid.IntakeStationCameraEvidence(job.evidence)) camera.value = { job, reading: job.evidence }
-    else if (kind === 'scale_tare' && valid.IntakeStationTareEvidence(job.evidence)) tare.value = { job, reading: job.evidence }
+    if (kind === 'camera_recognition' && valid.IntakeStationCameraEvidence(job.evidence)) {
+      const result = { job, reading: job.evidence }
+      const best = props.bench ? clearCandidate(result.reading) : undefined
+      if (best) {
+        const registered = matches(best.candidate)
+        if (registered.length === 1) emit('suggest', registered[0].id)
+        else emit('narrow', best.candidate.itemNumber, best.candidate.itemType,
+          best.candidate.colorName ?? result.reading.colors?.[0]?.name ?? '')
+        await nextTick()
+        if (draft.value !== job.draftId) return
+        if (registered.length === 1 && props.catalogId === registered[0].id)
+          suggested.value = { index: best.index, catalogId: registered[0].id }
+      }
+      camera.value = result
+    } else if (kind === 'scale_tare' && valid.IntakeStationTareEvidence(job.evidence)) {
+      tare.value = { job, reading: job.evidence }
+      emit('refreshStations')
+    }
     else if (kind === 'scale_sample' && valid.IntakeStationScaleEvidence(job.evidence)) {
       if (!tare.value || job.evidence.tareJobId !== tare.value.job.id ||
           Date.parse(job.evidence.sampledAt) <= Date.parse(tare.value.reading.sampledAt)) {
@@ -207,7 +246,10 @@ async function run(kind: DeviceKind) {
     } else throw new ContractFailure()
   } catch (error) {
     if (request === generation) {
-      if (error instanceof ApiFailure && error.detail && [400, 403, 404, 409].includes(error.status)) unfinished.value = undefined
+      if (error instanceof ApiFailure && error.detail && [400, 403, 404, 409].includes(error.status)) {
+        unfinished.value = undefined
+        if (error.detail.code === 'station_tare_mismatch') tare.value = undefined
+      }
       message.value = explain(error)
       emit('failure', error)
     }
@@ -220,6 +262,14 @@ function matches(candidate: CameraEvidence['candidates'][number]) {
   const type = candidate.itemType === 'minifig' ? 'minifigure' : candidate.itemType
   return props.catalog.filter(item => item.itemType === type && item.itemNumber.toUpperCase() === candidate.itemNumber.toUpperCase())
 }
+function clearCandidate(reading: CameraEvidence) {
+  const ranked = reading.candidates.map((candidate, index) => ({ candidate, index }))
+    .sort((a, b) => (b.candidate.confidence ?? 0) - (a.candidate.confidence ?? 0))
+  const best = ranked[0]
+  const confidence = best?.candidate.confidence ?? 0
+  if (!best || confidence < .8 || confidence - (ranked[1]?.candidate.confidence ?? 0) < .15) return
+  return best
+}
 async function confirmCamera(index: number, item: Catalog) {
   const result = camera.value
   if (!props.enabled || !result || working.value || !matches(result.reading.candidates[index]).includes(item)) return
@@ -229,6 +279,21 @@ async function confirmCamera(index: number, item: Catalog) {
   acceptedCamera.value = { stationId: result.job.stationId, jobId: result.job.id, candidateIndex: index }
   cameraLabel.value = itemLabel(props.catalog, item.id)
   camera.value = undefined
+  suggested.value = undefined
+}
+async function confirmSuggested() {
+  const match = suggested.value
+  if (!match || selected.value?.id !== match.catalogId) return
+  await confirmCamera(match.index, selected.value)
+}
+async function chooseRecognizedVariant(id: string) {
+  const item = props.catalog.find(row => row.id === id)
+  const candidates = camera.value?.reading.candidates
+  if (!item || !candidates || !props.enabled || working.value) return false
+  const index = candidates.findIndex(candidate => matches(candidate).some(row => row.id === id))
+  if (index < 0) return false
+  await confirmCamera(index, item)
+  return true
 }
 function confirmCount() {
   if (!props.enabled || working.value || weightBusy.value || !proposed.value || !weight.value || !tare.value || !sample.value) return
@@ -237,22 +302,27 @@ function confirmCount() {
     weightId: weight.value.id }
   emit('count', proposed.value)
 }
+defineExpose({ capture: () => run('camera_recognition'), confirmSuggested, chooseRecognizedVariant })
 </script>
 
 <template>
-  <details v-if="stations.length" class="intake-assist" @toggle="closePreviewWhenCollapsed">
-    <summary>Camera and counting scale</summary>
+  <component :is="bench ? 'div' : 'details'" v-if="bench || stations.length" class="intake-assist" :class="{ bench }" @toggle="closePreviewWhenCollapsed">
+    <summary v-if="!bench">Camera and counting scale</summary>
     <label>Intake workstation<select v-model="stationId" :disabled="working">
       <option value="">Choose a station</option>
       <option v-for="station in stations" :key="station.id" :value="station.id">{{ station.name }} · {{ stationStates[station.state] }}</option>
     </select></label>
+    <p v-if="bench && !chosen">Select a paired station for camera and scale, or enter the part manually.</p>
     <p v-if="chosen && !ready" role="status">Station controls are unavailable. Typed item and quantity entry is available when the workspace is connected.</p>
     <p v-if="message" class="warning" role="alert">{{ message }}</p>
     <p v-if="unfinished && working" role="status">Waiting for the station reading…</p>
     <button v-if="unfinished && !working" type="button" :disabled="!ready" @click="run(unfinished.kind)">Check pending station reading</button>
     <section v-if="chosen?.capabilities.includes('camera_recognition')" aria-label="Camera identification">
-      <IntakeCameraPreview v-if="!working && !unfinished" :key="chosen.id" ref="preview" :station-name="chosen.name" />
-      <button type="button" :disabled="!ready || working || !!unfinished || preview?.pending" @click="run('camera_recognition')">Capture item</button>
+      <IntakeCameraPreview v-if="canPreview" :key="chosen.id" ref="preview" :station-name="chosen.name"
+        :framed="bench" :auto-start="bench && ready && previewEnabled" @preference="previewEnabled = $event" />
+      <p v-else-if="bench" class="capture-frame" role="status">{{ working ? 'Capturing the part…' : 'Waiting for capture confirmation…' }}</p>
+      <button type="button" :disabled="!ready || working || !!unfinished || preview?.pending"
+        :aria-keyshortcuts="bench ? 'Control+Shift+C' : undefined" @click="run('camera_recognition')">Capture item</button>
       <p>Capture item sends one image from the selected station camera to Brickognize.</p>
       <p v-if="acceptedCamera" role="status">Camera match confirmed · {{ cameraLabel }}
         <button type="button" @click="acceptedCamera = undefined; cameraLabel = ''">Use manual identification</button>
@@ -268,6 +338,8 @@ function confirmCount() {
               <button v-for="item in matches(candidate)" :key="item.id" type="button" :disabled="!enabled"
                 @click="confirmCamera(index, item)">Use {{ itemLabel(catalog, item.id) }}</button>
             </template>
+            <p v-else-if="bench"><button type="button" :disabled="!enabled" @click="emit('registerItem', { itemNumber: candidate.itemNumber,
+              name: candidate.name, itemType: candidate.itemType === 'minifig' ? 'minifigure' : candidate.itemType })">Register {{ candidate.itemNumber }}</button></p>
             <p v-else>Choose another suggestion or <a href="#catalog" target="_blank" rel="noopener">register the item in Catalog</a>.</p>
           </li>
         </ul>
@@ -284,7 +356,12 @@ function confirmCount() {
           <label>Reference weight source<input v-model="source" maxlength="160"></label>
           <button type="button" :disabled="!enabled || !validWeight || weightBusy || working" @click="saveWeight">Save reference weight</button>
         </div>
-        <div v-if="weight" class="intake-actions">
+        <div v-if="weight && bench" class="intake-actions">
+          <button v-if="!tare" type="button" :disabled="!ready || !canTare || working || weightBusy || !!unfinished" @click="run('scale_tare')">Tare empty scale</button>
+          <button v-else type="button" :disabled="!ready || !canSample || working || weightBusy || !!unfinished" @click="run('scale_sample')">Count on scale</button>
+          <button v-if="tare" type="button" :disabled="!ready || !canTare || working || !!unfinished" @click="run('scale_tare')">Tare again</button>
+        </div>
+        <div v-else-if="weight" class="intake-actions">
           <button type="button" :disabled="!ready || !canTare || working || weightBusy || !!unfinished" @click="run('scale_tare')">Tare empty scale</button>
           <button type="button" :disabled="!ready || !canSample || working || weightBusy || !!unfinished || !tare" @click="run('scale_sample')">Read identical pieces</button>
         </div>
@@ -297,11 +374,13 @@ function confirmCount() {
         </template>
       </template>
     </section>
-  </details>
+  </component>
 </template>
 
 <style scoped>
 .intake-assist{grid-column:1/-1;border:1px solid var(--line);border-radius:.35rem;padding:.7rem;overflow-wrap:anywhere}
 .intake-assist summary{cursor:pointer;font-weight:600}.intake-assist section,.intake-assist p,.intake-assist button{margin:.4rem 0}
 .intake-assist label{display:grid;gap:.25rem;max-width:23rem}.intake-actions,.intake-weights{display:flex;flex-wrap:wrap;align-items:end;gap:.55rem}
+.bench{border:0;padding:0}.bench section+section{margin-top:1rem;padding-top:.6rem;border-top:1px solid var(--line)}
+.bench ul{padding-left:1.25rem}.capture-frame{display:grid;place-items:center;aspect-ratio:4/3;background:#181f1b;color:#e5eee8;border-radius:.4rem}
 </style>

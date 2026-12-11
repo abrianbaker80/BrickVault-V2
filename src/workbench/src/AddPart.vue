@@ -1,0 +1,450 @@
+<script setup lang="ts">
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { explain, type Catalog, type Dispatch, type Location, type ReceivingWorkspace, type Workspace } from './api'
+import { exactReceiptCost, suggestAddPartPrice, unitCostSyntax, type AddPartBody, type AddPartGuide, type AddPartNotice, type CatalogSeed } from './addPart'
+import AddPartBins from './AddPartBins.vue'
+import ReceivingIntakeAssist from './ReceivingIntakeAssist.vue'
+import IntakeStationManagement from './IntakeStationManagement.vue'
+import IntakeLabelOptions from './IntakeLabelOptions.vue'
+import IntakeReceiptTools from './IntakeReceiptTools.vue'
+import SetContentsFields from './SetContentsFields.vue'
+import { jobStates, resumeSavedLabel, type IntakeConfirmation, type IntakeLabelIntent } from './intakeStation'
+import { useIntakeStationDirectory } from './useIntakeStationDirectory'
+import { recordedContents, type Presence } from './setContents'
+import { itemLabel, money, parseMoney } from './receiving'
+
+const props = defineProps<{
+  workspaceId: string; actor: string; csrf: string; ready: boolean; enabled: boolean; saved?: AddPartNotice;
+  workspace: Workspace; stock: ReceivingWorkspace; dispatch: Dispatch; catalogOpen?: boolean; registeredCatalogId?: string
+}>()
+const emit = defineEmits<{ failure: [unknown]; registerItem: [seed: CatalogSeed] }>()
+type Condition = 'new' | 'used'
+type ItemType = 'part' | 'minifigure' | 'set'
+type Preferences = {
+  purchase: string; station: string; condition: Condition; keep: boolean; preview: boolean; costs: Record<string, string>; recent: string[]
+}
+const preferenceKey = 'bv2:add-part:' + props.workspaceId + ':' + encodeURIComponent(props.actor)
+function readPreferences(): Preferences {
+  const defaults: Preferences = { purchase: '', station: '', condition: 'used', keep: false, preview: false, costs: {}, recent: [] }
+  try {
+    const saved: Partial<Preferences> = JSON.parse(localStorage.getItem(preferenceKey) ?? '{}')
+    return { ...defaults, purchase: typeof saved.purchase === 'string' ? saved.purchase : '',
+      station: typeof saved.station === 'string' ? saved.station : '', condition: saved.condition === 'new' ? 'new' : 'used',
+      keep: saved.keep === true, preview: saved.preview === true,
+      costs: Object.fromEntries(Object.entries(saved.costs ?? {}).filter(([key, value]) =>
+        /^[A-Z]{3}:(new|used)$/.test(key) && typeof value === 'string' && /^(?:[0-9]+(?:\.[0-9]+)?)?$/.test(value))),
+      recent: Array.isArray(saved.recent) ? saved.recent.filter(id => typeof id === 'string').slice(0, 8) : [] }
+  } catch { return defaults }
+}
+
+const preferences = ref(readPreferences())
+const preferenceIssue = ref('')
+watch(preferences, value => {
+  try { localStorage.setItem(preferenceKey, JSON.stringify(value)); preferenceIssue.value = '' }
+  catch { preferenceIssue.value = 'This browser could not retain bench preferences for the next visit.' }
+}, { deep: true })
+
+const context = computed(() => ({ workspaceId: props.workspaceId, csrf: props.csrf }))
+const { stations, confirmed: stationRead, error: stationError, refresh: refreshStations } =
+  useIntakeStationDirectory(() => props.workspaceId, () => props.ready, error => emit('failure', error))
+const references = computed(() => new Map(props.stock.purchases.flatMap(p => p.deliveries.map(d => [d.id, d.reference] as const))))
+const purchase = computed(() => props.stock.purchases.find(p => p.id === preferences.value.purchase))
+const remaining = (p: ReceivingWorkspace['purchases'][number]) => p.orderedQuantity - p.deliveries.reduce((total, row) => total + row.quantity, 0)
+const remainingQuantity = computed(() => purchase.value ? remaining(purchase.value) : 0)
+const currency = computed(() => purchase.value?.currency ?? '')
+const costGroup = computed(() => currency.value ? currency.value + ':' + preferences.value.condition : '')
+const purchaseReady = computed(() => !!purchase.value && remainingQuantity.value > 0)
+const kind = ref<ItemType>('part')
+const filter = ref(''), catalogId = ref(''), cameraColor = ref('')
+const confirmedIdentity = ref('')
+const identitySuggested = ref(false)
+const searchField = ref<HTMLInputElement>(), quantityField = ref<HTMLInputElement>()
+const intake = ref<InstanceType<typeof ReceivingIntakeAssist>>()
+const destination = ref<InstanceType<typeof AddPartBins>>()
+const eligible = computed(() => props.workspace.catalog.filter(item => item.integrationEligible))
+const conditionCatalog = computed(() => eligible.value.filter(item => item.condition === preferences.value.condition))
+const candidate = computed(() => conditionCatalog.value.find(item => item.id === catalogId.value && item.itemType === kind.value))
+const catalogBasis = computed(() => candidate.value ? candidate.value.id + ':' + candidate.value.revision : '')
+const identityConfirmed = computed(() => !!catalogBasis.value && confirmedIdentity.value === catalogBasis.value)
+const matches = computed(() => {
+  const words = filter.value.trim().toUpperCase().split(/\s+/).filter(Boolean)
+  const candidates = conditionCatalog.value.filter(item => item.itemType === kind.value)
+  if (!words.length) return candidates.filter(item => preferences.value.recent.includes(item.id))
+    .sort((a, b) => preferences.value.recent.indexOf(a.id) - preferences.value.recent.indexOf(b.id))
+  const searchText = (item: Catalog) => [item.itemNumber, item.name, item.variant, item.colorId === null ? '' : 'color ' + item.colorId].join(' ').toUpperCase()
+  const first = filter.value.trim().toUpperCase()
+  return candidates.filter(item => words.every(word => searchText(item).includes(word))).sort((a, b) =>
+    Number(b.itemNumber.toUpperCase() === first) - Number(a.itemNumber.toUpperCase() === first) ||
+    a.itemNumber.localeCompare(b.itemNumber) || a.name.localeCompare(b.name)).slice(0, 12)
+})
+
+const quantity = ref<number | string>()
+const pieces = computed(() => Number.isSafeInteger(Number(quantity.value)) && Number(quantity.value) > 0 ? Number(quantity.value) : undefined)
+const cost = ref(''), draft = ref(false), price = ref(''), priceCurrency = ref('')
+const guide = shallowRef<AddPartGuide>(), guideBusy = ref(false), guideError = ref('')
+const box = ref<Presence>(''), instructions = ref<Presence>('')
+const setContents = computed(() => recordedContents(box.value, instructions.value))
+const selectedBin = ref(''), confirmedBin = shallowRef<Location>()
+const intakeConfirmation = shallowRef<IntakeConfirmation | null>(null)
+const intakeLabel = shallowRef<IntakeLabelIntent | null>(null), labelValid = ref(true)
+const reset = ref(0)
+const nonce = computed(() => JSON.stringify([purchase.value?.id, purchase.value?.revision, reset.value]))
+const message = ref(''), labelMessage = ref(''), saving = ref(false)
+const last = shallowRef<AddPartNotice>()
+let live = true
+
+function chooseItem(id: string, suggested = false) {
+  const row = conditionCatalog.value.find(item => item.id === id)
+  if (!row) return
+  kind.value = row.itemType as ItemType
+  catalogId.value = id
+  filter.value = row.itemNumber
+  identitySuggested.value = suggested
+  confirmedIdentity.value = suggested ? '' : row.id + ':' + row.revision
+  void nextTick(() => quantityField.value?.focus())
+}
+function narrow(item: string, itemType: string, color: string) {
+  kind.value = itemType === 'minifig' ? 'minifigure' : itemType as ItemType
+  catalogId.value = ''
+  filter.value = item
+  cameraColor.value = color
+  identitySuggested.value = false
+  void nextTick(() => searchField.value?.focus())
+}
+function editSearch(value: string) {
+  filter.value = value
+  if (candidate.value && value.trim().toUpperCase() !== candidate.value.itemNumber.toUpperCase()) catalogId.value = ''
+  identitySuggested.value = false
+  cameraColor.value = ''
+}
+async function verifyIdentity(event: Event) {
+  confirmedIdentity.value = (event.target as HTMLInputElement).checked ? catalogBasis.value : ''
+  if (identityConfirmed.value) {
+    await intake.value?.confirmSuggested()
+    await nextTick()
+    quantityField.value?.focus()
+  }
+}
+async function chooseMatch(id: string) {
+  if (!await intake.value?.chooseRecognizedVariant(id)) chooseItem(id)
+}
+function enterMatch() {
+  if (matches.value.length === 1) void chooseMatch(matches.value[0].id)
+}
+function editCost(text: string) {
+  cost.value = text
+  if (costGroup.value && (!text.trim() || unitCostSyntax.test(text.trim())))
+    preferences.value.costs[costGroup.value] = text.trim()
+}
+function clearRememberedCosts() {
+  preferences.value.costs = {}
+  cost.value = ''
+}
+function registerItem(input: CatalogSeed = {}) {
+  const entered = filter.value.trim()
+  const itemNumber = entered.length <= 64 && /^[A-Za-z0-9._+\-]+$/.test(entered) ? entered : undefined
+  emit('registerItem', { itemNumber, itemType: kind.value, condition: preferences.value.condition, ...input })
+}
+watch(() => props.registeredCatalogId, id => {
+  if (!id) return
+  const saved = eligible.value.find(item => item.id === id)
+  if (saved && (saved.condition === 'new' || saved.condition === 'used')) {
+    preferences.value.condition = saved.condition
+    chooseItem(saved.id)
+  } else message.value = 'Catalog item saved. Complete its identity and mapping before using it for stock.'
+})
+
+watch(costGroup, key => { cost.value = preferences.value.costs[key] ?? '' }, { immediate: true })
+watch(currency, value => { priceCurrency.value = value; draft.value = false; price.value = '' }, { immediate: true })
+watch([kind, () => preferences.value.condition], () => {
+  if (!candidate.value) catalogId.value = ''
+  cameraColor.value = ''
+})
+watch(catalogBasis, key => {
+  if (confirmedIdentity.value !== key) confirmedIdentity.value = ''
+  intakeConfirmation.value = null
+  intakeLabel.value = null
+  labelValid.value = true
+  box.value = ''; instructions.value = ''
+  price.value = ''; draft.value = false
+})
+watch(() => preferences.value.purchase, () => resetEntry(false))
+watch(() => props.csrf, () => resetEntry(false))
+
+watch([catalogBasis, priceCurrency, () => props.ready], (_, __, cleanup) => {
+  guide.value = undefined
+  guideError.value = ''
+  guideBusy.value = false
+  const item = candidate.value
+  const selectedCurrency = priceCurrency.value.trim().toUpperCase()
+  if (!props.ready || !item || !/^[A-Z]{3}$/.test(selectedCurrency)) return
+  let current = true
+  guideBusy.value = true
+  const timer = window.setTimeout(async () => {
+    try {
+      const result = await suggestAddPartPrice(props.workspaceId, item.id, item.revision, selectedCurrency)
+      if (current) guide.value = result
+    } catch (reason) {
+      if (current) { guideError.value = explain(reason); emit('failure', reason) }
+    } finally { if (current) guideBusy.value = false }
+  }, 200)
+  cleanup(() => { current = false; window.clearTimeout(timer) })
+}, { immediate: true })
+
+function applyPrice() {
+  const recommended = guide.value?.recommendation?.price
+  if (!recommended || recommended.currency !== priceCurrency.value.trim().toUpperCase()) return
+  const digits = String(recommended.minor).padStart(recommended.scale + 1, '0')
+  price.value = recommended.scale ? digits.slice(0, -recommended.scale) + '.' + digits.slice(-recommended.scale) : digits
+  draft.value = true
+}
+const guideText: Record<string, string> = {
+  rule_required: 'Set a pricing rule to use cached market evidence.',
+  guide_identity_unverified: 'The guide does not verify this variant.',
+  guide_unavailable: 'No cached guide for this item and condition.',
+  guide_expired: 'The cached price guide has expired.',
+  guide_does_not_match_set_contents: 'Review set contents in Pricing before applying market evidence.',
+  recommendation_out_of_range: 'The guide price is outside the allowed range.'
+}
+
+const amounts = computed(() => {
+  if (!pieces.value || !currency.value) return { cost: null, draft: undefined, error: '', costInvalid: false }
+  let total: number | null
+  try { total = exactReceiptCost(cost.value, pieces.value, currency.value) }
+  catch (reason) { return { cost: null, draft: undefined, error: (reason as Error).message, costInvalid: true } }
+  try {
+    const denomination = priceCurrency.value.trim().toUpperCase()
+    if (draft.value && !/^[A-Z]{3}$/.test(denomination)) throw new Error('Enter a three-letter selling currency.')
+    const unitPriceMinor = draft.value ? parseMoney(price.value, denomination) : 0
+    if (draft.value && unitPriceMinor <= 0) throw new Error('Enter a positive selling price for the draft offer.')
+    return { cost: total, draft: draft.value ? { unitPriceMinor, currency: denomination } : undefined, error: '', costInvalid: false }
+  } catch (reason) { return { cost: total, draft: undefined, error: (reason as Error).message, costInvalid: false } }
+})
+const missing = computed(() => {
+  if (!props.enabled || saving.value) return 'Finish the pending workspace action before saving.'
+  if (!purchaseReady.value) return 'Choose a purchase with units left to receive.'
+  if (!candidate.value || !identityConfirmed.value) return 'Choose and verify the exact item, color and condition.'
+  if (!pieces.value || pieces.value > remainingQuantity.value) return 'Enter a whole quantity within the purchase balance.'
+  if (kind.value === 'set' && !setContents.value) return 'Confirm the box and instructions for this set.'
+  if (amounts.value.error) return amounts.value.error
+  if (!confirmedBin.value) return 'Choose an active destination bin with room.'
+  if (!labelValid.value) return 'Complete the selected label request or choose No label.'
+  return ''
+})
+
+function resetEntry(keep: boolean) {
+  const retainedNumber = keep ? candidate.value?.itemNumber ?? filter.value : ''
+  ++reset.value
+  quantity.value = undefined
+  confirmedIdentity.value = ''
+  identitySuggested.value = false
+  cameraColor.value = ''
+  intakeConfirmation.value = null
+  intakeLabel.value = null
+  labelValid.value = true
+  box.value = ''; instructions.value = ''
+  price.value = ''; draft.value = false
+  priceCurrency.value = currency.value
+  catalogId.value = ''
+  filter.value = retainedNumber
+  if (!keep) selectedBin.value = ''
+  message.value = ''
+  void nextTick(() => searchField.value?.focus())
+}
+
+watch(() => props.saved, saved => {
+  if (!saved || last.value?.receipt.commandId === saved.receipt.commandId) return
+  last.value = saved
+  preferences.value.recent = [saved.catalogId, ...preferences.value.recent.filter(id => id !== saved.catalogId)].slice(0, 8)
+  resetEntry(preferences.value.keep && kind.value === 'part')
+}, { immediate: true })
+
+async function save() {
+  const selected = candidate.value, batch = purchase.value, bin = confirmedBin.value
+  if (missing.value || !selected || !batch || !bin || !pieces.value) return
+  const label = intakeLabel.value
+  const confirmation = intakeConfirmation.value
+  const here = context.value
+  if ((confirmation && (confirmation.catalogId !== selected.id || confirmation.catalogRevision !== selected.revision)) ||
+      (label && (label.catalogId !== selected.id || label.catalogRevision !== selected.revision))) return
+  const body: AddPartBody = { commandId: crypto.randomUUID(), purchaseId: batch.id, expectedRevision: batch.revision,
+    catalogId: selected.id, catalogRevision: selected.revision, locationId: bin.id, confirmedLocationCode: bin.code, quantity: pieces.value,
+    itemCostMinor: amounts.value.cost, ...(amounts.value.cost !== null ? { amountScaleVersion: 1 } : {}),
+    ...(kind.value === 'set' && setContents.value ? { setContents: setContents.value } : {}),
+    ...(amounts.value.draft ? { draftPrice: amounts.value.draft } : {}),
+    ...(confirmation ? { intakeConfirmation: confirmation } : {}), ...(label ? { intakeLabel: label } : {}) }
+  saving.value = true
+  message.value = ''
+  labelMessage.value = ''
+  let saved: Awaited<ReturnType<Dispatch>>
+  try {
+    saved = await props.dispatch({ kind: 'add-part', workspaceId: here.workspaceId, body })
+  } finally { saving.value = false }
+  if (saved && 'addPart' in saved && label && live && here.csrf === props.csrf && here.workspaceId === props.workspaceId) {
+    const delivery = saved.addPart.deliveryId
+    try {
+      const job = await resumeSavedLabel(here, delivery, label.confirmedMedia ?? undefined)
+      if (live && last.value?.receipt.deliveryId === delivery) labelMessage.value = jobStates[job.state]
+    } catch (reason) {
+      if (live && last.value?.receipt.deliveryId === delivery) {
+        labelMessage.value = 'Stock saved. Read the saved label request to continue. ' + explain(reason)
+        emit('failure', reason)
+      }
+    }
+  }
+}
+
+function keyboard(event: KeyboardEvent) {
+  if (props.catalogOpen || !event.ctrlKey || event.altKey || event.metaKey || event.repeat) return
+  if (event.shiftKey && event.key.toLowerCase() === 'c') { event.preventDefault(); void intake.value?.capture() }
+  else if (!event.shiftKey && event.key.toLowerCase() === 'k') { event.preventDefault(); searchField.value?.focus() }
+  else if (!event.shiftKey && event.key === 'Enter') { event.preventDefault(); void save() }
+}
+onMounted(() => window.addEventListener('keydown', keyboard, true))
+onBeforeUnmount(() => {
+  live = false
+  window.removeEventListener('keydown', keyboard, true)
+})
+</script>
+
+<template>
+  <div class="add-part">
+    <section class="panel bench-context" aria-label="Intake session">
+      <label>Purchase or batch<select v-model="preferences.purchase">
+        <option value="">Choose a purchase</option>
+        <option v-for="batch in stock.purchases" :key="batch.id" :value="batch.id">{{ batch.reference }} · {{ remaining(batch) }} remaining</option>
+      </select></label>
+      <a href="#receiving" target="_blank" rel="noopener">Open receiving purchases</a>
+      <label>Condition<select v-model="preferences.condition"><option value="used">Used</option><option value="new">New</option></select></label>
+      <label class="check" title="Retains the part number and bin so you can choose the next color.">
+        <input v-model="preferences.keep" type="checkbox"> Keep current part after save
+      </label>
+    </section>
+    <p v-if="preferenceIssue" role="status" class="warning">{{ preferenceIssue }}</p>
+    <div class="bench-columns">
+      <div class="bench-camera">
+        <section class="panel pane" aria-label="Capture bench">
+          <h2>Capture and count</h2>
+          <ReceivingIntakeAssist ref="intake" v-model:station-id="preferences.station" v-model:preview-enabled="preferences.preview" bench
+            :context="context" :scope-key="nonce" :enabled="ready && stationRead && enabled" :stations="stations" :catalog="conditionCatalog"
+            :catalog-id="candidate?.id ?? ''" :quantity="pieces" :remaining="remainingQuantity" @suggest="id => chooseItem(id, true)"
+            @identify="id => chooseItem(id)" @narrow="narrow"
+            @count="quantity = $event" @evidence="intakeConfirmation = $event" @failure="emit('failure',$event)"
+            @refresh-stations="refreshStations" @register-item="registerItem" />
+        </section>
+        <IntakeStationManagement :context="context" :ready="ready && stationRead" :stations="stations"
+          :directory-error="stationError" :references="references" @refresh="refreshStations" @failure="emit('failure',$event)" />
+        <details v-if="Object.values(preferences.costs).some(Boolean)" class="panel pane bench-preferences">
+          <summary>Bench preferences</summary>
+          <button type="button" @click="clearRememberedCosts">Clear remembered costs</button>
+        </details>
+        <section v-if="last" class="panel pane saved" aria-label="Last Add Part save">
+          <h2>Last save</h2>
+          <p role="status"><strong>{{ last.quantity }}</strong> · {{ itemLabel(workspace.catalog, last.catalogId) }} · <strong>{{ last.binCode }}</strong></p>
+          <p v-if="last.receipt.offerId">Unpublished draft offer saved.</p>
+          <a :href="'#inventory/lot/' + last.receipt.deliveryId">Open receipt layer</a>
+          <p v-if="labelMessage" role="status">{{ labelMessage }}</p>
+          <IntakeReceiptTools v-if="workspace.catalog.some(item => item.id === last?.catalogId && item.itemType === 'minifigure')"
+            :key="last.receipt.deliveryId" :context="context" :delivery-id="last.receipt.deliveryId" minifigure
+            :stations="stations" :ready="ready && stationRead" @refresh-stations="refreshStations" @failure="emit('failure',$event)" />
+        </section>
+      </div>
+      <div class="bench-entry">
+        <section class="panel pane entry" aria-label="Item identity">
+          <h2>Item identity</h2>
+          <div class="fields">
+            <label>Item type<select v-model="kind"><option value="part">Part</option><option value="minifigure">Minifigure</option><option value="set">Set</option></select></label>
+            <label>Search catalog<input ref="searchField" :value="filter" @input="editSearch(($event.target as HTMLInputElement).value)"
+              @keydown.enter.exact.prevent="enterMatch" autocomplete="off" aria-keyshortcuts="Control+K"
+              placeholder="Number, name, variant or color ID"></label>
+          </div>
+          <p v-if="cameraColor" role="status">Camera color suggestion · {{ cameraColor }}</p>
+          <ul v-if="matches.length && (!candidate || matches.some(item => item.id !== candidate?.id))" aria-label="Catalog matches" class="catalog-matches">
+            <li v-for="item in matches" :key="item.id">
+              <button type="button" :aria-pressed="catalogId === item.id" @click="chooseMatch(item.id)">
+                <strong>{{ item.itemNumber }}</strong><span>{{ item.name }}</span>
+                <small>{{ [item.variant, item.colorId === null ? item.colorState : 'Color ' + item.colorId, item.condition].filter(Boolean).join(' · ') }}</small>
+              </button>
+            </li>
+          </ul>
+          <p v-if="filter && !matches.length && !candidate">No eligible catalog variants match.</p>
+          <button v-if="filter && !candidate" type="button" class="register-variant" :disabled="!enabled" @click="registerItem()">Register catalog variant</button>
+          <div v-if="candidate" class="identity">
+            <div><strong>{{ candidate.itemNumber }}</strong><span>{{ candidate.name }}</span><small>{{ itemLabel(workspace.catalog, candidate.id) }}</small></div>
+            <p v-if="identitySuggested">Camera suggestion · confirm the physical variant.</p>
+            <label v-if="identitySuggested" class="check"><input type="checkbox" :checked="identityConfirmed" @change="verifyIdentity">
+              I verified this item, color and condition.
+            </label>
+          </div>
+          <div v-if="candidate?.itemType === 'set'" class="fields">
+            <SetContentsFields v-model:box="box" v-model:instructions="instructions" />
+          </div>
+        </section>
+        <section class="panel pane entry" aria-label="Count and pricing">
+          <h2>Count and pricing</h2>
+          <div class="fields">
+            <label>Quantity<input v-model="quantity" ref="quantityField" type="number" min="1" :max="remainingQuantity || undefined"
+              step="1" inputmode="numeric" @keydown.enter.exact.prevent="destination?.focus()"></label>
+            <label>Cost per piece{{ currency ? ' (' + currency + ')' : '' }}<input :value="cost" inputmode="decimal" maxlength="21" placeholder="Unknown"
+              @input="editCost(($event.target as HTMLInputElement).value)"></label>
+          </div>
+          <p v-if="pieces && currency" class="hint">Receipt item cost · {{ amounts.costInvalid ? 'Review unit cost' : money(amounts.cost, currency) }}</p>
+          <div class="pricing">
+            <label class="check"><input v-model="draft" type="checkbox"> Create an unpublished draft offer</label>
+            <p v-if="guideBusy" role="status">Reading cached price guide…</p>
+            <div v-if="guide?.recommendation" class="guide">
+              <span>Guide · {{ money(guide.recommendation.price.minor, guide.recommendation.price.currency) }} per unit</span>
+              <button type="button" @click="applyPrice">Use guide price</button>
+            </div>
+            <p v-else-if="guide?.reason" class="hint">{{ guideText[guide.reason] ?? 'No current guide price for this variant.' }}</p>
+            <p v-if="guideError" class="warning" role="status">{{ guideError }}</p>
+            <div v-if="draft" class="fields">
+              <label>Selling price per unit<input v-model="price" inputmode="decimal"></label>
+              <label>Selling currency<input v-model="priceCurrency" maxlength="3"></label>
+            </div>
+          </div>
+          <IntakeLabelOptions v-if="candidate?.itemType === 'minifigure'" :key="catalogBasis + ':' + reset" :stations="stations" :catalog-id="candidate.id"
+            :preferred-station="preferences.station"
+            :catalog-revision="candidate.revision" @change="(intent, valid) => { intakeLabel = intent; labelValid = valid }" />
+        </section>
+        <div class="panel pane">
+          <AddPartBins v-model="selectedBin" ref="destination" :workspace-id="workspaceId" :catalog="candidate" :quantity="pieces"
+            :connected="ready" :reset="reset" @choice="confirmedBin = $event" @failure="emit('failure',$event)" />
+        </div>
+      </div>
+    </div>
+    <div class="bench-save" aria-label="Add Part actions" role="group">
+      <div><p v-if="missing" class="hint">{{ missing }}</p><p v-else>{{ purchase?.reference }} · {{ confirmedBin?.code }}</p>
+        <p v-if="message" role="alert" class="warning">{{ message }}</p></div>
+      <button type="button" :disabled="saving" @click="resetEntry(false)">Clear part</button>
+      <button class="primary" type="button" :disabled="!!missing" aria-keyshortcuts="Control+Enter" @click="save">
+        {{ saving ? 'Saving…' : pieces && confirmedBin ? 'Save ' + pieces + ' to ' + confirmedBin.code : 'Save part' }}
+      </button>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.add-part{display:grid;gap:.85rem;min-width:0}.bench-context,.pane{padding:.8rem 1rem}
+.bench-context{display:flex;align-items:end;gap:.7rem 1rem;flex-wrap:wrap}.bench-context a{align-self:center}
+.bench-context label:not(.check),.fields label{display:grid;gap:.22rem;min-width:0}.bench-context label{max-width:100%}.bench-context select{max-width:100%}
+.bench-columns{display:grid;grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr);gap:.85rem;align-items:start}
+.bench-camera,.bench-entry,.entry{display:grid;gap:.75rem;min-width:0}.pane{overflow-wrap:anywhere}
+.bench-preferences summary{cursor:pointer;font-weight:600}.bench-preferences button{margin-top:.5rem}
+.pane h2{font-size:1rem;margin:0 0 .3rem}.fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr));gap:.55rem}
+.fields input,.fields select{min-width:0;width:100%}
+.check{display:flex;align-items:center;gap:.45rem}.check input{width:auto;min-height:0}
+.catalog-matches{list-style:none;margin:0;padding:0;display:grid;gap:.3rem;max-height:14rem;overflow:auto}
+.catalog-matches button{width:100%;display:flex;gap:.3rem .6rem;flex-wrap:wrap;text-align:left;white-space:normal;overflow-wrap:anywhere}
+.catalog-matches button[aria-pressed=true]{background:#eaf5ed;border-color:#286448;color:#173d2b}
+.register-variant{justify-self:start}
+.identity{background:#eef4ef;padding:.55rem .65rem;border:1px solid var(--line);border-radius:.35rem}
+.identity div{display:flex;column-gap:.5rem;flex-wrap:wrap}.identity small{display:block;width:100%;color:var(--muted)}
+.identity p,.saved p,.guide,.hint,.bench-save p{margin:.25rem 0}.hint{color:var(--muted)}
+.pricing{display:grid;gap:.4rem}.guide{display:flex;align-items:center;gap:.6rem;flex-wrap:wrap}
+.bench-save{position:sticky;bottom:0;z-index:2;display:flex;gap:.55rem;align-items:center;justify-content:flex-end;flex-wrap:wrap;
+  background:var(--panel,#fff);border:1px solid var(--line);border-radius:.45rem;padding:.55rem .7rem;box-shadow:0 -2px 10px #1c302218}
+.bench-save div{margin-right:auto;min-width:0;overflow-wrap:anywhere}.bench-save .primary{min-width:8rem}
+@media(max-width:960px){.bench-columns{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:430px){.bench-context label:not(.check){flex-basis:100%}.bench-save div{flex-basis:100%}.bench-save .primary{flex:1}}
+</style>

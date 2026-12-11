@@ -2,10 +2,10 @@
 import { computed, ref, watch } from 'vue'
 import { labelMedia, stationStates, type IntakeLabelIntent, type Station } from './intakeStation'
 
-const props = defineProps<{ stations: Station[]; catalogId: string; catalogRevision: number }>()
+const props = defineProps<{ stations: Station[]; catalogId: string; catalogRevision: number; preferredStation?: string }>()
 const emit = defineEmits<{ change: [intent: IntakeLabelIntent | null, valid: boolean] }>()
 const mode = ref<'none' | IntakeLabelIntent['mode']>('none')
-const stationId = ref('')
+const stationId = ref(props.preferredStation ?? '')
 const media = ref(false), notes = ref(''), price = ref(''), currency = ref('')
 const printers = computed(() => props.stations.filter(station => station.capabilities.includes('minifig_label') &&
   (station.state === 'offline' || station.state === 'online')))

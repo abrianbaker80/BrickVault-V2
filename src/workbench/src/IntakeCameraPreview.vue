@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
-defineProps<{ stationName: string }>()
+const props = defineProps<{ stationName: string; autoStart?: boolean; framed?: boolean }>()
+const emit = defineEmits<{ preference: [enabled: boolean] }>()
 const video = ref<HTMLVideoElement>()
 const pending = ref(false)
 const active = ref(false)
@@ -87,9 +88,16 @@ async function start() {
 
 function hidden() {
   if (document.visibilityState === 'hidden') stop()
+  else if (props.autoStart) void start()
 }
 
-onMounted(() => document.addEventListener('visibilitychange', hidden))
+function openPreview() { emit('preference', true); void start() }
+function closePreview() { emit('preference', false); stop() }
+onMounted(() => {
+  document.addEventListener('visibilitychange', hidden)
+  if (props.autoStart && document.visibilityState === 'visible') void start()
+})
+watch(() => props.autoStart, allowed => { if (allowed && document.visibilityState === 'visible') void start() })
 onBeforeUnmount(() => {
   document.removeEventListener('visibilitychange', hidden)
   stop()
@@ -99,15 +107,21 @@ defineExpose({ stop, pending })
 
 <template>
   <div class="camera-preview">
-    <p>This preview shows the IPEVO attached to this browser’s computer. Use it here when {{ stationName }} is this laptop.</p>
-    <button v-if="!active && !pending" type="button" @click="start">Preview IPEVO camera</button>
-    <button v-else type="button" @click="stop">Close camera preview</button>
-    <p v-if="pending" role="status">Opening IPEVO preview…</p>
+    <p v-if="!framed">This preview shows the IPEVO attached to this browser’s computer. Use it here when {{ stationName }} is this laptop.</p>
+    <div :class="{ frame: framed }">
+      <video v-show="active" ref="video" autoplay muted playsinline aria-label="Live IPEVO camera preview" />
+      <p v-if="pending" role="status">Opening IPEVO preview…</p>
+      <p v-else-if="framed && !active">Local IPEVO preview is off.</p>
+    </div>
+    <button v-if="!active && !pending" type="button" @click="openPreview">Preview IPEVO camera</button>
+    <button v-else type="button" @click="closePreview">Close camera preview</button>
     <p v-if="issue" role="alert" class="warning">{{ issue }}</p>
-    <video v-show="active" ref="video" autoplay muted playsinline aria-label="Live IPEVO camera preview" />
   </div>
 </template>
 
 <style scoped>
 .camera-preview video{display:block;width:min(100%,32rem);margin:.55rem 0;border-radius:.35rem;background:#161d19}
+.frame{display:grid;place-items:center;min-height:10rem;aspect-ratio:4/3;background:#181f1b;color:#e5eee8;border-radius:.4rem;overflow:hidden}
+.frame video{width:100%;height:100%;object-fit:contain;margin:0;border-radius:0}.frame p{margin:.6rem;text-align:center}
+.frame+button{margin-top:.5rem}
 </style>

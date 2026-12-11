@@ -16,7 +16,7 @@ const props = defineProps<{
   purchase: Purchase; stock: ReceivingWorkspace; workspace: Workspace; workspaceId: string; enabled: boolean; dispatch: Dispatch;
   stations: Station[]; intakeContext: StationContext; intakeReady: boolean
 }>()
-const emit = defineEmits<{ failure: [unknown] }>()
+const emit = defineEmits<{ failure: [unknown]; refreshStations: [] }>()
 type Step = 'receive' | 'putaway' | 'offer'
 const pendingLines = computed(() => props.purchase.deliveries.filter(d => d.intakeQuantity > 0))
 const remaining = computed(() => props.purchase.orderedQuantity - props.purchase.deliveries.reduce((total, delivery) => total + delivery.quantity, 0))
@@ -264,7 +264,7 @@ async function save() {
           <ReceivingIntakeAssist :context="intakeContext" :scope-key="intakeScope" :enabled="enabled && intakeReady && !stale"
             :stations="stations" :catalog="eligible" :catalog-id="identifiedReceipt" :quantity="counted" :remaining="remaining"
             @identify="item => { identity = 'identified'; receiptItem = item }" @count="counted = $event"
-            @evidence="intakeProof = $event" @failure="emit('failure',$event)" />
+            @evidence="intakeProof = $event" @failure="emit('failure',$event)" @refresh-stations="emit('refreshStations')" />
           <IntakeLabelOptions v-if="minifigureReceipt" :key="intakeScope + labelScope + ':' + labelSession"
             :stations="stations" :catalog-id="minifigureReceipt.id" :catalog-revision="minifigureReceipt.revision"
             @change="(intent, valid) => { labelIntent = intent; validLabelIntent = valid }" />
