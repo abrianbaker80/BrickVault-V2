@@ -13,6 +13,14 @@ The connector runs under the signed-in Windows user and makes outbound HTTPS req
 3. Create the named station in Workbench. Run the installed client with `pair --origin <private-https-origin> --ca <public-root-certificate> --camera <camera-identity> --send-captures-to-brickognize --scale <serial-identity> --printer <queue>` and enter the single-use code at the prompt. Only enable `--unitless-grams` on an instrument verified to send grams without a unit suffix. The camera action sends one operator-requested image to Brickognize. The connector keeps no camera image on disk. [Recognition API](https://api.brickognize.com/docs)
 4. Run the installer again with `-StartAtLogon`. The Windows task runs with ordinary user privileges and opens no desktop window. After maintenance or reconnecting a scale, tare it again before counting. Use the Windows scheduled task to stop or start this instance. Revoke its credential in Workbench before moving it to a different station.
 
+## Add Part in Receiving
+
+Choose a purchase and open its receiving step. Under **Camera and counting scale**, select the paired station. Use **Capture item** to request a single image, then check the suggested part and colors against the piece. Choose the matching catalog identity and revision after checking the actual color, condition and variant. If the part is unknown, identify it manually or register the verified variant in Catalog. A camera result never saves stock by itself.
+
+For identical pieces, use a documented reference weight for the selected catalog revision. Tare the empty pan or container, add the pieces, then read the net grams. Confirm the proposed count after inspection. After a disconnect or restart, tare again. Receiving retains the readings and reference weight with the saved delivery. Complete putaway with the selected bin code.
+
+For a minifigure, choose **No label**, **Print when saved** or **Hold when saved**. Direct printing asks you to verify 2? ? 1? inch bag stock. In **Intake stations**, select the target station and release the held labels once the right stock is loaded. When a job is submitted, check the paper and queue before confirming output or requesting another copy. The label is linked to the delivery. A printing error leaves the receipt available with its original label request.
+
 ## Physical checks
 
 Use a fictional saved order. Open its issued packing slip and saved carrier PDF. Select the intended printer, load the matching paper and print one copy at actual size. Record the printed identifier, media size, legibility and a measured length where the sample provides one. If output is uncertain, inspect the printer, its queue and its output tray before deliberately reopening the same saved document. Preserve the original document, postage and stock records.

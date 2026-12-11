@@ -1,5 +1,11 @@
 # Changelog
 
+## M7 workstation and Add Part
+
+- Workbench confirms typed items, bins and totes. A signed-in station can inspect an interrupted shipping print and deliberately reopen the same saved document.
+- Receiving can use a paired camera to suggest the part and colors. A stable scale reading and a sourced grams-per-piece measurement can propose a count for operator confirmation.
+- Saved minifigures can print one bag label or hold it for deliberate release. Workbench tracks spool submission, operator inspection and reprint separately. [Add Part and workstation qualification](docs/verification/m7-workstation.md)
+
 ## M6 pricing and profitability
 
 - Workbench records versioned currency rules, dated price-guide observations, manual prices and locks. An operator can preview selected lots and trace each authorized simulator price change to its publication result.
