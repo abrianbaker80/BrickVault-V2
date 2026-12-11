@@ -128,10 +128,11 @@ class Devices:
             captured = now()
             return {"capturedAt": captured, **camera.recognize(image)}
         if kind in ("scale_tare", "scale_sample"):
-            value = self.scale.measure(kind == "scale_tare")
+            tare_id = job["id"] if kind == "scale_tare" else str(UUID(job["payload"]["tareJobId"]))
+            value = self.scale.measure(kind == "scale_tare", tare_id)
             evidence = {"sampledAt": now()}
             if kind == "scale_sample":
-                evidence.update(grams=float(value), stable=True)
+                evidence.update(grams=float(value), stable=True, tareJobId=tare_id)
             return evidence
         if kind == "minifig_label":
             number = labels.submit(self.settings["printer"], job["id"], job["payload"])
@@ -297,7 +298,11 @@ def pair(args, state):
         settings["printer"] = args.printer
     if not any(settings.get(x) for x in ("camera", "scale", "printer")):
         raise ValueError("Select at least one device.")
-    code = getpass.getpass("Single-use pairing code: ").strip()
+    code = (
+        sys.stdin.readline(128).strip()
+        if args.code_stdin
+        else getpass.getpass("Single-use pairing code: ").strip()
+    )
     result = Server(settings).post(
         "/pair", {"pairingCode": code, "protocolVersion": PROTOCOL, "agentVersion": VERSION}
     )
@@ -336,6 +341,9 @@ def main():
     bind.add_argument("--scale")
     bind.add_argument("--unitless-grams", action="store_true")
     bind.add_argument("--printer")
+    bind.add_argument(
+        "--code-stdin", action="store_true", help="Read the one-time code from a private input pipe."
+    )
     tasks.add_parser("run")
     args = parser.parse_args()
     if args.action == "inventory":

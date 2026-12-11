@@ -78,18 +78,23 @@ def score(value):
     return type(value) in (int, float) and math.isfinite(value) and 0 <= value <= 1
 
 
+def valid_text(value, limit):
+    return (
+        isinstance(value, str)
+        and 0 < len(value.strip().encode("utf-16-le")) <= 2 * limit
+        and value.strip().isprintable()
+    )
+
+
 def colors(result):
     colors = result.get("colors") or []
     valid_colors = [
         row
         for row in colors
-        if isinstance(row, dict)
-        and isinstance(row.get("name"), str)
-        and 0 < len(row["name"]) <= 100
-        and score(row.get("score"))
+        if isinstance(row, dict) and valid_text(row.get("name"), 80) and score(row.get("score"))
     ]
     return [
-        {"name": row["name"], "confidence": row["score"]}
+        {"name": row["name"].strip(), "confidence": round(row["score"], 6)}
         for row in sorted(valid_colors, key=lambda row: row["score"], reverse=True)[:5]
     ]
 
@@ -105,7 +110,7 @@ def candidates(result):
         number, name = row.get("id"), row.get("name")
         if not isinstance(number, str) or not re.fullmatch(r"[A-Za-z0-9._+-]{1,64}", number):
             continue
-        if not isinstance(name, str) or not 0 < len(name.strip()) <= 160:
+        if not valid_text(name, 160):
             continue
         rows.append(
             dict(
@@ -113,7 +118,7 @@ def candidates(result):
                 itemNumber=number,
                 name=name.strip(),
                 colorName=best_color if row["type"] == "part" else None,
-                confidence=row["score"],
+                confidence=round(row["score"], 6),
             )
         )
     return rows

@@ -33,7 +33,7 @@ class DeviceTests(unittest.TestCase):
             self.assertIsNone(scale.reading(bad, False))
         device = scale.CountingScale({"identity": "fixture", "unitlessGrams": False})
         with self.assertRaises(ValueError):
-            device.measure(False)
+            device.measure(False, "first")
 
     def test_camera_retains_alternatives_and_unknown_color(self):
         rows = [
@@ -66,13 +66,15 @@ class DeviceTests(unittest.TestCase):
             patch("serial.Serial", return_value=serial),
             patch.object(scale, "stable_grams", side_effect=[Decimal("3.25"), Decimal("9.00")]),
         ):
-            self.assertEqual(a.measure(True), 0)
-            self.assertEqual(a.measure(False), Decimal("5.75"))
+            self.assertEqual(a.measure(True, "first"), 0)
+            with self.assertRaises(ValueError):
+                a.measure(False, "different tare")
+            self.assertEqual(a.measure(False, "first"), Decimal("5.75"))
             with patch.object(scale, "connected_port", return_value=None):
                 self.assertFalse(a.present())
         self.assertIsNone(a.zero)
         with self.assertRaises(ValueError):
-            a.measure(False)
+            a.measure(False, "first")
 
 
 class JournalTests(unittest.TestCase):

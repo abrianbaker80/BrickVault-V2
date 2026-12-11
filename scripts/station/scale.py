@@ -85,10 +85,10 @@ def stable_grams(device, unitless_grams):
 class CountingScale:
     def __init__(self, settings):
         self.settings = settings
-        self.device = self.zero = None
+        self.device = self.zero = self.tare_job_id = None
 
     def disconnect(self):
-        self.zero = None
+        self.zero = self.tare_job_id = None
         if self.device:
             self.device.close()
             self.device = None
@@ -105,7 +105,7 @@ class CountingScale:
                 self.disconnect()
         return port is not None
 
-    def measure(self, tare):
+    def measure(self, tare, tare_job_id):
         import serial
 
         if tare:
@@ -114,7 +114,7 @@ class CountingScale:
             if not port:
                 raise ValueError("Configured scale unavailable.")
             self.device = serial.Serial(port, 9600, timeout=0.3, write_timeout=0.3)
-        if self.device is None or (not tare and self.zero is None):
+        if self.device is None or (not tare and (self.zero is None or self.tare_job_id != tare_job_id)):
             raise ValueError("Tare the connected scale before sampling.")
         try:
             value = stable_grams(self.device, self.settings["unitlessGrams"])
@@ -123,4 +123,8 @@ class CountingScale:
             raise
         if tare:
             self.zero = value
-        return value - self.zero
+            self.tare_job_id = tare_job_id
+        net = value - self.zero
+        if abs(net) > Decimal(100000):
+            raise ValueError("Weight is outside the supported counting-scale range.")
+        return net
