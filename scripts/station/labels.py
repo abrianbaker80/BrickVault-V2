@@ -10,14 +10,30 @@ class OutputUncertain(Exception):
     """A spool job existed, so a second print requires inspection."""
 
 
+def wrap_label_text(text, font, width):
+    """Wrap ordinary words first. Preserve every character of long catalog IDs."""
+    line = ""
+    for word in text.split():
+        combined = (line + " " + word).strip()
+        if font.getlength(combined) <= width:
+            line = combined
+            continue
+        if line:
+            yield line
+        line = ""
+        for char in word:
+            if line and font.getlength(line + char) > width:
+                yield line
+                line = ""
+            line += char
+    if line:
+        yield line
+
+
 def label_image(payload, size):
     width, height = size
-    image = Image.new("RGB", size, "white")
-    draw = ImageDraw.Draw(image)
     fonts = Path(os.environ["WINDIR"]) / "Fonts"
-    margin = round(width * 0.036)
-    y = margin
-    # Give the exact catalog identifier and condition priority on small media.
+    margin = round(width * 0.032)
     fields = [
         (payload["itemNumber"], 0.14, True),
         (payload["condition"], 0.095, False),
@@ -26,31 +42,32 @@ def label_image(payload, size):
     for key in ("price", "notes"):
         if payload.get(key):
             fields.append((payload[key], 0.085, False))
-    for value, fraction, bold in fields:
-        if not isinstance(value, str) or not value.strip():
-            raise ValueError("Bag label lacks a printable field.")
-        font = ImageFont.truetype(
-            str(fonts / ("arialbd.ttf" if bold else "arial.ttf")), max(9, round(height * fraction))
-        )
-        line = ""
-        available = width - 2 * margin
-        for word in value.split():
-            candidate = (line + " " + word).strip()
-            if draw.textlength(candidate, font=font) <= available:
-                line = candidate
-                continue
-            if line:
-                draw.text((margin, y), line, font=font, fill="black", anchor="lt")
-                y += font.size + 2
-            line = word
-            if draw.textlength(line, font=font) > available:
-                raise ValueError("Label identifier or word exceeds media width.")
-        if line:
-            if y + font.size > height - margin:
-                raise ValueError("Label content exceeds the selected media.")
-            draw.text((margin, y), line, font=font, fill="black", anchor="lt")
-            y += font.size + 3
-    return image
+    if not all(isinstance(value, str) and value.strip() for value, _, _ in fields):
+        raise ValueError("Bag label lacks a printable field.")
+    # Measure the complete label before opening the spool job. Longer names and
+    # notes can use smaller type down to six physical points on this media.
+    for scale in (1, 0.9, 0.8, 0.7, 0.6):
+        y = margin
+        lines = []
+        for value, fraction, bold in fields:
+            font = ImageFont.truetype(
+                str(fonts / ("arialbd.ttf" if bold else "arial.ttf")),
+                max(round(height / 15), round(height * fraction * scale)),
+            )
+            for line in wrap_label_text(value, font, width - 2 * margin):
+                left, top, right, bottom = font.getbbox(line, anchor="lt")
+                if right - left > width - 2 * margin:
+                    raise ValueError("Label includes a glyph wider than the available paper.")
+                lines.append((line, font, margin - left, y - top))
+                y += max(font.size, bottom - top) + 1
+            y += 2
+        if y <= height - margin:
+            image = Image.new("RGB", size, "white")
+            draw = ImageDraw.Draw(image)
+            for line, font, x, y in lines:
+                draw.text((x, y), line, font=font, fill="black", anchor="lt")
+            return image
+    raise ValueError("Label text exceeds the legible capacity of the selected media.")
 
 
 def printer_dc(queue):

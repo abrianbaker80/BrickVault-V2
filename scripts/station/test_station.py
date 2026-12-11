@@ -16,6 +16,25 @@ import scale
 
 
 class DeviceTests(unittest.TestCase):
+    def test_capture_opens_only_selected_external_moniker(self):
+        chosen = {"identity": "selected", "ffmpeg": "fixture.exe"}
+        with (
+            patch.object(camera, "list_cameras", return_value={}),
+            patch.object(camera.subprocess, "run") as run,
+        ):
+            with self.assertRaises(ValueError):
+                camera.capture(chosen)
+            run.assert_not_called()
+        image = b"\xff\xd8example\xff\xd9"
+        with (
+            patch.object(camera, "list_cameras", return_value={"selected": ("Desk camera", "device-path")}),
+            patch.object(camera.subprocess, "run", return_value=Mock(returncode=0, stdout=image)) as run,
+        ):
+            self.assertEqual(camera.capture(chosen), image)
+            command = run.call_args.args[0]
+            self.assertEqual(command[command.index("-i") + 1], "video=@device_pnp_device-path")
+            self.assertEqual(command[command.index("-frames:v") + 1], "1")
+
     def test_scale_discards_partial_and_overlong_reports_and_accepts_cr_or_lf(self):
         serial = Mock(in_waiting=128)
         serial.read.side_effect = [b"3.3g\r\n12g\r", b"12g\n", b"x" * 100 + b"12g\r13g\r\n"]
