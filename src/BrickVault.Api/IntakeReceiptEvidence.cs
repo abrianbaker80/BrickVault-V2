@@ -68,7 +68,7 @@ internal sealed class IntakeReceiptEvidence(NpgsqlDataSource db)
 {
     private static Fault Changed() => new(409, "intake_identity_changed",
         "The catalog identity has changed. Confirm the current variant before using station evidence.");
-    private static Fault InvalidReading() => new(409, "intake_evidence_mismatch",
+    internal static Fault InvalidReading() => new(409, "intake_evidence_mismatch",
         "Review the station reading, selected item and confirmed quantity before receiving.");
     private static Fault WeightChanged() => new(409, "intake_weight_stale",
         "Reload the reference weight for this item before counting or recording another weight.");
@@ -252,11 +252,8 @@ internal sealed class IntakeReceiptEvidence(NpgsqlDataSource db)
         {
             var weight = await Weight(conn, tx, selected.Id, proof.CatalogRevision, ct);
             if (weight is null || weight.Id != count.WeightId) throw WeightChanged();
-            var tare = await intakeStations.ReceiptEvidence<StationTareEvidence>(conn, tx, workspaceId, count.StationId,
-                count.TareJobId, proof.DraftId, IntakeStationContract.Tare, ct);
-            var sample = await intakeStations.ReceiptEvidence<StationScaleEvidence>(conn, tx, workspaceId, count.StationId,
-                count.SampleJobId, proof.DraftId, IntakeStationContract.Sample, ct);
-            if (!sample.Stable || sample.TareJobId != count.TareJobId || sample.SampledAt <= tare.SampledAt || sample.Grams <= 0 ||
+            var (sample, tare) = await intakeStations.ReceiptScaleEvidence(conn, tx, workspaceId, proof.DraftId, count, ct);
+            if (!sample.Stable || sample.SampledAt <= tare.SampledAt || sample.Grams <= 0 ||
                 sample.Grams > weight.GramsPerPiece * 1_000_001 ||
                 decimal.Round(sample.Grams / weight.GramsPerPiece, 0, MidpointRounding.AwayFromZero) != delivery.Quantity)
                 throw InvalidReading();

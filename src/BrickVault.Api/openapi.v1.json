@@ -26759,6 +26759,7 @@
       "IntakeStationSampleJob": {
         "type": "object",
         "additionalProperties": false,
+        "description": "Capture a fresh sample for this intake draft using the selected station’s latest successful tare. A valid tare can be reused across drafts for up to ten minutes.",
         "required": ["commandId", "kind", "draftId"],
         "properties": {
           "commandId": {"type": "string", "format": "uuid"},

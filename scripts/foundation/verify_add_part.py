@@ -7,7 +7,7 @@ from uuid import UUID
 
 from verify_focused import isolated_instance
 from verify_intake_receiving import EVIDENCE, PART, WEIGHTS, camera_reading, emit_device, item, purchase, signed_in
-from verify_intake_stations import Agent, CAMERA, SAMPLE, TARE, enroll, unique_id, utc_now, write
+from verify_intake_stations import Agent, CAMERA, SAMPLE, STATIONS, TARE, enroll, unique_id, utc_now, write
 from verify_pooled_offers import FULL_SET
 
 
@@ -99,9 +99,22 @@ def exercise_atomic_receiving(instance, owner, peer, catalog, guide_station, pre
         "expectedRevision": 1, "reference": "Different public shape", "catalogId": catalog,
         "quantity": 3, "itemCostMinor": None}, expected=409)["code"] == "command_mismatch"
 
-    later = {**request, "commandId": unique_id(), "expectedRevision": 4, "intakeConfirmation": None, "draftPrice": None}
+    agent, station = guide_station
+    retained = request["intakeConfirmation"]["scale"]
+    draft_id = unique_id()
+    next_camera = emit_device(owner, agent, station, draft_id, CAMERA, camera_reading)
+    next_sample = emit_device(owner, agent, station, draft_id, SAMPLE,
+        lambda: {"sampledAt": utc_now(), "grams": 6, "stable": True, "tareJobId": retained["tareJobId"]}, tare=retained["tareJobId"])
+    next_proof = {**request["intakeConfirmation"], "draftId": draft_id,
+        "camera": {"stationId": station, "jobId": next_camera, "candidateIndex": 0},
+        "scale": {**retained, "sampleJobId": next_sample}}
+    later = {**request, "commandId": unique_id(), "expectedRevision": 4, "intakeConfirmation": next_proof, "draftPrice": None}
     saved_later = save(owner, later)
     assert saved_later["offerId"] is None and saved_later["purchaseRevision"] == 6
+    next_trace = owner.call(f"{EVIDENCE}/{saved_later['deliveryId']}")
+    assert next_trace["camera"]["jobId"] == next_camera != evidence["camera"]["jobId"]
+    assert next_trace["scale"]["tareJobId"] == evidence["scale"]["tareJobId"]
+    assert next_trace["scale"]["sampleJobId"] == next_sample != evidence["scale"]["sampleJobId"]
     assert owner.call(receipt_route) == stored and save(owner, request) == stored
     assert instance.sql(f"SELECT count(*) FROM brickvault.offers WHERE purchase_id='{first_purchase}'") == "1"
     # Even an explicitly chosen standalone ID in a missing child slot cannot alter the original result.
@@ -113,7 +126,49 @@ def exercise_atomic_receiving(instance, owner, peer, catalog, guide_station, pre
         "backing": [{"placementId": saved_later["placementId"], "quantity": 1}]})
     assert independent["revision"] == 7
     assert owner.call(f"{ADD_PART}/{later['commandId']}") == saved_later and save(owner, later) == saved_later
+    exercise_tare_invalidation(instance, owner, agent, station, catalog, preferred, retained)
     return offer
+
+
+def exercise_tare_invalidation(instance, owner, agent, station, catalog, preferred, previous):
+    purchase_id = purchase(owner, "Tare invalidation test", 3)
+    request = base_request(catalog, purchase_id, preferred, "INTAKE-MATCH")
+    draft = unique_id()
+    old_tare = previous["tareJobId"]
+    older_sample = emit_device(owner, agent, station, draft, SAMPLE,
+        lambda: {"sampledAt": utc_now(), "grams": 6, "stable": True, "tareJobId": old_tare}, tare=old_tare)
+    current_tare = emit_device(owner, agent, station, unique_id(), TARE, lambda: {"sampledAt": utc_now()})
+    proof = {"draftId": draft, "catalogId": catalog, "catalogRevision": 1, "camera": None,
+        "scale": {**previous, "sampleJobId": older_sample}}
+    assert save(owner, {**request, "intakeConfirmation": proof}, expected=409)["code"] == "station_tare_mismatch"
+
+    fresh_sample = emit_device(owner, agent, station, draft, SAMPLE,
+        lambda: {"sampledAt": utc_now(), "grams": 6, "stable": True, "tareJobId": current_tare}, tare=current_tare)
+    fresh_scale = {**previous, "sampleJobId": fresh_sample, "tareJobId": current_tare}
+    other = Agent(instance)
+    _, other_station = enroll(owner, other, "Fictional unrelated scale station")
+    other.poll(TARE, SAMPLE)
+    queue = {"commandId": unique_id(), "kind": SAMPLE, "draftId": draft, "tareJobId": current_tare}
+    assert owner.call(f"{STATIONS}/{other_station}/jobs", "POST", queue, expected=409)["code"] == "station_tare_mismatch"
+    assert save(owner, {**request, "intakeConfirmation": {**proof, "scale": {**fresh_scale, "stationId": other_station}}},
+        expected=409)["code"] == "station_evidence_unavailable"
+    assert save(owner, {**request, "intakeConfirmation": {**proof, "draftId": unique_id(), "scale": fresh_scale}},
+        expected=409)["code"] == "station_evidence_unavailable"
+
+    # Age the measurement without aging its server receipt, so both sources of freshness are checked.
+    def age(job):
+        instance.sql(f"""
+            UPDATE brickvault.intake_station_jobs SET evidence=jsonb_set(evidence,'{{sampledAt}}',
+                to_jsonb(clock_timestamp()-interval '11 minutes')) WHERE id='{job}';
+            """, role="bv_migrator")
+
+    age(fresh_sample)
+    assert save(owner, {**request, "intakeConfirmation": {**proof, "scale": fresh_scale}},
+        expected=409)["code"] == "station_evidence_unavailable"
+    age(current_tare)
+    agent.poll(TARE, SAMPLE)
+    assert owner.call(f"{STATIONS}/{station}/jobs", "POST", queue, expected=409)["code"] == "station_tare_mismatch"
+    assert instance.sql(f"SELECT revision FROM brickvault.purchases WHERE id='{purchase_id}'") == "1"
 
 
 def exercise_contents_and_label(instance, owner, active_bin):

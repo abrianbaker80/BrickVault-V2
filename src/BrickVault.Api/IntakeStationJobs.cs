@@ -116,7 +116,9 @@ internal sealed partial class IntakeStations
                 throw Conflict("station_queue_full", "Complete or reconcile existing work on the selected station.");
         }
 
-        var sample = request.Kind == Sample ? await SamplePayload(conn, tx, stationId, request.DraftId!.Value, request.TareJobId, ct) : null;
+        var sample = request.Kind == Sample
+            ? new StationSamplePayload((await RequireCurrentTare(conn, tx, stationId, request.TareJobId, ct)).Id)
+            : null;
         var payload = sample is not null ? JsonSerializer.Serialize(sample, Wire.Json) :
             request.ReceiptId is Guid receiptId
                 ? JsonSerializer.Serialize(await LabelPayload(conn, tx, receiptId, stationId, request, labelDetails, ct), Wire.Json)
@@ -143,18 +145,20 @@ internal sealed partial class IntakeStations
             SELECT payload->>'notes',payload->>'price' FROM brickvault.intake_station_jobs WHERE id=$1
             """, row => new StationLabelDetails(TextOrNull(row, 0), TextOrNull(row, 1)), ct, jobId)).Single();
 
-    private static async Task<StationSamplePayload> SamplePayload(NpgsqlConnection conn, NpgsqlTransaction tx,
-        Guid stationId, Guid draftId, Guid? requestedTare, CancellationToken ct)
+    private static async Task<(Guid Id, StationTareEvidence Evidence)> RequireCurrentTare(NpgsqlConnection conn, NpgsqlTransaction tx,
+        Guid stationId, Guid? requestedTare, CancellationToken ct)
     {
-        await using var find = Query(conn, tx, $"""
-            SELECT id FROM ({LatestTare}) latest
-            WHERE draft_id=$2 AND state='succeeded' AND completed_at > clock_timestamp()-$3 AND ($4 IS NULL OR id=$4)
-            """, stationId, draftId, ReceiptLife, Nullable(NpgsqlDbType.Uuid, requestedTare));
-        if (await find.ExecuteScalarAsync(ct) is not Guid tareId) throw TareMismatch();
-        return new StationSamplePayload(tareId);
+        var tare = (await Rows(conn, tx, $"""
+            SELECT id,evidence FROM ({LatestTare}) latest
+            WHERE state='succeeded' AND completed_at > clock_timestamp()-$2 AND ($3 IS NULL OR id=$3)
+                AND (evidence->>'sampledAt')::timestamptz > clock_timestamp()-$2
+            """, row => (Id: row.GetGuid(0), Evidence: JsonSerializer.Deserialize<StationTareEvidence>(row.GetString(1), Wire.Json)),
+            ct, stationId, ReceiptLife, Nullable(NpgsqlDbType.Uuid, requestedTare))).SingleOrDefault();
+        if (tare.Evidence is null) throw TareMismatch();
+        return (tare.Id, tare.Evidence);
     }
 
-    private static Fault TareMismatch() => Conflict("station_tare_mismatch", "Tare the scale again for the selected intake draft before sampling.");
+    private static Fault TareMismatch() => Conflict("station_tare_mismatch", "Tare the scale again on this station and capture a fresh sample.");
 
     public async Task<StationJobView> ChangeHeldLabel(Guid stationId, Guid jobId, StationReleaseRequest? release,
         Guid correlation, CancellationToken ct)
@@ -300,11 +304,15 @@ internal sealed partial class IntakeStations
         if (evidence is not null)
         {
             var observed = EvidenceTime(evidence);
-            var impossibleScaleOrder = evidence is StationScaleEvidence measured &&
-                observed <= await PreviousTareTime(conn, tx, job, measured.TareJobId, ct);
+            var invalidScaleTime = false;
+            if (evidence is StationScaleEvidence measured)
+            {
+                var tareTime = await PreviousTareTime(conn, tx, station.Id, measured.TareJobId, ct);
+                invalidScaleTime = observed <= tareTime || observed - tareTime > ReceiptLife;
+            }
             if (observed.Offset != TimeSpan.Zero || observed.UtcDateTime < job.DispatchedAt!.Value - ClockTolerance ||
                 observed.UtcDateTime > job.ExecuteBefore!.Value + ClockTolerance || observed.UtcDateTime > now + ClockTolerance ||
-                impossibleScaleOrder || (job.Kind != Label && now > job.DispatchedAt.Value + SettleWindow))
+                invalidScaleTime || (job.Kind != Label && now > job.DispatchedAt.Value + SettleWindow))
             {
                 state = "uncertain";
                 encodedEvidence = null;
@@ -321,10 +329,10 @@ internal sealed partial class IntakeStations
     }
 
     private static async Task<DateTimeOffset> PreviousTareTime(NpgsqlConnection conn, NpgsqlTransaction tx,
-        StationJobView sample, Guid tareJobId, CancellationToken ct)
+        Guid stationId, Guid tareJobId, CancellationToken ct)
     {
-        var tare = await StationJob(conn, tx, sample.StationId, tareJobId, ct);
-        if (tare.State == "succeeded" && tare.DraftId == sample.DraftId && tare.Kind == Tare &&
+        var tare = await StationJob(conn, tx, stationId, tareJobId, ct);
+        if (tare.State == "succeeded" && tare.Kind == Tare &&
             tare.Evidence?.Deserialize<StationTareEvidence>(Wire.Json) is { } evidence)
             return evidence.SampledAt;
         throw TareMismatch();
@@ -359,11 +367,23 @@ internal sealed partial class IntakeStations
         return reviewed;
     }
 
+    internal async Task<(StationScaleEvidence Sample, StationTareEvidence Tare)> ReceiptScaleEvidence(NpgsqlConnection conn,
+        NpgsqlTransaction tx, Guid workspaceId, Guid draftId, IntakeScaleConfirmation proof, CancellationToken ct)
+    {
+        var sample = await ReceiptEvidence<StationScaleEvidence>(conn, tx, workspaceId, proof.StationId,
+            proof.SampleJobId, draftId, Sample, ct);
+        if (sample.TareJobId != proof.TareJobId) throw IntakeReceiptEvidence.InvalidReading();
+        // Reading the draft-bound sample locks the authenticated station. A concurrent tare must wait
+        // until receipt attachment completes, then can invalidate the zero for subsequent receipts.
+        var tare = await RequireCurrentTare(conn, tx, proof.StationId, proof.TareJobId, ct);
+        return (sample, tare.Evidence);
+    }
+
     public async Task<T> ReceiptEvidence<T>(NpgsqlConnection conn, NpgsqlTransaction tx, Guid workspaceId, Guid stationId,
         Guid jobId, Guid draftId, string kind, CancellationToken ct) where T : class
     {
         if (workspaceId != settings.WorkspaceId || stationId == Guid.Empty || jobId == Guid.Empty || draftId == Guid.Empty ||
-            kind is not (Camera or Tare or Sample)) throw Invalid();
+            kind is not (Camera or Sample)) throw Invalid();
         var evidence = (await Rows(conn, tx, """
             SELECT j.evidence FROM brickvault.intake_station_jobs j JOIN brickvault.intake_stations s ON s.id=j.station_id
             WHERE s.id=$1 AND s.workspace_id=$2 AND s.epoch=$3 AND s.revoked_at IS NULL
