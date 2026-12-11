@@ -119,6 +119,55 @@ class DeviceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             device.measure(False, "first")
 
+    def test_fast_scale_stream_stabilizes_only_after_the_full_observation_window(self):
+        readings = [b"12.34 g"] * 24
+        timestamps = [0, *(i / 100 for i in range(len(readings)))]
+        with (
+            patch.object(scale, "frames", return_value=iter(readings)),
+            patch.object(scale.time, "monotonic", side_effect=timestamps) as clock,
+        ):
+            self.assertEqual(scale.stable_grams(Mock(), False), Decimal("12.340"))
+            self.assertEqual(clock.call_count, 22)
+
+    def test_fast_scale_stability_recovers_after_a_changing_reading(self):
+        readings = [b"12.55 g"] + [b"12.34 g"] * 29
+        timestamps = [0, 0, *(0.5 + i / 128 for i in range(29))]
+        with (
+            patch.object(scale, "frames", return_value=iter(readings)),
+            patch.object(scale.time, "monotonic", side_effect=timestamps) as clock,
+        ):
+            self.assertEqual(scale.stable_grams(Mock(), False), Decimal("12.340"))
+            self.assertEqual(clock.call_count, 29)
+
+    def test_scale_cannot_join_invalid_or_interrupted_reports_into_a_stable_reading(self):
+        valid = b"12.34 g"
+        cases = {
+            "no complete reports": ([None], []),
+            "fewer than ten": ([valid] * 9, [i / 20 for i in range(9)]),
+            "invalid report divides the window": (
+                [valid] * 8 + [b"US,GS,12.34 g"] + [valid] * 8,
+                [i / 50 for i in range(16)],
+            ),
+            "long gap divides the window": (
+                [valid] * 16,
+                [i / 50 for i in range(8)] + [2 + i / 50 for i in range(8)],
+            ),
+            "unstable measurements": (
+                [valid, b"12.55 g"] * 15,
+                [i / 100 for i in range(30)],
+            ),
+        }
+        for description, (readings, timestamps) in cases.items():
+            with (
+                self.subTest(description),
+                patch.object(scale, "frames", return_value=iter(readings)),
+                patch.object(scale.time, "monotonic", side_effect=[0, *timestamps]),
+            ):
+                with self.assertRaises(scale.NoStableReading) as raised:
+                    scale.stable_grams(Mock(), False)
+                self.assertEqual(raised.exception.reports, sum(frame is not None for frame in readings))
+                self.assertEqual(raised.exception.parsed, len(timestamps))
+
     def test_camera_retains_alternatives_and_unknown_color(self):
         rows = [
             dict(type="part", id="3001", name="Brick", score=0.95),

@@ -15,6 +15,8 @@ GRAMS = {"g": Decimal(1), "kg": Decimal(1000), "oz": Decimal("28.349523125"), "l
 
 class NoStableReading(ValueError):
     def __init__(self, reports, parsed):
+        self.reports = reports
+        self.parsed = parsed
         super().__init__(f"No stable weight after {reports} complete reports and {parsed} usable values.")
 
 
@@ -69,7 +71,7 @@ def frames(device, deadline):
 
 
 def stable_grams(device, unitless_grams):
-    values = deque(maxlen=10)
+    values = deque()
     reports = parsed = 0
     for raw in frames(device, time.monotonic() + 7):
         value = reading(raw, unitless_grams) if raw is not None else None
@@ -82,10 +84,14 @@ def stable_grams(device, unitless_grams):
         if values and timestamp - values[-1][0] > 1:
             values.clear()
         values.append((timestamp, value))
-        if len(values) != values.maxlen:
+        # Keep at least ten readings and enough earlier reports to cover 200 ms.
+        # At high rates the last ten reports alone cannot establish stability.
+        while len(values) > 10 and timestamp - values[1][0] >= 0.2:
+            values.popleft()
+        if len(values) < 10 or timestamp - values[0][0] < 0.2:
             continue
         weights = [entry[1] for entry in values]
-        if values[-1][0] - values[0][0] >= 0.2 and max(weights) - min(weights) <= Decimal("0.1"):
+        if max(weights) - min(weights) <= Decimal("0.1"):
             return (sum(weights) / len(weights)).quantize(Decimal(".001"))
     raise NoStableReading(reports, parsed)
 
