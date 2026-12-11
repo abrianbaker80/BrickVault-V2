@@ -18,7 +18,8 @@ def qualify_add_part_workbench(lab, port, browser, run_tests):
             colorState="known", condition="new", completeness="complete", source="Fictional bench catalog",
             license="operator-owned", mapping="confirmed")
         batch = purchase(owner, "December workbench batch", 14)
-        preferred = bin_with_capacity(owner, "AP-A01", 40)
+        preferred = bin_with_capacity(owner, "AP-OLD", 40)
+        write(owner, "locations", 1, id=preferred, code="AP-A01", name="Renamed fictional Add Part bin")
         bin_with_capacity(owner, "AP-B01", 80)
         owner.call(WEIGHTS, "POST", {"commandId": unique_id(), "expectedRevision": 0, "catalogId": part,
             "catalogRevision": 1, "gramsPerPiece": 3.125, "source": "Fictional bench reference"})

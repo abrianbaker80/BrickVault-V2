@@ -1,29 +1,33 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch } from 'vue'
 import { explain, type Catalog, type Location } from './api'
-import { suggestAddPartBins, type AddPartBins } from './addPart'
+import { suggestAddPartBins, type AddPartBins, type AddPartDestination } from './addPart'
 import { capacityLabel, exceedsCapacity } from './binCapacity'
+import { sameLabel } from './binLabels'
 import { useBinRegistry } from './useBinRegistry'
 
 const props = defineProps<{ workspaceId: string; catalog?: Catalog; quantity?: number; connected: boolean; reset: number }>()
-const emit = defineEmits<{ choice: [bin: Location | undefined]; failure: [unknown] }>()
+const emit = defineEmits<{ choice: [bin: AddPartDestination | undefined]; failure: [unknown] }>()
 const selected = defineModel<string>({ default: '' })
-const bins = useBinRegistry()
 const suggestions = shallowRef<AddPartBins>(), busy = ref(false), error = ref('')
 const filter = ref(''), scan = ref(''), scanField = ref<HTMLInputElement>()
+const scanCode = computed(() => scan.value.trim())
+const bins = useBinRegistry(() => [scanCode.value])
 const active = computed(() => bins.destinations.value)
 const chosen = computed(() => active.value.find(bin => bin.id === selected.value))
 const rows = computed(() => bins.rows.value)
-const scanCode = computed(() => scan.value.trim().toUpperCase())
 const matches = computed(() => {
   const query = filter.value.trim().toUpperCase()
   return active.value.filter(bin => (bin.code + ' ' + bin.name).toUpperCase().includes(query)).slice(0, 10)
 })
-const scanBin = computed(() => active.value.find(bin => bin.code.toUpperCase() === scanCode.value))
+const scanBin = computed(() => active.value.find(bin => bins.matches(bin, scanCode.value)))
+const scanPending = computed(() => !!scanCode.value && bins.pending(scanCode.value))
+const historical = computed(() => !!scanCode.value && scanBin.value?.id === chosen.value?.id && !!chosen.value &&
+  !sameLabel(scanCode.value, chosen.value.code))
 const invalidScan = computed(() => !!scanCode.value && (!scanBin.value || scanBin.value.id !== chosen.value?.id))
 const full = computed(() => !!chosen.value && exceedsCapacity(rows.value.get(chosen.value.id), props.quantity ?? 0))
-const validChoice = computed(() => props.connected && chosen.value && bins.isActive(chosen.value.id) && !full.value && !invalidScan.value
-  ? chosen.value : undefined)
+const validChoice = computed(() => props.connected && chosen.value && bins.isActive(chosen.value.id) && !full.value && !invalidScan.value && !scanPending.value
+  ? { location: chosen.value, confirmedCode: scanCode.value || chosen.value.code } : undefined)
 watch(validChoice, selection => emit('choice', selection), { immediate: true })
 watch(() => props.reset, () => { scan.value = ''; filter.value = '' })
 
@@ -52,9 +56,12 @@ function choose(bin: Location) {
   scan.value = ''
   filter.value = ''
 }
-function confirmScan() {
-  if (!scanBin.value || !bins.isActive(scanBin.value.id)) return
-  selected.value = scanBin.value.id
+async function confirmScan() {
+  const label = scanCode.value
+  if (bins.pending(label)) await bins.resolve(label)
+  const bin = scanBin.value
+  if (scanCode.value === label && bin && bins.isActive(bin.id) && (!chosen.value || chosen.value.id === bin.id))
+    selected.value = bin.id
 }
 defineExpose({ focus: () => scanField.value?.focus() })
 </script>
@@ -85,9 +92,12 @@ defineExpose({ focus: () => scanField.value?.focus() })
     </ul>
     <p v-if="filter && !matches.length">No active bins match.</p>
     <p v-if="chosen" class="capacity">{{ capacityLabel(rows.get(chosen.id)) }}</p>
-    <p v-if="invalidScan" class="warning" role="status">
-      {{ scanBin ? 'Press Enter to choose the scanned bin ' + scanBin.code + '.' : 'The scanned code is not an active bin.' }}
+    <p v-if="scanPending" role="status">Checking the printed bin label…</p>
+    <p v-else-if="invalidScan" class="warning" role="status">
+      {{ scanBin ? (chosen ? 'The scanned code belongs to ' + scanBin.code + '. The chosen bin is ' + chosen.code + '.' :
+        'Press Enter to choose the scanned bin ' + scanBin.code + '.') : 'The scanned code is not an active bin.' }}
     </p>
+    <p v-else-if="historical" role="status">Printed label {{ scanCode }} · Current bin {{ chosen?.code }}</p>
     <p v-if="full" class="warning" role="status">Choose a bin with room for the current quantity.</p>
   </section>
 </template>

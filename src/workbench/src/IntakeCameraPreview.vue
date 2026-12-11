@@ -113,15 +113,19 @@ defineExpose({ stop, pending })
       <p v-if="pending" role="status">Opening IPEVO preview…</p>
       <p v-else-if="framed && !active">Local IPEVO preview is off.</p>
     </div>
-    <button v-if="!active && !pending" type="button" @click="openPreview">Preview IPEVO camera</button>
-    <button v-else type="button" @click="closePreview">Close camera preview</button>
+    <div class="preview-controls">
+      <button v-if="!active && !pending" type="button" @click="openPreview">Preview IPEVO camera</button>
+      <button v-else type="button" @click="closePreview">Close camera preview</button>
+      <slot name="actions" />
+    </div>
     <p v-if="issue" role="alert" class="warning">{{ issue }}</p>
   </div>
 </template>
 
 <style scoped>
 .camera-preview video{display:block;width:min(100%,32rem);margin:.55rem 0;border-radius:.35rem;background:#161d19}
-.frame{display:grid;place-items:center;min-height:10rem;aspect-ratio:4/3;background:#181f1b;color:#e5eee8;border-radius:.4rem;overflow:hidden}
-.frame video{width:100%;height:100%;object-fit:contain;margin:0;border-radius:0}.frame p{margin:.6rem;text-align:center}
-.frame+button{margin-top:.5rem}
+.frame{display:grid;place-items:center;height:clamp(11rem,34vh,19rem);background:#181f1b;color:#e5eee8;border-radius:.4rem;overflow:hidden}
+.frame video{width:100%;height:100%;min-height:0;object-fit:contain;margin:0;border-radius:0}.frame p{margin:.6rem;text-align:center}
+.preview-controls{display:flex;gap:.5rem;flex-wrap:wrap;align-items:center}.frame+.preview-controls{margin-top:.3rem}
+@media(max-width:600px){.frame{height:auto;min-height:10rem;aspect-ratio:4/3}}
 </style>

@@ -18,7 +18,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   identify: [id: string]; suggest: [id: string]; count: [quantity: number]; evidence: [IntakeConfirmation | null];
   narrow: [itemNumber: string, type: string, color: string];
-  registerItem: [seed: CatalogSeed];
+  registerItem: [seed: CatalogSeed]; requestCapture: [];
   failure: [unknown]; refreshStations: []
 }>()
 type DeviceKind = DeviceRequest['kind']
@@ -177,8 +177,7 @@ async function saveWeight() {
 async function run(kind: DeviceKind) {
   const station = chosen.value
   const tareJobId = tare.value?.job.id
-  if (!station || !ready.value || working.value || weightBusy.value || !station.capabilities.includes(kind) ||
-      (kind === 'camera_recognition' && preview.value?.pending) ||
+  if (!station || !ready.value || working.value || (kind !== 'camera_recognition' && weightBusy.value) || !station.capabilities.includes(kind) ||
       (unfinished.value && unfinished.value.kind !== kind)) return
   if (kind === 'scale_sample' && tare.value && Date.now() - Date.parse(tare.value.reading.sampledAt) >= 10 * 60 * 1000) {
     tare.value = undefined
@@ -302,7 +301,9 @@ function confirmCount() {
     weightId: weight.value.id }
   emit('count', proposed.value)
 }
-defineExpose({ capture: () => run('camera_recognition'), confirmSuggested, chooseRecognizedVariant })
+const canCapture = computed(() => !!(ready.value && chosen.value?.capabilities.includes('camera_recognition') &&
+  !working.value && !unfinished.value && !preview.value?.pending))
+defineExpose({ canCapture, capture: () => run('camera_recognition'), confirmSuggested, chooseRecognizedVariant })
 </script>
 
 <template>
@@ -319,12 +320,17 @@ defineExpose({ capture: () => run('camera_recognition'), confirmSuggested, choos
     <button v-if="unfinished && !working" type="button" :disabled="!ready" @click="run(unfinished.kind)">Check pending station reading</button>
     <section v-if="chosen?.capabilities.includes('camera_recognition')" aria-label="Camera identification">
       <IntakeCameraPreview v-if="canPreview" :key="chosen.id" ref="preview" :station-name="chosen.name"
-        :framed="bench" :auto-start="bench && ready && previewEnabled" @preference="previewEnabled = $event" />
+        :framed="bench" :auto-start="bench && ready && previewEnabled" @preference="previewEnabled = $event">
+        <template v-if="bench" #actions>
+          <button type="button" :disabled="!canCapture"
+            aria-keyshortcuts="Control+Shift+C" @click="emit('requestCapture')">Capture item</button>
+        </template>
+      </IntakeCameraPreview>
       <p v-else-if="bench" class="capture-frame" role="status">{{ working ? 'Capturing the part…' : 'Waiting for capture confirmation…' }}</p>
-      <button type="button" :disabled="!ready || working || !!unfinished || preview?.pending"
-        :aria-keyshortcuts="bench ? 'Control+Shift+C' : undefined" @click="run('camera_recognition')">Capture item</button>
+      <button v-if="!bench" type="button" :disabled="!ready || working || !!unfinished || preview?.pending"
+        @click="run('camera_recognition')">Capture item</button>
       <p>Capture item sends one image from the selected station camera to Brickognize.</p>
-      <p v-if="acceptedCamera" role="status">Camera match confirmed · {{ cameraLabel }}
+      <p v-if="acceptedCamera" class="capture-result" role="status">Camera match confirmed<span v-if="!bench"> · {{ cameraLabel }}</span>
         <button type="button" @click="acceptedCamera = undefined; cameraLabel = ''">Use manual identification</button>
       </p>
       <template v-if="camera">
@@ -351,11 +357,6 @@ defineExpose({ capture: () => run('camera_recognition'), confirmSuggested, choos
         <p v-if="weight">{{ weight.gramsPerPiece }} g per piece · {{ weight.source }} · version {{ weight.version }}</p>
         <p v-else-if="weightLoaded">No reference weight for this catalog revision. Record one or count the pieces manually.</p>
         <p v-if="weightIssue" class="warning" role="alert">{{ weightIssue }}</p>
-        <div v-if="weightLoaded" class="intake-weights">
-          <label>Reference grams per piece<input v-model="grams" inputmode="decimal" maxlength="13"></label>
-          <label>Reference weight source<input v-model="source" maxlength="160"></label>
-          <button type="button" :disabled="!enabled || !validWeight || weightBusy || working" @click="saveWeight">Save reference weight</button>
-        </div>
         <div v-if="weight && bench" class="intake-actions">
           <button v-if="!tare" type="button" :disabled="!ready || !canTare || working || weightBusy || !!unfinished" @click="run('scale_tare')">Tare empty scale</button>
           <button v-else type="button" :disabled="!ready || !canSample || working || weightBusy || !!unfinished" @click="run('scale_sample')">Count on scale</button>
@@ -372,6 +373,14 @@ defineExpose({ capture: () => run('camera_recognition'), confirmSuggested, choos
           <button v-if="proposed && !acceptedScale" type="button" :disabled="!enabled || working || weightBusy" @click="confirmCount">Confirm {{ proposed }} inspected pieces</button>
           <button v-if="acceptedScale" type="button" @click="acceptedScale = undefined">Use manual count</button>
         </template>
+        <component :is="bench && weight ? 'details' : 'div'" v-if="weightLoaded" class="reference-weight">
+          <summary v-if="bench && weight">Change reference weight</summary>
+          <div class="intake-weights">
+            <label>Reference grams per piece<input v-model="grams" inputmode="decimal" maxlength="13"></label>
+            <label>Reference weight source<input v-model="source" maxlength="160"></label>
+            <button type="button" :disabled="!enabled || !validWeight || weightBusy || working" @click="saveWeight">Save reference weight</button>
+          </div>
+        </component>
       </template>
     </section>
   </component>
@@ -382,5 +391,8 @@ defineExpose({ capture: () => run('camera_recognition'), confirmSuggested, choos
 .intake-assist summary{cursor:pointer;font-weight:600}.intake-assist section,.intake-assist p,.intake-assist button{margin:.4rem 0}
 .intake-assist label{display:grid;gap:.25rem;max-width:23rem}.intake-actions,.intake-weights{display:flex;flex-wrap:wrap;align-items:end;gap:.55rem}
 .bench{border:0;padding:0}.bench section+section{margin-top:1rem;padding-top:.6rem;border-top:1px solid var(--line)}
-.bench ul{padding-left:1.25rem}.capture-frame{display:grid;place-items:center;aspect-ratio:4/3;background:#181f1b;color:#e5eee8;border-radius:.4rem}
+.bench ul{padding-left:1.25rem}.capture-frame{display:grid;place-items:center;height:clamp(11rem,34vh,19rem);background:#181f1b;color:#e5eee8;border-radius:.4rem}
+.bench .capture-result{display:flex;align-items:center;gap:.4rem .65rem;flex-wrap:wrap}
+.bench .reference-weight{margin-top:.4rem}.bench .reference-weight .intake-weights{margin-top:.4rem}
+@media(max-width:600px){.capture-frame{height:auto;aspect-ratio:4/3}}
 </style>

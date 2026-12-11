@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
-import { explain, type Catalog, type Dispatch, type Location, type ReceivingWorkspace, type Workspace } from './api'
-import { exactReceiptCost, suggestAddPartPrice, unitCostSyntax, type AddPartBody, type AddPartGuide, type AddPartNotice, type CatalogSeed } from './addPart'
+import { explain, type Catalog, type Dispatch, type ReceivingWorkspace, type Workspace } from './api'
+import { exactReceiptCost, suggestAddPartPrice, unitCostSyntax, type AddPartBody, type AddPartDestination, type AddPartGuide, type AddPartNotice, type CatalogSeed } from './addPart'
 import AddPartBins from './AddPartBins.vue'
 import ReceivingIntakeAssist from './ReceivingIntakeAssist.vue'
 import IntakeStationManagement from './IntakeStationManagement.vue'
@@ -64,6 +64,11 @@ const destination = ref<InstanceType<typeof AddPartBins>>()
 const eligible = computed(() => props.workspace.catalog.filter(item => item.integrationEligible))
 const conditionCatalog = computed(() => eligible.value.filter(item => item.condition === preferences.value.condition))
 const candidate = computed(() => conditionCatalog.value.find(item => item.id === catalogId.value && item.itemType === kind.value))
+const identityDetails = computed(() => {
+  const item = candidate.value
+  return item ? [item.variant, item.colorId === null ? item.colorState : 'Color ' + item.colorId, item.condition, item.completeness]
+    .filter(Boolean).join(' · ') : ''
+})
 const catalogBasis = computed(() => candidate.value ? candidate.value.id + ':' + candidate.value.revision : '')
 const identityConfirmed = computed(() => !!catalogBasis.value && confirmedIdentity.value === catalogBasis.value)
 const matches = computed(() => {
@@ -79,18 +84,29 @@ const matches = computed(() => {
 })
 
 const quantity = ref<number | string>()
+const scaleQuantityBasis = ref('')
+function acceptCount(count: number) {
+  quantity.value = count
+  scaleQuantityBasis.value = catalogBasis.value
+}
 const pieces = computed(() => Number.isSafeInteger(Number(quantity.value)) && Number(quantity.value) > 0 ? Number(quantity.value) : undefined)
 const cost = ref(''), draft = ref(false), price = ref(''), priceCurrency = ref('')
 const guide = shallowRef<AddPartGuide>(), guideBusy = ref(false), guideError = ref('')
 const box = ref<Presence>(''), instructions = ref<Presence>('')
 const setContents = computed(() => recordedContents(box.value, instructions.value))
-const selectedBin = ref(''), confirmedBin = shallowRef<Location>()
+const selectedBin = ref(''), confirmedBin = shallowRef<AddPartDestination>()
 const intakeConfirmation = shallowRef<IntakeConfirmation | null>(null)
 const intakeLabel = shallowRef<IntakeLabelIntent | null>(null), labelValid = ref(true)
 const reset = ref(0)
 const nonce = computed(() => JSON.stringify([purchase.value?.id, purchase.value?.revision, reset.value]))
 const message = ref(''), labelMessage = ref(''), saving = ref(false)
 const last = shallowRef<AddPartNotice>()
+const capturePrompt = ref(false), captureAfterCommand = ref('')
+const continueEditing = ref<HTMLButtonElement>(), captureOrigin = shallowRef<HTMLElement>()
+const retainedNumber = ref(''), retainedBin = ref('')
+const substantive = computed(() => !!((filter.value.trim() && filter.value.trim() !== retainedNumber.value) || catalogId.value || quantity.value ||
+  draft.value || box.value || instructions.value || intakeLabel.value ||
+  (selectedBin.value && selectedBin.value !== retainedBin.value)))
 let live = true
 
 function chooseItem(id: string, suggested = false) {
@@ -161,6 +177,10 @@ watch([kind, () => preferences.value.condition], () => {
   cameraColor.value = ''
 })
 watch(catalogBasis, key => {
+  if (scaleQuantityBasis.value && scaleQuantityBasis.value !== key) {
+    quantity.value = undefined
+    scaleQuantityBasis.value = ''
+  }
   if (confirmedIdentity.value !== key) confirmedIdentity.value = ''
   intakeConfirmation.value = null
   intakeLabel.value = null
@@ -191,9 +211,16 @@ watch([catalogBasis, priceCurrency, () => props.ready], (_, __, cleanup) => {
   cleanup(() => { current = false; window.clearTimeout(timer) })
 }, { immediate: true })
 
+watch(() => priceCurrency.value.trim().toUpperCase(), () => { price.value = '' }, { flush: 'sync' })
 function applyPrice() {
-  const recommended = guide.value?.recommendation?.price
+  const recommendation = guide.value?.recommendation
+  const recommended = recommendation?.price
   if (!recommended || recommended.currency !== priceCurrency.value.trim().toUpperCase()) return
+  if (!recommendation?.validUntil || Date.parse(recommendation.validUntil) <= Date.now()) {
+    guide.value = undefined
+    guideError.value = 'The cached price guide expired. Enter a selling price or select the item again.'
+    return
+  }
   const digits = String(recommended.minor).padStart(recommended.scale + 1, '0')
   price.value = recommended.scale ? digits.slice(0, -recommended.scale) + '.' + digits.slice(-recommended.scale) : digits
   draft.value = true
@@ -233,9 +260,12 @@ const missing = computed(() => {
 })
 
 function resetEntry(keep: boolean) {
-  const retainedNumber = keep ? candidate.value?.itemNumber ?? filter.value : ''
+  retainedNumber.value = keep ? candidate.value?.itemNumber ?? filter.value : ''
+  retainedBin.value = keep ? selectedBin.value : ''
+  capturePrompt.value = false
   ++reset.value
   quantity.value = undefined
+  scaleQuantityBasis.value = ''
   confirmedIdentity.value = ''
   identitySuggested.value = false
   cameraColor.value = ''
@@ -246,8 +276,8 @@ function resetEntry(keep: boolean) {
   price.value = ''; draft.value = false
   priceCurrency.value = currency.value
   catalogId.value = ''
-  filter.value = retainedNumber
-  if (!keep) selectedBin.value = ''
+  filter.value = retainedNumber.value
+  selectedBin.value = retainedBin.value
   message.value = ''
   void nextTick(() => searchField.value?.focus())
 }
@@ -256,10 +286,33 @@ watch(() => props.saved, saved => {
   if (!saved || last.value?.receipt.commandId === saved.receipt.commandId) return
   last.value = saved
   preferences.value.recent = [saved.catalogId, ...preferences.value.recent.filter(id => id !== saved.catalogId)].slice(0, 8)
-  resetEntry(preferences.value.keep && kind.value === 'part')
+  resetEntry(captureAfterCommand.value !== saved.receipt.commandId && preferences.value.keep && kind.value === 'part')
 }, { immediate: true })
 
-async function save() {
+watch([() => props.saved, () => props.enabled, captureAfterCommand], async ([saved, enabled, requested]) => {
+  if (!requested || !enabled || saved?.receipt.commandId !== requested) return
+  captureAfterCommand.value = ''
+  await nextTick()
+  if (live) void intake.value?.capture()
+})
+function requestCapture() {
+  if (!intake.value?.canCapture || capturePrompt.value) return
+  if (!substantive.value) return void intake.value.capture()
+  captureOrigin.value = document.activeElement instanceof HTMLElement ? document.activeElement : undefined
+  capturePrompt.value = true
+  void nextTick(() => continueEditing.value?.focus())
+}
+function closeCapturePrompt() {
+  capturePrompt.value = false
+  captureOrigin.value?.focus()
+}
+async function discardAndCapture() {
+  captureAfterCommand.value = ''
+  resetEntry(false)
+  await nextTick()
+  if (live) void intake.value?.capture()
+}
+async function save(andCapture = false) {
   const selected = candidate.value, batch = purchase.value, bin = confirmedBin.value
   if (missing.value || !selected || !batch || !bin || !pieces.value) return
   const label = intakeLabel.value
@@ -268,11 +321,13 @@ async function save() {
   if ((confirmation && (confirmation.catalogId !== selected.id || confirmation.catalogRevision !== selected.revision)) ||
       (label && (label.catalogId !== selected.id || label.catalogRevision !== selected.revision))) return
   const body: AddPartBody = { commandId: crypto.randomUUID(), purchaseId: batch.id, expectedRevision: batch.revision,
-    catalogId: selected.id, catalogRevision: selected.revision, locationId: bin.id, confirmedLocationCode: bin.code, quantity: pieces.value,
+    catalogId: selected.id, catalogRevision: selected.revision, locationId: bin.location.id, confirmedLocationCode: bin.confirmedCode, quantity: pieces.value,
     itemCostMinor: amounts.value.cost, ...(amounts.value.cost !== null ? { amountScaleVersion: 1 } : {}),
     ...(kind.value === 'set' && setContents.value ? { setContents: setContents.value } : {}),
     ...(amounts.value.draft ? { draftPrice: amounts.value.draft } : {}),
     ...(confirmation ? { intakeConfirmation: confirmation } : {}), ...(label ? { intakeLabel: label } : {}) }
+  capturePrompt.value = false
+  captureAfterCommand.value = andCapture ? body.commandId : ''
   saving.value = true
   message.value = ''
   labelMessage.value = ''
@@ -295,8 +350,9 @@ async function save() {
 }
 
 function keyboard(event: KeyboardEvent) {
-  if (props.catalogOpen || !event.ctrlKey || event.altKey || event.metaKey || event.repeat) return
-  if (event.shiftKey && event.key.toLowerCase() === 'c') { event.preventDefault(); void intake.value?.capture() }
+  if (capturePrompt.value && event.key === 'Escape') { event.preventDefault(); closeCapturePrompt(); return }
+  if (props.catalogOpen || capturePrompt.value || !event.ctrlKey || event.altKey || event.metaKey || event.repeat) return
+  if (event.shiftKey && event.key.toLowerCase() === 'c') { event.preventDefault(); requestCapture() }
   else if (!event.shiftKey && event.key.toLowerCase() === 'k') { event.preventDefault(); searchField.value?.focus() }
   else if (!event.shiftKey && event.key === 'Enter') { event.preventDefault(); void save() }
 }
@@ -325,11 +381,19 @@ onBeforeUnmount(() => {
       <div class="bench-camera">
         <section class="panel pane" aria-label="Capture bench">
           <h2>Capture and count</h2>
+          <div v-if="capturePrompt" class="capture-prompt" role="group" aria-label="Capture with unsaved changes">
+            <p>Save or discard this part before starting another capture.</p>
+            <div>
+              <button type="button" :disabled="!!missing" @click="save(true)">Save and capture</button>
+              <button type="button" @click="discardAndCapture">Discard and capture</button>
+              <button ref="continueEditing" type="button" @click="closeCapturePrompt">Continue editing</button>
+            </div>
+          </div>
           <ReceivingIntakeAssist ref="intake" v-model:station-id="preferences.station" v-model:preview-enabled="preferences.preview" bench
             :context="context" :scope-key="nonce" :enabled="ready && stationRead && enabled" :stations="stations" :catalog="conditionCatalog"
             :catalog-id="candidate?.id ?? ''" :quantity="pieces" :remaining="remainingQuantity" @suggest="id => chooseItem(id, true)"
-            @identify="id => chooseItem(id)" @narrow="narrow"
-            @count="quantity = $event" @evidence="intakeConfirmation = $event" @failure="emit('failure',$event)"
+            @identify="id => chooseItem(id)" @narrow="narrow" @request-capture="requestCapture"
+            @count="acceptCount" @evidence="intakeConfirmation = $event" @failure="emit('failure',$event)"
             @refresh-stations="refreshStations" @register-item="registerItem" />
         </section>
         <IntakeStationManagement :context="context" :ready="ready && stationRead" :stations="stations"
@@ -370,7 +434,7 @@ onBeforeUnmount(() => {
           <p v-if="filter && !matches.length && !candidate">No eligible catalog variants match.</p>
           <button v-if="filter && !candidate" type="button" class="register-variant" :disabled="!enabled" @click="registerItem()">Register catalog variant</button>
           <div v-if="candidate" class="identity">
-            <div><strong>{{ candidate.itemNumber }}</strong><span>{{ candidate.name }}</span><small>{{ itemLabel(workspace.catalog, candidate.id) }}</small></div>
+            <div><strong>{{ candidate.itemNumber }}</strong><span>{{ candidate.name }}</span><small>{{ identityDetails }}</small></div>
             <p v-if="identitySuggested">Camera suggestion · confirm the physical variant.</p>
             <label v-if="identitySuggested" class="check"><input type="checkbox" :checked="identityConfirmed" @change="verifyIdentity">
               I verified this item, color and condition.
@@ -384,7 +448,7 @@ onBeforeUnmount(() => {
           <h2>Count and pricing</h2>
           <div class="fields">
             <label>Quantity<input v-model="quantity" ref="quantityField" type="number" min="1" :max="remainingQuantity || undefined"
-              step="1" inputmode="numeric" @keydown.enter.exact.prevent="destination?.focus()"></label>
+              step="1" inputmode="numeric" @input="scaleQuantityBasis = ''" @keydown.enter.exact.prevent="destination?.focus()"></label>
             <label>Cost per piece{{ currency ? ' (' + currency + ')' : '' }}<input :value="cost" inputmode="decimal" maxlength="21" placeholder="Unknown"
               @input="editCost(($event.target as HTMLInputElement).value)"></label>
           </div>
@@ -414,11 +478,11 @@ onBeforeUnmount(() => {
       </div>
     </div>
     <div class="bench-save" aria-label="Add Part actions" role="group">
-      <div><p v-if="missing" class="hint">{{ missing }}</p><p v-else>{{ purchase?.reference }} · {{ confirmedBin?.code }}</p>
+      <div><p v-if="missing" class="hint">{{ missing }}</p><p v-else>{{ purchase?.reference }} · {{ confirmedBin?.location.code }}</p>
         <p v-if="message" role="alert" class="warning">{{ message }}</p></div>
       <button type="button" :disabled="saving" @click="resetEntry(false)">Clear part</button>
-      <button class="primary" type="button" :disabled="!!missing" aria-keyshortcuts="Control+Enter" @click="save">
-        {{ saving ? 'Saving…' : pieces && confirmedBin ? 'Save ' + pieces + ' to ' + confirmedBin.code : 'Save part' }}
+      <button class="primary" type="button" :disabled="!!missing" aria-keyshortcuts="Control+Enter" @click="save()">
+        {{ saving ? 'Saving…' : pieces && confirmedBin ? 'Save ' + pieces + ' to ' + confirmedBin.location.code : 'Save part' }}
       </button>
     </div>
   </div>
@@ -426,10 +490,13 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .add-part{display:grid;gap:.85rem;min-width:0}.bench-context,.pane{padding:.8rem 1rem}
-.bench-context{display:flex;align-items:end;gap:.7rem 1rem;flex-wrap:wrap}.bench-context a{align-self:center}
+.bench-context{display:flex;align-items:end;gap:.7rem 1rem;flex-wrap:wrap}.bench-context a{align-self:center}.add-part a{color:#355340;text-underline-offset:2px}
 .bench-context label:not(.check),.fields label{display:grid;gap:.22rem;min-width:0}.bench-context label{max-width:100%}.bench-context select{max-width:100%}
 .bench-columns{display:grid;grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr);gap:.85rem;align-items:start}
 .bench-camera,.bench-entry,.entry{display:grid;gap:.75rem;min-width:0}.pane{overflow-wrap:anywhere}
+.bench-camera{position:sticky;top:.6rem}
+.capture-prompt{background:#f4efe2;border:1px solid var(--line);border-radius:.4rem;padding:.55rem .65rem;margin-bottom:.55rem}
+.capture-prompt p{margin:0 0 .4rem}.capture-prompt div{display:flex;flex-wrap:wrap;gap:.4rem}
 .bench-preferences summary{cursor:pointer;font-weight:600}.bench-preferences button{margin-top:.5rem}
 .pane h2{font-size:1rem;margin:0 0 .3rem}.fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr));gap:.55rem}
 .fields input,.fields select{min-width:0;width:100%}
@@ -445,6 +512,6 @@ onBeforeUnmount(() => {
 .bench-save{position:sticky;bottom:0;z-index:2;display:flex;gap:.55rem;align-items:center;justify-content:flex-end;flex-wrap:wrap;
   background:var(--panel,#fff);border:1px solid var(--line);border-radius:.45rem;padding:.55rem .7rem;box-shadow:0 -2px 10px #1c302218}
 .bench-save div{margin-right:auto;min-width:0;overflow-wrap:anywhere}.bench-save .primary{min-width:8rem}
-@media(max-width:960px){.bench-columns{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:960px){.bench-columns{grid-template-columns:minmax(0,1fr)}.bench-camera{position:static}}
 @media(max-width:430px){.bench-context label:not(.check){flex-basis:100%}.bench-save div{flex-basis:100%}.bench-save .primary{flex:1}}
 </style>
