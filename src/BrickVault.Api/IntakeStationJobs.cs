@@ -67,12 +67,17 @@ internal sealed partial class IntakeStations
 
     public async Task<StationJobView> Queue(Guid stationId, StationJobRequest request, Guid correlation, CancellationToken ct)
     {
+        var hasLabelDetails = request.LabelNotes is not null || request.LabelPrice is not null || request.LabelCurrency is not null;
         if (request.CommandId == Guid.Empty || !Kind(request.Kind) || request.ReceiptId == Guid.Empty ||
             request.DraftId == Guid.Empty || request.ReplacesJobId == Guid.Empty || request.ReplacesJobId == request.CommandId ||
+            request.TareJobId == Guid.Empty || (request.Kind != Sample && request.TareJobId is not null) ||
             (request.Kind == Label
-                ? request.ReceiptId is null || request.DraftId is not null || request.Mode is not ("direct" or "queued")
-                : request.DraftId is null || request.ReceiptId is not null || request.ReplacesJobId is not null || request.Mode is not null))
+                ? request.ReceiptId is null || request.DraftId is not null || request.Mode is not ("direct" or "queued") ||
+                    (request.ReplacesJobId is not null && hasLabelDetails)
+                : request.DraftId is null || request.ReceiptId is not null || request.ReplacesJobId is not null || request.Mode is not null || hasLabelDetails) ||
+            (request.Mode == "direct" ? request.ConfirmedMedia != LabelMedia : request.ConfirmedMedia is not null))
             throw Invalid();
+        var labelDetails = CheckLabelDetails(request.LabelNotes, request.LabelPrice, request.LabelCurrency);
 
         await using var conn = await db.OpenConnectionAsync(ct);
         await using var tx = await conn.BeginTransactionAsync(ct);
@@ -82,8 +87,11 @@ internal sealed partial class IntakeStations
         if (await ReadJob(conn, tx, request.CommandId, ct) is { } replay)
         {
             if (replay.StationId != stationId || replay.Kind != request.Kind || replay.DraftId != request.DraftId ||
-                replay.ReceiptId != request.ReceiptId || replay.Mode != request.Mode || replay.ReplacesJobId != request.ReplacesJobId)
+                replay.ReceiptId != request.ReceiptId || replay.Mode != request.Mode || replay.ReplacesJobId != request.ReplacesJobId ||
+                (request.TareJobId is Guid pinnedTare && replay.TareJobId != pinnedTare))
                 throw CommandConflict();
+            if (replay.Kind == Label && replay.ReplacesJobId is null &&
+                labelDetails != await SavedLabelDetails(conn, tx, replay.Id, ct)) throw CommandConflict();
             await tx.CommitAsync(ct);
             return replay;
         }
@@ -108,17 +116,20 @@ internal sealed partial class IntakeStations
                 throw Conflict("station_queue_full", "Complete or reconcile existing work on the selected station.");
         }
 
-        var payload = request.ReceiptId is Guid receiptId
-            ? JsonSerializer.Serialize(await LabelPayload(conn, tx, receiptId, request.ReplacesJobId, ct), Wire.Json)
-            : "{}";
+        var sample = request.Kind == Sample ? await SamplePayload(conn, tx, stationId, request.DraftId!.Value, request.TareJobId, ct) : null;
+        var payload = sample is not null ? JsonSerializer.Serialize(sample, Wire.Json) :
+            request.ReceiptId is Guid receiptId
+                ? JsonSerializer.Serialize(await LabelPayload(conn, tx, receiptId, request.ReplacesJobId, labelDetails, ct), Wire.Json)
+                : "{}";
         var job = (await Rows(conn, tx, $"""
-            INSERT INTO brickvault.intake_station_jobs(id,station_id,kind,draft_id,receipt_id,mode,replaces_job_id,payload,state,queued_until)
+            INSERT INTO brickvault.intake_station_jobs(id,station_id,kind,draft_id,receipt_id,mode,replaces_job_id,payload,state,queued_until,tare_job_id)
             VALUES($1,$2,$3,$4,$5,$6,$7,$8,CASE WHEN $6='queued' THEN 'held' ELSE 'queued' END,
-                CASE WHEN $6='queued' THEN NULL ELSE clock_timestamp()+$9 END)
+                CASE WHEN $6='queued' THEN NULL ELSE clock_timestamp()+$9 END,$10)
             ON CONFLICT (id) DO NOTHING RETURNING {JobColumns}
             """, ReadJob, ct, request.CommandId, stationId, request.Kind, Nullable(NpgsqlDbType.Uuid, request.DraftId),
             Nullable(NpgsqlDbType.Uuid, request.ReceiptId), Nullable(NpgsqlDbType.Text, request.Mode),
-            Nullable(NpgsqlDbType.Uuid, request.ReplacesJobId), Nullable(NpgsqlDbType.Jsonb, payload), QueueLife)).SingleOrDefault()
+            Nullable(NpgsqlDbType.Uuid, request.ReplacesJobId), Nullable(NpgsqlDbType.Jsonb, payload), QueueLife,
+            Nullable(NpgsqlDbType.Uuid, sample?.TareJobId))).SingleOrDefault()
             ?? throw CommandConflict();
         await Event(conn, tx, stationId, job.Id, job.State, "operator", correlation, ct);
         await tx.CommitAsync(ct);
@@ -127,11 +138,29 @@ internal sealed partial class IntakeStations
 
     private static Fault CommandConflict() => Conflict("station_command_reused", "That command identifier already belongs to different station work.");
 
+    private static async Task<StationLabelDetails> SavedLabelDetails(NpgsqlConnection conn, NpgsqlTransaction tx,
+        Guid jobId, CancellationToken ct) => (await Rows(conn, tx, """
+            SELECT payload->>'notes',payload->>'price' FROM brickvault.intake_station_jobs WHERE id=$1
+            """, row => new StationLabelDetails(TextOrNull(row, 0), TextOrNull(row, 1)), ct, jobId)).Single();
+
+    private static async Task<StationSamplePayload> SamplePayload(NpgsqlConnection conn, NpgsqlTransaction tx,
+        Guid stationId, Guid draftId, Guid? requestedTare, CancellationToken ct)
+    {
+        await using var find = Query(conn, tx, $"""
+            SELECT id FROM ({LatestTare}) latest
+            WHERE draft_id=$2 AND state='succeeded' AND completed_at > clock_timestamp()-$3 AND ($4 IS NULL OR id=$4)
+            """, stationId, draftId, ReceiptLife, Nullable(NpgsqlDbType.Uuid, requestedTare));
+        if (await find.ExecuteScalarAsync(ct) is not Guid tareId) throw TareMismatch();
+        return new StationSamplePayload(tareId);
+    }
+
+    private static Fault TareMismatch() => Conflict("station_tare_mismatch", "Tare the scale again for the selected intake draft before sampling.");
+
     public async Task<StationJobView> ChangeHeldLabel(Guid stationId, Guid jobId, StationReleaseRequest? release,
         Guid correlation, CancellationToken ct)
     {
         var releasing = release is not null;
-        if (releasing && release!.ConfirmedMedia != "2.25x1.25-inch") throw Invalid();
+        if (releasing && release!.ConfirmedMedia != LabelMedia) throw Invalid();
         await using var conn = await db.OpenConnectionAsync(ct);
         await using var tx = await conn.BeginTransactionAsync(ct);
         await Migration.CheckWithin(conn, tx, ct);
@@ -163,7 +192,7 @@ internal sealed partial class IntakeStations
         "Refresh the label queue. A claimed attempt requires physical review.");
 
     private static async Task<StationLabelPayload> LabelPayload(NpgsqlConnection conn, NpgsqlTransaction tx,
-        Guid receiptId, Guid? replacesJobId, CancellationToken ct)
+        Guid receiptId, Guid? replacesJobId, StationLabelDetails details, CancellationToken ct)
     {
         // Serialize label attempts across stations for one saved delivery. No delivery row needs to change.
         await using (var receiptLock = Query(conn, tx, "SELECT pg_advisory_xact_lock(471144,hashtext($1::text))", receiptId))
@@ -185,7 +214,8 @@ internal sealed partial class IntakeStations
             JOIN brickvault.commands journal ON journal.command_id=d.command_id AND journal.kind='delivery' AND journal.entity_id=d.id
             JOIN brickvault.catalog c ON c.id=d.catalog_id AND c.revision=d.catalog_revision AND c.item_type='minifigure'
             WHERE d.id=$1
-            """, row => new StationLabelPayload(row.GetGuid(0), row.GetString(1), row.GetString(2), row.GetString(3), row.GetInt32(4)),
+            """, row => new StationLabelPayload(row.GetGuid(0), row.GetString(1), row.GetString(2), row.GetString(3), row.GetInt32(4),
+                details.Notes, details.Price),
             ct, receiptId)).SingleOrDefault() ?? throw Conflict("label_receipt_ineligible",
             "Select a saved minifigure delivery with a recorded catalog identity.");
     }
@@ -240,6 +270,7 @@ internal sealed partial class IntakeStations
         if (!proof.Exists) throw Credential();
 
         var evidence = ReadEvidence(job.Kind, request);
+        if (evidence is StationScaleEvidence sample && sample.TareJobId != job.TareJobId) throw TareMismatch();
         var encodedEvidence = evidence is null ? null : JsonSerializer.Serialize(evidence, evidence.GetType(), Wire.Json);
         var digest = SHA256.HashData(Encoding.UTF8.GetBytes($"{request.Outcome}\n{encodedEvidence}"));
         if (proof.Accepted is not null)
@@ -255,9 +286,11 @@ internal sealed partial class IntakeStations
         if (evidence is not null)
         {
             var observed = EvidenceTime(evidence);
+            var impossibleScaleOrder = evidence is StationScaleEvidence measured &&
+                observed <= await PreviousTareTime(conn, tx, job, measured.TareJobId, ct);
             if (observed.Offset != TimeSpan.Zero || observed.UtcDateTime < job.DispatchedAt!.Value - ClockTolerance ||
                 observed.UtcDateTime > job.ExecuteBefore!.Value + ClockTolerance || observed.UtcDateTime > now + ClockTolerance ||
-                (job.Kind != Label && now > job.DispatchedAt.Value + SettleWindow))
+                impossibleScaleOrder || (job.Kind != Label && now > job.DispatchedAt.Value + SettleWindow))
             {
                 state = "uncertain";
                 encodedEvidence = null;
@@ -271,6 +304,16 @@ internal sealed partial class IntakeStations
         await Event(conn, tx, station.Id, job.Id, state, "station", correlation, ct);
         await tx.CommitAsync(ct);
         return settled;
+    }
+
+    private static async Task<DateTimeOffset> PreviousTareTime(NpgsqlConnection conn, NpgsqlTransaction tx,
+        StationJobView sample, Guid tareJobId, CancellationToken ct)
+    {
+        var tare = await StationJob(conn, tx, sample.StationId, tareJobId, ct);
+        if (tare.State == "succeeded" && tare.DraftId == sample.DraftId && tare.Kind == Tare &&
+            tare.Evidence?.Deserialize<StationTareEvidence>(Wire.Json) is { } evidence)
+            return evidence.SampledAt;
+        throw TareMismatch();
     }
 
     private static Fault Settled() => Conflict("station_result_conflict", "The station job already has a different recorded outcome.");

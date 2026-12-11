@@ -28,6 +28,7 @@ CREATE TABLE brickvault.intake_station_jobs (
     station_id uuid NOT NULL REFERENCES brickvault.intake_stations(id),
     kind text NOT NULL CHECK (kind IN ('camera_recognition','scale_tare','scale_sample','minifig_label')),
     draft_id uuid,
+    tare_job_id uuid,
     receipt_id uuid REFERENCES brickvault.deliveries(id),
     mode text CHECK (mode IN ('direct','queued')),
     replaces_job_id uuid UNIQUE REFERENCES brickvault.intake_station_jobs(id),
@@ -45,8 +46,10 @@ CREATE TABLE brickvault.intake_station_jobs (
     released_at timestamptz,
     completed_at timestamptz,
     UNIQUE (station_id,id),
+    FOREIGN KEY (station_id,tare_job_id) REFERENCES brickvault.intake_station_jobs(station_id,id),
     CHECK ((kind = 'minifig_label') = (receipt_id IS NOT NULL)),
     CHECK ((kind <> 'minifig_label') = (draft_id IS NOT NULL)),
+    CHECK ((kind = 'scale_sample') = (tare_job_id IS NOT NULL) AND tare_job_id IS DISTINCT FROM id),
     CHECK ((kind = 'minifig_label') = (mode IS NOT NULL)),
     CHECK (replaces_job_id IS NULL OR (kind = 'minifig_label' AND replaces_job_id <> id)),
     CHECK ((mode IS NOT DISTINCT FROM 'queued') = (queued_until IS NULL)),
@@ -72,6 +75,8 @@ CREATE UNIQUE INDEX intake_station_jobs_initial_label ON brickvault.intake_stati
     WHERE receipt_id IS NOT NULL AND replaces_job_id IS NULL;
 CREATE INDEX intake_station_jobs_receipt ON brickvault.intake_station_jobs(receipt_id,created_at DESC,id)
     WHERE receipt_id IS NOT NULL;
+CREATE INDEX intake_station_jobs_tare ON brickvault.intake_station_jobs(station_id,dispatched_at DESC NULLS FIRST,created_at DESC,id DESC)
+    WHERE kind = 'scale_tare';
 
 CREATE TABLE brickvault.intake_station_events (
     id uuid PRIMARY KEY,

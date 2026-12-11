@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 
 namespace BrickVault.Api;
@@ -9,6 +10,7 @@ internal static class IntakeStationContract
     internal const string Tare = "scale_tare";
     internal const string Sample = "scale_sample";
     internal const string Label = "minifig_label";
+    internal const string LabelMedia = "2.25x1.25-inch";
 
     internal static bool Kind(string? value) => value is Camera or Tare or Sample or Label;
 
@@ -29,6 +31,17 @@ internal static class IntakeStationContract
 
     internal static bool Token(string? value) => value is {Length: 43} &&
         value.All(ch => char.IsAsciiLetterOrDigit(ch) || ch is '-' or '_');
+
+    internal static StationLabelDetails CheckLabelDetails(string? notes, decimal? price, string? currency)
+    {
+        if ((notes is not null && !Text(notes, 80)) || (price is null) != (currency is null)) throw Invalid();
+        if (price is not decimal amount) return new StationLabelDetails(notes, null);
+        if (amount is < 0 or > 1_000_000m || currency is not { Length: 3 } || !currency.All(ch => ch is >= 'A' and <= 'Z'))
+            throw Invalid();
+        var digits = OfferPriceScale.Digits(currency);
+        if (decimal.Round(amount, digits) != amount) throw Invalid();
+        return new StationLabelDetails(notes, $"{currency} {amount.ToString($"F{digits}", CultureInfo.InvariantCulture)}");
+    }
 
     internal static object? ReadEvidence(string kind, StationResultRequest request)
     {
@@ -54,7 +67,7 @@ internal static class IntakeStationContract
                         Text(c.Name, 80) && c.Confidence is null or >= 0 and <= 1)) => camera,
             Tare when evidence.Deserialize<StationTareEvidence>(Wire.Json) is { } tare => tare,
             Sample when evidence.Deserialize<StationScaleEvidence>(Wire.Json) is { } scale &&
-                scale.Grams is >= -100000 and <= 100000 => scale,
+                scale.TareJobId != Guid.Empty && scale.Grams is >= -100000 and <= 100000 => scale,
             Label when evidence.Deserialize<StationLabelEvidence>(Wire.Json) is { } label && Text(label.SpoolJobId, 80) => label,
             _ => throw Invalid()
         };
@@ -88,9 +101,14 @@ internal sealed record StationJobRequest
     public required Guid CommandId { get; init; }
     public required string Kind { get; init; }
     public Guid? DraftId { get; init; }
+    public Guid? TareJobId { get; init; }
     public Guid? ReceiptId { get; init; }
     public string? Mode { get; init; }
     public Guid? ReplacesJobId { get; init; }
+    public string? ConfirmedMedia { get; init; }
+    public string? LabelNotes { get; init; }
+    public decimal? LabelPrice { get; init; }
+    public string? LabelCurrency { get; init; }
 }
 internal sealed record StationResultRequest
 {
@@ -112,8 +130,11 @@ internal sealed record StationPairing(Guid StationId, Guid WorkspaceId, string A
 internal sealed record StationDispatch(Guid Id, string Kind, string DispatchToken, DateTime ExecuteBefore, JsonElement Payload);
 internal sealed record StationJobView(Guid Id, Guid StationId, string Kind, string State, Guid? DraftId, Guid? ReceiptId, string? Mode,
     Guid? ReplacesJobId, DateTime CreatedAt, DateTime? ReleasedAt, DateTime? DispatchedAt, DateTime? ExecuteBefore, DateTime? CompletedAt,
-    JsonElement? Evidence, string? ReviewNote);
-internal sealed record StationLabelPayload(Guid ReceiptId, string ItemNumber, string ItemName, string Condition, int Quantity);
+    JsonElement? Evidence, string? ReviewNote, Guid? TareJobId);
+internal sealed record StationLabelPayload(Guid ReceiptId, string ItemNumber, string ItemName, string Condition, int Quantity,
+    string? Notes = null, string? Price = null);
+internal sealed record StationLabelDetails(string? Notes, string? Price);
+internal sealed record StationSamplePayload(Guid TareJobId);
 internal sealed record StationCameraCandidate
 {
     public required string ItemType { get; init; }
@@ -136,6 +157,7 @@ internal sealed record StationCameraColor
 internal sealed record StationTareEvidence { public required DateTimeOffset SampledAt { get; init; } }
 internal sealed record StationScaleEvidence
 {
+    public required Guid TareJobId { get; init; }
     public required DateTimeOffset SampledAt { get; init; }
     public required decimal Grams { get; init; }
     public required bool Stable { get; init; }

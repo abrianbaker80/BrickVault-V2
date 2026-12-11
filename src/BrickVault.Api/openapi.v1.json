@@ -8508,6 +8508,7 @@
               "schema": {
                 "oneOf": [
                   {"$ref": "#/components/schemas/IntakeStationDeviceJob"},
+                  {"$ref": "#/components/schemas/IntakeStationSampleJob"},
                   {"$ref": "#/components/schemas/IntakeStationLabelJob"}
                 ]
               }
@@ -25710,6 +25711,7 @@
           "payload": {
             "oneOf": [
               {"type": "object", "additionalProperties": false, "required": [], "properties": {}},
+              {"$ref": "#/components/schemas/IntakeStationSamplePayload"},
               {"$ref": "#/components/schemas/IntakeStationLabelPayload"}
             ]
           }
@@ -25724,7 +25726,9 @@
           "itemNumber": {"type": "string", "minLength": 1, "maxLength": 64},
           "itemName": {"type": "string", "minLength": 1, "maxLength": 160},
           "condition": {"type": "string", "enum": ["new", "used", "unknown"]},
-          "quantity": {"type": "integer", "minimum": 1}
+          "quantity": {"type": "integer", "minimum": 1},
+          "notes": {"type": ["string", "null"], "minLength": 1, "maxLength": 80},
+          "price": {"type": ["string", "null"], "description": "Operator-entered retail amount formatted with its recorded currency."}
         }
       },
       "IntakeStationDeviceJob": {
@@ -25733,8 +25737,25 @@
         "required": ["commandId", "kind", "draftId"],
         "properties": {
           "commandId": {"type": "string", "format": "uuid"},
-          "kind": {"type": "string", "enum": ["camera_recognition", "scale_tare", "scale_sample"]},
+          "kind": {"type": "string", "enum": ["camera_recognition", "scale_tare"]},
           "draftId": {"type": "string", "format": "uuid"}
+        }
+      },
+      "IntakeStationSamplePayload": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["tareJobId"],
+        "properties": {"tareJobId": {"type": "string", "format": "uuid"}}
+      },
+      "IntakeStationSampleJob": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["commandId", "kind", "draftId"],
+        "properties": {
+          "commandId": {"type": "string", "format": "uuid"},
+          "kind": {"type": "string", "const": "scale_sample"},
+          "draftId": {"type": "string", "format": "uuid"},
+          "tareJobId": {"type": "string", "format": "uuid"}
         }
       },
       "IntakeStationLabelJob": {
@@ -25746,8 +25767,14 @@
           "kind": {"type": "string", "enum": ["minifig_label"]},
           "receiptId": {"type": "string", "format": "uuid"},
           "mode": {"type": "string", "enum": ["direct", "queued"]},
-          "replacesJobId": {"type": "string", "format": "uuid"}
-        }
+          "replacesJobId": {"type": "string", "format": "uuid"},
+          "confirmedMedia": {"type": "string", "const": "2.25x1.25-inch"},
+          "labelNotes": {"type": "string", "minLength": 1, "maxLength": 80},
+          "labelPrice": {"type": "number", "minimum": 0, "maximum": 1000000},
+          "labelCurrency": {"type": "string", "pattern": "^[A-Z]{3}$"}
+        },
+        "if": {"properties": {"mode": {"const": "direct"}}},
+        "then": {"required": ["confirmedMedia"]}
       },
       "IntakeStationJobs": {
         "type": "object",
@@ -25773,7 +25800,8 @@
           "executeBefore",
           "completedAt",
           "evidence",
-          "reviewNote"
+          "reviewNote",
+          "tareJobId"
         ],
         "properties": {
           "id": {"type": "string", "format": "uuid"},
@@ -25804,7 +25832,8 @@
           "executeBefore": {"anyOf": [{"type": "string", "format": "date-time"}, {"type": "null"}]},
           "completedAt": {"anyOf": [{"type": "string", "format": "date-time"}, {"type": "null"}]},
           "evidence": {"anyOf": [{"$ref": "#/components/schemas/IntakeStationEvidence"}, {"type": "null"}]},
-          "reviewNote": {"type": ["string", "null"], "minLength": 1, "maxLength": 240}
+          "reviewNote": {"type": ["string", "null"], "minLength": 1, "maxLength": 240},
+          "tareJobId": {"anyOf": [{"type": "string", "format": "uuid"}, {"type": "null"}]}
         }
       },
       "IntakeStationRelease": {
@@ -25888,8 +25917,9 @@
       "IntakeStationScaleEvidence": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["sampledAt", "grams", "stable"],
+        "required": ["sampledAt", "grams", "stable", "tareJobId"],
         "properties": {
+          "tareJobId": {"type": "string", "format": "uuid"},
           "sampledAt": {"type": "string", "format": "date-time", "pattern": "(?:Z|\\+00:00)$"},
           "grams": {"type": "number", "minimum": -100000, "maximum": 100000},
           "stable": {"type": "boolean"}

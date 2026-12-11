@@ -132,21 +132,41 @@ def qualify_device_jobs(owner, station, different_station):
     assert recorded["evidence"]["colors"] == evidence["colors"]
     assert first.poll(CAMERA, TARE, SAMPLE, LABEL) is None
 
-    for kind, observations in ((TARE, {}), (SAMPLE, {"grams": 120.4, "stable": True})):
-        assert first.poll(CAMERA, TARE, SAMPLE, LABEL) is None
-        created = owner.call(jobs_route, "POST", {"kind": kind, "draftId": draft, "commandId": unique_id()})
-        claimed = first.poll(CAMERA, TARE, SAMPLE, LABEL)
-        assert claimed["id"] == created["id"]
-        assert first.result(claimed, evidence={"sampledAt": utc_now(), **observations})["state"] == "succeeded"
-        assert owner.call(f"{jobs_route}/{claimed['id']}")["evidence"].items() >= observations.items()
+    sample_command = {"kind": SAMPLE, "draftId": draft, "commandId": unique_id()}
+    assert owner.call(jobs_route, "POST", sample_command, expected=409)["code"] == "station_tare_mismatch"
+    tare_request = {"kind": TARE, "draftId": draft, "commandId": unique_id()}
+    tare = owner.call(jobs_route, "POST", tare_request)
+    claimed = first.poll(CAMERA, TARE, SAMPLE, LABEL)
+    assert claimed["id"] == tare["id"]
+    assert first.result(claimed, evidence={"sampledAt": utc_now()})["state"] == "succeeded"
+
+    sample_command["tareJobId"] = tare["id"]
+    assert second.poll(SAMPLE) is None
+    assert owner.call(different_route, "POST", sample_command, expected=409)["code"] == "station_tare_mismatch"
+    assert first.poll(CAMERA, TARE, SAMPLE, LABEL) is None
+    sampled = owner.call(jobs_route, "POST", sample_command)
+    claimed = first.poll(CAMERA, TARE, SAMPLE, LABEL)
+    assert claimed["id"] == sampled["id"] and claimed["payload"] == {"tareJobId": tare["id"]}
+    observations = {"sampledAt": utc_now(), "grams": 120.4, "stable": True, "tareJobId": tare["id"]}
+    first.result(claimed, evidence={**observations, "tareJobId": unique_id()}, expected=409)
+    assert first.result(claimed, evidence=observations)["state"] == "succeeded"
+    assert owner.call(f"{jobs_route}/{claimed['id']}")["evidence"].items() >= observations.items()
 
     assert first.poll(CAMERA, TARE, SAMPLE, LABEL) is None
-    created = owner.call(jobs_route, "POST", {"kind": SAMPLE, "draftId": draft, "commandId": unique_id()})
+    created = owner.call(jobs_route, "POST", {**sample_command, "commandId": unique_id()})
     job = first.poll(CAMERA, TARE, SAMPLE, LABEL)
     assert job["id"] == created["id"]
     old_time = (datetime.now(timezone.utc) - timedelta(seconds=60)).isoformat()
-    assert first.result(job, evidence={"sampledAt": old_time, "grams": 120.4, "stable": True})["state"] == "uncertain"
+    assert first.result(job, evidence={**observations, "sampledAt": old_time})["state"] == "uncertain"
     assert owner.call(f"{jobs_route}/{job['id']}")["evidence"] is None
+
+    queued = owner.call(jobs_route, "POST", {**sample_command, "commandId": unique_id()})
+    second_tare = owner.call(jobs_route, "POST", {**tare_request, "commandId": unique_id(), "draftId": unique_id()})
+    claimed = first.poll(CAMERA, TARE, SAMPLE, LABEL)
+    assert claimed["id"] == second_tare["id"]
+    assert first.result(claimed, evidence={"sampledAt": utc_now()})["state"] == "succeeded"
+    assert owner.call(f"{jobs_route}/{queued['id']}")["state"] == "cancelled"
+    assert owner.call(jobs_route, "POST", {**sample_command, "commandId": unique_id()}, expected=409)["code"] == "station_tare_mismatch"
 
 
 def qualify_label_jobs(instance, owner, station, different_station):
@@ -156,11 +176,16 @@ def qualify_label_jobs(instance, owner, station, different_station):
     different_route = f"{STATIONS}/{second_id}/jobs"
     part = receipt(owner, "part", "FICTION-PART")
     delivery = receipt(owner, "minifigure", "FICTION-913")
-    queued = {"commandId": unique_id(), "kind": LABEL, "receiptId": delivery, "mode": "queued"}
+    request = {"commandId": unique_id(), "kind": LABEL, "receiptId": delivery}
+    queued = {**request, "mode": "queued", "labelNotes": "Fictional stand included", "labelPrice": 12.5, "labelCurrency": "USD"}
     assert owner.call(jobs_route, "POST", {**queued, "receiptId": part}, expected=409)["code"] == "label_receipt_ineligible"
     assert owner.call(jobs_route, "POST", {**queued, "arbitraryBytes": "invalid"}, expected=400)["code"] == "invalid_json"
+    owner.call(jobs_route, "POST", {**queued, "labelPrice": 12.543}, expected=400)
+    owner.call(jobs_route, "POST", {**queued, "labelCurrency": None}, expected=400)
     setup = owner.call(jobs_route, "POST", queued)
     assert setup["state"] == "held" and setup["releasedAt"] is None
+    assert owner.call(jobs_route, "POST", queued) == setup
+    assert owner.call(jobs_route, "POST", {**queued, "labelNotes": "Changed after save"}, expected=409)["code"] == "station_command_reused"
     assert first.poll(LABEL) is None
     # Restarting the private server must preserve held state, credentials, and absence of a dispatch.
     stop(instance)
@@ -173,12 +198,14 @@ def qualify_label_jobs(instance, owner, station, different_station):
     released = owner.call(release_route, "POST", media)
     assert released["state"] == "queued" and released["releasedAt"] is not None
     assert owner.call(release_route, "POST", media) == released
-    different_job = {**queued, "commandId": unique_id(), "mode": "direct"}
+    different_job = {**request, "commandId": unique_id(), "mode": "direct", **media}
     assert second.poll(LABEL) is None
+    owner.call(different_route, "POST", {**different_job, "confirmedMedia": None}, expected=400)
     assert owner.call(different_route, "POST", different_job, expected=409)["code"] == "label_recovery_required"
     job = first.poll(LABEL)
     assert job["id"] == setup["id"] and job["payload"] == {
-        "receiptId": delivery, "itemNumber": "FICTION-913", "itemName": "Fictional FICTION-913", "condition": "used", "quantity": 2}
+        "receiptId": delivery, "itemNumber": "FICTION-913", "itemName": "Fictional FICTION-913", "condition": "used", "quantity": 2,
+        "notes": "Fictional stand included", "price": "USD 12.50"}
     assert owner.call(release_route, "POST", media)["state"] == "dispatched"
     assert owner.call(f"{jobs_route}/{job['id']}/cancel", "POST", expected=409)["code"] == "label_queue_state_changed"
     assert first.poll(LABEL) is None, "A lost pull acknowledgement exposed a second dispatch."
@@ -194,6 +221,7 @@ def qualify_label_jobs(instance, owner, station, different_station):
     assert owner.call(review_route, "POST", review)["reviewNote"] == review["note"]
     first.result(job, "uncertain", expected=409)
     assert second.poll(LABEL) is None
+    owner.call(different_route, "POST", {**different_job, "replacesJobId": job["id"], "labelNotes": "Changed copy"}, expected=400)
     retried = owner.call(different_route, "POST", {**different_job, "replacesJobId": job["id"]})
     assert retried["replacesJobId"] == job["id"] and first.poll(LABEL) is None
     reprint = second.poll(LABEL)
@@ -201,7 +229,7 @@ def qualify_label_jobs(instance, owner, station, different_station):
     submitted = {"spoolJobId": "fictional-spool-1", "submittedAt": utc_now()}
     assert second.result(reprint, evidence=submitted)["state"] == "submitted"
     assert second.result(reprint, evidence=submitted)["state"] == "submitted"
-    owner.call(jobs_route, "POST", {**queued, "commandId": unique_id(), "replacesJobId": reprint["id"]}, expected=409)
+    owner.call(jobs_route, "POST", {**request, "commandId": unique_id(), "mode": "queued", "replacesJobId": reprint["id"]}, expected=409)
     outcome = owner.call(f"{different_route}/{reprint['id']}/review", "POST", {
         "outcome": "confirmed_printed", "note": "Inspected the physical label and matching receipt."})
     assert outcome["state"] == "confirmed_printed" and outcome["evidence"]["spoolJobId"] == "fictional-spool-1"
@@ -248,13 +276,12 @@ def qualify_intake_stations(lab, port, browser, *, include_recovery=False):
         assert instance.sql(f"SELECT count(*) FROM brickvault.intake_station_events WHERE job_id='{revoked_job['id']}'") == "2"
 
         # A pairing credential is accepted only once and attempts have a bounded server budget.
-        for _ in range(30):
-            status = Agent(instance).call("pair", {"pairingCode": secrets.token_urlsafe(32),
-                "protocolVersion": 1, "agentVersion": "simulation"}, expected=(401, 429))
-            if status["code"] == "station_pairing_rate_limited":
-                break
-        else:
-            raise AssertionError("Private gateway pairing did not apply its attempt limit.")
+        unpaired = Agent(instance)
+        requests = [{"pairingCode": secrets.token_urlsafe(32), "protocolVersion": 1, "agentVersion": "simulation"}
+                    for _ in range(36)]
+        with ThreadPoolExecutor(36) as pool:
+            codes = list(pool.map(lambda body: unpaired.call("pair", body, expected=(401, 429))["code"], requests))
+        assert "station_pairing_rate_limited" in codes, "Private gateway pairing did not limit a burst of attempts."
 
         if include_recovery:
             restore_receipt = receipt(owner, "minifigure", "FICTION-914")

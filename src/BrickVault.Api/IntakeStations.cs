@@ -13,7 +13,12 @@ namespace BrickVault.Api;
 internal sealed partial class IntakeStations(NpgsqlDataSource db, GatewaySettings settings) : IDisposable
 {
     private const string StationColumns = "id,name,epoch,paired_at,pairing_expires_at,last_seen_at,agent_version,protocol_version,capabilities,revoked_at";
-    private const string JobColumns = "id,station_id,kind,state,draft_id,receipt_id,mode,replaces_job_id,created_at,released_at,dispatched_at,execute_before,completed_at,evidence,review_note";
+    private const string JobColumns = "id,station_id,kind,state,draft_id,receipt_id,mode,replaces_job_id,created_at,released_at,dispatched_at,execute_before,completed_at,evidence,review_note,tare_job_id";
+    private const string LatestTare = """
+        SELECT id,draft_id,state,completed_at FROM brickvault.intake_station_jobs
+        WHERE station_id=$1 AND kind='scale_tare' AND (state='queued' OR dispatched_at IS NOT NULL)
+        ORDER BY dispatched_at DESC NULLS FIRST,created_at DESC,id DESC LIMIT 1
+        """;
     private static readonly TimeSpan PairingLife = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan Liveness = TimeSpan.FromSeconds(20);
     private static readonly TimeSpan QueueLife = TimeSpan.FromSeconds(30);
@@ -57,7 +62,7 @@ internal sealed partial class IntakeStations(NpgsqlDataSource db, GatewaySetting
     private static StationJobView ReadJob(NpgsqlDataReader row) => new(row.GetGuid(0), row.GetGuid(1), row.GetString(2), row.GetString(3),
         Optional<Guid>(row, 4), Optional<Guid>(row, 5), TextOrNull(row, 6), Optional<Guid>(row, 7), row.GetDateTime(8),
         Optional<DateTime>(row, 9), Optional<DateTime>(row, 10), Optional<DateTime>(row, 11), Optional<DateTime>(row, 12),
-        row.IsDBNull(13) ? null : JsonValue(row, 13), TextOrNull(row, 14));
+        row.IsDBNull(13) ? null : JsonValue(row, 13), TextOrNull(row, 14), Optional<Guid>(row, 15));
 
     private StationView View(Station station)
     {
@@ -167,15 +172,18 @@ internal sealed partial class IntakeStations(NpgsqlDataSource db, GatewaySetting
     {
         var current = SameEpoch(station);
         var credentialsLive = current && station.RevokedAt is null;
-        var changed = await Rows(conn, tx, """
+        var changed = await Rows(conn, tx, $"""
+            WITH latest_tare AS ({LatestTare})
             UPDATE brickvault.intake_station_jobs SET
                 state=CASE WHEN state='dispatched' OR (NOT $2 AND kind='minifig_label') THEN 'uncertain' ELSE 'cancelled' END,
                 completed_at=clock_timestamp()
             WHERE station_id=$1 AND (
-                (state IN ('held','queued') AND (NOT $3 OR queued_until <= clock_timestamp())) OR
+                (state IN ('held','queued') AND (NOT $3 OR queued_until <= clock_timestamp() OR
+                    (kind='scale_sample' AND NOT EXISTS (SELECT 1 FROM latest_tare t
+                        WHERE t.id=tare_job_id AND t.state='succeeded' AND t.completed_at > clock_timestamp()-$5)))) OR
                 (state='dispatched' AND (NOT $3 OR dispatched_at+$4 <= clock_timestamp())))
             RETURNING id,state
-            """, row => (row.GetGuid(0), row.GetString(1)), ct, station.Id, current, credentialsLive, SettleWindow);
+            """, row => (row.GetGuid(0), row.GetString(1)), ct, station.Id, current, credentialsLive, SettleWindow, ReceiptLife);
         foreach (var (id, status) in changed) await Event(conn, tx, station.Id, id, status, "broker", correlation, ct);
     }
 }

@@ -560,7 +560,7 @@ class Instance:
                     GRANT INSERT (id,workspace_id,epoch,name,pairing_digest,pairing_expires_at),
                         UPDATE (pairing_digest,credential_digest,paired_at,last_seen_at,agent_version,protocol_version,capabilities,revoked_at)
                         ON brickvault.intake_stations TO bv_api;
-                    GRANT INSERT (id,station_id,kind,draft_id,receipt_id,mode,replaces_job_id,payload,state,queued_until),
+                    GRANT INSERT (id,station_id,kind,draft_id,tare_job_id,receipt_id,mode,replaces_job_id,payload,state,queued_until),
                         UPDATE (state,released_at,dispatch_digest,dispatched_at,execute_before,result_digest,evidence,review_note,completed_at)
                         ON brickvault.intake_station_jobs TO bv_api;
                     GRANT INSERT ON brickvault.intake_station_events TO bv_api;
