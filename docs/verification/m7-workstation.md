@@ -8,6 +8,14 @@ Repeat with the same part in another color. Verify which fields carry over and w
 
 Check the minifigure and set paths independently. Bag label handling follows the saved figure and uses the existing station queue and output review. Record actual box and instructions with each set.
 
+### Remaining V1 intake behavior
+
+Keep ordinary part entry on the main bench. Show the selected item's reference image and exact color name alongside its catalog number when those references are available. A color picker should put favorites and recent matches first, preserve access to every valid color, and show visually similar colors when the operator asks. Keep a pinned bin scoped to the exact part and color. The existing scope and capacity checks still apply to that bin. Keep condition details and buyer-visible notes attached to the exact stock. A proposed price should remain editable. Repricing stock already on sale requires its own explicit review.
+
+When a confirmed scan identifies a minifigure, open **Verify pieces** with the reference image and required components. Keep one inspection per physical figure, with present, damaged, wrong, missing and unchecked counts. Use the version of the component list that the operator inspected, including any confirmed alternatives. Allow the operator to close the inspection and resume it from Add Part. Show component valuation only when price evidence is available.
+
+**Save to Awaiting Parts** records a durable bag reference and optional holding location for each figure. The queue retains its purchase and cost, original inspection and repair progress. It can produce one illustrated list of shortages from the selected figures. A verified completion transfers that intake into sellable stock once, records its confirmed bin and retains the inspection and holding history. Until then the pending figure is unavailable to offers. Qualify an incomplete figure, a catalog revision during inspection, an interrupted save and a repaired figure before calling this path equivalent to V1.
+
 ## Scope
 
 The owner selected camera-assisted part and color identification, counting identical pieces by weight, and immediate or queued labels for saved minifigures. Intake uses the purchase, delivery and putaway workflow. The shipping bench uses a Letter packing slip and the original 4 × 6 inch carrier label. A minifigure bag label uses separate 2¼ × 1¼ inch stock. [Owner decision and paper observations](https://github.com/abrianbaker80/BrickVault-V2/issues/91#issuecomment-7606448795)
