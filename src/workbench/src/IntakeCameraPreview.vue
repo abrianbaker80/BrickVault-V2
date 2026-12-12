@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import videoIcon from 'lucide-static/icons/video.svg?raw'
 
 const props = defineProps<{ stationName?: string; autoStart?: boolean; framed?: boolean }>()
 const emit = defineEmits<{ preference: [enabled: boolean] }>()
@@ -122,14 +123,15 @@ defineExpose({ stop, pending })
   <div class="camera-preview" :class="{ framed }">
     <p v-if="!framed">This preview shows the IPEVO attached to this browser’s computer. Use it here when {{ stationName }} is this laptop.</p>
     <div class="preview-controls">
-      <button v-if="!active && !pending" type="button" @click="start()">Preview IPEVO camera</button>
+      <button v-if="!active && !pending" type="button" class="open-preview" @click="start()">
+        <span v-if="framed" class="icon" aria-hidden="true" v-html="videoIcon"></span>Preview IPEVO camera
+      </button>
       <button v-else type="button" @click="closePreview">Close camera preview</button>
       <slot name="actions" />
     </div>
-    <div :class="{ 'preview-frame': framed }">
+    <div :class="{ 'preview-frame': framed && (active || pending) }">
       <video v-show="active" ref="video" autoplay muted playsinline aria-label="Live IPEVO camera preview" />
       <p v-if="pending" role="status">Opening IPEVO preview…</p>
-      <p v-else-if="framed && !active">Local IPEVO preview is off.</p>
     </div>
     <p v-if="issue" role="alert" class="warning">{{ issue }}</p>
   </div>
@@ -140,5 +142,7 @@ defineExpose({ stop, pending })
 .preview-frame{display:grid;place-items:center;height:clamp(10rem,27vh,18rem);background:#181f1b;color:#e5eee8;border-radius:.4rem;overflow:hidden}
 .preview-frame video{width:100%;height:100%;min-width:0;min-height:0;object-fit:contain;margin:0;border-radius:0}.preview-frame p{margin:.6rem;text-align:center}
 .preview-controls{display:flex;gap:.5rem;flex-wrap:wrap;align-items:center}.framed .preview-controls{margin-bottom:.3rem}
+.framed .open-preview{display:inline-flex;gap:.45rem;align-items:center;background:#eaf5ed;border-color:#528464;color:#173d2b}
+.framed .open-preview:hover{background:#d8eddf}
 @media(max-width:600px){.preview-frame{height:auto;min-height:10rem;aspect-ratio:4/3}}
 </style>

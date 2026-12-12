@@ -37,11 +37,11 @@ def seed_order_collection_hold(client):
 def run_project(lab, project, port, browser, run_tests, *, include_recovery=False):
     from verify_lot_ownership import qualify_lot_workspace, signed_in
 
-    if project in ("add-part", "add-part-camera"):
+    if project == "add-part-camera":
         from verify_add_part_camera import qualify_add_part_camera
         qualify_add_part_camera(lab, port, browser, run_tests)
-        if project == "add-part-camera":
-            return
+        return
+    if project == "add-part":
         from verify_add_part import qualify_add_part
         from verify_add_part_workbench import qualify_add_part_workbench
         qualify_add_part(lab, port, browser)

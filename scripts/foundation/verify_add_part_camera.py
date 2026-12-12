@@ -13,7 +13,8 @@ def respond_to_captures(agent, stop, jobs):
     plate = {"itemType": "part", "itemNumber": "EX-31", "name": "Training plate", "colorName": "Blue", "confidence": .96}
     slope = {"itemType": "part", "itemNumber": "EX-42", "name": "Training slope", "colorName": "Red", "confidence": .47}
     unknown = {"itemType": "part", "itemNumber": "EX-98", "name": "Unlisted training tile", "confidence": .02}
-    frames = iter(([plate, unknown], [{**plate, "confidence": .49}, slope], [], None, [plate], [unknown]))
+    frames = iter(([plate, unknown], [{**plate, "confidence": .49}, slope], [],
+                   "failed_before_effect", "uncertain", [plate], [unknown], [plate]))
     while not stop.wait(.2):
         job = agent.poll(CAMERA)
         if not job:
@@ -21,8 +22,8 @@ def respond_to_captures(agent, stop, jobs):
         assert job["kind"] == CAMERA and job["id"] not in jobs
         jobs.append(job["id"])
         candidates = next(frames)
-        if candidates is None:
-            assert agent.result(job, "failed_before_effect")["state"] == "failed_before_effect"
+        if isinstance(candidates, str):
+            assert agent.result(job, candidates)["state"] == candidates
             continue
         evidence = {"capturedAt": utc_now(), "candidates": candidates,
                     "colors": [{"name": "Blue", "confidence": .6}, {"name": "Red", "confidence": .35}]}
@@ -51,16 +52,16 @@ def qualify_add_part_camera(lab, port, browser, run_tests):
                 stop.set()
                 thread.result()
 
-        assert len(jobs) == 6
+        assert len(jobs) == 8
         saved = next(row for row in owner.call("receiving/current")["purchases"] if row["id"] == batch)
         rows = saved["deliveries"]
-        assert len(rows) == 4 and all(len(row["placements"]) == 1 for row in rows)
+        assert len(rows) == 5 and all(len(row["placements"]) == 1 for row in rows)
         receipts = {row["quantity"]: row for row in rows}
-        assert set(receipts) == {1, 2, 3, 4}
+        assert set(receipts) == {1, 2, 3, 4, 5}
         cameras = {n: owner.call(f"{EVIDENCE}/{row['id']}")["camera"] for n, row in receipts.items()}
         assert cameras[1]["jobId"] == jobs[0] and cameras[1]["confirmedColorId"] == 19
         assert cameras[1]["itemNumber"] == "EX-31" and cameras[1]["suggestedColors"] == ["Blue", "Red"]
         assert receipts[2]["catalogId"] == slope and cameras[2]["jobId"] == jobs[1]
         assert cameras[2]["itemNumber"] == "EX-42" and cameras[2]["confirmedColorId"] == 12
         assert receipts[3]["catalogId"] == manual and cameras[3] is None
-        assert cameras[4] is None
+        assert cameras[4] is None and cameras[5] is None

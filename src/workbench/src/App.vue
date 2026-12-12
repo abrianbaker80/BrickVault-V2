@@ -209,7 +209,7 @@ function openBenchCatalog(seed: import('./addPart').CatalogSeed) {
         <div class="breadcrumb">Workspace <span aria-hidden="true">/</span><strong>{{ session ? pages[page].title : 'Sign in' }}</strong></div>
         <div v-if="session" class="session"><span>{{ session.actor }}</span><button :disabled="authBusy || submitting" @click="signOut">Sign out</button></div>
       </header>
-      <main id="workspace">
+      <main id="workspace" :class="{ 'intake-page': session && page === 'add-part' }">
         <template v-if="!session">
           <div class="page-heading"><h1 ref="heading" tabindex="-1">Operator sign-in</h1></div>
           <section v-if="signedOut" class="panel login" aria-label="Sign in">

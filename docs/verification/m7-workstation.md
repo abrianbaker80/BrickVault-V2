@@ -31,7 +31,11 @@ The connector runs under the signed-in Windows user and makes outbound HTTPS req
 
 ## Use Add Part
 
-Open **Add Part**, choose the purchase or batch and select the paired station for this laptop. Allow camera access for the Workbench site in your browser settings and select IPEVO V4K. Use **Preview IPEVO camera** to frame the part. The preview runs on this computer. Choose **Capture item** to request recognition of a single image, then check the suggested part and colors against the piece. If the exact variant is missing, register it from the bench. Use **Search catalog** to find an item by number, name, variant or color ID.
+Open **Add Part** and choose **Preview IPEVO camera** under **Capture and count**. You can frame a part before selecting a purchase or workstation. The live view uses this computer’s IPEVO. If the browser hides the camera list, allow camera access for this Workbench site, select IPEVO V4K in browser settings and try again. The preview releases the camera when the page is hidden. **Close camera preview** turns off automatic reopening.
+
+Choose the purchase or batch and this laptop’s paired workstation. **Capture item** sends one image from that station to Brickognize. Review the suggested number and color against the piece. When there are several possibilities, choose **Review** for the right item and select its exact catalog variant. Use **Register catalog variant** to add a missing color even if the catalog has only one match. Verify the new variant before saving. You can correct the color of the same part and keep the result with the receipt. **Use manual identification** removes the camera link.
+
+If recognition is slow, start typing in **Search catalog**. A late suggestion leaves the typed entry in place. If the station cannot confirm recognition, an image may already have reached the service. You can finish manually without sending another image. Choosing **Capture item** again requests a new image.
 
 For identical pieces, use a documented reference weight for the selected catalog revision. Tare the empty pan or container, add the pieces, then read the net grams. Confirm the proposed count after inspection. Tare again after reconnecting, restarting or changing the empty container. Choose an active bin from the ranked suggestions, or type or scan its code. **Save Part** records the delivery and confirmed placement together. The bench keeps your purchase and station selected for the next entry. When processing another color of the same part, enable **Keep current part after save**.
 
@@ -40,6 +44,10 @@ If a reading fails, Workbench distinguishes a scale sending no complete reports,
 Favorite a color from the catalog matches to put it first among variants of the same part. Recently received colors follow favorites. Use a search such as `3001 color ID 7` to narrow to an exact color, or choose **Show more matches** to browse the remaining variants. The preferences are kept in this browser.
 
 For a minifigure, choose **No label**, **Print when saved** or **Hold when saved**. Direct printing asks you to verify 2¼ × 1¼ inch bag stock. Open **Saved minifigure labels** for the selected purchase to reopen a receipt or release its held label. For several held labels, open the station queue in **Intake stations**. When a job is submitted, check the paper and queue before confirming output or requesting another copy. The delivery retains the original label history.
+
+## Camera-only software checks
+
+Run `python scripts/foundation/manage.py verify --profile focused --project add-part-camera --port 25440` after building. This uses an isolated camera-only station and synthetic video in signed-in Firefox. Verify preview opt-in, device selection, release, loss of permission, disconnect, alternate catalog matches and manual entry. Read back the receipts and placements to check which camera job and confirmed color each one retained. This check needs no connected device or provider account.
 
 ## Physical checks
 

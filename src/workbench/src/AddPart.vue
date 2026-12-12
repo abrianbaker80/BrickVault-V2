@@ -141,10 +141,12 @@ const matches = computed(() => {
   const identityQuery = exactColor ? query.slice(0, exactColor.index).trimEnd() : query
   const words = identityQuery.split(/\s+/).filter(Boolean)
   const searchText = (item: Catalog) => [item.itemNumber, item.name, item.variant, colorLabel(item)].join(' ').toUpperCase()
-  return candidates.filter(item =>
-    exactNumber.value ? item.itemNumber.toUpperCase() === query :
-      (!exactColor || item.colorId === Number(exactColor[1])) && words.every(word => searchText(item).includes(word))
-  ).sort((a, b) =>
+  const reviewedNumber = cameraMatch.value?.itemNumber.toUpperCase()
+  return candidates.filter(item => {
+    if (exactNumber.value) return item.itemNumber.toUpperCase() === query
+    if (reviewedNumber && item.itemNumber.toUpperCase() !== reviewedNumber) return false
+    return (!exactColor || item.colorId === Number(exactColor[1])) && words.every(word => searchText(item).includes(word))
+  }).sort((a, b) =>
     Number(b.itemNumber.toUpperCase() === identityQuery) - Number(a.itemNumber.toUpperCase() === identityQuery) ||
     a.itemNumber.toUpperCase().localeCompare(b.itemNumber.toUpperCase()) ||
     Number(favoriteColor(b)) - Number(favoriteColor(a)) ||
@@ -220,7 +222,9 @@ function editSearch(value: string) {
   exactNumber.value = false
   if (identitySuggested.value || (candidate.value && value.trim().toUpperCase() !== candidate.value.itemNumber.toUpperCase())) catalogId.value = ''
   identitySuggested.value = false
-  intake.value?.leaveReview()
+  const number = cameraMatch.value?.itemNumber.toUpperCase()
+  const query = value.trim().toUpperCase()
+  if (number && query !== number && !query.startsWith(number + ' ')) intake.value?.leaveReview()
 }
 async function verifyIdentity(event: Event) {
   if (!(event.target as HTMLInputElement).checked || !candidate.value) return
@@ -250,7 +254,7 @@ function registerItem(input: CatalogSeed = {}, index?: number) {
   manualEntryStarted()
   registeringMatch = index
   const entered = filter.value.trim()
-  const itemNumber = entered.length <= 64 && /^[A-Za-z0-9._+\-]+$/.test(entered) ? entered : undefined
+  const itemNumber = cameraMatch.value?.itemNumber ?? (entered.length <= 64 && /^[A-Za-z0-9._+\-]+$/.test(entered) ? entered : undefined)
   emit('registerItem', { itemNumber, itemType: kind.value, condition: preferences.value.condition,
     name: cameraMatch.value?.name ?? candidate.value?.name, ...input })
 }
@@ -504,11 +508,11 @@ onBeforeUnmount(() => {
         <option value="">Choose a purchase</option>
         <option v-for="batch in stock.purchases" :key="batch.id" :value="batch.id">{{ batch.reference }} · {{ remaining(batch) }} remaining</option>
       </select></label>
-      <a href="#receiving" target="_blank" rel="noopener">Open receiving purchases</a>
       <label>Condition<select v-model="preferences.condition" @change="manualEntryStarted"><option value="used">Used</option><option value="new">New</option></select></label>
       <label class="check" title="Retains the part number and bin so you can choose the next color.">
         <input v-model="preferences.keep" type="checkbox"> Keep current part after save
       </label>
+      <a href="#receiving" target="_blank" rel="noopener" aria-label="Open receiving purchases">Open receiving</a>
     </section>
     <p v-if="preferenceIssue" role="status" class="warning">{{ preferenceIssue }}</p>
     <div class="bench-columns">
@@ -528,7 +532,7 @@ onBeforeUnmount(() => {
             <button type="button" @click="cancelNextCapture">Cancel next capture</button>
           </div>
           <ReceivingIntakeAssist ref="intake" v-model:station-id="preferences.station" v-model:preview-enabled="preferences.preview" bench
-            :context="context" :scope-key="nonce" :enabled="ready && stationRead && enabled" :stations="stations" :catalog="conditionCatalog"
+            :context="context" :scope-key="nonce" :enabled="ready && stationRead && enabled" :bench-enabled="enabled" :stations="stations" :catalog="conditionCatalog"
             :catalog-id="candidate?.id ?? ''" :quantity="pieces" :remaining="remainingQuantity" @suggest="id => chooseItem(id, true)"
             @identify="id => chooseItem(id)" @narrow="narrow" @request-capture="requestCapture"
             @count="acceptCount" @evidence="intakeConfirmation = $event" @failure="emit('failure',$event)"
@@ -572,7 +576,8 @@ onBeforeUnmount(() => {
           <p v-if="cameraColor" role="status">Camera color suggestion · {{ cameraColor }}</p>
           <ul v-if="showMatches" ref="catalogResults" aria-label="Catalog matches" class="catalog-matches">
             <li v-for="item in visibleMatches" :key="item.id">
-              <button type="button" class="variant-option" :aria-pressed="catalogId === item.id" @click="chooseMatch(item.id)">
+              <button type="button" class="variant-option" :disabled="!!cameraMatch && !intake?.canReview"
+                :aria-pressed="catalogId === item.id" @click="chooseMatch(item.id)">
                 <strong>{{ item.itemNumber }}</strong><span>{{ item.name }}</span>
                 <small>{{ [colorLabel(item), item.variant, item.condition, recentColorRank(item) < recentColors.size ? 'Recent color' : ''].filter(Boolean).join(' · ') }}</small>
               </button>
@@ -593,7 +598,7 @@ onBeforeUnmount(() => {
               type="button" class="favorite-color selected-color" :aria-pressed="favoriteColor(candidate)"
               @click="toggleFavoriteColor(candidate, $event)">Favorite color ID {{ candidate.colorId }}</button>
             <p v-if="identitySuggested">Camera suggestion · confirm the physical variant.</p>
-            <label v-if="identitySuggested" class="check"><input ref="physicalCheck" type="checkbox" :checked="identityConfirmed" :disabled="!enabled" @change="verifyIdentity">
+            <label v-if="identitySuggested" class="check"><input ref="physicalCheck" type="checkbox" :checked="identityConfirmed" :disabled="!intake?.canReview" @change="verifyIdentity">
               I verified this item, color and condition.
             </label>
           </div>
@@ -647,7 +652,9 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .add-part{display:grid;gap:.85rem;min-width:0}.bench-context,.pane{padding:.8rem 1rem}
-.bench-context{display:flex;align-items:end;gap:.7rem 1rem;flex-wrap:wrap}.bench-context a{align-self:center}.add-part a{color:#355340;text-underline-offset:2px}
+.bench-context{display:flex;align-items:end;gap:.7rem 1rem;flex-wrap:wrap}.bench-context a{align-self:center;margin-left:auto}.add-part a{color:#355340;text-underline-offset:2px}
+.bench-context .check{min-height:35px}
+.add-part :deep(:is(button, input, select, summary)){scroll-margin-block:1rem 6rem}
 .bench-context label:not(.check),.fields label{display:grid;gap:.22rem;min-width:0}.bench-context label{max-width:100%}.bench-context select{max-width:100%}
 .bench-columns{display:grid;grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr);gap:.85rem;align-items:start}
 .bench-camera,.bench-entry,.entry{display:grid;gap:.75rem;min-width:0}.pane{overflow-wrap:anywhere}
@@ -677,5 +684,11 @@ onBeforeUnmount(() => {
   background:var(--panel,#fff);border:1px solid var(--line);border-radius:.45rem;padding:.55rem .7rem;box-shadow:0 -2px 10px #1c302218}
 .bench-save div{margin-right:auto;min-width:0;overflow-wrap:anywhere}.bench-save .primary{min-width:8rem}
 @media(max-width:960px){.bench-columns{grid-template-columns:minmax(0,1fr)}.bench-camera{position:static}}
-@media(max-width:430px){.bench-context label:not(.check){flex-basis:100%}.bench-save div{flex-basis:100%}.bench-save .primary{flex:1}}
+@media(max-width:600px){
+  .bench-context{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.35rem .7rem;font-size:13px}
+  .bench-context .check{min-height:2rem}.bench-context a{font-size:12px}
+  .add-part :deep(:is(button, input, select, summary)){scroll-margin-bottom:9rem}
+  .bench-save{font-size:13px;gap:.3rem .55rem;padding:.35rem .65rem}
+  .bench-save div{flex-basis:100%}.bench-save .primary{flex:1}
+}
 </style>

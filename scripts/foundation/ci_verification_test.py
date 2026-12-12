@@ -46,6 +46,10 @@ def server(profile=FOCUSED):
 
 
 class RoutingTests(unittest.TestCase):
+    def test_add_part_screen_includes_camera_review_once(self):
+        changes = [ci.Change("src/workbench/src/" + name) for name in ("AddPart.vue", "AddPartBins.vue")]
+        self.assertEqual(ci.classify(changes), ci.Route("focused", ("add-part", "add-part-camera")))
+
     def test_docs_and_prototype_changes_skip_foundation(self):
         self.assertEqual(ci.classify([ci.Change("README.md"), ci.Change("docs/a/verification.md")]), ci.Route("skip"))
         self.assertEqual(ci.classify([ci.Change("prototypes/m1/src/App.vue")]), ci.Route("skip"))

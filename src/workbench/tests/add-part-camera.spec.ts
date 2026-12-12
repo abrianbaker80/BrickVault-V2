@@ -1,5 +1,6 @@
 import { expect as configured } from '@playwright/test'
-import { audit, signIn } from './bin-fixture'
+import { audit } from './bin-fixture'
+import { openCameraBench } from './camera-fixture'
 import { test } from './trusted'
 
 const expect = configured.configure({ timeout: 15000 })
@@ -7,10 +8,7 @@ const expect = configured.configure({ timeout: 15000 })
 test('reviews exact camera variants, registers a missing color and continues manually after a failed or delayed capture', async ({ page }, info) => {
   test.setTimeout(120000)
   await page.setViewportSize({ width: 1280, height: 720 })
-  await page.goto('/#add-part')
-  await signIn(page)
-  const bench = page.getByRole('region', { name: 'Capture bench' })
-  const capture = bench.getByRole('button', { name: 'Capture item', exact: true })
+  const { bench, capture, preview, open } = await openCameraBench(page)
   const identity = page.getByRole('region', { name: 'Item identity' })
   const verify = identity.getByRole('checkbox', { name: /I verified this item/ })
   const search = identity.getByRole('textbox', { name: 'Search catalog' })
@@ -42,6 +40,8 @@ test('reviews exact camera variants, registers a missing color and continues man
   }
   await page.getByRole('combobox', { name: 'Purchase or batch' }).selectOption({ label: 'Camera practice · 16 remaining' })
   await bench.getByRole('combobox', { name: 'Intake workstation' }).selectOption({ label: 'Camera bench · Online' })
+  await open.click()
+  await expect(preview).toBeVisible()
 
   await test.step('add a color missing from the only existing catalog match', async () => {
     await capture.click()
@@ -53,19 +53,31 @@ test('reviews exact camera variants, registers a missing color and continues man
     await identity.getByRole('button', { name: 'Register catalog variant' }).click()
     await expect(form.getByRole('textbox', { name: 'Item number' })).toHaveValue('EX-31')
     await expect(form.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue('Training plate')
-    await register(19)
-    await expect(verify).not.toBeChecked()
-    await expect(identity).toContainText('Color ID 19')
-    await quantity.fill('1')
-    await bin.click()
-    await expect(save).toBeDisabled()
-    await verify.press('Space')
-    await expect(bench).toContainText('Camera match confirmed')
+    let resume!: () => void
+    const held = new Promise<void>(resolve => { resume = resolve })
+    const directory = '**/api/v1/intake-stations'
+    await page.route(directory, async route => { await held; await route.continue() })
+    try {
+      await register(19)
+      await expect(capture).toBeDisabled()
+      await expect(verify).not.toBeChecked()
+      await expect(identity).toContainText('Color ID 19')
+      await quantity.fill('1')
+      await bin.click()
+      await expect(save).toBeDisabled()
+      await verify.press('Space')
+      await expect(bench).toContainText('Camera match confirmed')
+    } finally { resume(); await page.unroute(directory) }
     await expect(quantity).toBeFocused()
     expect((await receive(1)).intakeConfirmation.camera.candidateIndex).toBe(0)
   })
 
   await test.step('review an alternate without including longer part numbers', async () => {
+    await expect(preview).toBeVisible()
+    await page.evaluate(() => window.scrollTo(0, 0))
+    const video = await preview.boundingBox()
+    const footer = await save.boundingBox()
+    expect(video && footer && video.y + video.height < footer.y).toBe(true)
     await capture.click()
     const alternate = bench.getByRole('button', { name: 'Review EX-42', exact: true })
     await expect(alternate).toBeVisible()
@@ -79,10 +91,19 @@ test('reviews exact camera variants, registers a missing color and continues man
     await page.screenshot({ path: info.outputPath('camera-review.png') })
     await audit(page)
     await page.setViewportSize({ width: 390, height: 844 })
+    await page.evaluate(() => window.scrollTo(0, 0))
+    const controls = await capture.boundingBox()
+    const actions = await page.getByRole('group', { name: 'Add Part actions' }).boundingBox()
+    expect(controls && actions && controls.y + controls.height <= actions.y).toBe(true)
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
     await page.screenshot({ path: info.outputPath('camera-review-small.png'), fullPage: true })
     await audit(page)
-    await matches.getByRole('button', { name: /Training slope.*Color ID 12/ }).click()
+    await matches.getByRole('button', { name: /Training slope.*Color ID 7/ }).click()
+    await expect(bench).toContainText('Camera match confirmed')
+    await search.fill('EX-42 color ID 12')
+    await expect(matches.getByRole('listitem')).toHaveCount(1)
+    await expect(bench).not.toContainText('Camera match confirmed')
+    await search.press('Enter')
     await expect(bench).toContainText('Camera match confirmed')
     expect((await receive(2)).intakeConfirmation.camera.candidateIndex).toBe(1)
     await page.setViewportSize({ width: 1280, height: 720 })
@@ -94,6 +115,8 @@ test('reviews exact camera variants, registers a missing color and continues man
     await expect(search).toHaveValue('')
     await capture.click()
     await expect(bench).toContainText('Check the camera or enter the item manually.')
+    await capture.click()
+    await expect(bench).toContainText('One image may have reached Brickognize.')
     await expect(bench.getByRole('list', { name: 'Camera matches' })).toHaveCount(0)
     await search.fill('EX-310')
     await search.press('Enter')
@@ -127,5 +150,14 @@ test('reviews exact camera variants, registers a missing color and continues man
     await expect(search).toHaveValue('EX-99')
     await expect(verify).toHaveCount(0)
     expect((await receive(4)).intakeConfirmation).toBeUndefined()
+  })
+
+  await test.step('switching to manual identification severs the link even for the same item', async () => {
+    await capture.click()
+    await matches.getByRole('button', { name: /Training plate.*Color ID 7/ }).click()
+    await bench.getByRole('button', { name: 'Use manual identification' }).click()
+    await matches.getByRole('button', { name: /Training plate.*Color ID 19/ }).click()
+    await expect(bench).not.toContainText('Camera match confirmed')
+    expect((await receive(5)).intakeConfirmation).toBeUndefined()
   })
 })

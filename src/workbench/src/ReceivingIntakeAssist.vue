@@ -13,7 +13,7 @@ import * as valid from './validators.cjs'
 
 const props = defineProps<{
   context: StationContext; scopeKey: string; enabled: boolean; stations: Station[]; catalog: Catalog[];
-  catalogId: string; quantity?: number; remaining: number; bench?: boolean
+  catalogId: string; quantity?: number; remaining: number; bench?: boolean; benchEnabled?: boolean
 }>()
 const emit = defineEmits<{
   identify: [id: string]; suggest: [id: string]; count: [quantity: number]; evidence: [IntakeConfirmation | null];
@@ -43,6 +43,9 @@ const catalogKey = computed(() => selected.value ? selected.value.id + ':' + sel
 const ready = computed(() => props.enabled && chosen.value?.state === 'online')
 const draft = ref(crypto.randomUUID())
 const working = ref(false), weightBusy = ref(false), message = ref(''), weightIssue = ref('')
+// A completed photo is already on the server. Only new station requests
+// need a fresh directory read. The receipt still verifies the original job.
+const canReview = computed(() => (props.bench ? props.benchEnabled : props.enabled) && !working.value)
 const unfinished = shallowRef<DeviceRequest>()
 const camera = shallowRef<CameraJob>()
 const reviewing = ref<number>()
@@ -233,6 +236,8 @@ async function run(kind: DeviceKind) {
     if (job.state !== 'succeeded') {
       if (kind === 'camera_recognition' && job.state === 'failed_before_effect')
         message.value = 'The station could not capture an image. Check the camera or enter the item manually.'
+      else if (kind === 'camera_recognition' && job.state === 'uncertain')
+        message.value = 'Recognition could not be confirmed. One image may have reached Brickognize. Enter the item manually or choose Capture item to send a new photo.'
       else message.value = job.state === 'failed_before_effect' && kind !== 'camera_recognition' &&
         valid.IntakeStationScaleFailureEvidence(job.evidence) ? scaleFailure[job.evidence.reason] : jobStates[job.state] ?? job.state
       return
@@ -289,7 +294,7 @@ function manualEdit() {
 function reviewCandidate(index: number) {
   const reading = camera.value?.reading
   const candidate = reading?.candidates[index]
-  if (!props.enabled || !candidate) return
+  if (!props.benchEnabled || !candidate) return
   reviewing.value = index
   const registered = matches(candidate)
   if (registered.length === 1) emit('suggest', registered[0].id)
@@ -308,6 +313,12 @@ const review = computed(() => {
   return { ...candidate, colorName: candidate.itemType === 'part' ? candidate.colorName ?? reading?.colors?.[0]?.name : undefined }
 })
 function leaveReview() { reviewing.value = undefined }
+function useManualIdentity() {
+  acceptedCamera.value = undefined
+  cameraLabel.value = ''
+  camera.value = undefined
+  leaveReview()
+}
 function reviewRegistration(item: Catalog, index = reviewing.value) {
   const candidate = index === undefined ? undefined : camera.value?.reading.candidates[index]
   reviewing.value = candidate && sameItem(candidate, item) ? index : undefined
@@ -315,14 +326,13 @@ function reviewRegistration(item: Catalog, index = reviewing.value) {
 }
 async function confirmCamera(index: number, item: Catalog) {
   const result = camera.value
-  if (!props.enabled || !result || working.value || !matches(result.reading.candidates[index]).includes(item)) return
+  if (!canReview.value || !result || !matches(result.reading.candidates[index]).includes(item)) return
   emit('identify', item.id)
   await nextTick()
-  if (!props.enabled || result.job.draftId !== draft.value || selected.value?.id !== item.id || selected.value.revision !== item.revision) return
+  if (!canReview.value || result.job.draftId !== draft.value || selected.value?.id !== item.id || selected.value.revision !== item.revision) return
   acceptedCamera.value = { stationId: result.job.stationId, jobId: result.job.id, candidateIndex: index }
   cameraLabel.value = itemLabel(props.catalog, item.id)
-  camera.value = undefined
-  reviewing.value = undefined
+  if (!props.bench) camera.value = undefined
 }
 async function chooseRecognizedVariant(id: string) {
   const item = props.catalog.find(row => row.id === id)
@@ -339,7 +349,7 @@ function confirmCount() {
   emit('count', proposed.value)
 }
 const canCapture = computed(() => ready.value && stationCamera.value && !working.value && !unfinished.value && !preview.value?.pending)
-defineExpose({ canCapture, capture: () => run('camera_recognition'), manualEdit, review, leaveReview, reviewRegistration, chooseRecognizedVariant })
+defineExpose({ canCapture, canReview, capture: () => run('camera_recognition'), manualEdit, review, leaveReview, reviewRegistration, chooseRecognizedVariant })
 </script>
 
 <template>
@@ -367,18 +377,18 @@ defineExpose({ canCapture, capture: () => run('camera_recognition'), manualEdit,
       <p v-if="bench && !stationCamera">Preview uses the IPEVO on this computer. Choose a paired camera station to capture, or enter the part manually.</p>
       <p v-else><template v-if="bench">Preview uses the IPEVO on this computer. </template>Capture item sends one image from the selected station camera to Brickognize.</p>
       <p v-if="acceptedCamera" class="capture-result" role="status">Camera match confirmed<span v-if="!bench"> · {{ cameraLabel }}</span>
-        <button type="button" @click="acceptedCamera = undefined; cameraLabel = ''">Use manual identification</button>
+        <button type="button" @click="useManualIdentity">Use manual identification</button>
       </p>
-      <template v-if="camera">
+      <template v-else-if="camera">
         <p v-if="camera.reading.colors?.length">Suggested colors · {{ camera.reading.colors.map(color => color.name).join(', ') }}</p>
         <p v-if="!camera.reading.candidates.length" role="status">No item match. Identify the item manually.</p>
         <template v-else-if="bench">
           <p role="status">{{ camera.reading.candidates.length === 1 ? '1 possible match' : camera.reading.candidates.length + ' possible matches' }} · Check the physical item and color.</p>
           <ul class="camera-matches" aria-label="Camera matches">
             <li v-for="(candidate, index) in camera.reading.candidates" :key="index">
-              <button v-if="matches(candidate).length" type="button" :disabled="!enabled || working" :aria-pressed="reviewing === index"
+              <button v-if="matches(candidate).length" type="button" :disabled="!canReview" :aria-pressed="reviewing === index"
                 @click="reviewCandidate(index)">Review {{ candidate.itemNumber }}</button>
-              <button v-else type="button" :disabled="!enabled || working" @click="registerCandidate(index)">Register {{ candidate.itemNumber }}</button>
+              <button v-else type="button" :disabled="!canReview" @click="registerCandidate(index)">Register {{ candidate.itemNumber }}</button>
               <span>{{ candidate.name }}<small v-if="candidate.confidence != null"> · {{ Math.round(candidate.confidence * 100) }}% match</small></span>
             </li>
           </ul>
