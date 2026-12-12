@@ -8,9 +8,19 @@ Repeat with the same part in another color. Verify which fields carry over and w
 
 Check the minifigure and set paths independently. Reopen a minifigure label from the saved receipt after a lost response and a reload. Release the held job only after verifying the media. Reconcile output before issuing another copy of the same label. Check that a catalog edit leaves the original receipt and label available. Record actual box and instructions with each set.
 
+### Compare a piece with its catalog reference
+
+Select a confirmed catalog variant. **Name color** saves the catalog's color name and an optional hex swatch for all eligible parts that share the exact catalog source and color ID, including ID zero. Enter the source and your rights to use the reference. Search by name or combine the part number and color name. Colors without a reference retain their numeric ID. A camera suggestion still needs physical review.
+
+Use **Add image** on a part, set or minifigure. Choose a local PNG or JPEG up to 8 MiB, 24 megapixels and 8,192 pixels per side. Check the preview, record the source and confirm the usage rights before saving. Only the 160 × 160 RGB preview is stored with the reference. It belongs to that catalog record and revision. A new revision needs its own image.
+
+Use **Edit color** or **View or edit image** to correct a reference or confirm removal. A removal keeps the earlier versions in the audit history. A lost save reply triggers a check against the current version. If another edit won, review it before trying again. Reference changes leave stock, offers and publication untouched. Manual entry stays available when the reference service is unavailable.
+
+**Similar colors** offers up to eight close swatches for the same part, source, variant, condition and completeness. A color needs a name and swatch to participate. The comparison uses CIEDE2000 distance up to 15, favoring the same finish when the names describe one. Color.js converts the supplied sRGB swatches and calculates the distance locally. Check the physical piece before choosing a different color. This comparison cannot establish a material finish or identify a color from the camera.
+
 ### Remaining V1 intake behavior
 
-Keep ordinary part entry on the main bench. Show the selected item's reference image and exact color name once suitable catalog data is available. Visually similar colors require reliable color reference data. V1 can restrict a bin's recommendations to one part and color. A V2 bin restriction needs the corresponding shared location rule and must preserve scope and capacity checks. Keep condition details and buyer-visible notes attached to the exact stock. A proposed price remains editable. Repricing stock already on sale requires its own explicit review.
+V1 can restrict a bin's recommendations to one part and color. A V2 bin restriction needs the corresponding shared location rule and must preserve scope and capacity checks. Keep condition details and buyer-visible notes attached to the exact stock. A proposed price remains editable. Repricing stock already on sale requires its own explicit review.
 
 When a confirmed scan identifies a minifigure, open **Verify pieces** with the reference image and required components. Keep one inspection per physical figure, with present, damaged, wrong, missing and unchecked counts. Use the version of the component list that the operator inspected, including any confirmed alternatives. Allow the operator to close the inspection and resume it from Add Part. Show component valuation only when price evidence is available.
 
@@ -44,6 +54,10 @@ If a reading fails, Workbench distinguishes a scale sending no complete reports,
 Favorite a color from the catalog matches to put it first among variants of the same part. Recently received colors follow favorites. Use a search such as `3001 color ID 7` to narrow to an exact color, or choose **Show more matches** to browse the remaining variants. The preferences are kept in this browser.
 
 For a minifigure, choose **No label**, **Print when saved** or **Hold when saved**. Direct printing asks you to verify 2¼ × 1¼ inch bag stock. Open **Saved minifigure labels** for the selected purchase to reopen a receipt or release its held label. For several held labels, open the station queue in **Intake stations**. When a job is submitted, check the paper and queue before confirming output or requesting another copy. The delivery retains the original label history.
+
+## Catalog reference software checks
+
+After building, run `python scripts/foundation/manage.py verify --profile focused --project catalog-visuals --port 25440`. Use the fictional palette and synthetic images to verify source isolation, exact revisions, rights, concurrent editing, missing replies and clearing. Check that selecting another color cannot carry a photo forward and that manual entry records the selected variant in the chosen bin. This project requires no device or external catalog.
 
 ## Camera-only software checks
 

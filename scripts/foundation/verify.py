@@ -5,6 +5,7 @@ import errno
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from unittest.mock import patch
+import http.client
 import http.cookiejar
 import hashlib
 import json
@@ -62,16 +63,63 @@ def require(ok, reason):
         raise AssertionError(reason)
 
 
+class LocalGateway(urllib.request.HTTPSHandler):
+    """Use the lab's IPv4 listener while retaining the canonical HTTPS identity."""
+
+    def __init__(self, port, trust):
+        super().__init__(context=trust)
+        self.port = port
+        self.trust = trust
+
+    def https_open(self, request):
+        if request.host != f"localhost:{self.port}":
+            raise urllib.error.URLError("Unexpected isolated gateway authority.")
+        return self.do_open(self.connection, request)
+
+    def connection(self, host, timeout):
+        # As in runtime.ready, dial the address actually bound by the test gateway.
+        # A fresh Windows localhost connection otherwise waits for ::1 to fail first.
+        connection = http.client.HTTPSConnection(host, timeout=timeout, context=self.trust)
+        with socket.create_connection(("127.0.0.1", self.port), timeout=timeout) as sock:
+            connection.sock = self.trust.wrap_socket(sock, server_hostname=connection.host)
+        return connection
+
+
+def verification_transport(s):
+    trust = ssl.create_default_context(cafile=str(s.ca))
+    if s.gateway_bind == "127.0.0.1" and s.origin == f"https://localhost:{s.port}":
+        return LocalGateway(s.port, trust)
+    return urllib.request.HTTPSHandler(context=trust)
+
+
+def qualify_local_gateway(s):
+    if s.gateway_bind != "127.0.0.1":
+        return
+    client = Browser(s)
+    client.call("workspace", expected=401)
+    try:
+        client.client.open(f"https://other.invalid:{s.port}/api/v1/workspace", timeout=3)
+    except urllib.error.URLError as error:
+        require(error.reason == "Unexpected isolated gateway authority.", "Gateway accepted another authority.")
+    else:
+        raise AssertionError("Gateway accepted another authority.")
+    untrusted = LocalGateway(s.port, ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT))
+    try:
+        untrusted.connection(f"localhost:{s.port}", timeout=3).close()
+    except ssl.SSLCertVerificationError:
+        return
+    raise AssertionError("The isolated transport accepted an untrusted certificate.")
+
+
 class Browser:
     def __init__(self, s):
         self.s = s
         self.token = None
         self.lineage = None
         self.client = urllib.request.build_opener(
+            urllib.request.ProxyHandler({}),
             urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()),
-            urllib.request.HTTPSHandler(
-                context=ssl.create_default_context(cafile=str(s.ca))
-            ),
+            verification_transport(s),
         )
 
     def call(self, path, method="GET", data=None, headers=None, expected=200, *, price_scale=True, receipt_precision=True):
@@ -800,9 +848,8 @@ def qualify_gateway_error(s):
     """Exercise a normal readiness check with the backend stopped and inspect its actual log."""
     gateway = start_gateway(s)
     try:
-        ctx = ssl.create_default_context(cafile=str(s.ca))
         client = urllib.request.build_opener(
-            urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=ctx)
+            urllib.request.ProxyHandler({}), verification_transport(s)
         )
         request = urllib.request.Request(
             s.origin + "/internal/ready",
@@ -1127,6 +1174,7 @@ def run_workbench_tests(instance, project):
 
 
 def run_api_tests(instance):
+    qualify_local_gateway(instance)
     # A transformed layer permanently changes what a legacy workspace-wide reader can represent.
     # Keep compatibility tests on their own workspace regardless of xUnit execution order.
     testdb = "bv_m2_test_contract"
@@ -1193,7 +1241,7 @@ def verify(port, *, profile="routine", projects=()):
             qualify_staged_upgrade(lab, port, source_version)
         for project in ("fulfillment-orders", "fulfillment-custody", "fulfillment-shipping", "workstation",
                         "pricing", "financials", "management-exports", "intake-station", "intake-receiving", "add-part",
-                        "add-part-camera"):
+                        "add-part-camera", "catalog-visuals"):
             run_project(lab, project, port, Browser, run_workbench_tests, include_recovery=include_recovery)
         from verify_pooled_offers import qualify_set_workspace
         qualify_set_workspace(lab, port, init, Browser, run_workbench_tests, poll, include_recovery=include_recovery)

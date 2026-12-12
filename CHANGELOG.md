@@ -2,6 +2,8 @@
 
 ## M7 workstation and Add Part
 
+- Add Part can search by a sourced color name and show a swatch beside its ID. A local reference photo follows one catalog variant and revision. Workbench sends only a small RGB preview and the source and usage rights you enter. The original image file stays on your computer.
+- The selected part offers quick corrections to similar catalog colors with known swatches. Choosing a different color switches to that exact catalog variant.
 - Add Part can preview the local IPEVO before station selection. A late recognition result preserves typed entry. Operators can review alternatives, register a missing color or correct the color of the same item while preserving the camera evidence on the receipt.
 - Workbench confirms typed items, bins and totes. A signed-in station can inspect an interrupted shipping print and deliberately reopen the same saved document.
 - Receiving can use a paired camera to suggest the part and colors. A stable scale reading and a sourced grams-per-piece measurement can propose a count for operator confirmation.

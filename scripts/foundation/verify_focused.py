@@ -37,6 +37,12 @@ def seed_order_collection_hold(client):
 def run_project(lab, project, port, browser, run_tests, *, include_recovery=False):
     from verify_lot_ownership import qualify_lot_workspace, signed_in
 
+    if project == "catalog-visuals":
+        from verify_catalog_visuals import qualify_catalog_visuals
+        from verify_catalog_visual_workbench import qualify_catalog_visual_workbench
+        qualify_catalog_visuals(lab, port, browser)
+        qualify_catalog_visual_workbench(lab, port, browser, run_tests)
+        return
     if project == "add-part-camera":
         from verify_add_part_camera import qualify_add_part_camera
         qualify_add_part_camera(lab, port, browser, run_tests)

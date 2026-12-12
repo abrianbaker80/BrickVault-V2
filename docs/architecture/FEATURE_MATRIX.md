@@ -132,7 +132,7 @@ P01–P05 passed the signed-in pricing, profitability and export workflows. The 
 | H05 | Mandatory | In Progress | H01,I02 | Read the counting scale for identical parts using a sourced unit weight. | Verify tare, repeated known weight and units against a physical reference. Handle disconnect, stale readings and reconnect. Record whether a weight is measured or entered manually. |
 | H06 | Mandatory | In Progress | H01,I02 | Print a bag label immediately or hold it until the operator releases the queued label for a saved minifigure. | Print an identifiable label on the target media. Verify scale and legibility, reconnect, duplicate job handling and reprint. Sending the job or returning bridge health cannot establish paper output. |
 
-D18 selects camera-assisted part/color review, quantity by scale and immediate or queued minifigure bag labels. The owner identified both physical shipping samples from their printed codes. [Workstation qualification](../verification/m7-workstation.md)
+D18 selects camera-assisted part/color review, quantity by scale and immediate or queued minifigure bag labels. The owner identified both physical shipping samples from their printed codes. D19 uses T02 catalog sources for color names and swatches and the selected catalog revision for a reference photo. Physical acceptance remains open. [Workstation qualification](../verification/m7-workstation.md)
 
 ## M8 · Rehearse data migration, shadow comparison and backout
 

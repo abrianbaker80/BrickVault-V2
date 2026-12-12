@@ -3,6 +3,8 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch 
 import { explain, type Catalog, type Dispatch, type ReceivingWorkspace, type Workspace } from './api'
 import { exactReceiptCost, suggestAddPartPrice, unitCostSyntax, type AddPartBody, type AddPartDestination, type AddPartGuide, type AddPartNotice, type CatalogSeed } from './addPart'
 import AddPartBins from './AddPartBins.vue'
+import CatalogReferences from './CatalogReferences.vue'
+import { similarColors, usePalette } from './catalogVisuals'
 import ReceivingIntakeAssist from './ReceivingIntakeAssist.vue'
 import IntakeStationManagement from './IntakeStationManagement.vue'
 import IntakeLabelOptions from './IntakeLabelOptions.vue'
@@ -51,6 +53,8 @@ watch(preferences, value => {
 }, { deep: true })
 
 const context = computed(() => ({ workspaceId: props.workspaceId, csrf: props.csrf }))
+const { palette, lookup: colorReference, refresh: refreshColor, error: colorError } =
+  usePalette(context, () => props.ready, error => emit('failure', error))
 const { stations, confirmed: stationRead, error: stationError, refresh: refreshStations } =
   useIntakeStationDirectory(() => props.workspaceId, () => props.ready, error => emit('failure', error))
 const references = computed(() => new Map(props.stock.purchases.flatMap(p => p.deliveries.map(d => [d.id, d.reference] as const))))
@@ -95,11 +99,12 @@ const destination = ref<InstanceType<typeof AddPartBins>>()
 const eligible = computed(() => props.workspace.catalog.filter(item => item.integrationEligible))
 const conditionCatalog = computed(() => eligible.value.filter(item => item.condition === preferences.value.condition))
 const candidate = computed(() => conditionCatalog.value.find(item => item.id === catalogId.value && item.itemType === kind.value))
+const shades = computed(() => similarColors(candidate.value, conditionCatalog.value, colorReference))
 function partColor(item: Catalog | undefined) {
   return item?.itemType === 'part' && item.colorState === 'known' ? item.colorId ?? undefined : undefined
 }
 function colorLabel(item: Catalog) {
-  if (item.colorId !== null) return 'Color ID ' + item.colorId
+  if (item.colorId !== null) return [colorReference(item)?.name, 'Color ID ' + item.colorId].filter(Boolean).join(' · ')
   return item.colorState === 'unknown' ? 'Color unknown' : ''
 }
 const favoriteColors = computed(() => new Set(preferences.value.favoriteColors))
@@ -488,6 +493,7 @@ async function save(andCapture = false) {
 }
 
 function keyboard(event: KeyboardEvent) {
+  if (document.querySelector('dialog[open]')) return
   if (capturePrompt.value && event.key === 'Escape') { event.preventDefault(); closeCapturePrompt(); return }
   if (props.catalogOpen || capturePrompt.value || !event.ctrlKey || event.altKey || event.metaKey || event.repeat) return
   if (event.shiftKey && event.key.toLowerCase() === 'c') { event.preventDefault(); requestCapture() }
@@ -571,15 +577,18 @@ onBeforeUnmount(() => {
             <label>Item type<select v-model="kind" @change="intake?.leaveReview()"><option value="part">Part</option><option value="minifigure">Minifigure</option><option value="set">Set</option></select></label>
             <label>Search catalog<input ref="searchField" :value="filter" @input="editSearch(($event.target as HTMLInputElement).value)"
               @keydown.enter.exact.prevent="enterMatch" autocomplete="off" aria-keyshortcuts="Control+K"
-              placeholder="Number, name, variant or color ID"></label>
+              placeholder="Number, name, variant or color"></label>
           </div>
+          <p v-if="colorError" role="status">Color names unavailable. Search by number or color ID.
+            <button type="button" @click="refreshColor()">Retry colors</button>
+          </p>
           <p v-if="cameraColor" role="status">Camera color suggestion · {{ cameraColor }}</p>
           <ul v-if="showMatches" ref="catalogResults" aria-label="Catalog matches" class="catalog-matches">
             <li v-for="item in visibleMatches" :key="item.id">
               <button type="button" class="variant-option" :disabled="!!cameraMatch && !intake?.canReview"
                 :aria-pressed="catalogId === item.id" @click="chooseMatch(item.id)">
                 <strong>{{ item.itemNumber }}</strong><span>{{ item.name }}</span>
-                <small>{{ [colorLabel(item), item.variant, item.condition, recentColorRank(item) < recentColors.size ? 'Recent color' : ''].filter(Boolean).join(' · ') }}</small>
+                <small><svg v-if="colorReference(item)?.rgb" class="swatch" aria-hidden="true"><rect width="100%" height="100%" :fill="colorReference(item)?.rgb ?? undefined" /></svg>{{ [colorLabel(item), item.variant, item.condition, recentColorRank(item) < recentColors.size ? 'Recent color' : ''].filter(Boolean).join(' · ') }}</small>
               </button>
               <button v-if="partColor(item) !== undefined" type="button" class="favorite-color"
                 :aria-label="'Favorite color ID ' + item.colorId" :aria-pressed="favoriteColor(item)"
@@ -593,7 +602,18 @@ onBeforeUnmount(() => {
           <p v-if="filter && !matches.length && !candidate">No eligible catalog variants match.</p>
           <button v-if="filter && (!candidate || identitySuggested)" type="button" class="register-variant" :disabled="!enabled" @click="registerItem()">Register catalog variant</button>
           <div v-if="candidate" class="identity">
-            <div><strong>{{ candidate.itemNumber }}</strong><span>{{ candidate.name }}</span><small>{{ identityDetails }}</small></div>
+            <div><strong>{{ candidate.itemNumber }}</strong><span>{{ candidate.name }}</span>
+              <small><svg v-if="colorReference(candidate)?.rgb" class="swatch" aria-hidden="true"><rect width="100%" height="100%" :fill="colorReference(candidate)?.rgb ?? undefined" /></svg>{{ identityDetails }}</small>
+            </div>
+            <CatalogReferences v-if="ready" :key="catalogBasis" :item="candidate" :context="context" :enabled="enabled"
+              :color="colorReference(candidate)" :colors-ready="!!palette" :refresh-color="refreshColor" @failure="emit('failure',$event)" />
+            <div v-if="shades.length" class="shades" role="group" aria-label="Similar colors">
+              <small>Similar colors for this part</small>
+              <button v-for="shade in shades" :key="shade.item.id" type="button" @click="chooseMatch(shade.item.id)"
+                :disabled="!enabled || (!!cameraMatch && !intake?.canReview)">
+                <svg class="swatch" aria-hidden="true"><rect width="100%" height="100%" :fill="shade.rgb" /></svg>{{ shade.name }} · ID {{ shade.item.colorId }}
+              </button>
+            </div>
             <button v-if="partColor(candidate) !== undefined && (!showMatches || !visibleMatches.some(item => item.id === candidate?.id))"
               type="button" class="favorite-color selected-color" :aria-pressed="favoriteColor(candidate)"
               @click="toggleFavoriteColor(candidate, $event)">Favorite color ID {{ candidate.colorId }}</button>
@@ -677,7 +697,9 @@ onBeforeUnmount(() => {
 .selected-color{margin-top:.35rem}
 .register-variant{justify-self:start}
 .identity{background:#eef4ef;padding:.55rem .65rem;border:1px solid var(--line);border-radius:.35rem}
-.identity div{display:flex;column-gap:.5rem;flex-wrap:wrap}.identity small{display:block;width:100%;color:var(--muted)}
+.identity>div{display:flex;column-gap:.5rem;flex-wrap:wrap}.identity small{display:block;width:100%;color:var(--muted)}
+.swatch{width:1rem;height:1rem;border:1px solid #717970;border-radius:.2rem;vertical-align:text-bottom;margin-right:.35rem}
+.shades{margin-top:.45rem;row-gap:.3rem}.shades button{max-width:100%;overflow-wrap:anywhere}
 .identity p,.saved p,.guide,.hint,.bench-save p{margin:.25rem 0}.hint{color:var(--muted)}
 .pricing{display:grid;gap:.4rem}.guide{display:flex;align-items:center;gap:.6rem;flex-wrap:wrap}
 .bench-save{position:sticky;bottom:0;z-index:2;display:flex;gap:.55rem;align-items:center;justify-content:flex-end;flex-wrap:wrap;
