@@ -5,6 +5,30 @@
     "version": "1.0.0"
   },
   "paths": {
+    "/api/v1/receiving/intake/figures": {
+      "get": {
+        "operationId": "awaitingParts",
+        "description": "Read the original inspections, available replacement stock and completed figures.",
+        "parameters": [{"name":"X-Workspace-Id","in":"header","required":true,"schema":{"type":"string","format":"uuid"}}],
+        "responses": {"200":{"description":"Success","content":{"application/json":{"schema":{"$ref":"#/components/schemas/FigureBoard"}}}},"default":{"description":"Application error","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}}}
+      },
+      "post": {
+        "operationId": "saveFigureBag",
+        "description": "Receive a single inspected minifigure off sale.",
+        "parameters": [{"name":"X-Workspace-Id","in":"header","required":true,"schema":{"type":"string","format":"uuid"}},{"name":"X-CSRF-Token","in":"header","required":true,"schema":{"type":"string"}},{"name":"X-BV-Location-Contract","in":"header","required":false,"schema":{"type":"string","const":"2"}},{"$ref":"#/components/parameters/OfferPriceScale"},{"$ref":"#/components/parameters/BinLockErrors"}],
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/FigureBagCommand"}}}},
+        "responses": {"200":{"description":"Success","content":{"application/json":{"schema":{"$ref":"#/components/schemas/FigureResult"}}}},"default":{"description":"Application error","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}}}
+      }
+    },
+    "/api/v1/receiving/intake/figures/complete": {
+      "post": {
+        "operationId": "finishFigure",
+        "description": "Verify a bag, transfer tracked replacements and place one repaired figure atomically.",
+        "parameters": [{"name":"X-Workspace-Id","in":"header","required":true,"schema":{"type":"string","format":"uuid"}},{"name":"X-CSRF-Token","in":"header","required":true,"schema":{"type":"string"}},{"name":"X-BV-Location-Contract","in":"header","required":false,"schema":{"type":"string","const":"2"}},{"$ref":"#/components/parameters/OfferPriceScale"},{"$ref":"#/components/parameters/BinLockErrors"}],
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/FigureRepairCommand"}}}},
+        "responses": {"200":{"description":"Success","content":{"application/json":{"schema":{"$ref":"#/components/schemas/FigureResult"}}}},"default":{"description":"Application error","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}}}
+      }
+    },
     "/api/v1/receiving/intake/add-part": {
       "post": {
         "operationId": "saveAddPart",
@@ -3083,7 +3107,7 @@
               "maxLength": 65,
               "pattern": "^[0-9a-f]{32}\\.[0-9a-f]{32}$"
             },
-            "description": "Continue the selected postingÃ¢â‚¬â„¢s quarantine-attribution page. Requires quarantine=true."
+            "description": "Continue the selected postingÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢s quarantine-attribution page. Requires quarantine=true."
           },
           {
             "name": "quarantineLimit",
@@ -3204,7 +3228,7 @@
             "schema": {
               "type": "string",
               "maxLength": 85,
-              "pattern": "^[0-9a-f]{32}\\.(putaway|transfer-in|transfer-out|count|hold|hold-release|stock-loss|offer-backing|quarantine|quarantine-release|offer-withdrawal|shortage-closure|stock-loss-recovery|part-out|part-out-output|set-inspection|fulfillment-pick|fulfillment-handoff|fulfillment-return|fulfillment-recover|fulfillment-inspect)\\.[0-9a-f]{32}$"
+              "pattern": "^[0-9a-f]{32}\\.(putaway|transfer-in|transfer-out|count|hold|hold-release|stock-loss|offer-backing|quarantine|quarantine-release|offer-withdrawal|shortage-closure|stock-loss-recovery|part-out|part-out-output|figure-input|set-inspection|fulfillment-pick|fulfillment-handoff|fulfillment-return|fulfillment-recover|fulfillment-inspect)\\.[0-9a-f]{32}$"
             }
           },
           {
@@ -6936,7 +6960,7 @@
     "/api/v1/marketplace/lot-ownership/resolve": {
       "post": {
         "operationId": "resolveSimOrderLot",
-        "description": "Record a selected accepted line’s historical lot ownership and dated backing evidence, or record its review reason.",
+        "description": "Record a selected accepted lineâ€™s historical lot ownership and dated backing evidence, or record its review reason.",
         "parameters": [
           {
             "in": "header",
@@ -6993,7 +7017,7 @@
     "/api/v1/marketplace/orders/{orderId}/revisions/{revision}/lot-ownership": {
       "get": {
         "operationId": "orderLotOwnership",
-        "description": "Trace the exact accepted order revision’s lines to dated binding and backing evidence.",
+        "description": "Trace the exact accepted order revisionâ€™s lines to dated binding and backing evidence.",
         "parameters": [
           {
             "in": "path",
@@ -8942,7 +8966,7 @@
     "/api/v1/intake-stations/{stationId}/jobs": {
       "get": {
         "operationId": "listIntakeStationJobs",
-        "description": "Read the selected station’s jobs and reconcile expired dispatches. Without a receipt filter, held labels appear first.",
+        "description": "Read the selected stationâ€™s jobs and reconcile expired dispatches. Without a receipt filter, held labels appear first.",
         "parameters": [
           {"name": "X-BrickVault-Scale-Diagnostics", "in": "header", "schema": {"type": "string", "const": "1"}},
           {
@@ -9098,7 +9122,7 @@
     "/api/v1/intake-stations/{stationId}/jobs/{jobId}/review": {
       "post": {
         "operationId": "reviewIntakeStationLabel",
-        "description": "Record the operator’s physical observation after checking paper output and the printer queue. A negative observation requires ensuring the previous attempt can no longer print.",
+        "description": "Record the operatorâ€™s physical observation after checking paper output and the printer queue. A negative observation requires ensuring the previous attempt can no longer print.",
         "parameters": [
           {"name": "stationId", "in": "path", "required": true, "schema": {"type": "string", "format": "uuid"}},
           {"name": "jobId", "in": "path", "required": true, "schema": {"type": "string", "format": "uuid"}},
@@ -9129,7 +9153,7 @@
     "/api/v1/intake-station-agent/pair": {
       "post": {
         "operationId": "pairIntakeStationAgent",
-        "description": "Exchange the owner’s unused code for a station-only credential over the private HTTPS gateway.",
+        "description": "Exchange the ownerâ€™s unused code for a station-only credential over the private HTTPS gateway.",
         "security": [],
         "requestBody": {
           "required": true,
@@ -9305,6 +9329,156 @@
           "grade": {"anyOf":[{"type":"string","enum":["New: Never Assembled","New: Assembled","Used: Excellent","Used: Good","Used: Fair","Used: Poor"]},{"type":"null"}]},
           "buyerNote": {"type":"string","maxLength":512},
           "privateNote": {"type":"string","maxLength":512}
+        }
+      },
+      "PieceCheck": {
+        "type": "object", "additionalProperties": false,
+        "required": ["catalogId","catalogRevision","required","present","missing","damaged","wrong","alternateId","alternateRevision"],
+        "properties": {
+          "catalogId": {"type":"string","format":"uuid"},
+          "catalogRevision": {"type":"integer","minimum":1},
+          "required": {"type":"integer","minimum":1,"maximum":100},
+          "present": {"type":"integer","minimum":0,"maximum":100},
+          "missing": {"type":"integer","minimum":0,"maximum":100},
+          "damaged": {"type":"integer","minimum":0,"maximum":100},
+          "wrong": {"type":"integer","minimum":0,"maximum":100},
+          "alternateId": {"anyOf":[{"type":"string","format":"uuid"},{"type":"null"}]},
+          "alternateRevision": {"anyOf":[{"type":"integer","minimum":1},{"type":"null"}]}
+        }
+      },
+      "FigureBagCommand": {
+        "type": "object", "additionalProperties": false,
+        "required": ["commandId","purchaseId","expectedRevision","catalogId","catalogRevision","itemCostMinor","holdingLocation","inspection","confirmed"],
+        "properties": {
+          "commandId": {"type":"string","format":"uuid"},
+          "purchaseId": {"type":"string","format":"uuid"},
+          "expectedRevision": {"type":"integer","minimum":1},
+          "catalogId": {"type":"string","format":"uuid"},
+          "catalogRevision": {"type":"integer","minimum":1},
+          "itemCostMinor": {"anyOf":[{"type":"integer","minimum":0,"maximum":100000000},{"type":"null"}]},
+          "amountScaleVersion": {"type":"integer","const":1},
+          "stockNotes": {"$ref":"#/components/schemas/StockNotes"},
+          "intakeConfirmation": {"$ref":"#/components/schemas/IntakeDeliveryConfirmation"},
+          "holdingLocation": {"anyOf":[{"type":"string","minLength":1,"maxLength":80},{"type":"null"}]},
+          "inspection": {"type":"array","items":{"$ref":"#/components/schemas/PieceCheck"},"minItems":1,"maxItems":64},
+          "confirmed": {"type":"boolean","const":true}
+        }
+      },
+      "FigureDonor": {
+        "type": "object", "additionalProperties": false,
+        "required": ["positionId","purchaseId","expectedRevision","confirmedLocationCode","quantity"],
+        "properties": {
+          "positionId": {"type":"string","format":"uuid"},
+          "purchaseId": {"type":"string","format":"uuid"},
+          "expectedRevision": {"type":"integer","minimum":1},
+          "confirmedLocationCode": {"type":"string","minLength":1,"maxLength":48},
+          "quantity": {"type":"integer","minimum":1,"maximum":100}
+        }
+      },
+      "FigureReplacement": {
+        "type": "object", "additionalProperties": false,
+        "required": ["catalogId","catalogRevision","untracked","found","sources"],
+        "properties": {
+          "catalogId": {"type":"string","format":"uuid"},
+          "catalogRevision": {"type":"integer","minimum":1},
+          "untracked": {"type":"integer","minimum":0,"maximum":100},
+          "found": {"type":"integer","minimum":0,"maximum":100},
+          "sources": {"type":"array","items":{"$ref":"#/components/schemas/FigureDonor"},"maxItems":100}
+        }
+      },
+      "FigureRepairCommand": {
+        "type": "object", "additionalProperties": false,
+        "required": ["commandId","purchaseId","expectedRevision","catalogId","catalogRevision","deliveryId","locationId","confirmedLocationCode","verified","replacements"],
+        "properties": {
+          "commandId": {"type":"string","format":"uuid"},
+          "purchaseId": {"type":"string","format":"uuid"},
+          "expectedRevision": {"type":"integer","minimum":1},
+          "catalogId": {"type":"string","format":"uuid"},
+          "catalogRevision": {"type":"integer","minimum":1},
+          "deliveryId": {"type":"string","format":"uuid"},
+          "locationId": {"type":"string","format":"uuid"},
+          "confirmedLocationCode": {"type":"string","minLength":1,"maxLength":48},
+          "verified": {"type":"boolean"},
+          "replacements": {"type":"array","items":{"$ref":"#/components/schemas/FigureReplacement"},"minItems":1,"maxItems":64}
+        }
+      },
+      "FigureResult": {
+        "type": "object", "additionalProperties": false,
+        "required": ["commandId","correlationId","deliveryId","reference","outputDeliveryId","placementId","itemCostMinor"],
+        "properties": {
+          "commandId": {"type":"string","format":"uuid"},
+          "correlationId": {"type":"string","format":"uuid"},
+          "deliveryId": {"type":"string","format":"uuid"},
+          "reference": {"type":"string"},
+          "outputDeliveryId": {"anyOf":[{"type":"string","format":"uuid"},{"type":"null"}]},
+          "placementId": {"anyOf":[{"type":"string","format":"uuid"},{"type":"null"}]},
+          "itemCostMinor": {"anyOf":[{"type":"integer","minimum":0,"maximum":100000000},{"type":"null"}]}
+        }
+      },
+      "InspectedPiece": {
+        "type": "object", "additionalProperties": false,
+        "required": ["check","part","alternate"],
+        "properties": {
+          "check": {"$ref":"#/components/schemas/PieceCheck"},
+          "part": {"$ref":"#/components/schemas/CatalogRow"},
+          "alternate": {"anyOf":[{"$ref":"#/components/schemas/CatalogRow"},{"type":"null"}]}
+        }
+      },
+      "FinishedFigure": {
+        "type": "object", "additionalProperties": false,
+        "required": ["commandId","deliveryId","placementId","locationCode","itemCostMinor","completedAt","replacements"],
+        "properties": {
+          "commandId": {"type":"string","format":"uuid"},
+          "deliveryId": {"type":"string","format":"uuid"},
+          "placementId": {"type":"string","format":"uuid"},
+          "locationCode": {"type":"string"},
+          "itemCostMinor": {"anyOf":[{"type":"integer","minimum":0,"maximum":100000000},{"type":"null"}]},
+          "completedAt": {"type":"string","format":"date-time"},
+          "replacements": {"type":"array","items":{"$ref":"#/components/schemas/FigureReplacement"},"minItems":1,"maxItems":64}
+        }
+      },
+      "FigureBag": {
+        "type": "object", "additionalProperties": false,
+        "required": ["deliveryId","commandId","reference","purchaseId","purchaseRevision","purchaseReference","currency","itemCostMinor","holdingLocation","receivedAt","figure","inspection","stockNotes","completed"],
+        "properties": {
+          "deliveryId": {"type":"string","format":"uuid"},
+          "commandId": {"type":"string","format":"uuid"},
+          "reference": {"type":"string"},
+          "purchaseId": {"type":"string","format":"uuid"},
+          "purchaseRevision": {"type":"integer","minimum":1},
+          "purchaseReference": {"type":"string"},
+          "currency": {"type":"string"},
+          "itemCostMinor": {"anyOf":[{"type":"integer","minimum":0,"maximum":100000000},{"type":"null"}]},
+          "holdingLocation": {"anyOf":[{"type":"string"},{"type":"null"}]},
+          "receivedAt": {"type":"string","format":"date-time"},
+          "figure": {"$ref":"#/components/schemas/CatalogRow"},
+          "inspection": {"type":"array","items":{"$ref":"#/components/schemas/InspectedPiece"},"minItems":1,"maxItems":64},
+          "stockNotes": {"anyOf":[{"$ref":"#/components/schemas/StockNotes"},{"type":"null"}]},
+          "completed": {"anyOf":[{"$ref":"#/components/schemas/FinishedFigure"},{"type":"null"}]}
+        }
+      },
+      "FigureSource": {
+        "type": "object", "additionalProperties": false,
+        "required": ["positionId","catalogId","catalogRevision","purchaseId","purchaseRevision","purchaseReference","reference","currency","locationCode","freeQuantity"],
+        "properties": {
+          "positionId": {"type":"string","format":"uuid"},
+          "catalogId": {"type":"string","format":"uuid"},
+          "catalogRevision": {"type":"integer","minimum":1},
+          "purchaseId": {"type":"string","format":"uuid"},
+          "purchaseRevision": {"type":"integer","minimum":1},
+          "purchaseReference": {"type":"string"},
+          "reference": {"type":"string"},
+          "currency": {"type":"string"},
+          "locationCode": {"type":"string"},
+          "freeQuantity": {"type":"integer","minimum":1}
+        }
+      },
+      "FigureBoard": {
+        "type": "object", "additionalProperties": false,
+        "required": ["bags","sources"],
+        "properties": {
+          "bags": {"type":"array","items":{"$ref":"#/components/schemas/FigureBag"}},
+          "sources": {"type":"array","items":{"$ref":"#/components/schemas/FigureSource"}}
         }
       },
       "AddPartCommand": {
@@ -17105,6 +17279,7 @@
       "LossDeliveryRow": {
         "type": "object",
         "properties": {
+          "awaitingParts": {"type":"boolean"},
           "stockNotes": {"$ref":"#/components/schemas/StockNotes"},
           "fulfillment": {
             "$ref": "#/components/schemas/FulfilledLayer"
@@ -17358,6 +17533,7 @@
               "stock-loss-recovery",
               "part-out",
               "part-out-output",
+              "figure-input",
               "set-inspection",
               "fulfillment-pick",
               "fulfillment-handoff",
@@ -17584,7 +17760,7 @@
               "null"
             ],
             "maxLength": 85,
-            "pattern": "^[0-9a-f]{32}\\.(putaway|transfer-in|transfer-out|count|hold|hold-release|stock-loss|offer-backing|quarantine|quarantine-release|offer-withdrawal|shortage-closure|stock-loss-recovery|part-out|part-out-output|set-inspection|fulfillment-pick|fulfillment-handoff|fulfillment-return|fulfillment-recover|fulfillment-inspect)\\.[0-9a-f]{32}$"
+            "pattern": "^[0-9a-f]{32}\\.(putaway|transfer-in|transfer-out|count|hold|hold-release|stock-loss|offer-backing|quarantine|quarantine-release|offer-withdrawal|shortage-closure|stock-loss-recovery|part-out|part-out-output|figure-input|set-inspection|fulfillment-pick|fulfillment-handoff|fulfillment-return|fulfillment-recover|fulfillment-inspect)\\.[0-9a-f]{32}$"
           },
           "events": {
             "type": "array",
@@ -27018,7 +27194,7 @@
       "IntakeStationSampleJob": {
         "type": "object",
         "additionalProperties": false,
-        "description": "Capture a fresh sample for this intake draft using the selected station’s latest successful tare. A valid tare can be reused across drafts for up to ten minutes.",
+        "description": "Capture a fresh sample for this intake draft using the selected stationâ€™s latest successful tare. A valid tare can be reused across drafts for up to ten minutes.",
         "required": ["commandId", "kind", "draftId"],
         "properties": {
           "commandId": {"type": "string", "format": "uuid"},

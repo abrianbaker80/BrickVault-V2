@@ -217,6 +217,12 @@ try
                 BadHttpRequestException { StatusCode: StatusCodes.Status413PayloadTooLarge } => new Fault(413,
                     "request_too_large", "This request exceeds the allowed size. Reduce the payload and submit it again."),
                 BadHttpRequestException bad => new Fault(bad.StatusCode, "invalid_request", "The request could not be read."),
+                PostgresException { ConstraintName: "figure_pending" } => new Fault(409, "figure_pending",
+                    "Complete this bag in Add Part → Awaiting Parts before putting it away."),
+                PostgresException { ConstraintName: "figure_bin" } => new Fault(409,"figure_bin","Confirm the current source bin code."),
+                PostgresException pg when pg.ConstraintName is "figure_bag" or "figure_revision" or "figure_catalog" or
+                    "figure_source" or "figure_currency" or "figure_output" or "figure_input" or "figure_cost" =>
+                    new Fault(409,pg.ConstraintName,"Review the bag, current catalog and available replacement stock before trying again."),
                 PostgresException pg when BinLocks.Rejection(pg.ConstraintName) is { } rejected => rejected,
                 PostgresException { ConstraintName: "customer_demand_priority" } => new Fault(409, "customer_demand_priority",
                     "An open buyer commitment has priority at this position. Review it before changing project holds."),
@@ -535,6 +541,22 @@ try
         return await next(context);
     });
     intakeReceives.MapGet("/weights/{catalogId:guid}", (Guid catalogId, CancellationToken ct) => intakeReceipts.ReadWeight(catalogId, ct));
+    intakeReceives.MapGet("/figures", (CancellationToken ct) => receiving.AwaitingParts(ct));
+    intakeReceives.MapPost("/figures", async (HttpContext c, CancellationToken ct) =>
+    {
+        var input = await RequestBody<FigureBagCommand>(c,ct,65536);
+        var saved = await receiving.SaveFigureBag(input,(Guid)c.Items[typeof(Guid)]!,OfferPriceScale.Supported(c.Request.Headers),
+            intakeStations,((Session)c.Items[typeof(Session)]!).WorkspaceId,ct);
+        c.Response.Headers["X-Correlation-Id"] = saved.CorrelationId.ToString();
+        return saved;
+    });
+    intakeReceives.MapPost("/figures/complete", async (HttpContext c, CancellationToken ct) =>
+    {
+        var input = await RequestBody<FigureRepairCommand>(c,ct,2097152);
+        var saved = await receiving.FinishFigure(input,(Guid)c.Items[typeof(Guid)]!,OfferPriceScale.Supported(c.Request.Headers),ct);
+        c.Response.Headers["X-Correlation-Id"] = saved.CorrelationId.ToString();
+        return saved;
+    });
     intakeReceives.MapPost("/add-part", async (HttpContext c, CancellationToken ct) =>
     {
         var request = await RequestBody<AddPartCommand>(c, ct);

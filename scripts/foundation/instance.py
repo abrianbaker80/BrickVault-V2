@@ -580,6 +580,9 @@ class Instance:
                     GRANT EXECUTE ON FUNCTION brickvault.position_buyer_description(uuid) TO bv_api;
                     GRANT EXECUTE ON FUNCTION brickvault.read_offer_with_description(uuid[]) TO bv_api,bv_worker;
                 END IF;
+                IF (SELECT max(version) FROM brickvault.schema_version) >= 39 THEN
+                    GRANT INSERT ON brickvault.figure_bags,brickvault.figure_repairs,brickvault.figure_inputs TO bv_api;
+                END IF;
             END $grants$;
             COMMIT;
         """,

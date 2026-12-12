@@ -501,6 +501,13 @@ def migration_test(s):
                         AND attname IN ('figure_grade','buyer_note','private_note') AND NOT attisdropped)""", db) == "t"
             and s.sql(inspect, db) == expected, "Interrupted stock notes upgrade changed the prior database.")
     s.sql("ALTER TABLE brickvault.offers DROP COLUMN buyer_description", db, "bv_migrator")
+    s.migrate(db, to=38)
+    s.sql("CREATE TABLE brickvault.figure_inputs(test boolean)", db, "bv_migrator")
+    expected_failure(lambda: s.migrate(db))
+    require(s.sql("SELECT max(version) FROM brickvault.schema_version", db) == "38"
+            and s.sql("SELECT to_regclass('brickvault.figure_bags') IS NULL", db) == "t"
+            and s.sql(inspect, db) == expected, "Interrupted figure repair upgrade changed the prior database.")
+    s.sql("DROP TABLE brickvault.figure_inputs", db, "bv_migrator")
     s.migrate(db)
     s.grants(db)
     require(
@@ -735,6 +742,16 @@ def qualify_staged_upgrade(lab, port, source_version):
                         AND NOT EXISTS (SELECT FROM brickvault.bin_lock_policy_events)
                     FROM unnest(ARRAY['brickvault.bin_lock_policy_events','brickvault.bin_lock_events']) AS entries(name)
                     """) == "t", "Unexpected bin restrictions or permissions after upgrade.")
+            if source_version == 38 and inst is candidate:
+                require(inst.sql("""
+                    SELECT bool_and(has_table_privilege('bv_api',name,'SELECT')
+                        AND has_table_privilege('bv_api',name,'INSERT')
+                        AND NOT has_any_column_privilege('bv_api',name,'UPDATE')
+                        AND NOT has_table_privilege('bv_api',name,'DELETE,TRUNCATE')
+                        AND NOT has_any_column_privilege('bv_worker',name,'SELECT,INSERT,UPDATE')
+                        AND NOT has_table_privilege('bv_worker',name,'DELETE,TRUNCATE'))
+                    FROM unnest(ARRAY['brickvault.figure_bags','brickvault.figure_repairs','brickvault.figure_inputs']) AS entries(name)
+                    """) == "t", "Figure inspection or repair history lost append-only access.")
             if source_version == 35 and inst is candidate:
                 require(inst.sql("""
                     SELECT bool_and(has_table_privilege('bv_api',name,'SELECT')

@@ -285,7 +285,8 @@ internal sealed partial class Receiving(NpgsqlDataSource db)
                 po.parent_transformation_id,po.source_delivery_id,po.source_position_id,
                 po.transformed_out_quantity,po.transformed_out_item_cost_minor,d.set_contents,
                 f.outside_bin,f.buyer_custody,f.recovery,f.dispatched,f.cogs,precision.item_cost_precision,
-                d.figure_grade,d.buyer_note,d.private_note
+                d.figure_grade,d.buyer_note,d.private_note,
+                EXISTS (SELECT FROM brickvault.figure_bags b WHERE b.delivery_id=d.id) AND po.transformed_out_quantity=0
             FROM brickvault.deliveries d JOIN brickvault.delivery_loss_balances losses ON losses.delivery_id=d.id
             JOIN brickvault.delivery_part_out_balances po ON po.delivery_id=d.id LEFT JOIN brickvault.fulfillment_delivery_totals f ON f.delivery_id=d.id
             JOIN brickvault.financial_receipt_precision precision ON precision.delivery_id=d.id
@@ -302,7 +303,7 @@ internal sealed partial class Receiving(NpgsqlDataSource db)
                 Value: new LossDeliveryRow(r.GetGuid(1), r.GetString(2), quantity, Optional<Guid>(r,4), Optional<int>(r,5),
                     Optional<int>(r,6), quantity - lost - (transformed?.ConsumedQuantity ?? 0) - values.Sum(p => p.Quantity) - (fulfillment?.OutsideBinQuantity ?? 0) - (fulfillment?.NetShippedQuantity ?? 0), values, lost,
                     Optional<int>(r,8), Optional<int>(r,9), RecoveryTotals: DeliveryRecoveryTotals.Read(r, 10, recoveries),
-                    PartOut: transformed, SetContents: SetContents.Read(r,19), Fulfillment: fulfillment, ItemCostPrecision: r.GetString(25), StockNotes: StockNotes.Read(r)));
+                    PartOut: transformed, SetContents: SetContents.Read(r,19), Fulfillment: fulfillment, ItemCostPrecision: r.GetString(25), StockNotes: StockNotes.Read(r), AwaitingParts: r.GetBoolean(29)));
         }, token)).ToLookup(r => r.PurchaseId);
         var offers = await ReadOffers(connection, tx, pooledOffers, token);
         return new LossReceivingWorkspace("receiving", asOf, true, purchases.Select(p =>

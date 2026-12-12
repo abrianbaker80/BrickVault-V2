@@ -53,7 +53,8 @@ internal sealed class ManagementExports(NpgsqlDataSource db)
     private static readonly StockExport Receipts = new("""
         SELECT buy.currency,buy.id,buy.reference,d.id,d.reference,po.source_delivery_id,po.parent_transformation_id,
             d.catalog_id,d.catalog_revision,c.id IS NOT NULL,c.item_number,c.variant,a.occurred_at,
-            d.quantity,coalesce(placed.units,0),d.quantity-coalesce(placed.units,0),coalesce(bins.units,0),
+            d.quantity,coalesce(placed.units,0),d.quantity-coalesce(placed.units,0)
+                -(EXISTS (SELECT FROM brickvault.figure_repairs r WHERE r.bag_delivery_id=d.id))::integer,coalesce(bins.units,0),
             coalesce(f.buyer_custody,0),coalesce(f.recovery,0),coalesce(f.dispatched,0),loss.active_lost_quantity,
             po.transformed_out_quantity,
             d.quantity-loss.active_lost_quantity-po.transformed_out_quantity-coalesce(f.dispatched,0),

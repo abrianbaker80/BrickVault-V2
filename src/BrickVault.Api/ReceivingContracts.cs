@@ -198,7 +198,8 @@ internal sealed record LossDeliveryRow(Guid Id, string Reference, int Quantity, 
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SetContents? SetContents = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] FulfilledLayer? Fulfillment = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] StockNotes? StockNotes = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ItemCostPrecision = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ItemCostPrecision = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool AwaitingParts = false);
 internal sealed record LossPurchaseRow(Guid Id, int Revision, string Reference, string Source, string Currency,
     int OrderedQuantity, int? PendingChargeMinor, IReadOnlyList<LossDeliveryRow> Deliveries,
     IReadOnlyList<OfferRow> Offers, StockBalances Balances,

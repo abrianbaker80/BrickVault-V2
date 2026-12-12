@@ -39,6 +39,12 @@ internal sealed class StockPositionTimelines(NpgsqlDataSource db)
             WHERE NOT EXISTS (SELECT 1 FROM brickvault.stock_part_out_outputs o WHERE o.position_id=p.id)
 
             UNION ALL
+            SELECT i.source_position_id,'figure-input',i.id,i.command_id,NULL,i.quantity,-i.quantity,0,0,
+                i.source_location_id,i.source_location_code,'Repair '||d.reference,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL
+            FROM brickvault.figure_inputs i JOIN scope_positions s ON s.id=i.source_position_id
+            JOIN brickvault.figure_repairs f ON f.id=i.repair_id JOIN brickvault.deliveries d ON d.id=f.bag_delivery_id
+
+            UNION ALL
             SELECT t.source_position_id,'part-out',t.id,t.command_id,NULL,t.quantity,-t.quantity,0,0,
                 t.source_location_id,t.source_location_code,t.reason,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL
             FROM brickvault.stock_part_outs t JOIN scope_positions s ON s.id=t.source_position_id
@@ -243,7 +249,7 @@ internal sealed class StockPositionTimelines(NpgsqlDataSource db)
         if (parts.Length != 3 || !Guid.TryParseExact(parts[0],"N",out var scope) || scope != positionId ||
             parts[1] is not ("putaway" or "transfer-in" or "transfer-out" or "count" or "hold" or "hold-release" or
             "stock-loss" or "offer-backing" or "quarantine" or "quarantine-release" or "offer-withdrawal" or "shortage-closure" or "stock-loss-recovery"
-            or "part-out" or "part-out-output" or "set-inspection" or "fulfillment-pick" or "fulfillment-recover" or "fulfillment-return" or "fulfillment-inspect" or "fulfillment-handoff") ||
+            or "figure-input" or "part-out" or "part-out-output" or "set-inspection" or "fulfillment-pick" or "fulfillment-recover" or "fulfillment-return" or "fulfillment-inspect" or "fulfillment-handoff") ||
             !Guid.TryParseExact(parts[2],"N",out var id)) throw InvalidCursor();
         await using var anchor = Query(connection, tx, ScopedEvents(false) + "\n" + """
             SELECT purchase_revision FROM events WHERE kind=$2 AND id=$3
