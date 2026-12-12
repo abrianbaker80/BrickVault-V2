@@ -13,6 +13,55 @@ public sealed class ContractTests
     private const string StableId = "4aa585b5-8599-4590-803a-a14fa87f140b";
 
     [Fact]
+    public void VisualReferencesRequireAnExplicitValueOrClearAndRetainAttribution()
+    {
+        var common = $$"""
+            {"commandId":"{{StableId}}","catalogId":"{{Guid.NewGuid()}}","catalogRevision":1,
+             "expectedVersion":0,"source":"Training collection","license":"operator-owned"
+            """;
+        Assert.Throws<JsonException>(() => JsonSerializer.Deserialize<CatalogVisualImageCommand>(common + "}", Wire.Json));
+        Assert.Throws<JsonException>(() => JsonSerializer.Deserialize<CatalogVisualColorCommand>(common + ",\"rgb\":null}", Wire.Json));
+        Assert.Throws<JsonException>(() => JsonSerializer.Deserialize<CatalogVisualColorCommand>(common + ",\"name\":null}", Wire.Json));
+        var command = JsonSerializer.Deserialize<CatalogVisualColorCommand>(
+            common + ",\"name\":\"Blue\",\"rgb\":\"#003FAB\"}", Wire.Json)!;
+        command.Validate();
+        (command with { Rgb = null }).Validate();
+        (command with { Name = null, Rgb = null }).Validate();
+        foreach (var invalid in new[] {
+            command with { Name = null }, command with { Rgb = "#00bb00" }, command with { Rgb = "#000000\n" },
+            command with { Name = "Blue " }, command with { Source = "\t" }, command with { License = "unknown" },
+            command with { ExpectedVersion = int.MaxValue }, command with { CatalogRevision = 0 } })
+            Assert.Throws<Fault>(invalid.Validate);
+        const string kind = "catalog-visual-color";
+        var digest = command.Digest(kind);
+        Assert.NotEqual(digest, (command with { Name = "Purple" }).Digest(kind));
+        Assert.NotEqual(digest, (command with { License = "permitted" }).Digest(kind));
+        Assert.NotEqual(digest, (command with { CatalogRevision = 2 }).Digest(kind));
+    }
+
+    [Fact]
+    public void VisualImagesOnlyAcceptAnExactRgbRasterOrAnExplicitClear()
+    {
+        var bytes = new byte[160 * 160 * 3];
+        bytes[0] = 255;
+        bytes[^1] = 17;
+        var pixels = Convert.ToBase64String(bytes);
+        var command = new CatalogVisualImageCommand
+        {
+            CatalogId = Guid.NewGuid(), CatalogRevision = 1, CommandId = Guid.NewGuid(), ExpectedVersion = 0,
+            Source = "Test image", License = "permitted", Pixels = pixels
+        };
+        command.Validate();
+        Assert.Equal(bytes, command.Decode());
+        Assert.Null((command with { Pixels = null }).Decode());
+        foreach (var invalid in new[] { "", pixels[1..], pixels + "AAAA", pixels[..^1] + "=", pixels[..^1] + " ", " " + pixels })
+            Assert.Throws<Fault>(() => (command with { Pixels = invalid }).Decode());
+        var digest = command.Digest("catalog-visual-image");
+        Assert.NotEqual(digest, (command with { Pixels = null }).Digest("catalog-visual-image"));
+        Assert.NotEqual(digest, (command with { Pixels = "A" + pixels[1..] }).Digest("catalog-visual-image"));
+    }
+
+    [Fact]
     public void EquivalentWireCommandsRetainReplayIdentity()
     {
         var first = ReadLocation($$"""{"commandId":"{{StableId}}","expectedRevision":0,"code":"A1","name":"Shelf"}""");

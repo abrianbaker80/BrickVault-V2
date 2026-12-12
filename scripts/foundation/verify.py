@@ -423,6 +423,16 @@ def migration_test(s):
             and s.sql("SELECT to_regclass('brickvault.intake_unit_weights') IS NULL", db) == "t"
             and s.sql(inspect, db) == expected, "An interrupted receipt-evidence migration changed the preceding database.")
     s.sql("DROP TABLE brickvault.intake_receipt_evidence", db, "bv_migrator")
+    s.migrate(db, to=35)
+    s.sql("CREATE TABLE brickvault.catalog_visual_images(test boolean)", db, "bv_migrator")
+    expected_failure(lambda: s.migrate(db))
+    require(s.sql("SELECT max(version) FROM brickvault.schema_version", db) == "35"
+            and s.sql("SELECT to_regclass('brickvault.catalog_visual_colors') IS NULL", db) == "t"
+            and s.sql("""SELECT pg_get_constraintdef(oid) NOT LIKE '%catalog-visual-%'
+                         FROM pg_constraint WHERE conrelid='brickvault.commands'::regclass
+                         AND conname='commands_kind_check'""", db) == "t"
+            and s.sql(inspect, db) == expected, "An interrupted catalog visual upgrade changed the prior database.")
+    s.sql("DROP TABLE brickvault.catalog_visual_images", db, "bv_migrator")
     s.migrate(db)
     s.grants(db)
     require(
@@ -630,6 +640,16 @@ def qualify_staged_upgrade(lab, port, source_version):
                     FROM unnest(ARRAY['brickvault.intake_unit_weights','brickvault.intake_receipt_evidence',
                                       'brickvault.intake_receipt_label_intents']) AS entries(name)
                     """) == "t", "Receipt evidence or its weight reference lost append-only operator access.")
+            if source_version == 35 and inst is candidate:
+                require(inst.sql("""
+                    SELECT bool_and(has_table_privilege('bv_api',name,'SELECT')
+                        AND has_table_privilege('bv_api',name,'INSERT')
+                        AND NOT has_any_column_privilege('bv_api',name,'UPDATE')
+                        AND NOT has_table_privilege('bv_api',name,'DELETE,TRUNCATE')
+                        AND NOT has_any_column_privilege('bv_worker',name,'SELECT,INSERT,UPDATE')
+                        AND NOT has_table_privilege('bv_worker',name,'DELETE,TRUNCATE'))
+                    FROM unnest(ARRAY['brickvault.catalog_visual_colors','brickvault.catalog_visual_images']) AS entries(name)
+                    """) == "t", "Catalog visual history lost append-only operator access.")
             if inst is candidate and source_version >= 3:
                 offer_currency = "IQD" if source_version >= 16 else basis
                 was_verified = "true" if source_version >= 16 else "false"

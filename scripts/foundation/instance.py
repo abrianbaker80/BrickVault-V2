@@ -569,6 +569,9 @@ class Instance:
                     GRANT INSERT ON brickvault.intake_unit_weights,brickvault.intake_receipt_evidence,
                         brickvault.intake_receipt_label_intents TO bv_api;
                 END IF;
+                IF (SELECT max(version) FROM brickvault.schema_version) >= 36 THEN
+                    GRANT INSERT ON brickvault.catalog_visual_colors,brickvault.catalog_visual_images TO bv_api;
+                END IF;
             END $grants$;
             COMMIT;
         """,

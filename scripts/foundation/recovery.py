@@ -109,6 +109,7 @@ SCHEMA_FACTS[33] = SCHEMA_FACTS[32] + (
 )
 SCHEMA_FACTS[34] = SCHEMA_FACTS[33] + ("intake_unit_weights", "intake_receipt_evidence", "intake_receipt_label_intents")
 SCHEMA_FACTS[35] = SCHEMA_FACTS[34]
+SCHEMA_FACTS[36] = SCHEMA_FACTS[35] + ("catalog_visual_colors", "catalog_visual_images")
 
 
 # Only the stopped-copy upgrade uses these column introductions to reconstruct

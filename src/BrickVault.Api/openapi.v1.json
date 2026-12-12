@@ -788,6 +788,56 @@
         ]
       }
     },
+    "/api/v1/catalog/visuals/colors": {
+      "get": {
+        "operationId": "readCatalogVisualColors",
+        "parameters": [
+          {"name": "X-Workspace-Id", "in": "header", "required": true, "schema": {"type": "string", "format": "uuid"}}
+        ],
+        "responses": {
+          "200": {"description": "Success", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CatalogVisualColors"}}}},
+          "default": {"description": "Application error", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}
+        }
+      },
+      "post": {
+        "operationId": "saveCatalogVisualColor",
+        "parameters": [
+          {"name": "X-Workspace-Id", "in": "header", "required": true, "schema": {"type": "string", "format": "uuid"}},
+          {"name": "X-CSRF-Token", "in": "header", "required": true, "schema": {"type": "string"}}
+        ],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CatalogVisualColorCommand"}}}},
+        "responses": {
+          "200": {"description": "Success", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CatalogVisualColor"}}}},
+          "default": {"description": "Application error", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}
+        }
+      }
+    },
+    "/api/v1/catalog/visuals/image": {
+      "get": {
+        "operationId": "readCatalogVisualImage",
+        "parameters": [
+          {"name": "X-Workspace-Id", "in": "header", "required": true, "schema": {"type": "string", "format": "uuid"}},
+          {"name": "catalogId", "in": "query", "required": true, "schema": {"type": "string", "format": "uuid"}},
+          {"name": "catalogRevision", "in": "query", "required": true, "schema": {"type": "integer", "minimum": 1, "maximum": 2147483647}}
+        ],
+        "responses": {
+          "200": {"description": "Success", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CatalogVisualImage"}}}},
+          "default": {"description": "Application error", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}
+        }
+      },
+      "post": {
+        "operationId": "saveCatalogVisualImage",
+        "parameters": [
+          {"name": "X-Workspace-Id", "in": "header", "required": true, "schema": {"type": "string", "format": "uuid"}},
+          {"name": "X-CSRF-Token", "in": "header", "required": true, "schema": {"type": "string"}}
+        ],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CatalogVisualImageCommand"}}}},
+        "responses": {
+          "200": {"description": "Success", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CatalogVisualImage"}}}},
+          "default": {"description": "Application error", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}
+        }
+      }
+    },
     "/api/v1/catalog": {
       "post": {
         "operationId": "saveCatalog",
@@ -12318,6 +12368,76 @@
             "type": "string"
           }
         },
+        "additionalProperties": false
+      },
+      "CatalogVisualColors": {
+        "type": "object",
+        "properties": {
+          "colors": {"type": "array", "items": {"$ref": "#/components/schemas/CatalogVisualColor"}}
+        },
+        "required": ["colors"],
+        "additionalProperties": false
+      },
+      "CatalogVisualColor": {
+        "type": "object",
+        "properties": {
+          "catalogSource": {"type": "string", "minLength": 1, "maxLength": 80, "pattern": "^(?!\\s)(?!.*\\s$)[^\\u0000-\\u001f\\u007f-\\u009f]+$"},
+          "colorId": {"type": "integer", "minimum": 0, "maximum": 2147483647},
+          "version": {"type": "integer", "minimum": 1, "maximum": 2147483647},
+          "name": {"type": ["string", "null"], "minLength": 1, "maxLength": 80, "pattern": "^(?!\\s)(?!.*\\s$)[^\\u0000-\\u001f\\u007f-\\u009f]+$"},
+          "rgb": {"type": ["string", "null"], "pattern": "^#[0-9A-F]{6}$"},
+          "source": {"type": "string", "minLength": 1, "maxLength": 80, "pattern": "^(?!\\s)(?!.*\\s$)[^\\u0000-\\u001f\\u007f-\\u009f]+$"},
+          "license": {"type": "string", "enum": ["operator-owned", "permitted"]},
+          "commandId": {"type": "string", "format": "uuid"}
+        },
+        "required": ["catalogSource", "colorId", "version", "name", "rgb", "source", "license", "commandId"],
+        "if": { "properties": { "name": { "type": "null" } } },
+        "then": { "properties": { "rgb": { "type": "null" } } },
+        "additionalProperties": false
+      },
+      "CatalogVisualImage": {
+        "type": "object",
+        "properties": {
+          "catalogId": {"type": "string", "format": "uuid"},
+          "catalogRevision": {"type": "integer", "minimum": 1, "maximum": 2147483647},
+          "version": {"type": "integer", "minimum": 0, "maximum": 2147483647},
+          "pixels": {"type": ["string", "null"], "minLength": 102400, "maxLength": 102400, "pattern": "^[A-Za-z0-9+/]+$", "description": "Base64 of 160 x 160 row-major RGB pixels, three bytes per pixel. Null clears the image for this revision."},
+          "source": {"type": ["string", "null"], "minLength": 1, "maxLength": 80, "pattern": "^(?!\\s)(?!.*\\s$)[^\\u0000-\\u001f\\u007f-\\u009f]+$"},
+          "license": {"type": ["string", "null"], "enum": ["operator-owned", "permitted", null]},
+          "commandId": {"type": ["string", "null"], "format": "uuid"}
+        },
+        "required": ["catalogId", "catalogRevision", "version", "pixels", "source", "license", "commandId"],
+        "additionalProperties": false
+      },
+      "CatalogVisualColorCommand": {
+        "type": "object",
+        "properties": {
+          "commandId": {"type": "string", "format": "uuid"},
+          "catalogId": {"type": "string", "format": "uuid"},
+          "catalogRevision": {"type": "integer", "minimum": 1, "maximum": 2147483647},
+          "expectedVersion": {"type": "integer", "minimum": 0, "maximum": 2147483646},
+          "source": {"type": "string", "minLength": 1, "maxLength": 80, "pattern": "^(?!\\s)(?!.*\\s$)[^\\u0000-\\u001f\\u007f-\\u009f]+$"},
+          "license": {"type": "string", "enum": ["operator-owned", "permitted"]},
+          "name": {"type": ["string", "null"], "minLength": 1, "maxLength": 80, "pattern": "^(?!\\s)(?!.*\\s$)[^\\u0000-\\u001f\\u007f-\\u009f]+$"},
+          "rgb": {"type": ["string", "null"], "pattern": "^#[0-9A-F]{6}$"}
+        },
+        "required": ["commandId", "catalogId", "catalogRevision", "expectedVersion", "source", "license", "name", "rgb"],
+        "if": { "properties": { "name": { "type": "null" } } },
+        "then": { "properties": { "rgb": { "type": "null" } } },
+        "additionalProperties": false
+      },
+      "CatalogVisualImageCommand": {
+        "type": "object",
+        "properties": {
+          "commandId": {"type": "string", "format": "uuid"},
+          "catalogId": {"type": "string", "format": "uuid"},
+          "catalogRevision": {"type": "integer", "minimum": 1, "maximum": 2147483647},
+          "expectedVersion": {"type": "integer", "minimum": 0, "maximum": 2147483646},
+          "source": {"type": "string", "minLength": 1, "maxLength": 80, "pattern": "^(?!\\s)(?!.*\\s$)[^\\u0000-\\u001f\\u007f-\\u009f]+$"},
+          "license": {"type": "string", "enum": ["operator-owned", "permitted"]},
+          "pixels": {"type": ["string", "null"], "minLength": 102400, "maxLength": 102400, "pattern": "^[A-Za-z0-9+/]+$", "description": "Base64 of 160 x 160 row-major RGB pixels, three bytes per pixel. Null clears the image for this revision."}
+        },
+        "required": ["commandId", "catalogId", "catalogRevision", "expectedVersion", "source", "license", "pixels"],
         "additionalProperties": false
       },
       "CatalogCommand": {

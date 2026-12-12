@@ -290,6 +290,36 @@ try
     api.MapGet("/workspace", (HttpContext c, CancellationToken ct) =>
         references.Workspace(ct, c.Request.Query["audit"] == "all", SetContentsContract.Negotiate(c), PurchaseInvoices.Negotiate(c)));
     api.MapPost("/catalog", (HttpContext c, CancellationToken ct) => Save<CatalogCommand>(c, references.Save, ct));
+    var visuals = new CatalogVisuals(db);
+    api.MapGet("/catalog/visuals/colors", (HttpContext c, CancellationToken ct) =>
+    {
+        ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
+        return visuals.Colors(ct);
+    });
+    api.MapGet("/catalog/visuals/image", (HttpContext c, CancellationToken ct) =>
+    {
+        ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
+        var query = c.Request.Query;
+        if (query.Count != 2 || query["catalogId"].Count != 1 || query["catalogRevision"].Count != 1 ||
+            !Guid.TryParseExact(query["catalogId"][0], "D", out var id) ||
+            !int.TryParse(query["catalogRevision"][0], System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture, out var revision)) throw Fault.Invalid();
+        return visuals.ReadImage(id, revision, ct);
+    });
+    api.MapPost("/catalog/visuals/colors", async (HttpContext c, CancellationToken ct) =>
+    {
+        var input = await RequestBody<CatalogVisualColorCommand>(c, ct);
+        var saved = await visuals.Save(input, (Guid)c.Items[typeof(Guid)]!, ct);
+        c.Response.Headers["X-Correlation-Id"] = saved.Correlation.ToString();
+        return saved.Result;
+    });
+    api.MapPost("/catalog/visuals/image", async (HttpContext c, CancellationToken ct) =>
+    {
+        var input = await RequestBody<CatalogVisualImageCommand>(c, ct, CatalogVisualImageCommand.BodyLimit);
+        var saved = await visuals.Save(input, (Guid)c.Items[typeof(Guid)]!, ct);
+        c.Response.Headers["X-Correlation-Id"] = saved.Correlation.ToString();
+        return saved.Result;
+    });
     api.MapPost("/locations", (HttpContext c, CancellationToken ct) => Save<LocationCommand>(c, references.Save, ct));
     api.MapGet("/locations/registry", (Guid? after, int? limit, bool? capacity, CancellationToken ct) =>
         locationRegistry.List(after, limit ?? 25, ct, capacity == true));
