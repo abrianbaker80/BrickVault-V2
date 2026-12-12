@@ -1,0 +1,140 @@
+"""Verify immutable bag receipts and atomic repairs on fictional inventory."""
+
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
+
+from verify_add_part import CAPACITY, base_request, bin_with_capacity, save
+from verify_intake_receiving import item, purchase, signed_in, write
+from verify_intake_stations import unique_id
+from verify_receiving import check_stock, purchase_row
+
+
+BAGS = "receiving/intake/figures"
+FINISH = BAGS + "/complete"
+
+
+def check_repairs(instance, owner):
+    source = bin_with_capacity(owner, "REPAIR-SOURCE", None)
+    destination = bin_with_capacity(owner, "REPAIR-READY", None)
+    figure = item(owner, "minifigure", "REPAIR-FIG", "Sample figure")
+    original = item(owner, "part", "REPAIR-A", "Sample hand", 1)
+    part = item(owner, "part", "REPAIR-B", "Alternate hand", 0)
+    batch = purchase(owner, "Figure awaiting repair", 1)
+    donor = purchase(owner, "Replacement pieces", 3)
+    stock = save(owner, dict(base_request(part, donor, source, "REPAIR-SOURCE"),
+                             itemCostMinor=101, amountScaleVersion=1))
+    position = stock["placementId"]
+    write(owner, "receiving/holds", 3, purchaseId=donor, positionId=position, locationId=source,
+          confirmedLocationCode="REPAIR-SOURCE", quantity=2, purpose="Display", reason="Fictional build")
+    piece = dict(catalogId=original, catalogRevision=1, required=4, missing=1, damaged=1, wrong=0, present=1,
+                 alternateId=part, alternateRevision=1)
+    notes = dict(grade="Used: Good", buyerNote="Faded print", privateNote="From the sample tray")
+    entry = dict(commandId=unique_id(), purchaseId=batch, expectedRevision=1, catalogId=figure, catalogRevision=1,
+                 holdingLocation="Tray A", inspection=[piece], confirmed=True, itemCostMinor=200,
+                 amountScaleVersion=1, stockNotes=notes)
+    owner.call(BAGS, "POST", dict(entry, inspection=[dict(piece, present=3)]), expected=400)
+    owner.call(BAGS, "POST", dict(entry, inspection=[dict(piece, alternateRevision=2)]), expected=409)
+    bag = owner.call(BAGS, "POST", entry)
+    assert bag == owner.call(BAGS, "POST", entry) and bag["outputDeliveryId"] is None
+    assert owner.call(BAGS, "POST", dict(entry, holdingLocation="Tray B"), expected=409)["code"] == "command_mismatch"
+    delivery = bag["deliveryId"]
+    board = owner.call(BAGS)
+    queued, = board["bags"]
+    assert queued["deliveryId"] == delivery and queued["completed"] is None and queued["holdingLocation"] == "Tray A"
+    assert queued["inspection"][0]["alternate"]["id"] == part and queued["inspection"][0]["check"] == piece
+    eligible, = board["sources"]
+    assert eligible["positionId"] == position and eligible["freeQuantity"] == 1 and eligible["purchaseRevision"] == 4
+    blocked = dict(commandId=unique_id(), purchaseId=batch, expectedRevision=2, deliveryId=delivery,
+                   catalogId=figure, confirmedCatalogRevision=1, quantity=1, locationId=destination,
+                   confirmedLocationCode="REPAIR-READY")
+    assert owner.call("receiving/putaway", "POST", blocked, expected=409)["code"] == "figure_pending"
+    check_stock(purchase_row(owner, batch), 1, 1, 0)
+
+    pick = dict(positionId=position, purchaseId=donor, expectedRevision=4, confirmedLocationCode="REPAIR-SOURCE", quantity=1)
+    replacement = dict(catalogId=part, catalogRevision=1, found=1, untracked=1, sources=[pick])
+    repair = dict(commandId=unique_id(), purchaseId=batch, expectedRevision=2, deliveryId=delivery,
+                  catalogId=figure, catalogRevision=1, locationId=destination, confirmedLocationCode="REPAIR-READY",
+                  verified=True, replacements=[replacement])
+
+    def finish(command, expected=200, client=owner):
+        return client.call(FINISH, "POST", command, headers=CAPACITY, expected=expected)
+
+    # Reconfirmation must preserve the original evidence even when the catalog name changes.
+    write(owner, "catalog", 1, id=figure, itemType="minifigure", itemNumber="REPAIR-FIG", variant=None,
+          name="Revised sample figure", colorId=None, colorState="not-applicable", condition="used",
+          completeness="complete", source="Fictional intake catalog", license="operator-owned", mapping="confirmed")
+    assert finish(repair, 409)["code"] == "figure_catalog"
+    repair["catalogRevision"] = 2
+    finish(dict(repair, verified=False), 400)
+    for invalid in [dict(replacement, untracked=0), dict(replacement, untracked=2),
+                    dict(replacement, found=2, untracked=0), dict(replacement, catalogId=original),
+                    dict(replacement, sources=[dict(pick, confirmedLocationCode="WRONG")]),
+                    dict(replacement, sources=[dict(pick, expectedRevision=3)]),
+                    dict(replacement, sources=[dict(pick, quantity=2)], untracked=0)]:
+        finish(dict(repair, replacements=[invalid]), 409)
+    # Destination failure occurs after recording the donor. It must roll back the entire group.
+    finish(dict(repair, confirmedLocationCode="WRONG"), 409)
+    assert owner.call(BAGS) == board
+    assert instance.sql("SELECT count(*) FROM brickvault.figure_inputs") == "0"
+
+    other = signed_in(type(owner), instance)
+    barrier = Barrier(2)
+
+    def race(client):
+        command = dict(repair, commandId=unique_id())
+        barrier.wait(timeout=10)
+        return command, finish(command, (200, 409), client)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        replies = list(pool.map(race, [owner, other]))
+    (winner, result), = [pair for pair in replies if "outputDeliveryId" in pair[1]]
+    assert [r["code"] for _, r in replies if "code" in r] == ["figure_conflict"]
+    assert finish(winner) == result and result["itemCostMinor"] == 233
+    assert finish(dict(winner, replacements=[dict(replacement, untracked=2, sources=[])]), 409)["code"] == "command_mismatch"
+    assert owner.call(BAGS, "POST", entry) == bag
+    done, = owner.call(BAGS)["bags"]
+    assert done["figure"]["name"] == "Sample figure" and done["inspection"] == queued["inspection"]
+    assert done["completed"]["replacements"] == [replacement] and done["completed"]["locationCode"] == "REPAIR-READY"
+    output = result["outputDeliveryId"]
+    row = purchase_row(owner, batch)
+    check_stock(row, 1, 0, 1)
+    assert len(row["deliveries"]) == 1 and row["deliveries"][0]["itemCostMinor"] == 200
+    repaired, = row["derivedLayers"]
+    assert repaired["id"] == output and repaired["stockNotes"] == notes and repaired["catalogRevision"] == 2
+    assert instance.sql(f"""
+        SELECT count(*),sum(quantity),sum(known_item_cost_minor) FROM brickvault.figure_inputs
+        WHERE source_position_id='{position}'
+    """) == "1|1|33"
+    assert instance.sql(f"SELECT quantity FROM brickvault.current_placement_stock WHERE id='{position}'") == "2"
+
+    # The first of three slots takes 33 of 101 in item cost and 3 of 11 in later freight.
+    write(owner, "receiving/invoice-components", 5, purchaseId=donor, componentKind="freight",
+          amountMinor=11, amountScaleVersion=1, currency="USD", source="Late training invoice")
+    for layer, basis in [(output, "1|233|3"), (stock["deliveryId"], "2|68|8")]:
+        assert instance.sql(f"""
+            SELECT open_quantity,remaining_item_cost_minor,remaining_landed_adjustment_minor
+            FROM brickvault.financial_receipt_basis WHERE delivery_id='{layer}'
+        """) == basis
+    assert instance.sql(f"SELECT count(*) FROM brickvault.financial_supplier_layers WHERE purchase_id='{batch}'") == "1"
+
+    # The bag and a tracked donor may share a purchase. A genuinely unknown donor is not free.
+    # A spare alone leaves the known bag cost intact and never deducts an inventory unit.
+    for tracked in (True, False):
+        parent = purchase(owner, "Unknown donor" if tracked else "Spare only", 4 if tracked else 1)
+        sources = []
+        if tracked:
+            unknown = save(owner, base_request(part, parent, source, "REPAIR-SOURCE"))
+            sources.append(dict(pick, purchaseId=parent, positionId=unknown["placementId"]))
+        revision = 3 if tracked else 1
+        simple = dict(entry, commandId=unique_id(), purchaseId=parent, expectedRevision=revision, catalogRevision=2,
+                      inspection=[dict(piece, required=1, present=0, damaged=0)])
+        one = owner.call(BAGS, "POST", simple)
+        line = dict(replacement, found=0, untracked=0 if tracked else 1, sources=sources)
+        completed = finish(dict(repair, commandId=unique_id(), purchaseId=parent, expectedRevision=revision+1,
+                                deliveryId=one["deliveryId"], replacements=[line]))
+        assert completed["itemCostMinor"] == (None if tracked else 200)
+        assert instance.sql(f"""
+            SELECT count(*) FROM brickvault.figure_inputs i JOIN brickvault.figure_repairs f ON f.id=i.repair_id
+            WHERE f.bag_delivery_id='{one["deliveryId"]}'
+        """) == ("1" if tracked else "0")
+    print("Figure bag replay, protected donors, repair races, slot costs and late freight passed.", flush=True)
