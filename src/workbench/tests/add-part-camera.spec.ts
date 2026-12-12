@@ -17,6 +17,51 @@ test('reviews exact camera variants, registers a missing color and continues man
   const bin = page.getByRole('group', { name: 'Ranked bins' }).getByRole('button', { name: /^CAM-01/ })
   const save = page.getByRole('group', { name: 'Add Part actions' }).getByRole('button', { name: /^Save / })
   const form = page.getByRole('dialog', { name: 'New catalog item' })
+  async function recoverCapture(scope: typeof bench, verifyResult: () => Promise<void>) {
+    const shutter = scope.getByRole('button', { name: 'Capture item' })
+    // Lose the queue acknowledgement and disconnect the camera. Checking
+    // the saved job must work without its capability and must send no POST.
+    const station = scope.getByRole('combobox', { name: 'Intake workstation' })
+    const original = await station.inputValue()
+    let jobId = ''
+    let submissions = 0
+    await page.route('**/intake-stations/*/jobs', async route => {
+      if (route.request().method() !== 'POST') return route.continue()
+      submissions++
+      const response = await route.fetch()
+      jobId = (await response.json()).id
+      await response.dispose()
+      await route.abort('failed')
+    })
+    await shutter.click()
+    const check = scope.getByRole('button', { name: 'Check pending station reading' })
+    await expect(check).toBeVisible()
+    const directory = '**/api/v1/intake-stations'
+    await page.route(directory, async route => {
+      const response = await route.fetch()
+      const data = await response.json()
+      for (const row of data.stations) if (row.id === original) row.capabilities = []
+      await route.fulfill({ response, json: data })
+      await response.dispose()
+    })
+    await page.getByText('Intake stations', { exact: true }).click()
+    const refresh = page.getByRole('button', { name: 'Refresh stations' })
+    await refresh.click()
+    await expect(scope).toContainText('No camera is available at Camera bench.')
+    await expect(station).toHaveValue(original)
+    await expect(shutter).toHaveCount(0)
+    if (scope === bench) await expect(scope).toContainText('Waiting for capture confirmation')
+    await expect(check).toBeEnabled()
+    const read = page.waitForResponse(r => r.request().method() === 'GET' && r.url().endsWith('/jobs/' + jobId))
+    await check.click()
+    expect((await read).ok()).toBe(true)
+    await verifyResult()
+    expect(submissions).toBe(1)
+    await page.unrouteAll({ behavior: 'wait' })
+    await refresh.click()
+    await expect(shutter).toBeEnabled()
+    await page.getByText('Intake stations', { exact: true }).click()
+  }
   const register = async (color: number) => {
     await form.getByRole('combobox', { name: 'Color state' }).selectOption('known')
     await form.getByRole('spinbutton', { name: 'Color ID' }).fill(String(color))
@@ -118,46 +163,10 @@ test('reviews exact camera variants, registers a missing color and continues man
     await capture.click()
     await expect(bench).toContainText('No item match')
     await expect(search).toHaveValue('')
-    // Lose the queue acknowledgement and disconnect the camera. Checking
-    // the saved job must work without its capability and must send no POST.
-    const station = bench.getByRole('combobox', { name: 'Intake workstation' })
-    const original = await station.inputValue()
-    let jobId = ''
-    let submissions = 0
-    await page.route('**/intake-stations/*/jobs', async route => {
-      if (route.request().method() !== 'POST') return route.continue()
-      submissions++
-      const response = await route.fetch()
-      jobId = (await response.json()).id
-      await response.dispose()
-      await route.abort('failed')
+    await recoverCapture(bench, async () => {
+      await expect(bench).toContainText('No image was sent for recognition. Check the camera or enter the item manually.')
+      await expect(capture).toBeDisabled()
     })
-    await capture.click()
-    const check = bench.getByRole('button', { name: 'Check pending station reading' })
-    await expect(check).toBeVisible()
-    const directory = '**/api/v1/intake-stations'
-    await page.route(directory, async route => {
-      const response = await route.fetch()
-      const data = await response.json()
-      for (const row of data.stations) if (row.id === original) row.capabilities = []
-      await route.fulfill({ response, json: data })
-      await response.dispose()
-    })
-    await page.getByText('Intake stations', { exact: true }).click()
-    const refresh = page.getByRole('button', { name: 'Refresh stations' })
-    await refresh.click()
-    await expect(bench).toContainText('No camera is available at Camera bench.')
-    await expect(station).toHaveValue(original)
-    await expect(capture).toBeDisabled()
-    const read = page.waitForResponse(r => r.request().method() === 'GET' && r.url().endsWith('/jobs/' + jobId))
-    await check.click()
-    expect((await read).ok()).toBe(true)
-    await expect(bench).toContainText('No image was sent for recognition. Check the camera or enter the item manually.')
-    expect(submissions).toBe(1)
-    await page.unrouteAll({ behavior: 'wait' })
-    await refresh.click()
-    await expect(capture).toBeEnabled()
-    await page.getByText('Intake stations', { exact: true }).click()
     await capture.click()
     await expect(bench).toContainText('One image may have reached Brickognize.')
     await expect(bench.getByRole('list', { name: 'Camera matches' })).toHaveCount(0)
@@ -227,5 +236,22 @@ test('reviews exact camera variants, registers a missing color and continues man
     await expect(page.getByRole('button', { name: /^Repair MF-/ })).toBeVisible()
     await expect(preview).toHaveCount(0)
     await expect.poll(() => page.evaluate(() => window.previewCamera.stops)).toBeGreaterThan(stopped)
+  })
+
+  await test.step('Receiving retains a recovered match for review without a connected camera', async () => {
+    await page.goto('/#receiving')
+    const purchase = page.getByRole('region', { name: 'Purchase selection' }).getByLabel('Purchase')
+    await purchase.selectOption({ label: 'Camera practice · Fictional intake purchase' })
+    const task = page.getByRole('region', { name: 'Purchase workflow' })
+    await task.getByText('Camera and counting scale', { exact: true }).click()
+    await task.getByLabel('Intake workstation').selectOption({ label: 'Camera bench · Online' })
+    await recoverCapture(task, async () => {
+      const camera = task.getByRole('region', { name: 'Camera identification' })
+      await camera.getByRole('button', { name: /Use EX-310 / }).click()
+      await expect(camera).toContainText('Camera match confirmed')
+      await expect(camera.getByRole('button', { name: 'Capture item' })).toHaveCount(0)
+      await camera.getByRole('button', { name: 'Use manual identification' }).click()
+      await expect(task).not.toContainText('Camera match confirmed')
+    })
   })
 })

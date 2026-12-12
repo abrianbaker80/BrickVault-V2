@@ -372,8 +372,8 @@ defineExpose({ canCapture, canReview, capture: () => run('camera_recognition'), 
     <p v-if="message" class="warning" role="alert">{{ message }}</p>
     <p v-if="unfinished && working" role="status">Waiting for the station reading…</p>
     <button v-if="unfinished && !working" type="button" :disabled="!canCheck" @click="run(unfinished.kind)">Check pending station reading</button>
-    <section v-if="bench || stationCamera" aria-label="Camera identification">
-      <IntakeCameraPreview v-if="canPreview && !benchHidden" :key="bench ? 'local' : chosen?.id" ref="preview" :station-name="chosen?.name"
+    <section v-if="bench || stationCamera || camera || acceptedCamera || checkingCapture" aria-label="Camera identification">
+      <IntakeCameraPreview v-if="(bench || stationCamera) && canPreview && !benchHidden" :key="bench ? 'local' : chosen?.id" ref="preview" :station-name="chosen?.name"
         :framed="bench" :auto-start="bench && stationCamera && ready && previewEnabled" @preference="previewEnabled = $event">
         <template v-if="bench" #actions>
           <button type="button" :disabled="!canCapture"
@@ -381,9 +381,9 @@ defineExpose({ canCapture, canReview, capture: () => run('camera_recognition'), 
         </template>
       </IntakeCameraPreview>
       <p v-else-if="bench" class="capture-frame" role="status">{{ working ? 'Capturing the part…' : 'Waiting for capture confirmation…' }}</p>
-      <button v-if="!bench" type="button" :disabled="!ready || working || !!unfinished || preview?.pending"
+      <button v-if="!bench && stationCamera" type="button" :disabled="!canCapture"
         @click="run('camera_recognition')">Capture item</button>
-      <p v-if="bench && chosen && !stationCamera" role="status">No camera is available at {{ chosen.name }}. Reconnect it, choose another station or type the item manually.</p>
+      <p v-if="chosen && !stationCamera" role="status">No camera is available at {{ chosen.name }}. Reconnect it, choose another station or type the item manually.</p>
       <p v-else-if="bench && !stationCamera">Preview uses the IPEVO on this computer. Choose a paired camera station to capture, or enter the part manually.</p>
       <p v-else><template v-if="bench">Preview uses the IPEVO on this computer. </template>Capture item sends one image from the selected station camera to Brickognize.</p>
       <p v-if="acceptedCamera" class="capture-result" role="status">Camera match confirmed<span v-if="!bench"> · {{ cameraLabel }}</span>
