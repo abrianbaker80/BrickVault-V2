@@ -43,8 +43,8 @@ const catalogKey = computed(() => selected.value ? selected.value.id + ':' + sel
 const ready = computed(() => props.enabled && chosen.value?.state === 'online')
 const draft = ref(crypto.randomUUID())
 const working = ref(false), weightBusy = ref(false), message = ref(''), weightIssue = ref('')
-// A completed photo is already on the server. Only new station requests
-// need a fresh directory read. The receipt still verifies the original job.
+// The server holds the recognition result. Only new station requests need
+// a fresh directory read. The receipt still verifies the original job.
 const canReview = computed(() => (props.bench ? props.benchEnabled : props.enabled) && !working.value)
 const unfinished = shallowRef<DeviceRequest>()
 const camera = shallowRef<CameraJob>()
@@ -94,8 +94,8 @@ function canKeepTare() {
     Date.now() - Date.parse(tare.value.reading.sampledAt) < 10 * 60 * 1000
 }
 function clearReading(keepTare = false, keepCapture = false) {
-  // A bench photo belongs to the current entry. Changing its catalog choice
-  // invalidates confirmation, but the operator can still review the same photo.
+  // A recognition result belongs to the current entry. Changing its catalog
+  // choice invalidates confirmation while keeping the suggestions available.
   if (!keepCapture || unfinished.value?.kind !== 'camera_recognition') {
     ++generation
     working.value = false

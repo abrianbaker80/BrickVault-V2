@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import videoIcon from 'lucide-static/icons/video.svg?raw'
 
 const props = defineProps<{ stationName?: string; autoStart?: boolean; framed?: boolean }>()
 const emit = defineEmits<{ preference: [enabled: boolean] }>()
 const video = ref<HTMLVideoElement>()
+const frame = ref<HTMLDivElement>()
 const pending = ref(false)
 const active = ref(false)
 const issue = ref('')
@@ -38,7 +39,7 @@ function failed(reason: string) {
   issue.value = reason
 }
 
-async function start() {
+async function start(requested = false) {
   if (pending.value || active.value || document.visibilityState !== 'visible') return
   if (!navigator.mediaDevices?.getUserMedia) {
     failed('Open the private HTTPS Workbench on the laptop with the IPEVO attached.')
@@ -87,6 +88,10 @@ async function start() {
     if (request === generation) {
       active.value = true
       emit('preference', true)
+      if (requested && props.framed) {
+        await nextTick()
+        if (request === generation) frame.value?.scrollIntoView({ block: 'nearest' })
+      }
     }
   } catch (failure) {
     if (request !== generation) return
@@ -123,13 +128,13 @@ defineExpose({ stop, pending })
   <div class="camera-preview" :class="{ framed }">
     <p v-if="!framed">This preview shows the IPEVO attached to this browser’s computer. Use it here when {{ stationName }} is this laptop.</p>
     <div class="preview-controls">
-      <button v-if="!active && !pending" type="button" class="open-preview" @click="start()">
+      <button v-if="!active && !pending" type="button" class="open-preview" @click="start(true)">
         <span v-if="framed" class="icon" aria-hidden="true" v-html="videoIcon"></span>Preview IPEVO camera
       </button>
       <button v-else type="button" @click="closePreview">Close camera preview</button>
       <slot name="actions" />
     </div>
-    <div :class="{ 'preview-frame': framed && (active || pending) }">
+    <div ref="frame" :class="{ 'preview-frame': framed && (active || pending) }">
       <video v-show="active" ref="video" autoplay muted playsinline aria-label="Live IPEVO camera preview" />
       <p v-if="pending" role="status">Opening IPEVO preview…</p>
     </div>
@@ -139,10 +144,10 @@ defineExpose({ stop, pending })
 
 <style scoped>
 .camera-preview video{display:block;width:min(100%,32rem);margin:.55rem 0;border-radius:.35rem;background:#161d19}
-.preview-frame{display:grid;place-items:center;height:clamp(10rem,27vh,18rem);background:#181f1b;color:#e5eee8;border-radius:.4rem;overflow:hidden}
+.preview-frame{display:grid;place-items:center;height:clamp(10rem,27vh,18rem);background:#181f1b;color:#e5eee8;border-radius:.4rem;overflow:hidden;scroll-margin-block:4rem 6rem}
 .preview-frame video{width:100%;height:100%;min-width:0;min-height:0;object-fit:contain;margin:0;border-radius:0}.preview-frame p{margin:.6rem;text-align:center}
 .preview-controls{display:flex;gap:.5rem;flex-wrap:wrap;align-items:center}.framed .preview-controls{margin-bottom:.3rem}
 .framed .open-preview{display:inline-flex;gap:.45rem;align-items:center;background:#eaf5ed;border-color:#528464;color:#173d2b}
 .framed .open-preview:hover{background:#d8eddf}
-@media(max-width:600px){.preview-frame{height:auto;min-height:10rem;aspect-ratio:4/3}}
+@media(max-width:600px){.preview-frame{height:clamp(10rem,22svh,18rem);scroll-margin-bottom:9rem}}
 </style>

@@ -67,7 +67,10 @@ test('reviews exact camera variants, registers a missing color and continues man
       await expect(save).toBeDisabled()
       await verify.press('Space')
       await expect(bench).toContainText('Camera match confirmed')
-    } finally { resume(); await page.unroute(directory) }
+    } finally {
+      resume()
+      await page.unrouteAll({ behavior: 'wait' })
+    }
     await expect(quantity).toBeFocused()
     expect((await receive(1)).intakeConfirmation.camera.candidateIndex).toBe(0)
   })
@@ -76,7 +79,7 @@ test('reviews exact camera variants, registers a missing color and continues man
     await expect(preview).toBeVisible()
     await page.evaluate(() => window.scrollTo(0, 0))
     const video = await preview.boundingBox()
-    const footer = await save.boundingBox()
+    const footer = await page.getByRole('group', { name: 'Add Part actions' }).boundingBox()
     expect(video && footer && video.y + video.height < footer.y).toBe(true)
     await capture.click()
     const alternate = bench.getByRole('button', { name: 'Review EX-42', exact: true })
@@ -94,7 +97,9 @@ test('reviews exact camera variants, registers a missing color and continues man
     await page.evaluate(() => window.scrollTo(0, 0))
     const controls = await capture.boundingBox()
     const actions = await page.getByRole('group', { name: 'Add Part actions' }).boundingBox()
-    expect(controls && actions && controls.y + controls.height <= actions.y).toBe(true)
+    const frame = await preview.boundingBox()
+    expect(controls && frame && actions && controls.y > 0 && controls.y + controls.height <= frame.y &&
+      frame.y + frame.height <= Math.min(actions.y, 844)).toBe(true)
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
     await page.screenshot({ path: info.outputPath('camera-review-small.png'), fullPage: true })
     await audit(page)

@@ -683,7 +683,10 @@ onBeforeUnmount(() => {
 .bench-save{position:sticky;bottom:0;z-index:2;display:flex;gap:.55rem;align-items:center;justify-content:flex-end;flex-wrap:wrap;
   background:var(--panel,#fff);border:1px solid var(--line);border-radius:.45rem;padding:.55rem .7rem;box-shadow:0 -2px 10px #1c302218}
 .bench-save div{margin-right:auto;min-width:0;overflow-wrap:anywhere}.bench-save .primary{min-width:8rem}
-@media(max-width:960px){.bench-columns{grid-template-columns:minmax(0,1fr)}.bench-camera{position:static}}
+@media(max-width:960px){
+  .bench-columns{grid-template-columns:minmax(0,1fr)}.bench-camera{position:static}
+  .bench-save:has(.primary:disabled):not(:has([role=alert])){position:static}
+}
 @media(max-width:600px){
   .bench-context{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.35rem .7rem;font-size:13px}
   .bench-context .check{min-height:2rem}.bench-context a{font-size:12px}
