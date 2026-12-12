@@ -9297,6 +9297,16 @@
         "type":"object","additionalProperties":false,"required":["expectedVersion"],
         "properties":{"expectedVersion":{"type":"integer","minimum":0,"maximum":2147483646}}
       },
+      "StockNotes": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["grade","buyerNote","privateNote"],
+        "properties": {
+          "grade": {"anyOf":[{"type":"string","enum":["New: Never Assembled","New: Assembled","Used: Excellent","Used: Good","Used: Fair","Used: Poor"]},{"type":"null"}]},
+          "buyerNote": {"type":"string","maxLength":512},
+          "privateNote": {"type":"string","maxLength":512}
+        }
+      },
       "AddPartCommand": {
         "type": "object",
         "additionalProperties": false,
@@ -9312,6 +9322,7 @@
           "itemCostMinor"
         ],
         "properties": {
+          "stockNotes": {"$ref":"#/components/schemas/StockNotes"},
           "commandId": {"type":"string","format":"uuid"},
           "purchaseId": {"type":"string","format":"uuid"},
           "expectedRevision": {"type":"integer","minimum":1},
@@ -11670,6 +11681,7 @@
           "evidenceToken"
         ],
         "properties": {
+          "buyerDescription": {"type":"string","minLength":1,"maxLength":540},
           "id": {
             "type": "string",
             "format": "uuid"
@@ -14058,6 +14070,7 @@
       "DeliveryRow": {
         "type": "object",
         "properties": {
+          "stockNotes": {"$ref":"#/components/schemas/StockNotes"},
           "id": {
             "type": "string",
             "format": "uuid"
@@ -14135,6 +14148,7 @@
       "OfferRow": {
         "type": "object",
         "properties": {
+          "buyerDescription": {"type":"string","minLength":1,"maxLength":540},
           "id": {
             "type": "string",
             "format": "uuid"
@@ -14909,6 +14923,7 @@
       "CurrentOfferRow": {
         "type": "object",
         "properties": {
+          "buyerDescription": {"type":"string","minLength":1,"maxLength":540},
           "id": {
             "type": "string",
             "format": "uuid"
@@ -15156,6 +15171,7 @@
       "StockPositionLayer": {
         "type": "object",
         "properties": {
+          "stockNotes": {"$ref":"#/components/schemas/StockNotes"},
           "placementId": {
             "type": "string",
             "format": "uuid"
@@ -17016,6 +17032,7 @@
       "LossOfferRow": {
         "type": "object",
         "properties": {
+          "buyerDescription": {"type":"string","minLength":1,"maxLength":540},
           "id": {
             "type": "string",
             "format": "uuid"
@@ -17088,6 +17105,7 @@
       "LossDeliveryRow": {
         "type": "object",
         "properties": {
+          "stockNotes": {"$ref":"#/components/schemas/StockNotes"},
           "fulfillment": {
             "$ref": "#/components/schemas/FulfilledLayer"
           },
@@ -22400,6 +22418,7 @@
       "OfferTargetPreview": {
         "type": "object",
         "properties": {
+          "buyerDescription": {"type":"string","minLength":1,"maxLength":540},
           "scope": {
             "type": "string",
             "const": "offer-target-preview"
@@ -23776,6 +23795,7 @@
       "LotOwnershipOffer": {
         "type": "object",
         "properties": {
+          "buyerDescription": {"type":"string","minLength":1,"maxLength":540},
           "id": {
             "type": "string",
             "format": "uuid"

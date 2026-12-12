@@ -32,7 +32,8 @@ internal sealed record LotOwnershipBacking(Guid PurchaseId, Guid DeliveryId, Gui
 internal sealed record LotOwnershipOffer(Guid Id, Guid OriginPurchaseId, Guid CatalogId, int CatalogRevision,
     string ItemNumber, string ItemType, string Condition, string ColorState, int? ColorId, string Completeness, string? Variant,
     string Currency, int UnitPriceMinor, bool PriceScaleVerified, SetContents? SetContents, int BackedQuantity,
-    IReadOnlyList<LotOwnershipBacking> Backing);
+    IReadOnlyList<LotOwnershipBacking> Backing,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? BuyerDescription = null);
 internal sealed record LotOwnershipBinding(Guid Id, Guid CommandId, Guid OfferId, string InventoryId, Guid SweepId,
     DateTime ObservedAt, DateTime EffectiveAt, DateTime? RetiredAt, Guid? RetirementCommandId, string? RetirementReason,
     string Reason, SetContents? SetContents, ObservedInventoryLot Lot, LotOwnershipOffer Offer);

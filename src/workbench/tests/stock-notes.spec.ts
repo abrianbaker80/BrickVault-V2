@@ -98,6 +98,15 @@ test('drafts use one buyer description across purchases while private notes stay
   await preview.getByRole('button', { name: 'Close listing preview' }).click()
 
   await page.setViewportSize({ width: 1440, height: 900 })
+  await offers.getByRole('link', { name: 'Manage simulator listing' }).click()
+  const editor = page.getByRole('region', { name: 'Prepare a listing change' })
+  await editor.getByLabel('Listing action').selectOption('create')
+  const description = editor.getByLabel('Buyer-visible description')
+  await expect(description).toHaveValue('Light scratches')
+  await expect(description).not.toBeEditable()
+  await expect(editor.getByLabel('Private remarks')).toHaveValue('')
+  await expect(editor).not.toContainText(privateText)
+
   await page.goto('/#inventory/' + scratched.placements[0].id)
   const inspector = page.locator('[aria-labelledby="position-title"]')
   await expect(inspector).toContainText('Buyer description · Light scratches')

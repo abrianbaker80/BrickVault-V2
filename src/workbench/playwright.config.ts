@@ -35,6 +35,7 @@ const addPartWorkbench = /add-part-workbench\.spec\.ts$/
 const addPartCamera = /add-part-(?:camera|preview)\.spec\.ts$/
 const catalogVisuals = /catalog-visuals\.spec\.ts$/
 const binLocks = /bin-locks\.spec\.ts$/
+const stockNotes = /(?:stock-notes|add-part-notes)\.spec\.ts$/
 const exportTests = /management-exports\.spec\.ts$/
 const smokeTests = /workbench-smoke\.spec\.ts$/
 
@@ -47,8 +48,9 @@ export default defineConfig({
   timeout: 45_000,
   reporter: 'list',
   projects: process.env.BV_WORKBENCH_SMOKE === '1' ? [{ name: 'smoke', testMatch: smokeTests }] : [
-    { name: 'workbench', testIgnore: [pricingTests, financialTests, intakeReceiving, addPartWorkbench, addPartCamera, catalogVisuals, binLocks, exportTests, fulfillmentOrders, fulfillmentCustody, fulfillmentShipping, workstation, fulfillmentDispatch, fulfillmentDispatchComplete, setStockTests, observationTests, orderDiscoveryTests, orderRevisionTests, lotOwnershipTests, setLotReadbackTests, customerDemandTests, customerDemandHistoryTests, smokeTests, publicationTests, reconciliationTests] },
+    { name: 'workbench', testIgnore: [pricingTests, financialTests, intakeReceiving, addPartWorkbench, addPartCamera, catalogVisuals, binLocks, stockNotes, exportTests, fulfillmentOrders, fulfillmentCustody, fulfillmentShipping, workstation, fulfillmentDispatch, fulfillmentDispatchComplete, setStockTests, observationTests, orderDiscoveryTests, orderRevisionTests, lotOwnershipTests, setLotReadbackTests, customerDemandTests, customerDemandHistoryTests, smokeTests, publicationTests, reconciliationTests] },
     { name: 'bin-locks', testMatch: binLocks },
+    { name: 'stock-notes', testMatch: stockNotes },
     { name: 'catalog-visuals', testMatch: catalogVisuals },
     { name: 'add-part-camera', testMatch: addPartCamera },
     { name: 'add-part-workbench', testMatch: addPartWorkbench },

@@ -70,6 +70,8 @@ internal sealed record DeliveryCommand : PurchaseChange
     [System.Diagnostics.CodeAnalysis.DisallowNull]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IntakeLabelIntent? IntakeLabel { get; init; }
+    // Only the grouped Add Part command accepts notes, bound to a confirmed revision.
+    internal StockNotes? StockNotes { get; init; }
 
     protected override bool Valid() => ValidParent && Text(Reference, 64) &&
         ValidQuantity(Quantity) && CatalogId != Guid.Empty && Money(ItemCostMinor) && ReceiptPrecision.ValidVersion(AmountScaleVersion, ItemCostMinor) &&
@@ -127,11 +129,13 @@ internal sealed record PlacementRow(Guid Id, Guid CatalogId, int CatalogRevision
 internal sealed record DeliveryRow(Guid Id, string Reference, int Quantity, Guid? CatalogId,
     int? CatalogRevision, int? ItemCostMinor, int IntakeQuantity, IReadOnlyList<PlacementRow> Placements,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SetContents? SetContents = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ItemCostPrecision = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ItemCostPrecision = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] StockNotes? StockNotes = null);
 internal sealed record OfferRow(Guid Id, Guid CatalogId, int CatalogRevision, string Currency,
     int UnitPriceMinor, IReadOnlyList<BackingRow> Backing, int BackedQuantity, int PublishedQuantity, bool BackingCurrent,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? PriceScaleVerified = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] OfferPool? Pool = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? BuyerDescription = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SetContents? SetContents = null);
 internal sealed record StockBalances(long PhysicalOnHand, long Unavailable, long Reserved, long Free,
     long BackedQuantity, long WithheldQuantity, int PublishedQuantity, long KnownCostFreeQuantity,
@@ -193,6 +197,7 @@ internal sealed record LossDeliveryRow(Guid Id, string Reference, int Quantity, 
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] LayerPartOut? PartOut = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SetContents? SetContents = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] FulfilledLayer? Fulfillment = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] StockNotes? StockNotes = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ItemCostPrecision = null);
 internal sealed record LossPurchaseRow(Guid Id, int Revision, string Reference, string Source, string Currency,
     int OrderedQuantity, int? PendingChargeMinor, IReadOnlyList<LossDeliveryRow> Deliveries,
@@ -209,5 +214,6 @@ internal sealed record BinStockLayer(Guid PlacementId, Guid PurchaseId, string P
     string DeliveryReference, Guid ReceiptCommandId, Guid ReceiptCorrelationId, int ReceiptQuantity,
     int? ReceiptItemCostMinor, string Currency, Guid CatalogId, int CatalogRevision, CatalogRow CurrentCatalog,
     string LocationCodeAtPutaway, int Quantity, int BackedQuantity, int UnbackedQuantity, int FreeToBackQuantity,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] StockNotes? StockNotes = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? QuarantinedQuantity = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SetContents? SetContents = null);

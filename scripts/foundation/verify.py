@@ -493,6 +493,14 @@ def migration_test(s):
             and s.sql("SELECT to_regclass('brickvault.bin_lock_policy_fence') IS NULL", db) == "t"
             and s.sql(inspect, db) == expected, "An interrupted bin lock upgrade changed the prior database.")
     s.sql("DROP TABLE brickvault.bin_lock_events", db, "bv_migrator")
+    s.migrate(db, to=37)
+    s.sql("ALTER TABLE brickvault.offers ADD COLUMN buyer_description text", db, "bv_migrator")
+    expected_failure(lambda: s.migrate(db))
+    require(s.sql("SELECT max(version) FROM brickvault.schema_version", db) == "37"
+            and s.sql("""SELECT NOT EXISTS (SELECT FROM pg_attribute WHERE attrelid='brickvault.deliveries'::regclass
+                        AND attname IN ('figure_grade','buyer_note','private_note') AND NOT attisdropped)""", db) == "t"
+            and s.sql(inspect, db) == expected, "Interrupted stock notes upgrade changed the prior database.")
+    s.sql("ALTER TABLE brickvault.offers DROP COLUMN buyer_description", db, "bv_migrator")
     s.migrate(db)
     s.grants(db)
     require(
@@ -701,6 +709,17 @@ def qualify_staged_upgrade(lab, port, source_version):
                     FROM unnest(ARRAY['brickvault.intake_unit_weights','brickvault.intake_receipt_evidence',
                                       'brickvault.intake_receipt_label_intents']) AS entries(name)
                     """) == "t", "Receipt evidence or its weight reference lost append-only operator access.")
+            if source_version == 37 and inst is candidate:
+                require(inst.sql("""
+                    SELECT NOT EXISTS (SELECT FROM brickvault.deliveries
+                                     WHERE num_nonnulls(figure_grade,buyer_note,private_note)>0)
+                      AND NOT EXISTS (SELECT FROM brickvault.offers WHERE buyer_description IS NOT NULL)
+                      AND NOT has_column_privilege('bv_worker','brickvault.deliveries','private_note','SELECT')
+                      AND NOT has_column_privilege('bv_worker','brickvault.offers','buyer_description','SELECT')
+                      AND NOT has_column_privilege('bv_api','brickvault.deliveries','buyer_note','UPDATE')
+                      AND NOT has_function_privilege('bv_worker','brickvault.position_buyer_description(uuid)','EXECUTE')
+                      AND has_function_privilege('bv_worker','brickvault.read_offer_with_description(uuid[])','EXECUTE')
+                    """) == "t", "Stock notes changed existing stock or exposed unrelated receipts.")
             if source_version == 36 and inst is candidate:
                 require(inst.sql("""
                     SELECT bool_and(has_table_privilege('bv_api',name,'SELECT')
@@ -1269,7 +1288,7 @@ def verify(port, *, profile="routine", projects=()):
             qualify_staged_upgrade(lab, port, source_version)
         for project in ("fulfillment-orders", "fulfillment-custody", "fulfillment-shipping", "workstation",
                         "pricing", "financials", "management-exports", "intake-station", "intake-receiving", "add-part",
-                        "add-part-camera", "catalog-visuals", "bin-locks"):
+                        "add-part-camera", "catalog-visuals", "bin-locks", "stock-notes"):
             run_project(lab, project, port, Browser, run_workbench_tests, include_recovery=include_recovery)
         from verify_pooled_offers import qualify_set_workspace
         qualify_set_workspace(lab, port, init, Browser, run_workbench_tests, poll, include_recovery=include_recovery)

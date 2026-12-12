@@ -21,7 +21,8 @@ SHA = re.compile(r"[0-9a-f]{40}")
 PATH = re.compile(r"[A-Za-z0-9_./-]+")
 PLAIN_DOC = re.compile(r"docs/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\.md")
 SCREENS = {
-    "AddPart.vue": ("add-part", "add-part-camera", "bin-locks", "catalog-visuals"),
+    "AddPart.vue": ("add-part", "add-part-camera", "bin-locks", "catalog-visuals", "stock-notes"),
+    "StockNotesEntry.vue": ("stock-notes",),
     "BinLockSettings.vue": ("bin-locks",),
     "LocationBinLock.vue": ("bin-locks",),
     "CatalogReferences.vue": ("catalog-visuals",),
@@ -45,7 +46,7 @@ SCREENS = {
     "OrderDiscovery.vue": ("order-discovery", "order-revisions"),
     "OrderRevisions.vue": ("order-revisions", "lot-ownership", "customer-demand-history"),
     "OrderRevisionLine.vue": ("order-revisions", "lot-ownership", "customer-demand-history"),
-    "OfferTargetPreview.vue": ("set-stock",),
+    "OfferTargetPreview.vue": ("set-stock", "stock-notes"),
     "MarketplaceAdmission.vue": ("order-discovery",),
     "InventoryReconciliation.vue": ("inventory-reconciliation",),
     "Publication.vue": ("publication",),

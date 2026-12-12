@@ -576,6 +576,10 @@ class Instance:
                     GRANT INSERT ON brickvault.bin_lock_policy_events,brickvault.bin_lock_events TO bv_api;
                     GRANT EXECUTE ON FUNCTION brickvault.bin_allows_part(uuid,uuid,integer) TO bv_api;
                 END IF;
+                IF (SELECT max(version) FROM brickvault.schema_version) >= 38 THEN
+                    GRANT EXECUTE ON FUNCTION brickvault.position_buyer_description(uuid) TO bv_api;
+                    GRANT EXECUTE ON FUNCTION brickvault.read_offer_with_description(uuid[]) TO bv_api,bv_worker;
+                END IF;
             END $grants$;
             COMMIT;
         """,

@@ -151,9 +151,9 @@ internal sealed class DraftBackingWithdrawals(NpgsqlDataSource db)
     private static async Task<PositionContext> ReadPosition(NpgsqlConnection connection, NpgsqlTransaction tx,
         Guid positionId, CancellationToken token, bool quarantine)
     {
-        var rows = await Rows(connection, tx, "SELECT " + PositionRows.RegisterSelect + ",transaction_timestamp()," + BuyerStockProjection.Select + "\n" +
-            PositionRows.RegisterFrom + "\nWHERE p.id=$1", r => new PositionContext(r.GetDateTime(40),
-                PositionRows.ReadRegister(r, quarantine), r.GetInt32(29), r.GetBoolean(31), r.GetInt32(32), r.GetInt32(33), r.GetInt32(41)), token, positionId);
+        var rows = await Rows(connection, tx, "SELECT " + PositionRows.RegisterSelect + ",transaction_timestamp() AS read_at," + BuyerStockProjection.Select + "\n" +
+            PositionRows.RegisterFrom + "\nWHERE p.id=$1", r => new PositionContext(r.GetDateTime(r.GetOrdinal("read_at")),
+                PositionRows.ReadRegister(r, quarantine), r.GetInt32(29), r.GetBoolean(31), r.GetInt32(32), r.GetInt32(33), r.GetInt32(r.GetOrdinal("buyer_reserved_quantity"))), token, positionId);
         var position = rows.SingleOrDefault() ?? throw new Fault(404, "unknown_position", "No stock position has that identifier.");
         if (!quarantine && position.Unavailable > 0) throw StockQuarantines.Upgrade();
         return position;

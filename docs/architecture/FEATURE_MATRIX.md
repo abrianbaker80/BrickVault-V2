@@ -136,6 +136,8 @@ D18 selects camera-assisted part/color review, quantity by scale and immediate o
 
 D20 extends I04 to Add Part, putaway and transfer destinations. [Bin locks](../verification/m7-workstation.md#bin-locks) apply the same stored assignments across workstations while enforcement is on.
 
+D19 also covers I02 and I07 [condition notes and grades](../verification/m7-workstation.md#condition-notes-and-grades). Check the entered grade and description against the receipt, contributions across purchases, a transferred position and the simulator listing. Keep private receipt text separate throughout. Grading does not verify a figure's components or change X15's release status.
+
 ## M8 · Rehearse data migration, shadow comparison and backout
 
 | ID | Scope | Status | Depends on | Capability | Evidence required |

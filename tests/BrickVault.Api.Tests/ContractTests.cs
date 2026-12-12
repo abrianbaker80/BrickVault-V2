@@ -64,6 +64,31 @@ public sealed class ContractTests
     }
 
     [Fact]
+    public void StockNotesAreOptionalButBindBothBuyerAndLocalTextToTheReceipt()
+    {
+        var id = Guid.Parse(StableId);
+        var plain = new AddPartCommand
+        {
+            CommandId = id, PurchaseId = id, CatalogId = id, CatalogRevision = 1, LocationId = id,
+            ConfirmedLocationCode = "TRAY", Quantity = 1, ExpectedRevision = 1, ItemCostMinor = null
+        };
+        Assert.DoesNotContain("stockNotes", JsonSerializer.Serialize(plain, Wire.Json));
+        var notes = new StockNotes("Used: Good", "Print intact\nLight wear", "Workshop shelf");
+        var saved = plain with { StockNotes = notes };
+        saved.Validate();
+        Assert.NotEqual(plain.Digest(), saved.Digest());
+        foreach (var other in new[] { notes with { Grade = "Used: Fair" }, notes with { BuyerNote = "" },
+            notes with { PrivateNote = "" } })
+            Assert.NotEqual(saved.Digest(), (saved with { StockNotes = other }).Digest());
+        foreach (var invalid in new[] { new StockNotes(null, "", ""), notes with { Grade = "new" },
+            notes with { BuyerNote = " wear" }, notes with { PrivateNote = "tray\tA" },
+            notes with { BuyerNote = new string('x',513) }, notes with { PrivateNote = "\uFEFFTray" } })
+            Assert.Throws<Fault>((plain with { StockNotes = invalid }).Validate);
+        Assert.Throws<JsonException>(() => JsonSerializer.Deserialize<StockNotes>(
+            """{"grade":null,"buyerNote":"Wear"}""", Wire.Json));
+    }
+
+    [Fact]
     public void LegacyRejectionsAreDefinitiveAndCurrentClientsReceiveBinLockConflict()
     {
         var request = new DefaultHttpContext().Request;

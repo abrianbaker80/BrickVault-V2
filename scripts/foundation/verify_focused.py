@@ -37,6 +37,10 @@ def seed_order_collection_hold(client):
 def run_project(lab, project, port, browser, run_tests, *, include_recovery=False):
     from verify_lot_ownership import qualify_lot_workspace, signed_in
 
+    if project == "stock-notes":
+        from verify_stock_notes import qualify_stock_notes
+        qualify_stock_notes(lab, port, browser, run_tests)
+        return
     if project == "bin-locks":
         from verify_bin_locks import qualify_bin_locks
         qualify_bin_locks(lab, port, browser, run_tests)

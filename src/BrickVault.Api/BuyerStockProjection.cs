@@ -10,7 +10,7 @@ internal static class BuyerStockProjection
     internal static bool Supported(HttpRequest request) => request.Headers["X-BrickVault-Buyer-Demand"] == "1";
 
     internal const string Select =
-        "COALESCE((SELECT quantity FROM brickvault.current_buyer_reservation_totals WHERE position_id=p.id),0)";
+        "COALESCE((SELECT quantity FROM brickvault.current_buyer_reservation_totals WHERE position_id=p.id),0) AS buyer_reserved_quantity";
 
     internal static int? Positive(int quantity) => quantity == 0 ? null : quantity;
 

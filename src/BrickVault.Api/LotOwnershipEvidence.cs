@@ -42,7 +42,8 @@ internal sealed partial class LotOwnership
             await using var active = Query(connection, tx, "SELECT 1 FROM brickvault.current_sim_lot_bindings WHERE offer_id=$1", offer.Id);
             if (await active.ExecuteScalarAsync(token) is not null) reasons.Add("offer_already_bound");
             if (!selected.ConfirmedOrigin || !selected.Eligible || !selected.Current ||
-                (observation.Lot is { } lot && !LotOwnershipRules.SameVariant(lot, offer))) reasons.Add("incompatible_offer");
+                (observation.Lot is { } lot && (!LotOwnershipRules.SameVariant(lot, offer) ||
+                    (offer.BuyerDescription is not null && lot.Description != offer.BuyerDescription)))) reasons.Add("incompatible_offer");
             if (!offer.PriceScaleVerified) reasons.Add("price_unverified");
             if (!selected.VerifiedBacking || offer.BackedQuantity <= 0) reasons.Add("unverified_backing");
         }
@@ -61,7 +62,7 @@ internal sealed partial class LotOwnership
         return await Rows(connection, tx, """
             SELECT id,purchase_id,catalog_id,catalog_revision,item_number,item_type,condition,color_state,
                 color_id,completeness,currency,unit_price_minor,set_contents,integration_eligible,current_revision,
-                confirmed_origin,variant,price_scale_verified FROM brickvault.read_offer_evidence($1::uuid[])
+                confirmed_origin,variant,price_scale_verified,buyer_description FROM brickvault.read_offer_with_description($1::uuid[])
             """, row =>
             {
                 var positions = backing[row.GetGuid(0)];
@@ -69,7 +70,7 @@ internal sealed partial class LotOwnership
                 return new CandidateOffer(new LotOwnershipOffer(row.GetGuid(0), row.GetGuid(1), row.GetGuid(2), row.GetInt32(3),
                     row.GetString(4), row.GetString(5), row.GetString(6), row.GetString(7), Optional<int>(row, 8), row.GetString(9),
                     OptionalText(row, 16), row.GetString(10), row.GetInt32(11), OfferPriceScale.CanInterpret(row.GetString(10), row.GetBoolean(17)),
-                    SetContents.Read(row, 12), evidence.Sum(position => position.Quantity), evidence),
+                    SetContents.Read(row, 12), evidence.Sum(position => position.Quantity), evidence, OptionalText(row, 18)),
                     row.GetBoolean(13) && (row.GetString(5) != "set" || !row.IsDBNull(12)), row.GetBoolean(14), row.GetBoolean(15),
                     positions.All(position => position.Verified));
             }, token, ids);

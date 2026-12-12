@@ -28,6 +28,9 @@ internal sealed record AddPartCommand : PurchaseChange
     public AddPartDraftPrice? DraftPrice { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public AddPartBinLock? LockBin { get; init; }
+    [System.Diagnostics.CodeAnalysis.DisallowNull]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public StockNotes? StockNotes { get; init; }
 
     protected override bool Valid() => ValidParent && ExpectedRevision <= int.MaxValue - (DraftPrice is null ? 2 : 3) &&
         CatalogId != Guid.Empty && CatalogRevision > 0 && LocationId != Guid.Empty && Text(ConfirmedLocationCode, 48) &&
@@ -37,6 +40,7 @@ internal sealed record AddPartCommand : PurchaseChange
             IntakeConfirmation.CatalogRevision == CatalogRevision)) &&
         (IntakeLabel is null || (IntakeLabel.Valid && IntakeLabel.CatalogId == CatalogId && IntakeLabel.CatalogRevision == CatalogRevision)) &&
         (LockBin is null || LockBin.ExpectedVersion is >= 0 and < int.MaxValue) &&
+        (StockNotes is null || StockNotes.Valid) &&
         (DraftPrice is null || (DraftPrice.UnitPriceMinor > 0 && Money(DraftPrice.UnitPriceMinor) && CurrencyCode(DraftPrice.Currency)));
 }
 
@@ -74,7 +78,7 @@ internal sealed partial class Receiving
         {
             CommandId = request.CommandId, PurchaseId = request.PurchaseId, ExpectedRevision = request.ExpectedRevision,
             CatalogId = request.CatalogId, Quantity = request.Quantity, ItemCostMinor = request.ItemCostMinor,
-            AmountScaleVersion = request.AmountScaleVersion,
+            AmountScaleVersion = request.AmountScaleVersion, StockNotes = request.StockNotes,
             Reference = request.Reference ?? $"INTAKE-{request.CommandId:N}"
         };
         if (request.SetContents is { } contents) deliver = deliver with { SetContents = contents };

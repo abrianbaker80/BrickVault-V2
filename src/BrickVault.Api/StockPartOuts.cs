@@ -199,9 +199,9 @@ internal sealed class StockPartOuts(NpgsqlDataSource db)
         await using var connection=await db.OpenConnectionAsync(token);
         await using var tx=await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead,token);
         await BeginRead(connection,tx,token);
-        var positions=await Rows(connection,tx,"SELECT "+PositionRows.RegisterSelect+",transaction_timestamp(),"+BuyerStockProjection.Select+"\n"+
+        var positions=await Rows(connection,tx,"SELECT "+PositionRows.RegisterSelect+",transaction_timestamp() AS read_at,"+BuyerStockProjection.Select+"\n"+
             PositionRows.RegisterFrom+"\nWHERE p.id=$1",r=>(Position:PositionRows.ReadRegister(r,true),
-                Revision:r.GetInt32(29),Shortage:r.GetBoolean(31),Held:r.GetInt32(32),AsOf:r.GetDateTime(40),Buyer:r.GetInt32(41)),token,positionId);
+                Revision:r.GetInt32(29),Shortage:r.GetBoolean(31),Held:r.GetInt32(32),AsOf:r.GetDateTime(r.GetOrdinal("read_at")),Buyer:r.GetInt32(r.GetOrdinal("buyer_reserved_quantity"))),token,positionId);
         if (positions.Count==0) throw new Fault(404,"unknown_position","No stock position has that identifier.");
         var position=positions.Single();
         var layer=position.Position.Layer;

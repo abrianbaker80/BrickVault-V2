@@ -30,9 +30,21 @@ If another workstation changes the setting or assignment while **Lock this bin**
 
 After building, run `python scripts/foundation/manage.py verify --profile focused --project bin-locks --port 25440`. Use disposable stock for the two-session checks. Verify blocked and allowed scans, transfer rollback, retained settings, capacity, atomic Add Part saves and explicit unlock.
 
+### Condition notes and grades
+
+In **Add Part**, choose the item and condition. For a minifigure, choose **Never Assembled** or **Assembled** when new, or **Excellent**, **Good**, **Fair** or **Poor** when used. A grade is optional. Select the same grade again to clear it. Workbench never assigns a grade from a camera match.
+
+Open **Condition notes** for any item. The buyer-visible note describes every unit in this receipt. For a used figure, choose common flaws to add them to that text. Edit the text and check **Buyer preview** before saving. Keep internal information in **Private note**. A private note stays with the receipt and its stock positions. It does not fill either field on the marketplace listing.
+
+Enter separate receipts for pieces that need different descriptions. Changing items or saving clears the notes and grade. A transfer keeps both notes on the original receipt. In **Receiving**, choose a buyer description when the same item and set configuration have multiple descriptions. Only positions with matching public text can contribute, including across purchases. A blank description differs from a recorded one. Private notes can differ.
+
+For an eligible offer, **Manage simulator listing** shows the recorded buyer description. A recorded description must match on creation, binding and later changes to listing terms. An offer with no recorded public text follows the existing manual description workflow. Saving a receipt or a draft offer does not publish or reprice a listing.
+
+After building, run `python scripts/foundation/manage.py verify --profile focused --project stock-notes --port 25440`. The disposable workspace verifies condition and grade compatibility, retries, transfer lineage, matching and incompatible contributions, the listing preview and a simulated listing readback. The simulator uses loopback only.
+
 ### Remaining V1 intake behavior
 
-Keep condition details and buyer-visible notes attached to the exact stock. A proposed price remains editable. Repricing stock already on sale requires its own explicit review.
+A proposed price remains editable. Repricing stock already on sale requires its own explicit review.
 
 When a confirmed scan identifies a minifigure, open **Verify pieces** with the reference image and required components. Keep one inspection per physical figure, with present, damaged, wrong, missing and unchecked counts. Use the version of the component list that the operator inspected, including any confirmed alternatives. Allow the operator to close the inspection and resume it from Add Part. Show component valuation only when price evidence is available.
 

@@ -10,7 +10,8 @@ internal sealed record PublicationListing(string? InventoryId, string ItemNumber
 
 internal sealed record PublicationOffer(Guid Id, string ItemNumber, string ItemType, string Condition,
     string? Completeness, int ColorId, SetContents? SetContents, int BackedQuantity, string Currency,
-    int UnitPriceMinor, bool Eligible, string EvidenceToken);
+    int UnitPriceMinor, bool Eligible, string EvidenceToken,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? BuyerDescription = null);
 
 internal sealed record PublicationPreview(Guid OfferId, string Token, PublicationOffer Offer, Guid? BindingId,
     PublicationListing? Observed, PublicationListing? Desired, IReadOnlyList<Guid> OpenEffectIds, IReadOnlyList<string> Reasons,

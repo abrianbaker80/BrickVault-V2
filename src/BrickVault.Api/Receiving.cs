@@ -98,11 +98,12 @@ internal sealed partial class Receiving(NpgsqlDataSource db)
                         Nullable(NpgsqlDbType.Integer, i.AmountMinor), i.Currency, i.Source, amountScaleVerified, Nullable(NpgsqlDbType.Date,i.EffectiveDate)),
                     DeliveryCommand d => Query(connection, tx, """
                         INSERT INTO brickvault.deliveries(id,command_id,purchase_id,reference,quantity,
-                            catalog_id,item_cost_minor,set_contents,item_cost_scale_verified)
-                        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+                            catalog_id,item_cost_minor,set_contents,item_cost_scale_verified,figure_grade,buyer_note,private_note)
+                        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,NULLIF($11,''),NULLIF($12,''))
                         """, id, d.CommandId, d.PurchaseId, d.Reference, d.Quantity,
                         Nullable(NpgsqlDbType.Uuid, d.CatalogId), Nullable(NpgsqlDbType.Integer, d.ItemCostMinor),
-                        SetContents.Parameter(d.SetContents), amountScaleVerified),
+                        SetContents.Parameter(d.SetContents), amountScaleVerified, Nullable(NpgsqlDbType.Text, d.StockNotes?.Grade),
+                        Nullable(NpgsqlDbType.Text, d.StockNotes?.BuyerNote), Nullable(NpgsqlDbType.Text, d.StockNotes?.PrivateNote)),
                     PutawayCommand p => Query(connection, tx, """
                         INSERT INTO brickvault.placements(id,command_id,purchase_id,delivery_id,catalog_id,
                             location_id,location_code,quantity,confirmed_catalog_revision,set_contents)
@@ -138,6 +139,7 @@ internal sealed partial class Receiving(NpgsqlDataSource db)
 
     private static bool IsReceivingRejection(PostgresException error) =>
         error.SqlState == PostgresErrorCodes.UniqueViolation || error.ConstraintName is
+            "stock_grade_mismatch" or "stock_notes_shape" or "stock_description_mismatch" or
             "invoice_revision_conflict" or "invoice_currency_mismatch" or
             "receiving_quantity" or "receiving_catalog" or "receiving_catalog_reconfirmation" or
             "receiving_delivery" or "receiving_bin" or "receiving_backing" or "stock_shortage_open" or "reserved_stock_unavailable" or
@@ -148,6 +150,8 @@ internal sealed partial class Receiving(NpgsqlDataSource db)
         ? Rejected("duplicate_receiving_reference", "This purchase or delivery reference already exists.")
         : error.ConstraintName switch
         {
+            "stock_grade_mismatch" or "stock_notes_shape" => Rejected("stock_notes_invalid", "Check the item's condition, grade and notes before saving."),
+            "stock_description_mismatch" => Rejected("stock_description_mismatch", "Choose stock with the same buyer-visible description for this offer."),
             "invoice_revision_conflict" => Rejected("revision_conflict", "This purchase has changed. Reload its current revision."),
             "invoice_currency_mismatch" => Rejected("invoice_currency_mismatch", "Record the component in the purchase currency."),
             "location_destination_archived" => LocationRegistry.ArchivedDestination(),
@@ -171,13 +175,14 @@ internal sealed partial class Receiving(NpgsqlDataSource db)
         OfferCommand offer, CancellationToken token)
     {
         await using var create = Query(connection, tx, """
-            INSERT INTO brickvault.offers(id,command_id,purchase_id,catalog_id,catalog_revision,unit_price_minor,currency,price_scale_verified,set_contents)
-            SELECT $1,$2,p.id,c.id,c.revision,$5,COALESCE($6,p.currency),true,$8
+            INSERT INTO brickvault.offers(id,command_id,purchase_id,catalog_id,catalog_revision,unit_price_minor,currency,price_scale_verified,set_contents,buyer_description)
+            SELECT $1,$2,p.id,c.id,c.revision,$5,COALESCE($6,p.currency),true,$8,brickvault.position_buyer_description($9)
             FROM brickvault.catalog c JOIN brickvault.purchases p ON p.id=$3
             WHERE c.id=$4 AND c.integration_eligible AND ($7::integer IS NULL OR c.revision=$7) FOR SHARE OF c
             RETURNING catalog_revision
             """, id, offer.CommandId, offer.PurchaseId, offer.CatalogId, offer.UnitPriceMinor, Nullable(NpgsqlDbType.Varchar, offer.Currency),
-            Nullable(NpgsqlDbType.Integer, (offer as PooledOfferCommand)?.ExpectedCatalogRevision), SetContents.Parameter(offer.SetContents));
+            Nullable(NpgsqlDbType.Integer, (offer as PooledOfferCommand)?.ExpectedCatalogRevision), SetContents.Parameter(offer.SetContents),
+            offer.Backing[0].PlacementId);
         if (await create.ExecuteScalarAsync(token) is not int revision)
             throw Rejected("catalog_ineligible", "Confirm a matching, eligible catalog identity and condition.");
         IEnumerable<OfferSourceCommand> sources = offer is PooledOfferCommand pooled ? pooled.Sources :
@@ -228,7 +233,7 @@ internal sealed partial class Receiving(NpgsqlDataSource db)
         new(snapshot.Scope, snapshot.AsOf, snapshot.Complete, snapshot.Purchases.Select(p =>
             new PurchaseRow(p.Id, p.Revision, p.Reference, p.Source, p.Currency, p.OrderedQuantity, p.PendingChargeMinor,
                 p.Deliveries.Select(d => new DeliveryRow(d.Id, d.Reference, d.Quantity, d.CatalogId, d.CatalogRevision,
-                    d.ItemCostMinor, d.IntakeQuantity, d.Placements,d.SetContents,d.ItemCostPrecision)).ToList(), p.Offers,
+                    d.ItemCostMinor, d.IntakeQuantity, d.Placements,d.SetContents,d.ItemCostPrecision,d.StockNotes)).ToList(), p.Offers,
                 p.Balances, p.PendingChargePrecision)).ToList());
 
     public async Task<LossReceivingWorkspace> LossSnapshot(CancellationToken token, bool quarantine = false,
@@ -279,7 +284,8 @@ internal sealed partial class Receiving(NpgsqlDataSource db)
                 losses.gross_allocated_item_cost_minor::text,losses.restored_item_cost_minor::text,
                 po.parent_transformation_id,po.source_delivery_id,po.source_position_id,
                 po.transformed_out_quantity,po.transformed_out_item_cost_minor,d.set_contents,
-                f.outside_bin,f.buyer_custody,f.recovery,f.dispatched,f.cogs,precision.item_cost_precision
+                f.outside_bin,f.buyer_custody,f.recovery,f.dispatched,f.cogs,precision.item_cost_precision,
+                d.figure_grade,d.buyer_note,d.private_note
             FROM brickvault.deliveries d JOIN brickvault.delivery_loss_balances losses ON losses.delivery_id=d.id
             JOIN brickvault.delivery_part_out_balances po ON po.delivery_id=d.id LEFT JOIN brickvault.fulfillment_delivery_totals f ON f.delivery_id=d.id
             JOIN brickvault.financial_receipt_precision precision ON precision.delivery_id=d.id
@@ -296,7 +302,7 @@ internal sealed partial class Receiving(NpgsqlDataSource db)
                 Value: new LossDeliveryRow(r.GetGuid(1), r.GetString(2), quantity, Optional<Guid>(r,4), Optional<int>(r,5),
                     Optional<int>(r,6), quantity - lost - (transformed?.ConsumedQuantity ?? 0) - values.Sum(p => p.Quantity) - (fulfillment?.OutsideBinQuantity ?? 0) - (fulfillment?.NetShippedQuantity ?? 0), values, lost,
                     Optional<int>(r,8), Optional<int>(r,9), RecoveryTotals: DeliveryRecoveryTotals.Read(r, 10, recoveries),
-                    PartOut: transformed, SetContents: SetContents.Read(r,19), Fulfillment: fulfillment, ItemCostPrecision: r.GetString(25)));
+                    PartOut: transformed, SetContents: SetContents.Read(r,19), Fulfillment: fulfillment, ItemCostPrecision: r.GetString(25), StockNotes: StockNotes.Read(r)));
         }, token)).ToLookup(r => r.PurchaseId);
         var offers = await ReadOffers(connection, tx, pooledOffers, token);
         return new LossReceivingWorkspace("receiving", asOf, true, purchases.Select(p =>
@@ -338,7 +344,7 @@ internal sealed partial class Receiving(NpgsqlDataSource db)
             token)).ToLookup(r => (r.Offer,r.Purchase), r => r.Line);
         var offers = await Rows(connection, tx, """
             SELECT o.purchase_id,o.id,o.catalog_id,o.catalog_revision,o.currency,o.unit_price_minor,
-                c.integration_eligible AND c.revision=o.catalog_revision,o.price_scale_verified,o.set_contents
+                c.integration_eligible AND c.revision=o.catalog_revision,o.price_scale_verified,o.set_contents,o.buyer_description
             FROM brickvault.offers o JOIN brickvault.catalog c ON c.id=o.catalog_id ORDER BY o.id
             """, r =>
         {
@@ -357,7 +363,8 @@ internal sealed partial class Receiving(NpgsqlDataSource db)
             return contributions.Select(source => (source.PurchaseId, Value: new OfferRow(id,r.GetGuid(2),
                 r.GetInt32(3),r.GetString(4),r.GetInt32(5),source.Backing,source.BackedQuantity,PublishedQuantity: 0,
                 BackingCurrent: (pool?.TotalBackedQuantity ?? source.BackedQuantity) > 0 && r.GetBoolean(6),
-                PriceScaleVerified: OfferPriceScale.Verified(r.GetString(4), r.GetBoolean(7)), Pool: pool, SetContents: SetContents.Read(r,8)))).ToList();
+                PriceScaleVerified: OfferPriceScale.Verified(r.GetString(4), r.GetBoolean(7)), Pool: pool, SetContents: SetContents.Read(r,8),
+                BuyerDescription: r["buyer_description"] as string))).ToList();
         }, token);
         return offers.SelectMany(rows => rows).ToLookup(r => r.PurchaseId, r => r.Value);
     }
