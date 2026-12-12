@@ -10,6 +10,8 @@ import IntakeStationManagement from './IntakeStationManagement.vue'
 import IntakeLabelOptions from './IntakeLabelOptions.vue'
 import IntakeReceiptTools from './IntakeReceiptTools.vue'
 import SetContentsFields from './SetContentsFields.vue'
+import StockNotesEntry from './StockNotesEntry.vue'
+import type { StockNotes } from './stockNotes'
 import { jobStates, resumeSavedLabel, type IntakeConfirmation, type IntakeLabelIntent } from './intakeStation'
 import { useIntakeStationDirectory } from './useIntakeStationDirectory'
 import { recordedContents, type Presence } from './setContents'
@@ -185,6 +187,7 @@ const cost = ref(''), draft = ref(false), price = ref(''), priceCurrency = ref('
 const guide = shallowRef<AddPartGuide>(), guideBusy = ref(false), guideError = ref('')
 const box = ref<Presence>(''), instructions = ref<Presence>('')
 const setContents = computed(() => recordedContents(box.value, instructions.value))
+const stockNotes = shallowRef<StockNotes>(), notesIssue = ref('')
 const selectedBin = ref(''), confirmedBin = shallowRef<AddPartDestination>()
 const intakeConfirmation = shallowRef<IntakeConfirmation | null>(null)
 const intakeLabel = shallowRef<IntakeLabelIntent | null>(null), labelValid = ref(true)
@@ -199,7 +202,7 @@ const nextStationName = computed(() => stations.value.find(station => station.id
 const continueEditing = ref<HTMLButtonElement>(), captureOrigin = shallowRef<HTMLElement>()
 const retainedNumber = ref(''), retainedBin = ref('')
 const substantive = computed(() => !!((filter.value.trim() && filter.value.trim() !== retainedNumber.value) || catalogId.value || quantity.value ||
-  draft.value || box.value || instructions.value || intakeLabel.value ||
+  draft.value || box.value || instructions.value || intakeLabel.value || stockNotes.value ||
   (selectedBin.value && selectedBin.value !== retainedBin.value)))
 let live = true
 
@@ -293,6 +296,7 @@ watch(catalogBasis, key => {
     scaleQuantityBasis.value = ''
   }
   if (confirmedIdentity.value !== key) confirmedIdentity.value = ''
+  stockNotes.value = undefined; notesIssue.value = ''
   intakeConfirmation.value = null
   intakeLabel.value = null
   labelValid.value = true
@@ -362,6 +366,7 @@ const missing = computed(() => {
   if (!props.enabled || saving.value) return 'Finish the pending workspace action before saving.'
   if (!purchaseReady.value) return 'Choose a purchase with units left to receive.'
   if (!candidate.value || !identityConfirmed.value) return 'Choose and verify the exact item, color and condition.'
+  if (notesIssue.value) return notesIssue.value
   if (!pieces.value || pieces.value > remainingQuantity.value) return 'Enter a whole quantity within the purchase balance.'
   if (kind.value === 'set' && !setContents.value) return 'Confirm the box and instructions for this set.'
   if (amounts.value.error) return amounts.value.error
@@ -376,6 +381,7 @@ function resetEntry(keep: boolean) {
   retainedBin.value = keep ? selectedBin.value : ''
   capturePrompt.value = false
   ++reset.value
+  stockNotes.value = undefined; notesIssue.value = ''
   quantity.value = undefined
   scaleQuantityBasis.value = ''
   confirmedIdentity.value = ''
@@ -416,6 +422,11 @@ function cancelNextCapture() {
 function manualEntryStarted() {
   intake.value?.manualEdit()
   if (nextCapture.value?.entry !== undefined) cancelNextCapture()
+}
+function editStockNotes(notes: StockNotes | undefined, issue: string) {
+  manualEntryStarted()
+  stockNotes.value = notes
+  notesIssue.value = issue
 }
 watch([() => props.enabled, stationRead, nextCapture, () => preferences.value.station,
   () => preferences.value.condition, substantive], async ([enabled, confirmed, requested, stationId, condition, started]) => {
@@ -464,6 +475,7 @@ async function save(andCapture = false) {
   const body: AddPartBody = { commandId: crypto.randomUUID(), purchaseId: batch.id, expectedRevision: batch.revision,
     catalogId: selected.id, catalogRevision: selected.revision, locationId: bin.location.id, confirmedLocationCode: bin.confirmedCode, quantity: pieces.value,
     ...(bin.lockBin ? { lockBin: bin.lockBin } : {}),
+    ...(stockNotes.value ? { stockNotes: stockNotes.value } : {}),
     itemCostMinor: amounts.value.cost, ...(amounts.value.cost !== null ? { amountScaleVersion: 1 } : {}),
     ...(kind.value === 'set' && setContents.value ? { setContents: setContents.value } : {}),
     ...(amounts.value.draft ? { draftPrice: amounts.value.draft } : {}),
@@ -626,6 +638,8 @@ onBeforeUnmount(() => {
           <div v-if="candidate?.itemType === 'set'" class="fields">
             <SetContentsFields v-model:box="box" v-model:instructions="instructions" />
           </div>
+          <StockNotesEntry v-if="candidate" :key="catalogBasis + ':' + reset" :figure="candidate.itemType === 'minifigure'"
+            :condition="preferences.condition" :saving="saving" @change="editStockNotes" />
         </section>
         <section class="panel pane entry" aria-label="Count and pricing">
           <h2>Count and pricing</h2>
@@ -675,7 +689,7 @@ onBeforeUnmount(() => {
 .add-part{display:grid;gap:.85rem;min-width:0}.bench-context,.pane{padding:.8rem 1rem}
 .bench-context{display:flex;align-items:end;gap:.7rem 1rem;flex-wrap:wrap}.bench-context a{align-self:center;margin-left:auto}.add-part a{color:#355340;text-underline-offset:2px}
 .bench-context .check{min-height:35px}
-.add-part :deep(:is(button, input, select, summary)){scroll-margin-block:1rem 6rem}
+.add-part :deep(:is(button, input, select, summary, textarea)){scroll-margin-block:1rem 6rem}
 .bench-context label:not(.check),.fields label{display:grid;gap:.22rem;min-width:0}.bench-context label{max-width:100%}.bench-context select{max-width:100%}
 .bench-columns{display:grid;grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr);gap:.85rem;align-items:start}
 .bench-camera,.bench-entry,.entry{display:grid;gap:.75rem;min-width:0}.pane{overflow-wrap:anywhere}
@@ -713,7 +727,7 @@ onBeforeUnmount(() => {
 @media(max-width:600px){
   .bench-context{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.35rem .7rem;font-size:13px}
   .bench-context .check{min-height:2rem}.bench-context a{font-size:12px}
-  .add-part :deep(:is(button, input, select, summary)){scroll-margin-bottom:9rem}
+  .add-part :deep(:is(button, input, select, summary, textarea)){scroll-margin-bottom:9rem}
   .bench-save{font-size:13px;gap:.3rem .55rem;padding:.35rem .65rem}
   .bench-save div{flex-basis:100%}.bench-save .primary{flex:1}
 }
