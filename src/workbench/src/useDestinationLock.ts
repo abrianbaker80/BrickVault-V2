@@ -12,12 +12,14 @@ export function useDestinationLock(workspace: () => string, connected: () => boo
   const enabled = computed(() => ready.value && snapshot.value?.policy.enabled === true)
   const row = computed(() => byId.value.get(location()))
   const part = computed(() => row.value?.part)
-  const blocked = computed(() => {
+  function lockStatus(id: string) {
+    const assignment = byId.value.get(id)?.part
     const catalog = item()
-    return !!(enabled.value && part.value && catalog &&
-      (!catalog.integrationEligible || !matchesBinLock(part.value, catalog) ||
-       (recordedRevision && recordedRevision() !== catalog.revision)))
-  })
+    if (!enabled.value || !assignment || !catalog) return 'unrestricted'
+    return catalog.integrationEligible && matchesBinLock(assignment, catalog) &&
+      (!recordedRevision || recordedRevision() === catalog.revision) ? 'match' : 'conflict'
+  }
+  const blocked = computed(() => lockStatus(location()) === 'conflict')
   const allowed = computed(() => ready.value && !blocked.value)
   const description = computed(() => {
     if (!ready.value || !part.value) return ''
@@ -30,5 +32,5 @@ export function useDestinationLock(workspace: () => string, connected: () => boo
     const lock = byId.value.get(id)?.part
     return enabled.value && lock ? ' · Locked to ' + binLockLabel(lock) : ''
   }
-  return { snapshot, enabled, ready, allowed, blocked, description, error, refresh, suffix, row }
+  return { snapshot, enabled, ready, allowed, blocked, description, error, refresh, suffix, row, lockStatus }
 }

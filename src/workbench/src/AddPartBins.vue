@@ -29,18 +29,28 @@ const invalidScan = computed(() => !!scanCode.value && (!scanBin.value || scanBi
 const full = computed(() => !!chosen.value && exceedsCapacity(rows.value.get(chosen.value.id), props.quantity ?? 0))
 const lock = useDestinationLock(() => props.workspaceId, () => props.connected, reason => emit('failure', reason),
   () => selected.value, () => props.catalog, () => props.asOf)
-const requestLock = ref(false)
-const canLock = computed(() => lock.enabled.value && !!chosen.value && !lock.row.value?.part && props.catalog?.itemType === 'part'
+const requested = shallowRef<{ policy: number; version: number; revision: number }>()
+const canLock = computed(() => lock.snapshot.value?.policy.enabled && !!chosen.value && !lock.row.value?.part && props.catalog?.itemType === 'part'
   && props.catalog.colorState === 'known' && props.catalog.colorId !== null && !invalidScan.value && !scanPending.value)
-watch([selected, () => props.catalog?.id, () => props.catalog?.revision, () => props.reset, () => props.workspaceId,
-  () => lock.row.value?.version, () => lock.snapshot.value?.policy.version], () => { requestLock.value = false })
+const requestLock = computed({
+  get: () => !!requested.value,
+  set(checked: boolean) {
+    if (!checked) requested.value = undefined
+    else if (canLock.value && lock.snapshot.value && props.catalog)
+      requested.value = { policy: lock.snapshot.value.policy.version, version: lock.row.value?.version ?? 0, revision: props.catalog.revision }
+  }
+})
+watch([selected, () => props.catalog?.id, () => props.reset, () => props.workspaceId], () => { requested.value = undefined })
+const lockChanged = computed(() => !!requested.value && (requested.value.policy !== lock.snapshot.value?.policy.version ||
+  requested.value.version !== (lock.row.value?.version ?? 0) || requested.value.revision !== props.catalog?.revision))
 const validChoice = computed(() => props.connected && chosen.value && bins.isActive(chosen.value.id) && !full.value &&
-  !invalidScan.value && !scanPending.value && lock.allowed.value
+  !invalidScan.value && !scanPending.value && lock.allowed.value && (!requested.value || (canLock.value && !lockChanged.value))
   ? { location: chosen.value, confirmedCode: scanCode.value || chosen.value.code,
-      ...(requestLock.value && canLock.value ? { lockBin: { expectedVersion: lock.row.value?.version ?? 0 } } : {}) } : undefined)
+      ...(requested.value ? { lockBin: { expectedVersion: requested.value.version } } : {}) } : undefined)
 watch(validChoice, selection => emit('choice', selection), { immediate: true })
 watch(() => props.reset, () => { scan.value = ''; filter.value = '' })
 
+let retriedConflict = false
 watch([() => props.workspaceId, () => props.catalog?.id, () => props.catalog?.revision, () => props.quantity, () => props.connected, lock.snapshot], (_, __, cleanup) => {
   suggestions.value = undefined
   busy.value = false
@@ -53,7 +63,19 @@ watch([() => props.workspaceId, () => props.catalog?.id, () => props.catalog?.re
   const timer = window.setTimeout(async () => {
     try {
       const page = await suggestAddPartBins(props.workspaceId, item.id, item.revision, quantity)
-      if (current) suggestions.value = page
+      if (!current || !lock.ready.value) return
+      // The ranking and lock reads can straddle another workstation's edit.
+      // Refresh once before displaying any contradictory ranking.
+      if (page.bins.some(bin => lock.lockStatus(bin.location.id) === 'conflict')) {
+        if (retriedConflict) error.value = 'Bin locks and suggestions disagree. Refresh to check the available bins again.'
+        else {
+          retriedConflict = true
+          await lock.refresh()
+        }
+        return
+      }
+      retriedConflict = false
+      suggestions.value = page
     } catch (reason) {
       if (current) { error.value = explain(reason); emit('failure', reason) }
     } finally { if (current) busy.value = false }
@@ -87,7 +109,7 @@ defineExpose({ focus: () => scanField.value?.focus() })
       <button v-for="row in suggestions.bins" :key="row.location.id" type="button" class="bin-card"
         :aria-pressed="selected === row.location.id" @click="choose(row.location)">
         <strong>{{ row.location.code }}</strong><span>{{ row.location.name }}</span>
-        <small v-if="lock.suffix(row.location.id)">Matches bin lock</small>
+        <small v-if="lock.lockStatus(row.location.id) === 'match'">Matches bin lock</small>
         <small>{{ row.matchingQuantity ? row.matchingQuantity + ' matching pieces' : 'No matching pieces' }}
           · {{ row.remainingQuantity === null ? 'No piece limit set' : row.remainingQuantity + ' spaces' }}</small>
       </button>
@@ -106,9 +128,12 @@ defineExpose({ focus: () => scanField.value?.focus() })
     <p v-if="filter && !matches.length">No active bins match.</p>
     <p v-if="chosen" class="capacity">{{ capacityLabel(rows.get(chosen.id)) }}</p>
     <p v-if="chosen && lock.description.value" :class="lock.blocked.value ? 'warning' : 'capacity'" role="status">{{ lock.description.value }}</p>
-    <label v-if="canLock" class="request-lock">
+    <label v-if="canLock || requestLock" class="request-lock">
       <input type="checkbox" v-model="requestLock"> Lock this bin to this part and color on save
     </label>
+    <p v-if="lockChanged" class="warning" role="alert">
+      The bin lock, setting or part changed. Uncheck the lock request and review the current bin, or choose another bin.
+    </p>
     <p v-if="scanPending" role="status">Checking the printed bin label…</p>
     <p v-else-if="invalidScan" class="warning" role="status">
       {{ scanBin ? (chosen ? 'The scanned code belongs to ' + scanBin.code + '. The chosen bin is ' + chosen.code + '.' :

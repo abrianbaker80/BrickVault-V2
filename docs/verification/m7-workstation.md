@@ -26,6 +26,8 @@ In **Add Part**, select a confirmed part with a known color and choose a destina
 
 A lock matches the catalog source, part number, variant and exact color ID, including zero. Both new and used pieces qualify. It leaves existing contents in place and permits outgoing moves. When enforcement is on, recommendations omit incompatible bins. The server checks manual placements, transfers, part-out placements and physical returns at save time. For a transfer with a superseded catalog revision, use an unlocked bin if the original identity cannot be verified. Refresh Workbench after another operator changes a lock.
 
+If another workstation changes the setting or assignment while **Lock this bin** is checked, the request stays checked and Save pauses. Review the current lock, then uncheck the request or choose a different bin. Recheck it to request a lock under the new setting if available.
+
 After building, run `python scripts/foundation/manage.py verify --profile focused --project bin-locks --port 25440`. Use disposable stock for the two-session checks. Verify blocked and allowed scans, transfer rollback, retained settings, capacity, atomic Add Part saves and explicit unlock.
 
 ### Remaining V1 intake behavior
