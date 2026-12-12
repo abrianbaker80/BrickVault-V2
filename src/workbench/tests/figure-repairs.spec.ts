@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { expect } from '@playwright/test'
-import { audit, signIn } from './bin-fixture'
+import { audit, fixture, signIn } from './bin-fixture'
 import { test } from './trusted'
 
 test('resume one inspection, recover both saves and consume only tracked replacements', async ({ page }, info) => {
@@ -217,6 +217,57 @@ test('resume one inspection, recover both saves and consume only tracked replace
   const receipts = page.getByRole('list', { name: 'Deliveries and bin positions' })
   await expect(receipts).toContainText('Awaiting Parts')
   await expect(receipts).toContainText('Repaired figure')
+  const workflow = page.getByRole('region', { name: 'Purchase workflow' })
+  await expect(workflow).toContainText('1 figure awaiting inspection or repair.')
+  await expect(workflow.getByRole('button', { name: 'Prepare offer' })).toHaveAttribute('aria-pressed', 'true')
+  await expect(workflow.getByLabel('Offer item')).toBeVisible()
   await receipts.getByRole('link', { name: 'Original bag' }).click()
   await expect(page.getByText('Received but unplaced', { exact: true }).locator('+ dd')).toHaveText('0')
+})
+
+test('Receiving separates pending repairs from putaway and opens only the selected purchase’s bags', async ({ page }) => {
+  const { write, catalogId } = await fixture(page)
+  const figure = await write('catalog', 0, { itemType: 'minifigure', itemNumber: 'REPAIR-' + randomUUID().slice(0, 8),
+    variant: null, name: 'Practice technician', colorId: null, colorState: 'not-applicable', condition: 'used',
+    completeness: 'complete', source: 'Practice catalog', license: 'operator-owned', mapping: 'confirmed' })
+  async function batch(reference: string, bagCount: number, loose: number) {
+    const purchaseId = await write('receiving/purchases', 0, { reference, source: 'Fictional supplier', currency: 'USD',
+      orderedQuantity: bagCount + loose, pendingChargeMinor: null })
+    for (let index = 1; index <= bagCount; index++) {
+      await write('receiving/intake/figures', index, { purchaseId, catalogId: figure, catalogRevision: 1,
+        confirmed: true, holdingLocation: null, itemCostMinor: null, inspection: [{ catalogId, catalogRevision: 1,
+          required: 1, present: 0, missing: 1, damaged: 0, wrong: 0, alternateId: null, alternateRevision: null }] })
+    }
+    if (loose) await write('receiving/deliveries', bagCount + 1, { purchaseId, catalogId, reference: 'Loose pieces',
+      quantity: loose, itemCostMinor: null })
+    return purchaseId
+  }
+  const held = await batch('Technicians only', 2, 0)
+  const mixed = await batch('Technician and parts', 1, 3)
+  await page.goto('/#receiving/' + held)
+  const task = page.getByRole('region', { name: 'Purchase workflow' })
+  await expect(task.getByText('Awaiting Parts', { exact: true })).toBeVisible()
+  await expect(task).toContainText('2 figures awaiting inspection or repair.')
+  await expect(task).not.toContainText('Stored')
+  await expect(task.getByRole('button', { name: 'Prepare offer' })).toHaveCount(0)
+  const link = task.getByRole('link', { name: 'Review Awaiting Parts' })
+  await link.press('Enter')
+  const board = page.getByRole('group', { name: 'Awaiting Parts', exact: true })
+  await expect(board).toContainText('2 awaiting parts · 0 completed')
+  await expect(board).not.toContainText('Technician and parts')
+  await expect(board.getByRole('button', { name: /^Repair MF-/ })).toHaveCount(2)
+  await page.reload()
+  await expect(board).toContainText('2 awaiting parts · 0 completed')
+  await page.getByRole('link', { name: 'Back to purchase · Technicians only' }).press('Enter')
+  const selected = page.getByRole('combobox', { name: 'Purchase', exact: true })
+  await expect(selected).toHaveValue(held)
+  await selected.selectOption(mixed)
+  await expect(task).toContainText('1 figure awaiting inspection or repair.')
+  await expect(task).toContainText('Awaiting putaway')
+  await expect(task.getByLabel('Delivery to put away').locator('option')).toHaveText(['Choose delivery', 'Loose pieces · 3 in intake'])
+  await link.click()
+  await expect(board).toContainText('1 awaiting parts · 0 completed')
+  await page.getByRole('button', { name: 'Back to intake' }).click()
+  await expect(page.getByLabel('Purchase or batch')).toBeVisible()
+  await expect(board).toHaveCount(0)
 })

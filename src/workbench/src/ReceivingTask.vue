@@ -20,6 +20,7 @@ const props = defineProps<{
 const emit = defineEmits<{ failure: [unknown]; refreshStations: [] }>()
 type Step = 'receive' | 'putaway' | 'offer'
 const pendingLines = computed(() => props.purchase.deliveries.filter(d => d.intakeQuantity > 0 && !d.awaitingParts))
+const awaitingCount = computed(() => props.purchase.deliveries.reduce((count, d) => count + (d.awaitingParts ? d.intakeQuantity : 0), 0))
 const remaining = computed(() => props.purchase.orderedQuantity - props.purchase.deliveries.reduce((total, delivery) => total + delivery.quantity, 0))
 const eligible = computed(() => props.workspace.catalog.filter(c => c.integrationEligible))
 const placements = computed(() => purchasePositions(props.purchase))
@@ -81,6 +82,7 @@ const verifiedIdentity = computed(() => currentItem.value?.integrationEligible &
 const available = computed(() => placements.value.filter(p => p.freeToBackQuantity > 0 &&
   eligible.value.some(c => c.id === p.catalogId && c.revision === p.catalogRevision &&
     (c.itemType !== 'set' || (props.stock.setContentsSupported && p.setContents)))))
+const repairOnly = computed(() => awaitingCount.value > 0 && !remaining.value && !pendingLines.value.length && !available.value.length)
 const itemsToOffer = computed(() => eligible.value.filter(c => available.value.some(p => p.catalogId === c.id)))
 const offerIdentity = computed(() => eligible.value.find(c => c.id === offerItem.value))
 const catalogChanged = computed(() => !!offerItem.value && offeredRevision.value !== offerIdentity.value?.revision)
@@ -263,8 +265,12 @@ async function save() {
 <template>
   <section class="panel receiving-task" aria-label="Purchase workflow">
     <header class="panel-head"><div><h2>{{ purchase.reference }}</h2><small>{{ purchase.source }}</small></div>
-      <span class="tag" :class="{held: pendingLines.length}">{{ pendingLines.length ? 'Awaiting putaway' : remaining ? 'Open purchase' : 'Stored' }}</span></header>
-    <div class="receiving-steps" role="group" aria-label="Receiving actions">
+      <span class="tag" :class="{held: pendingLines.length || awaitingCount}">{{ pendingLines.length ? 'Awaiting putaway' : remaining ? 'Open purchase' : awaitingCount ? 'Awaiting Parts' : 'Stored' }}</span></header>
+    <p v-if="awaitingCount" class="repairs">
+      <span>{{ awaitingCount }} {{ awaitingCount === 1 ? 'figure' : 'figures' }} awaiting inspection or repair.</span>
+      <a :href="'#add-part/awaiting-parts/' + purchase.id">Review Awaiting Parts</a>
+    </p>
+    <div v-if="!repairOnly" class="receiving-steps" role="group" aria-label="Receiving actions">
       <button type="button" :aria-pressed="step === 'receive'" @click="change('receive')">Receive</button>
       <button type="button" :aria-pressed="step === 'putaway'" @click="change('putaway')">Put away</button>
       <button type="button" :aria-pressed="step === 'offer'" @click="change('offer')">Prepare offer</button>
@@ -272,7 +278,7 @@ async function save() {
     <p v-if="labelMessage" role="status">{{ labelMessage }}</p>
     <div v-if="stale" class="warning revision" role="status">{{ catalogChanged && step === 'offer' ? 'The selected catalog identity changed. Review the current item and stock.' : 'The purchase changed. Review its current balances before recording another action.' }}
       <button @click="change(step)">Review current balance</button></div>
-    <form class="form-body" @submit.prevent="save">
+    <form v-if="!repairOnly" class="form-body" @submit.prevent="save">
       <template v-if="step === 'receive'">
         <h3>Receive a delivery</h3>
         <p class="field-hint">{{ remaining }} of {{ purchase.orderedQuantity }} ordered units still to receive.</p>
@@ -400,6 +406,8 @@ async function save() {
   </section>
 </template>
 <style scoped>
+.repairs { display: flex; flex-wrap: wrap; gap: 6px 12px; margin: 0; padding: 0 17px 14px }
+.repairs a { color: #355340; text-underline-offset: 2px }
 .buyer-choices { min-width: 0; margin: 0; padding: 0; border: 0 }
 .buyer-choices label { grid-template-columns: auto minmax(0,1fr); gap: 8px; padding-block: 6px; color: var(--ink) }
 .buyer-choices input[type=radio] { width: 16px; min-height: 16px; margin: 2px 0 }

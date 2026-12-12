@@ -22,7 +22,7 @@ import { contentKey, recordedContents, type Presence } from './setContents'
 import { fractionDigits, itemLabel, money, parseMoney } from './receiving'
 
 const props = defineProps<{
-  savedBag?: string; workspaceId: string; actor: string; csrf: string; ready: boolean; enabled: boolean; saved?: AddPartNotice;
+  repairPurchase?: string; savedBag?: string; workspaceId: string; actor: string; csrf: string; ready: boolean; enabled: boolean; saved?: AddPartNotice;
   workspace: Workspace; stock: ReceivingWorkspace; dispatch: Dispatch; catalogOpen?: boolean; registeredCatalogId?: string
 }>()
 const emit = defineEmits<{ failure: [unknown]; registerItem: [seed: CatalogSeed] }>()
@@ -389,6 +389,17 @@ const { board, opened: showBags, loading: loadingBags, error: bagError, pending:
   },
   item: candidate, purchase, catalog: () => props.workspace.catalog, reset: () => reset.value, purchases: () => props.stock.purchases
 })
+// A Receiving link scopes the bags, never the replacement stock or the operator's intake preferences.
+watch(() => props.repairPurchase, id => { showBags.value = !!id }, { immediate: true })
+const repairBoard = computed(() => {
+  if (!props.repairPurchase || !board.value) return board.value
+  return { ...board.value, bags: board.value.bags.filter(bag => bag.purchaseId === props.repairPurchase) }
+})
+const repairBatch = computed(() => props.stock.purchases.find(row => row.id === props.repairPurchase))
+function backToIntake() {
+  if (props.repairPurchase) window.location.hash = 'add-part'
+  else showBags.value = false
+}
 const eligibleFigure = computed(() => candidate.value?.itemType === 'minifigure' && candidate.value.completeness !== 'incomplete')
 const bagging = computed(() => inspecting.value && checks.value.length > 0 &&
   (totals.value.problems > 0 || totals.value.unchecked > 0))
@@ -618,7 +629,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="add-part">
-    <section class="panel bench-context" aria-label="Intake session">
+    <section v-if="!repairPurchase" class="panel bench-context" aria-label="Intake session">
       <label>Purchase or batch<select v-model="preferences.purchase">
         <option value="">Choose a purchase</option>
         <option v-for="batch in stock.purchases" :key="batch.id" :value="batch.id">{{ batch.reference }} · {{ remaining(batch) }} remaining</option>
@@ -634,10 +645,11 @@ onBeforeUnmount(() => {
       <button type="button" :disabled="!ready || loadingBags" @click="refreshBags()">Retry bags</button></p>
     <section v-if="showBags" class="panel pane entry" aria-label="Minifigure repairs">
       <div class="bench-heading"><h2>Awaiting Parts</h2>
-        <button type="button" @click="showBags = false">Back to intake</button>
+        <button type="button" @click="backToIntake">Back to intake</button>
       </div>
+      <a v-if="repairPurchase" :href="'#receiving/' + repairPurchase">Back to purchase · {{ repairBatch?.reference ?? 'Receiving' }}</a>
       <p v-if="loadingBags" role="status">Checking bags and available pieces…</p>
-      <AwaitingParts v-if="board" :board="board" :workspace="workspace" :workspace-id="workspaceId" :draft-key="preferenceKey"
+      <AwaitingParts v-if="repairBoard" :key="repairPurchase" :board="repairBoard" :workspace="workspace" :workspace-id="workspaceId" :draft-key="preferenceKey"
         :disabled="!enabled || loadingBags || saving" @finish="finishFigure" @failure="emit('failure',$event)" @refresh="refreshBags()" />
     </section>
     <div v-show="!showBags" class="bench-columns">

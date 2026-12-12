@@ -57,12 +57,13 @@ const pages = {
   settings: { title: 'Settings', icon: settings, description: 'Manage shared preferences for this workspace.' }
 }
 type Page = keyof typeof pages
+const repairRoute = /^#add-part\/awaiting-parts\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/
 const route = () => {
   const hash = window.location.hash.slice(1)
   if (hash === 'fulfillment' || hash.startsWith('fulfillment/')) return 'fulfillment'
   if (hash === 'inventory' || hash.startsWith('inventory/')) return 'inventory'
   if (hash === 'receiving' || hash.startsWith('receiving/')) return 'receiving'
-  if (hash === 'add-part') return 'add-part'
+  if (hash === 'add-part' || repairRoute.test(window.location.hash)) return 'add-part'
   if (hash === 'locations' || hash.startsWith('locations/')) return 'locations'
   if (hash === 'observations' || hash.startsWith('observations/')) return 'observations'
   if (hash === 'order-discovery' || hash.startsWith('order-discovery/')) return 'order-discovery'
@@ -339,6 +340,7 @@ function openBenchCatalog(seed: import('./addPart').CatalogSeed) {
               <AddPart v-if="receiving" :key="session.workspaceId + ':' + session.actor" :stock="receiving" :workspace="workspace"
                 :workspace-id="session.workspaceId" :actor="session.actor" :csrf="session.csrfToken"
                 :ready="readState === 'ready'" :enabled="canCreate" :saved="notice?.addPart" :saved-bag="notice?.savedBag" :dispatch="record"
+                :repair-purchase="repairRoute.exec(hash)?.[1]"
                 :catalog-open="!!dialogKind" :registered-catalog-id="addPartCatalogId" @failure="expired" @register-item="openBenchCatalog" />
               <p v-else role="status">{{ readState === 'loading' ? 'Loading purchases and catalog…' : 'Purchases are unavailable.' }}</p>
             </template>
