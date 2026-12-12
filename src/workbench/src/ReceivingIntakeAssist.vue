@@ -48,6 +48,7 @@ const camera = shallowRef<CameraJob>()
 const reviewing = ref<number>()
 let editedDuringCapture = false
 const preview = ref<InstanceType<typeof IntakeCameraPreview>>()
+const stationCamera = computed(() => chosen.value?.capabilities.includes('camera_recognition') ?? false)
 const canPreview = computed(() => props.bench ? unfinished.value?.kind !== 'camera_recognition' : !working.value && !unfinished.value)
 function closePreviewWhenCollapsed(event: Event) {
   if (event.target instanceof HTMLDetailsElement && !event.target.open) preview.value?.stop()
@@ -337,8 +338,7 @@ function confirmCount() {
     weightId: weight.value.id }
   emit('count', proposed.value)
 }
-const canCapture = computed(() => !!(ready.value && chosen.value?.capabilities.includes('camera_recognition') &&
-  !working.value && !unfinished.value && !preview.value?.pending))
+const canCapture = computed(() => ready.value && stationCamera.value && !working.value && !unfinished.value && !preview.value?.pending)
 defineExpose({ canCapture, capture: () => run('camera_recognition'), manualEdit, review, leaveReview, reviewRegistration, chooseRecognizedVariant })
 </script>
 
@@ -349,14 +349,13 @@ defineExpose({ canCapture, capture: () => run('camera_recognition'), manualEdit,
       <option value="">Choose a station</option>
       <option v-for="station in stations" :key="station.id" :value="station.id">{{ station.name }} · {{ stationStates[station.state] }}</option>
     </select></label>
-    <p v-if="bench && !chosen">Select a paired station for camera and scale, or enter the part manually.</p>
     <p v-if="chosen && !ready" role="status">Station controls are unavailable. Typed item and quantity entry is available when the workspace is connected.</p>
     <p v-if="message" class="warning" role="alert">{{ message }}</p>
     <p v-if="unfinished && working" role="status">Waiting for the station reading…</p>
     <button v-if="unfinished && !working" type="button" :disabled="!ready" @click="run(unfinished.kind)">Check pending station reading</button>
-    <section v-if="chosen?.capabilities.includes('camera_recognition')" aria-label="Camera identification">
-      <IntakeCameraPreview v-if="canPreview" :key="chosen.id" ref="preview" :station-name="chosen.name"
-        :framed="bench" :auto-start="bench && ready && previewEnabled" @preference="previewEnabled = $event">
+    <section v-if="bench || stationCamera" aria-label="Camera identification">
+      <IntakeCameraPreview v-if="canPreview" :key="bench ? 'local' : chosen?.id" ref="preview" :station-name="chosen?.name"
+        :framed="bench" :auto-start="bench && stationCamera && ready && previewEnabled" @preference="previewEnabled = $event">
         <template v-if="bench" #actions>
           <button type="button" :disabled="!canCapture"
             aria-keyshortcuts="Control+Shift+C" @click="emit('requestCapture')">Capture item</button>
@@ -365,7 +364,8 @@ defineExpose({ canCapture, capture: () => run('camera_recognition'), manualEdit,
       <p v-else-if="bench" class="capture-frame" role="status">{{ working ? 'Capturing the part…' : 'Waiting for capture confirmation…' }}</p>
       <button v-if="!bench" type="button" :disabled="!ready || working || !!unfinished || preview?.pending"
         @click="run('camera_recognition')">Capture item</button>
-      <p>Capture item sends one image from the selected station camera to Brickognize.</p>
+      <p v-if="bench && !stationCamera">Preview uses the IPEVO on this computer. Choose a paired camera station to capture, or enter the part manually.</p>
+      <p v-else><template v-if="bench">Preview uses the IPEVO on this computer. </template>Capture item sends one image from the selected station camera to Brickognize.</p>
       <p v-if="acceptedCamera" class="capture-result" role="status">Camera match confirmed<span v-if="!bench"> · {{ cameraLabel }}</span>
         <button type="button" @click="acceptedCamera = undefined; cameraLabel = ''">Use manual identification</button>
       </p>

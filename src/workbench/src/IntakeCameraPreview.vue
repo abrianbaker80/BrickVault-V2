@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
-const props = defineProps<{ stationName: string; autoStart?: boolean; framed?: boolean }>()
+const props = defineProps<{ stationName?: string; autoStart?: boolean; framed?: boolean }>()
 const emit = defineEmits<{ preference: [enabled: boolean] }>()
 const video = ref<HTMLVideoElement>()
 const pending = ref(false)
@@ -24,13 +24,23 @@ function stop() {
 }
 
 function isBenchCamera(name: string) {
-  return /\bIPEVO\s+V4K\b/i.test(name)
+  return /\bIPEVO\s+V4K\b/i.test(name) && !/\bvirtual\b/i.test(name)
+}
+
+function closePreview() {
+  emit('preference', false)
+  stop()
+}
+
+function failed(reason: string) {
+  closePreview()
+  issue.value = reason
 }
 
 async function start() {
-  if (pending.value || active.value) return
+  if (pending.value || active.value || document.visibilityState !== 'visible') return
   if (!navigator.mediaDevices?.getUserMedia) {
-    issue.value = 'Open the private HTTPS Workbench on the laptop with the IPEVO attached.'
+    failed('Open the private HTTPS Workbench on the laptop with the IPEVO attached.')
     return
   }
   issue.value = ''
@@ -42,11 +52,11 @@ async function start() {
     if (request !== generation) return
     const external = devices.filter(device => device.kind === 'videoinput' && isBenchCamera(device.label))
     if (!devices.some(device => device.kind === 'videoinput' && device.label)) {
-      issue.value = 'In the browser’s site settings, allow Camera for this Workbench. Select IPEVO V4K in the browser camera settings, then reload Workbench.'
+      failed('In the browser’s site settings, allow Camera for this Workbench. Select IPEVO V4K in the browser camera settings, then try again.')
       return
     }
-    if (external.length !== 1) {
-      issue.value = 'Connect one IPEVO V4K to this laptop, then try the preview again.'
+    if (external.length !== 1 || !external[0].deviceId || external[0].deviceId === 'default') {
+      failed('Connect one IPEVO V4K to this laptop, then try the preview again.')
       return
     }
     acquired = await navigator.mediaDevices.getUserMedia({
@@ -58,8 +68,9 @@ async function start() {
     })
     if (request !== generation) return
     const track = acquired.getVideoTracks()[0]
-    if (!track || !isBenchCamera(track.label)) {
-      issue.value = 'Select IPEVO V4K in the browser’s site camera settings, then reopen the preview.'
+    const source = track?.getSettings().deviceId
+    if (!track || track.readyState !== 'live' || !isBenchCamera(track.label) || (source && source !== external[0].deviceId)) {
+      failed('Select IPEVO V4K in the browser’s site camera settings, then reopen the preview.')
       return
     }
     const element = video.value
@@ -68,18 +79,19 @@ async function start() {
     acquired = undefined
     track.addEventListener('ended', () => {
       if (generation !== request) return
-      stop()
-      issue.value = 'The IPEVO disconnected. Reconnect it and start the preview again.'
+      failed('The IPEVO disconnected. Reconnect it and start the preview again.')
     }, { once: true })
     element.srcObject = stream
     await element.play()
-    if (request === generation) active.value = true
+    if (request === generation) {
+      active.value = true
+      emit('preference', true)
+    }
   } catch (failure) {
     if (request !== generation) return
-    stop()
-    issue.value = failure instanceof DOMException && failure.name === 'NotAllowedError'
+    failed(failure instanceof DOMException && failure.name === 'NotAllowedError'
       ? 'Allow camera access for this Workbench in the browser, then try again.'
-      : 'The IPEVO preview could not start. Check that it is connected and close any other application using it.'
+      : 'The IPEVO preview could not start. Check that it is connected and close any other application using it.')
   } finally {
     release(acquired)
     if (request === generation) pending.value = false
@@ -91,13 +103,14 @@ function hidden() {
   else if (props.autoStart) void start()
 }
 
-function openPreview() { emit('preference', true); void start() }
-function closePreview() { emit('preference', false); stop() }
 onMounted(() => {
   document.addEventListener('visibilitychange', hidden)
   if (props.autoStart && document.visibilityState === 'visible') void start()
 })
-watch(() => props.autoStart, allowed => { if (allowed && document.visibilityState === 'visible') void start() })
+watch(() => props.autoStart, allowed => {
+  if (allowed) void start()
+  else if (pending.value) stop()
+})
 onBeforeUnmount(() => {
   document.removeEventListener('visibilitychange', hidden)
   stop()
@@ -109,7 +122,7 @@ defineExpose({ stop, pending })
   <div class="camera-preview" :class="{ framed }">
     <p v-if="!framed">This preview shows the IPEVO attached to this browser’s computer. Use it here when {{ stationName }} is this laptop.</p>
     <div class="preview-controls">
-      <button v-if="!active && !pending" type="button" @click="openPreview">Preview IPEVO camera</button>
+      <button v-if="!active && !pending" type="button" @click="start()">Preview IPEVO camera</button>
       <button v-else type="button" @click="closePreview">Close camera preview</button>
       <slot name="actions" />
     </div>
