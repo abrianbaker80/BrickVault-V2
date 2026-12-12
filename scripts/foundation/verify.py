@@ -703,10 +703,14 @@ def qualify_staged_upgrade(lab, port, source_version):
                     """) == "t", "Receipt evidence or its weight reference lost append-only operator access.")
             if source_version == 36 and inst is candidate:
                 require(inst.sql("""
-                    SELECT bool_and(has_table_privilege('bv_api',name,'SELECT,INSERT')
+                    SELECT bool_and(has_table_privilege('bv_api',name,'SELECT')
+                        AND has_table_privilege('bv_api',name,'INSERT')
                         AND NOT has_any_column_privilege('bv_api',name,'UPDATE')
                         AND NOT has_table_privilege('bv_api',name,'DELETE,TRUNCATE')
-                        AND NOT has_any_column_privilege('bv_worker',name,'SELECT,INSERT,UPDATE'))
+                        AND NOT has_any_column_privilege('bv_worker',name,'SELECT,INSERT,UPDATE')
+                        AND NOT has_table_privilege('bv_worker',name,'DELETE,TRUNCATE'))
+                        AND NOT has_table_privilege('bv_api','brickvault.bin_lock_policy_fence','INSERT,UPDATE,DELETE,TRUNCATE')
+                        AND NOT has_table_privilege('bv_worker','brickvault.bin_lock_policy_fence','INSERT,UPDATE,DELETE,TRUNCATE')
                         AND (SELECT count(*)=1 FROM brickvault.bin_lock_policy_fence)
                         AND NOT EXISTS (SELECT FROM brickvault.bin_lock_events)
                         AND NOT EXISTS (SELECT FROM brickvault.bin_lock_policy_events)
@@ -1265,7 +1269,7 @@ def verify(port, *, profile="routine", projects=()):
             qualify_staged_upgrade(lab, port, source_version)
         for project in ("fulfillment-orders", "fulfillment-custody", "fulfillment-shipping", "workstation",
                         "pricing", "financials", "management-exports", "intake-station", "intake-receiving", "add-part",
-                        "add-part-camera", "catalog-visuals"):
+                        "add-part-camera", "catalog-visuals", "bin-locks"):
             run_project(lab, project, port, Browser, run_workbench_tests, include_recovery=include_recovery)
         from verify_pooled_offers import qualify_set_workspace
         qualify_set_workspace(lab, port, init, Browser, run_workbench_tests, poll, include_recovery=include_recovery)

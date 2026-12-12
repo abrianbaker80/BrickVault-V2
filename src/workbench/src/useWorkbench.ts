@@ -506,6 +506,7 @@ export function useWorkbench(page: Ref<string>) {
             'pooled_offer_unapplied','set_contents_mismatch','set_contents_unverified','set_contents_not_set','set_contents_already_recorded','set_inspection_identity',
             'set_inspection_committed','set_inspection_quantity','set_inspection_bin','invalid_set_inspection',
             'invalid_location_capacity','invalid_location_label','invalid_location_archive','invalid_location_registry_command','duplicate_location_label','location_destination_archived',
+            'bin_lock_conflict','bin_lock_stale','bin_lock_disabled','bin_lock_identity','bin_lock_state','bin_lock_archived','bin_lock_policy_stale',
             'location_archive_stock_changed','location_already_archived','location_label_mismatch','invalid_reference', 'duplicate_reference', 'invalid_receiving', 'duplicate_receiving_reference',
             'revision_conflict', 'command_mismatch', 'invoice_currency_mismatch', 'catalog_ineligible', 'catalog_reconfirmation_required', 'bin_confirmation_mismatch',
             'quantity_unavailable', 'delivery_mismatch', 'backing_mismatch', 'invalid_transfer', 'transfer_source_mismatch',

@@ -5,8 +5,9 @@ import { suggestAddPartBins, type AddPartBins, type AddPartDestination } from '.
 import { capacityLabel, exceedsCapacity } from './binCapacity'
 import { sameLabel } from './binLabels'
 import { useBinRegistry } from './useBinRegistry'
+import { useDestinationLock } from './useDestinationLock'
 
-const props = defineProps<{ workspaceId: string; catalog?: Catalog; quantity?: number; connected: boolean; reset: number }>()
+const props = defineProps<{ workspaceId: string; catalog?: Catalog; quantity?: number; connected: boolean; asOf: string; reset: number }>()
 const emit = defineEmits<{ choice: [bin: AddPartDestination | undefined]; failure: [unknown] }>()
 const selected = defineModel<string>({ default: '' })
 const suggestions = shallowRef<AddPartBins>(), busy = ref(false), error = ref('')
@@ -26,18 +27,27 @@ const historical = computed(() => !!scanCode.value && scanBin.value?.id === chos
   !sameLabel(scanCode.value, chosen.value.code))
 const invalidScan = computed(() => !!scanCode.value && (!scanBin.value || scanBin.value.id !== chosen.value?.id))
 const full = computed(() => !!chosen.value && exceedsCapacity(rows.value.get(chosen.value.id), props.quantity ?? 0))
-const validChoice = computed(() => props.connected && chosen.value && bins.isActive(chosen.value.id) && !full.value && !invalidScan.value && !scanPending.value
-  ? { location: chosen.value, confirmedCode: scanCode.value || chosen.value.code } : undefined)
+const lock = useDestinationLock(() => props.workspaceId, () => props.connected, reason => emit('failure', reason),
+  () => selected.value, () => props.catalog, () => props.asOf)
+const requestLock = ref(false)
+const canLock = computed(() => lock.enabled.value && !!chosen.value && !lock.row.value?.part && props.catalog?.itemType === 'part'
+  && props.catalog.colorState === 'known' && props.catalog.colorId !== null && !invalidScan.value && !scanPending.value)
+watch([selected, () => props.catalog?.id, () => props.catalog?.revision, () => props.reset, () => props.workspaceId,
+  () => lock.row.value?.version, () => lock.snapshot.value?.policy.version], () => { requestLock.value = false })
+const validChoice = computed(() => props.connected && chosen.value && bins.isActive(chosen.value.id) && !full.value &&
+  !invalidScan.value && !scanPending.value && lock.allowed.value
+  ? { location: chosen.value, confirmedCode: scanCode.value || chosen.value.code,
+      ...(requestLock.value && canLock.value ? { lockBin: { expectedVersion: lock.row.value?.version ?? 0 } } : {}) } : undefined)
 watch(validChoice, selection => emit('choice', selection), { immediate: true })
 watch(() => props.reset, () => { scan.value = ''; filter.value = '' })
 
-watch([() => props.workspaceId, () => props.catalog?.id, () => props.catalog?.revision, () => props.quantity, () => props.connected], (_, __, cleanup) => {
+watch([() => props.workspaceId, () => props.catalog?.id, () => props.catalog?.revision, () => props.quantity, () => props.connected, lock.snapshot], (_, __, cleanup) => {
   suggestions.value = undefined
   busy.value = false
   error.value = ''
   const item = props.catalog
   const quantity = props.quantity
-  if (!item || !quantity || !Number.isSafeInteger(quantity) || quantity < 1 || !props.connected) return
+  if (!item || !quantity || !Number.isSafeInteger(quantity) || quantity < 1 || !props.connected || !lock.ready.value) return
   let current = true
   busy.value = true
   const timer = window.setTimeout(async () => {
@@ -71,15 +81,18 @@ defineExpose({ focus: () => scanField.value?.focus() })
     <header><h2>Destination bin</h2><span v-if="chosen" class="selected-code">{{ chosen.code }}</span></header>
     <p v-if="busy" role="status">Checking active bins…</p>
     <p v-if="error" class="warning" role="status">{{ error }}</p>
+    <p v-if="lock.error.value" class="warning" role="status">Could not check bin locks. {{ lock.error.value }}
+      <button type="button" @click="lock.refresh()">Retry bin locks</button></p>
     <div v-if="suggestions?.bins.length" role="group" aria-label="Ranked bins" class="ranked">
       <button v-for="row in suggestions.bins" :key="row.location.id" type="button" class="bin-card"
         :aria-pressed="selected === row.location.id" @click="choose(row.location)">
         <strong>{{ row.location.code }}</strong><span>{{ row.location.name }}</span>
+        <small v-if="lock.suffix(row.location.id)">Matches bin lock</small>
         <small>{{ row.matchingQuantity ? row.matchingQuantity + ' matching pieces' : 'No matching pieces' }}
           · {{ row.remainingQuantity === null ? 'No piece limit set' : row.remainingQuantity + ' spaces' }}</small>
       </button>
     </div>
-    <p v-else-if="suggestions && !busy">No bins match the current quantity.</p>
+    <p v-else-if="suggestions && !busy">No available bins match this item and quantity.</p>
     <div class="bin-inputs">
       <label>Search active bins<input v-model="filter" maxlength="72" placeholder="Bin code or name" autocomplete="off"></label>
       <label>Scan or type bin code<input v-model="scan" ref="scanField" maxlength="48" autocomplete="off" :placeholder="chosen?.code ?? 'Scan bin'"
@@ -87,11 +100,15 @@ defineExpose({ focus: () => scanField.value?.focus() })
     </div>
     <ul v-if="filter" class="bin-matches" aria-label="Active bins">
       <li v-for="bin in matches" :key="bin.id">
-        <button type="button" :aria-pressed="selected === bin.id" @click="choose(bin)"><strong>{{ bin.code }}</strong> · {{ bin.name }}</button>
+        <button type="button" :aria-pressed="selected === bin.id" @click="choose(bin)"><strong>{{ bin.code }}</strong> · {{ bin.name }}{{ lock.suffix(bin.id) }}</button>
       </li>
     </ul>
     <p v-if="filter && !matches.length">No active bins match.</p>
     <p v-if="chosen" class="capacity">{{ capacityLabel(rows.get(chosen.id)) }}</p>
+    <p v-if="chosen && lock.description.value" :class="lock.blocked.value ? 'warning' : 'capacity'" role="status">{{ lock.description.value }}</p>
+    <label v-if="canLock" class="request-lock">
+      <input type="checkbox" v-model="requestLock"> Lock this bin to this part and color on save
+    </label>
     <p v-if="scanPending" role="status">Checking the printed bin label…</p>
     <p v-else-if="invalidScan" class="warning" role="status">
       {{ scanBin ? (chosen ? 'The scanned code belongs to ' + scanBin.code + '. The chosen bin is ' + chosen.code + '.' :
@@ -112,4 +129,5 @@ defineExpose({ focus: () => scanField.value?.focus() })
 .bin-inputs{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,10.5rem),1fr));gap:.5rem}
 .bin-inputs label{display:grid;gap:.25rem;min-width:0}.bin-inputs input{min-width:0;width:100%}
 .bin-matches{list-style:none;padding:0;margin:0;display:flex;flex-wrap:wrap;gap:.35rem}
+.request-lock{display:flex;align-items:center;gap:.5rem}.request-lock input{min-height:0;width:auto}
 </style>

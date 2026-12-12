@@ -2,6 +2,7 @@
 
 ## M7 workstation and Add Part
 
+- **Settings → Enforce bin locks** controls whether other parts or colors can enter an assigned bin. Add Part can lock a bin on save. Locations can assign or unlock individual bins. Pausing enforcement keeps the assignments and the usual piece limits.
 - Add Part can search by a sourced color name and show a swatch beside its ID. A local reference photo follows one catalog variant and revision. Workbench sends only a small RGB preview and the source and usage rights you enter. The original image file stays on your computer.
 - The selected part offers quick corrections to similar catalog colors with known swatches. Choosing a different color switches to that exact catalog variant.
 - Add Part can preview the local IPEVO before station selection. A late recognition result preserves typed entry. Operators can review alternatives, register a missing color or correct the color of the same item while preserving the camera evidence on the receipt.

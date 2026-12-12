@@ -190,6 +190,15 @@ def stage_upgrade(source, output, release=RELEASE):
                     }
                     if reshaped:
                         comparable.update(row_signatures(candidate, candidate.database, reshaped, source_version=source_version))
+                    if "bin_lock_policy_fence" in after and "bin_lock_policy_fence" not in before:
+                        # The synchronization row is the only seeded bin policy data.
+                        # A migration cannot opt an existing bin in or create a settings event.
+                        if candidate.sql("""
+                            SELECT (SELECT count(*)=1 AND bool_and(singleton) FROM brickvault.bin_lock_policy_fence)
+                               AND NOT EXISTS (SELECT FROM brickvault.bin_lock_policy_events)
+                               AND NOT EXISTS (SELECT FROM brickvault.bin_lock_events)
+                        """) != "t":
+                            raise ValueError("Opening bin locks or the workspace policy differ from the unlocked defaults.")
                     if (
                         after["schema_version"]["rows"]
                         <= before["schema_version"]["rows"]
@@ -200,7 +209,7 @@ def stage_upgrade(source, output, release=RELEASE):
                         )
                         or any(
                             after[t]["rows"] for t in after.keys() - before.keys()
-                            if t not in ("placement_positions", "location_labels", "location_capacity_fences")
+                            if t not in ("placement_positions", "location_labels", "location_capacity_fences", "bin_lock_policy_fence")
                         )
                     ):
                         raise ValueError(

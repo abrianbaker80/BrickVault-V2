@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {capacityPreview,exceedsCapacity} from './binCapacity'
 import { useBinRegistry } from './useBinRegistry'
+import { useDestinationLock } from './useDestinationLock'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import type { Dispatch, Purchase, ReceivingWorkspace, Workspace } from './api'
 import { explain } from './api'
@@ -68,6 +69,8 @@ const otherRevisions = ref<Record<string, number>>({})
 const otherQuantities = ref<Record<string, number>>({})
 const selectedItem = computed(() => line.value?.catalogId || identifiedItem.value)
 const currentItem = computed(() => props.workspace.catalog.find(c => c.id === selectedItem.value))
+const lock = useDestinationLock(() => props.workspaceId, () => props.enabled && step.value === 'putaway',
+  reason => emit('failure', reason), () => target.value, () => currentItem.value, () => props.workspace.asOf)
 const placingSet = computed(() => currentItem.value?.itemType === 'set')
 const needsReconfirmation = computed(() => Boolean(line.value?.catalogId && currentItem.value &&
   currentItem.value.revision !== line.value.catalogRevision))
@@ -200,7 +203,7 @@ async function save() {
       }
     }
   } else if (step.value === 'putaway') {
-    if (!line.value || !moved.value || !location.value || !verifiedIdentity.value || tooFull.value) return
+    if (!line.value || !moved.value || !location.value || !verifiedIdentity.value || tooFull.value || !lock.allowed.value) return
     if (placingSet.value && (!props.stock.setContentsSupported || (!line.value.setContents && !inspected.value))) return
     if (!bins.isActive(location.value.id) || !bins.matches(location.value,scanned.value)) {
       issue.value = 'Bin code does not match the selected destination. Check the physical label before confirming.'
@@ -302,16 +305,19 @@ async function save() {
                 I checked the physical item against catalog revision {{ currentItem.revision }}.</label>
             </div>
             <label class="span">Destination bin<select v-model="target" required><option disabled value="">Choose bin</option>
-              <option v-for="l in bins.destinations.value" :key="l.id" :value="l.id">{{ l.code }} · {{ l.name }}</option></select></label>
+              <option v-for="l in bins.destinations.value" :key="l.id" :value="l.id">{{ l.code }} · {{ l.name }}{{ lock.suffix(l.id) }}</option></select></label>
             <label>Confirm bin code<input v-model="scanned" required autocomplete="off" spellcheck="false" maxlength="48" /></label>
             <label>Count placed<input v-model="moved" type="number" inputmode="numeric" min="1" :max="line?.intakeQuantity" required /></label>
           </fieldset>
           <p class="field-hint">Read the physical bin label and count the units placed. Unconfirmed units stay in {{ line?.catalogId ? 'intake' : 'quarantine' }}.</p>
           <p v-if="target && bins.confirmed.value" :class="tooFull?'warning':'field-hint'" role="status">{{ capacityPreview(targetRow,Math.max(0,Number(moved || 0))) }}</p>
+          <p v-if="lock.error.value" class="warning" role="status">Could not check bin locks. {{ lock.error.value }}
+            <button type="button" @click="lock.refresh()">Retry bin locks</button></p>
+          <p v-if="lock.description.value" :class="lock.blocked.value ? 'warning' : 'field-hint'" role="status">{{ lock.description.value }}</p>
           <p v-if="target && bins.rows.value.get(target)?.archived" class="warning">The selected destination is archived. Choose an active bin.</p>
           <p v-if="bins.confirmed.value && !bins.destinations.value.length" class="field-hint">Register a bin in <a href="#locations">Locations</a> first.</p>
           <p v-if="!eligible.length || (line?.catalogId && !currentItem?.integrationEligible)" class="field-hint">Putaway needs an eligible item with verified identity, condition and source rights. Check the <a href="#catalog">Catalog</a>.</p>
-          <button class="primary" :disabled="!enabled || stale || tooFull || !verifiedIdentity || (placingSet && !stock.setContentsSupported) || (!bins.confirmed.value || !bins.destinations.value.length || (!!target && !bins.isActive(target)) || bins.pending(scanned))">Confirm putaway</button>
+          <button class="primary" :disabled="!enabled || stale || tooFull || !lock.allowed.value || !verifiedIdentity || (placingSet && !stock.setContentsSupported) || (!bins.confirmed.value || !bins.destinations.value.length || (!!target && !bins.isActive(target)) || bins.pending(scanned))">Confirm putaway</button>
         </template>
       </template>
       <template v-else>

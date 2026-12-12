@@ -276,7 +276,7 @@ watch(binScope,
       @failure="emit('failure', $event)" @fenced="fenced.add($event)" @close="closeCount" @recover="recoverCount" />
     <TransferForm v-if="selected" :source="location" :reserved="selectedReserved" :buyer-reserved="selectedBuyerReserved" :locations="locations" :original="selected"
       :current="stock?.positions.find(p => p.layer.placementId === selected?.layer.placementId)" :ready="ready && !fenced.has(selected.layer.placementId)" :confirmed-bin="confirmedBin && !fenced.has(selected.layer.placementId)" :controls="transfers"
-      @close="closeTransfer" @recover="emit('recover')" />
+      @close="closeTransfer" @recover="emit('recover')" @failure="emit('failure',$event)" />
   </section>
 </template>
 <style scoped>

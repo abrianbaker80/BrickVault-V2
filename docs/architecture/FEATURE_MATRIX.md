@@ -134,6 +134,8 @@ P01–P05 passed the signed-in pricing, profitability and export workflows. The 
 
 D18 selects camera-assisted part/color review, quantity by scale and immediate or queued minifigure bag labels. The owner identified both physical shipping samples from their printed codes. D19 uses T02 catalog sources for color names and swatches and the selected catalog revision for a reference photo. Physical acceptance remains open. [Workstation qualification](../verification/m7-workstation.md)
 
+D20 extends I04 to Add Part, putaway and transfer destinations. [Bin locks](../verification/m7-workstation.md#bin-locks) apply the same stored assignments across workstations while enforcement is on.
+
 ## M8 · Rehearse data migration, shadow comparison and backout
 
 | ID | Scope | Status | Depends on | Capability | Evidence required |

@@ -10,7 +10,7 @@ export type AddPartBins = Schema['AddPartBinSuggestions']
 export type AddPartGuide = Schema['AddPartPriceGuide']
 export type AddPartSaved = { commandId: string; entityId: string; revision: number; correlationId: string; kind: 'add-part'; addPart: AddPartReceipt }
 export type AddPartNotice = { receipt: AddPartReceipt; catalogId: string; catalogRevision: number; quantity: number; binCode: string }
-export type AddPartDestination = { location: Location; confirmedCode: string }
+export type AddPartDestination = { location: Location; confirmedCode: string; lockBin?: AddPartBody['lockBin'] }
 export type CatalogSeed = Partial<Pick<CatalogInput, 'itemNumber' | 'name' | 'itemType' | 'condition'>>
 
 export const unitCostSyntax = /^\d{1,10}(?:\.\d{1,10})?$/

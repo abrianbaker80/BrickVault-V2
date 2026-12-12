@@ -18,9 +18,19 @@ Use **Edit color** or **View or edit image** to correct a reference or confirm r
 
 **Similar colors** offers up to eight close swatches for the same part, source, variant, condition and completeness. A color needs a name and swatch to participate. The comparison uses CIEDE2000 distance up to 15, favoring the same finish when the names describe one. Color.js converts the supplied sRGB swatches and calculates the distance locally. Check the physical piece before choosing a different color. This comparison cannot establish a material finish or identify a color from the camera.
 
+### Bin locks
+
+Open **Settings → Enforce bin locks**. This workspace setting starts on. New and upgraded workspaces start with no assigned bins. Turning it off pauses enforcement on every workstation and preserves the assignments. Turning it back on applies them to future placements. Capacity, archived bins and label confirmation rules always apply.
+
+In **Add Part**, select a confirmed part with a known color and choose a destination. Select **Lock this bin to this part and color on save** to record the assignment with the receipt and placement. A failed save leaves all three unchanged. Changing the part or bin clears the checkbox. In **Locations**, inspect a bin and choose **Set bin lock** to assign it separately. To change its assignment, choose **Unlock bin** and **Confirm unlock** first.
+
+A lock matches the catalog source, part number, variant and exact color ID, including zero. Both new and used pieces qualify. It leaves existing contents in place and permits outgoing moves. When enforcement is on, recommendations omit incompatible bins. The server checks manual placements, transfers, part-out placements and physical returns at save time. For a transfer with a superseded catalog revision, use an unlocked bin if the original identity cannot be verified. Refresh Workbench after another operator changes a lock.
+
+After building, run `python scripts/foundation/manage.py verify --profile focused --project bin-locks --port 25440`. Use disposable stock for the two-session checks. Verify blocked and allowed scans, transfer rollback, retained settings, capacity, atomic Add Part saves and explicit unlock.
+
 ### Remaining V1 intake behavior
 
-V1 can restrict a bin's recommendations to one part and color. A V2 bin restriction needs the corresponding shared location rule and must preserve scope and capacity checks. Keep condition details and buyer-visible notes attached to the exact stock. A proposed price remains editable. Repricing stock already on sale requires its own explicit review.
+Keep condition details and buyer-visible notes attached to the exact stock. A proposed price remains editable. Repricing stock already on sale requires its own explicit review.
 
 When a confirmed scan identifies a minifigure, open **Verify pieces** with the reference image and required components. Keep one inspection per physical figure, with present, damaged, wrong, missing and unchecked counts. Use the version of the component list that the operator inspected, including any confirmed alternatives. Allow the operator to close the inspection and resume it from Add Part. Show component valuation only when price evidence is available.
 

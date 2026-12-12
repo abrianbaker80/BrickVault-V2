@@ -463,6 +463,7 @@ async function save(andCapture = false) {
       (label && (label.catalogId !== selected.id || label.catalogRevision !== selected.revision))) return
   const body: AddPartBody = { commandId: crypto.randomUUID(), purchaseId: batch.id, expectedRevision: batch.revision,
     catalogId: selected.id, catalogRevision: selected.revision, locationId: bin.location.id, confirmedLocationCode: bin.confirmedCode, quantity: pieces.value,
+    ...(bin.lockBin ? { lockBin: bin.lockBin } : {}),
     itemCostMinor: amounts.value.cost, ...(amounts.value.cost !== null ? { amountScaleVersion: 1 } : {}),
     ...(kind.value === 'set' && setContents.value ? { setContents: setContents.value } : {}),
     ...(amounts.value.draft ? { draftPrice: amounts.value.draft } : {}),
@@ -655,12 +656,12 @@ onBeforeUnmount(() => {
         </section>
         <div class="panel pane">
           <AddPartBins v-model="selectedBin" ref="destination" :workspace-id="workspaceId" :catalog="candidate" :quantity="pieces"
-            :connected="ready" :reset="reset" @choice="confirmedBin = $event" @failure="emit('failure',$event)" />
+            :connected="ready" :as-of="workspace.asOf" :reset="reset" @choice="confirmedBin = $event" @failure="emit('failure',$event)" />
         </div>
       </div>
     </div>
     <div class="bench-save" aria-label="Add Part actions" role="group">
-      <div><p v-if="missing" class="hint">{{ missing }}</p><p v-else>{{ purchase?.reference }} · {{ confirmedBin?.location.code }}</p>
+      <div><p v-if="missing" class="hint">{{ missing }}</p><p v-else>{{ purchase?.reference }} · {{ confirmedBin?.location.code }}{{ confirmedBin?.lockBin ? ' · Lock bin on save' : '' }}</p>
         <p v-if="message" role="alert" class="warning">{{ message }}</p></div>
       <button type="button" :disabled="saving" @click="resetEntry(false)">Clear part</button>
       <button class="primary" type="button" :disabled="!!missing" aria-keyshortcuts="Control+Enter" @click="save()">
