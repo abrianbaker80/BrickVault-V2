@@ -4,7 +4,7 @@ import { explain, type Catalog, type Dispatch, type ReceivingWorkspace, type Wor
 import { exactReceiptCost, suggestAddPartPrice, unitCostSyntax, type AddPartBody, type AddPartDestination, type AddPartGuide, type AddPartNotice, type CatalogSeed } from './addPart'
 import AddPartBins from './AddPartBins.vue'
 import CatalogReferences from './CatalogReferences.vue'
-import { similarColors, usePalette } from './catalogVisuals'
+import { similarColors, sourceLabel, usePalette } from './catalogVisuals'
 import ReceivingIntakeAssist from './ReceivingIntakeAssist.vue'
 import IntakeStationManagement from './IntakeStationManagement.vue'
 import IntakeLabelOptions from './IntakeLabelOptions.vue'
@@ -132,7 +132,7 @@ function recentColorRank(item: Catalog) {
 }
 const identityDetails = computed(() => {
   const item = candidate.value
-  return item ? [item.variant, colorLabel(item), item.condition, item.completeness]
+  return item ? [item.variant, colorLabel(item), item.condition, item.completeness, sourceLabel(item)]
     .filter(Boolean).join(' · ') : ''
 })
 const catalogBasis = computed(() => candidate.value ? candidate.value.id + ':' + candidate.value.revision : '')
@@ -145,7 +145,7 @@ const matches = computed(() => {
   const exactColor = /(?:^|\s)COLOR(?:\s+ID)?\s+(\d+)$/.exec(query)
   const identityQuery = exactColor ? query.slice(0, exactColor.index).trimEnd() : query
   const words = identityQuery.split(/\s+/).filter(Boolean)
-  const searchText = (item: Catalog) => [item.itemNumber, item.name, item.variant, colorLabel(item)].join(' ').toUpperCase()
+  const searchText = (item: Catalog) => [item.itemNumber, item.name, item.variant, colorLabel(item), sourceLabel(item)].join(' ').toUpperCase()
   const reviewedNumber = cameraMatch.value?.itemNumber.toUpperCase()
   return candidates.filter(item => {
     if (exactNumber.value) return item.itemNumber.toUpperCase() === query
@@ -588,7 +588,7 @@ onBeforeUnmount(() => {
               <button type="button" class="variant-option" :disabled="!!cameraMatch && !intake?.canReview"
                 :aria-pressed="catalogId === item.id" @click="chooseMatch(item.id)">
                 <strong>{{ item.itemNumber }}</strong><span>{{ item.name }}</span>
-                <small><svg v-if="colorReference(item)?.rgb" class="swatch" aria-hidden="true"><rect width="100%" height="100%" :fill="colorReference(item)?.rgb ?? undefined" /></svg>{{ [colorLabel(item), item.variant, item.condition, recentColorRank(item) < recentColors.size ? 'Recent color' : ''].filter(Boolean).join(' · ') }}</small>
+                <small><svg v-if="colorReference(item)?.rgb" class="swatch" aria-hidden="true"><rect width="100%" height="100%" :fill="colorReference(item)?.rgb ?? undefined" /></svg>{{ [colorLabel(item), item.variant, item.condition, item.completeness, sourceLabel(item), recentColorRank(item) < recentColors.size ? 'Recent color' : ''].filter(Boolean).join(' · ') }}</small>
               </button>
               <button v-if="partColor(item) !== undefined" type="button" class="favorite-color"
                 :aria-label="'Favorite color ID ' + item.colorId" :aria-pressed="favoriteColor(item)"

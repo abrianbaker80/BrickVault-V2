@@ -1,7 +1,7 @@
 """Exercise visual references without a workstation, provider or real catalog data."""
 
 from verify_add_part import bin_with_capacity
-from verify_catalog_visuals import COLORS, command
+from verify_catalog_visuals import COLORS, IMAGE, PIXELS, command
 from verify_focused import isolated_instance
 from verify_intake_receiving import item, purchase, signed_in, write
 
@@ -28,6 +28,12 @@ def qualify_catalog_visual_workbench(lab, port, browser, run_tests):
                              variant=variant, colorId=color_id, colorState="known", condition="used",
                              completeness="complete", source=source, license="permitted", mapping="confirmed")
             owner.call(COLORS, "POST", command(selected, name=name, rgb=rgb))
+        for source, completeness in (("Book A", "complete"), ("Book B", "complete"), ("Book B", "incomplete")):
+            selected = write(owner, "catalog", 0, itemType="part", itemNumber="EX-76", name="Training panel",
+                             variant=None, colorId=33, colorState="known", condition="used",
+                             completeness=completeness, source=source, license="permitted", mapping="confirmed")
+            if source == "Book B" and completeness == "incomplete":
+                owner.call(IMAGE, "POST", command(selected, pixels=PIXELS))
         purchase(owner, "Reference practice", 6)
         bin_with_capacity(owner, "REF-01", 10)
         run_tests(instance, "catalog-visuals")

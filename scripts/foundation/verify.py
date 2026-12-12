@@ -80,8 +80,11 @@ class LocalGateway(urllib.request.HTTPSHandler):
         # As in runtime.ready, dial the address actually bound by the test gateway.
         # A fresh Windows localhost connection otherwise waits for ::1 to fail first.
         connection = http.client.HTTPSConnection(host, timeout=timeout, context=self.trust)
-        with socket.create_connection(("127.0.0.1", self.port), timeout=timeout) as sock:
-            connection.sock = self.trust.wrap_socket(sock, server_hostname=connection.host)
+        try:
+            with socket.create_connection(("127.0.0.1", self.port), timeout=timeout) as sock:
+                connection.sock = self.trust.wrap_socket(sock, server_hostname=connection.host)
+        except OSError as error:
+            raise urllib.error.URLError(error) from error
         return connection
 
 
@@ -106,7 +109,8 @@ def qualify_local_gateway(s):
     untrusted = LocalGateway(s.port, ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT))
     try:
         untrusted.connection(f"localhost:{s.port}", timeout=3).close()
-    except ssl.SSLCertVerificationError:
+    except urllib.error.URLError as error:
+        require(isinstance(error.reason, ssl.SSLCertVerificationError), "Expected a certificate verification failure.")
         return
     raise AssertionError("The isolated transport accepted an untrusted certificate.")
 

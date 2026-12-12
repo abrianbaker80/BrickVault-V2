@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
-import { ApiFailure, explain, type Catalog } from './api'
+import { ApiFailure, InvalidCommand, explain, type Catalog } from './api'
 import { catalogPixels } from './catalogRaster'
 import CatalogThumbnail from './CatalogThumbnail.vue'
-import { getReferenceImage, matchesReference, saveReference, type Color, type ReferenceCommand,
+import { getReferenceImage, matchesReference, saveReference, sourceLabel, type Color, type ReferenceCommand,
   type ReferenceContext, type ReferenceImage } from './catalogVisuals'
 
 const props = defineProps<{
@@ -27,7 +27,8 @@ const pending = shallowRef<ReferenceCommand>()
 const error = ref('')
 const busy = computed(() => saving.value || preparing.value)
 const swatch = computed(() => /^#[0-9A-F]{6}$/.test(rgb.value.trim().toUpperCase()) ? rgb.value.trim().toUpperCase() : null)
-const valid = computed(() => source.value.trim() && license.value && (colorMode.value ?
+const invalidText = computed(() => /\p{Cc}/u.test(source.value) || (colorMode.value && /\p{Cc}/u.test(name.value)))
+const valid = computed(() => !invalidText.value && source.value.trim() && license.value && (colorMode.value ?
   name.value.trim() && (!rgb.value.trim() || swatch.value) : pixels.value))
 let live = true
 let request = 0
@@ -110,6 +111,10 @@ async function submit() {
       await saveReference(props.context, props.item, body)
     } catch (reason) {
       if (!live) return
+      if (reason instanceof InvalidCommand) {
+        error.value = reason.message
+        return
+      }
       emit('failure', reason)
       if (reason instanceof ApiFailure && reason.detail?.code === 'catalog_visual_identity_changed') {
         notice.value = 'The catalog item changed. Refresh the catalog and review the variant before editing.'
@@ -158,9 +163,9 @@ async function submit() {
       <dialog ref="modal" :aria-label="title" @cancel="busy && $event.preventDefault()">
         <form @submit.prevent="submit">
           <h2>{{ title }}</h2>
-          <p><strong>{{ item.itemNumber }} · {{ item.name }}</strong> {{ item.variant }} · {{ item.condition }}</p>
-          <p class="field-hint" v-if="colorMode">For every part with color ID {{ item.colorId }} in {{ item.source }}.</p>
-          <p class="field-hint" v-else>Only for this variant{{ item.colorId !== null ? ' · Color ID ' + item.colorId : '' }} · catalog revision {{ item.revision }}.</p>
+          <p><strong>{{ item.itemNumber }} · {{ item.name }}</strong> {{ item.variant }} · {{ item.condition }} · {{ item.completeness }}</p>
+          <p class="field-hint" v-if="colorMode">For every part with color ID {{ item.colorId }} in {{ sourceLabel(item) }}.</p>
+          <p class="field-hint" v-else>Only for this variant in {{ sourceLabel(item) }}{{ item.colorId !== null ? ' · Color ID ' + item.colorId : '' }} · catalog revision {{ item.revision }}.</p>
           <p v-if="removing" role="alert">Remove this {{ title.toLowerCase() }}? Previous versions stay in the history.</p>
           <fieldset v-else :disabled="busy || !!pending">
             <template v-if="colorMode">
@@ -178,6 +183,7 @@ async function submit() {
               <small>PNG or JPEG up to 8 MiB. Only the 160 × 160 preview is sent to BrickVault.</small>
             </template>
             <label>Reference source<input v-model="source" required maxlength="80" placeholder="Where this reference came from"></label>
+            <small v-if="invalidText" role="alert">Remove tabs or control characters from the name and source.</small>
             <small v-if="hasReference">Recorded rights · {{ current?.license === 'operator-owned' ? 'Operator owned' : 'Used with permission' }}</small>
             <label>Usage rights<select v-model="license" required>
               <option disabled value="">Select rights</option><option value="operator-owned">I own it</option>

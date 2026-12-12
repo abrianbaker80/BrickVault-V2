@@ -10,7 +10,7 @@ Check the minifigure and set paths independently. Reopen a minifigure label from
 
 ### Compare a piece with its catalog reference
 
-Select a confirmed catalog variant. **Name color** saves the catalog's color name and an optional hex swatch for all eligible parts that share the exact catalog source and color ID, including ID zero. Enter the source and your rights to use the reference. Search by name or combine the part number and color name. Colors without a reference retain their numeric ID. A camera suggestion still needs physical review.
+Select a confirmed catalog variant. Check the catalog source and completeness when two results share a number and color. **Name color** saves the catalog's color name and an optional hex swatch for all eligible parts that share the exact catalog source and color ID, including ID zero. Enter the source and your rights to use the reference. Search by name or combine the part number and color name. Colors without a reference retain their numeric ID. A camera suggestion still needs physical review.
 
 Use **Add image** on a part, set or minifigure. Choose a local PNG or JPEG up to 8 MiB, 24 megapixels and 8,192 pixels per side. Check the preview, record the source and confirm the usage rights before saving. Only the 160 × 160 RGB preview is stored with the reference. It belongs to that catalog record and revision. A new revision needs its own image.
 

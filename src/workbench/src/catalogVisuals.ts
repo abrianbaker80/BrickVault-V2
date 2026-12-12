@@ -1,6 +1,6 @@
 import { onBeforeUnmount, shallowRef, watch, type ComputedRef } from 'vue'
 import { deltaE2000, sRGB } from 'colorjs.io/fn'
-import { ContractFailure, explain, read, type Catalog } from './api'
+import { ContractFailure, InvalidCommand, explain, read, type Catalog } from './api'
 import type { components } from './schema'
 import * as valid from './validators.cjs'
 
@@ -12,6 +12,7 @@ export type ReferenceContext = { workspaceId: string; csrf: string }
 const root = 'catalog/visuals/'
 const key = (source: string, id: number) => JSON.stringify([source, id])
 const scope = (workspaceId: string) => ({ headers: { 'X-Workspace-Id': workspaceId } })
+export const sourceLabel = (item: Catalog) => item.source.replaceAll('\uFEFF', '⟨BOM⟩')
 
 function swatch(rgb: string) {
   const channel = (start: number) => parseInt(rgb.slice(start, start + 2), 16) / 255
@@ -92,12 +93,12 @@ export async function saveReference(context: ReferenceContext, item: Catalog, bo
   const options = { method: 'POST', body: JSON.stringify(body),
     headers: { ...scope(context.workspaceId).headers, 'X-CSRF-Token': context.csrf, 'Content-Type': 'application/json' } }
   if ('pixels' in body) {
-    if (!valid.CatalogVisualImageCommand(body)) throw new ContractFailure()
+    if (!valid.CatalogVisualImageCommand(body)) throw new InvalidCommand('Check the image, reference source and usage rights.')
     const result = await read(root + 'image', valid.CatalogVisualImage, options)
     if (result.catalogId !== item.id || result.catalogRevision !== item.revision || !matchesReference(result, body))
       throw new ContractFailure()
   } else {
-    if (!valid.CatalogVisualColorCommand(body)) throw new ContractFailure()
+    if (!valid.CatalogVisualColorCommand(body)) throw new InvalidCommand('Check the color name, swatch, source and usage rights.')
     const result = await read(root + 'colors', valid.CatalogVisualColor, options)
     if (result.catalogSource !== item.source || result.colorId !== item.colorId || !matchesReference(result, body))
       throw new ContractFailure()
