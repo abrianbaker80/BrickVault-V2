@@ -3,6 +3,9 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch 
 import { explain, type Catalog, type Dispatch, type ReceivingWorkspace, type Workspace } from './api'
 import { exactReceiptCost, matchingOfferPrices, suggestAddPartPrice, unitCostSyntax, type AddPartBody, type AddPartDestination, type AddPartGuide, type AddPartNotice, type CatalogSeed } from './addPart'
 import AddPartBins from './AddPartBins.vue'
+import FigureInspection from './FigureInspection.vue'
+import AwaitingParts from './AwaitingParts.vue'
+import { useFigures, type FigureBagCommand, type FigureRepairCommand } from './figures'
 import CatalogReferences from './CatalogReferences.vue'
 import { similarColors, sourceLabel, usePalette } from './catalogVisuals'
 import ReceivingIntakeAssist from './ReceivingIntakeAssist.vue'
@@ -18,7 +21,7 @@ import { contentKey, recordedContents, type Presence } from './setContents'
 import { fractionDigits, itemLabel, money, parseMoney } from './receiving'
 
 const props = defineProps<{
-  workspaceId: string; actor: string; csrf: string; ready: boolean; enabled: boolean; saved?: AddPartNotice;
+  savedBag?: string; workspaceId: string; actor: string; csrf: string; ready: boolean; enabled: boolean; saved?: AddPartNotice;
   workspace: Workspace; stock: ReceivingWorkspace; dispatch: Dispatch; catalogOpen?: boolean; registeredCatalogId?: string
 }>()
 const emit = defineEmits<{ failure: [unknown]; registerItem: [seed: CatalogSeed] }>()
@@ -375,6 +378,54 @@ const amounts = computed(() => {
     return { cost: total, draft: draft.value ? { unitPriceMinor, currency: denomination.value } : undefined, error: '', costInvalid: false }
   } catch (reason) { return { cost: total, draft: undefined, error: (reason as Error).message, costInvalid: false } }
 })
+const { board, opened: showBags, loading: loadingBags, error: bagError, pending: awaitingCount, refresh: refreshBags,
+  inspecting, expanded, confirmed: listConfirmed, checks, holding, draftWarning, previous, totals, stale: staleList,
+  key: inspectionKey, start, reuse, clear: clearInspection } = useFigures({
+  key: preferenceKey, workspaceId: props.workspaceId, ready: () => props.ready, failure: reason => emit('failure', reason),
+  item: candidate, purchase, catalog: () => props.workspace.catalog, reset: () => reset.value
+})
+const eligibleFigure = computed(() => candidate.value?.itemType === 'minifigure' && candidate.value.completeness !== 'incomplete')
+const bagging = computed(() => inspecting.value && checks.value.length > 0 &&
+  (totals.value.problems > 0 || totals.value.unchecked > 0))
+function beginInspection() {
+  if (!eligibleFigure.value || !identityConfirmed.value || inspecting.value) return
+  start()
+  if (!quantity.value) quantity.value = 1
+}
+watch([identityConfirmed, () => intakeConfirmation.value?.camera], async ([confirmed, camera]) => {
+  if (confirmed && camera) { await nextTick(); beginInspection() }
+})
+watch(inspecting, value => { if (value && !quantity.value) quantity.value = 1 })
+watch(bagging, value => {
+  if (value) { draft.value = false; intakeLabel.value = null; labelValid.value = true }
+})
+watch(() => props.savedBag, reference => {
+  if (!reference) return
+  if (reference === inspectionKey.value) { clearInspection(); resetEntry(false) }
+  else try { localStorage.removeItem(reference) } catch { draftWarning.value = 'Check stored inspections before starting the next bag.' }
+}, { immediate: true })
+async function finishFigure(body: FigureRepairCommand) {
+  if (!props.enabled || saving.value || !showBags.value) return
+  saving.value = true
+  try { await props.dispatch({ kind: 'figure-repair', workspaceId: props.workspaceId, body }) }
+  finally { saving.value = false }
+}
+async function saveBag() {
+  const batch = purchase.value, figure = candidate.value
+  if (!batch || !figure || missing.value || !bagging.value) return
+  const body: FigureBagCommand = {
+    commandId: crypto.randomUUID(), purchaseId: batch.id, expectedRevision: batch.revision,
+    catalogId: figure.id, catalogRevision: figure.revision, inspection: checks.value, confirmed: true,
+    holdingLocation: holding.value.trim() || null, itemCostMinor: amounts.value.cost,
+    ...(amounts.value.cost !== null ? { amountScaleVersion: 1 } : {}),
+    ...(stockNotes.value ? { stockNotes: stockNotes.value } : {}),
+    ...(intakeConfirmation.value ? { intakeConfirmation: intakeConfirmation.value } : {})
+  }
+  saving.value = true
+  capturePrompt.value = false
+  try { await props.dispatch({ kind: 'figure-bag', workspaceId: props.workspaceId, body }) }
+  finally { saving.value = false }
+}
 const missing = computed(() => {
   if (!props.enabled || saving.value) return 'Finish the pending workspace action before saving.'
   if (!purchaseReady.value) return 'Choose a purchase with units left to receive.'
@@ -383,6 +434,16 @@ const missing = computed(() => {
   if (!pieces.value || pieces.value > remainingQuantity.value) return 'Enter a whole quantity within the purchase balance.'
   if (kind.value === 'set' && !setContents.value) return 'Confirm the box and instructions for this set.'
   if (amounts.value.error) return amounts.value.error
+  if (inspecting.value) {
+    if (!checks.value.length) return 'Add the required pieces or close the empty inspection.'
+    if (pieces.value !== 1 || intakeConfirmation.value?.scale) return 'Inspect one figure at a time. Enter a quantity of one manually.'
+    if (staleList.value) return 'Review the changed catalog pieces before saving.'
+    if (!listConfirmed.value) return 'Confirm the required list for this figure.'
+    if (bagging.value) {
+      if (stockNotes.value?.grade === 'New: Never Assembled') return 'Clear the Never Assembled grade before setting aside a figure for repair.'
+      return ''
+    }
+  }
   if (!confirmedBin.value) return 'Choose an active destination bin with room.'
   if (!labelValid.value) return 'Complete the selected label request or choose No label.'
   return ''
@@ -416,6 +477,7 @@ function resetEntry(keep: boolean) {
 watch(() => props.saved, saved => {
   if (!saved || last.value?.receipt.commandId === saved.receipt.commandId) return
   last.value = saved
+  if (inspecting.value && saved.catalogId === candidate.value?.id) clearInspection()
   preferences.value.recent = [saved.catalogId, ...preferences.value.recent.filter(id => id !== saved.catalogId)].slice(0, 8)
   const savedColor = partColor(eligible.value.find(item => item.id === saved.catalogId && item.revision === saved.catalogRevision))
   if (savedColor !== undefined) {
@@ -478,6 +540,7 @@ async function discardAndCapture() {
   if (live) void intake.value?.capture()
 }
 async function save(andCapture = false) {
+  if (bagging.value) return saveBag()
   const selected = candidate.value, batch = purchase.value, bin = confirmedBin.value
   if (missing.value || !selected || !batch || !bin || !pieces.value) return
   const label = intakeLabel.value
@@ -519,7 +582,7 @@ async function save(andCapture = false) {
 }
 
 function keyboard(event: KeyboardEvent) {
-  if (document.querySelector('dialog[open]')) return
+  if (document.querySelector('dialog[open]') || showBags.value) return
   if (capturePrompt.value && event.key === 'Escape') { event.preventDefault(); closeCapturePrompt(); return }
   if (props.catalogOpen || capturePrompt.value || !event.ctrlKey || event.altKey || event.metaKey || event.repeat) return
   if (event.shiftKey && event.key.toLowerCase() === 'c') { event.preventDefault(); requestCapture() }
@@ -544,10 +607,21 @@ onBeforeUnmount(() => {
       <label class="check" title="Retains the part number and bin so you can choose the next color.">
         <input v-model="preferences.keep" type="checkbox"> Keep current part after save
       </label>
+      <button type="button" :aria-expanded="showBags" @click="showBags = !showBags">
+        {{ showBags ? 'Back to intake' : 'Awaiting Parts' }}{{ awaitingCount !== undefined ? ' · ' + awaitingCount : '' }}
+      </button>
       <a href="#receiving" target="_blank" rel="noopener" aria-label="Open receiving purchases">Open receiving</a>
     </section>
     <p v-if="preferenceIssue" role="status" class="warning">{{ preferenceIssue }}</p>
-    <div class="bench-columns">
+    <p v-if="bagError && (showBags || inspecting)" role="alert" class="warning">{{ bagError }}
+      <button type="button" :disabled="!ready || loadingBags" @click="refreshBags()">Retry bags</button></p>
+    <section v-if="showBags" class="panel pane entry" aria-label="Minifigure repairs">
+      <h2>Awaiting Parts</h2>
+      <p v-if="loadingBags" role="status">Checking bags and available pieces…</p>
+      <AwaitingParts v-if="board" :board="board" :workspace="workspace" :workspace-id="workspaceId" :draft-key="preferenceKey"
+        :disabled="!enabled || loadingBags || saving" @finish="finishFigure" @failure="emit('failure',$event)" @refresh="refreshBags()" />
+    </section>
+    <div v-show="!showBags" class="bench-columns">
       <div class="bench-camera">
         <section class="panel pane" aria-label="Capture bench">
           <h2>Capture and count</h2>
@@ -654,6 +728,28 @@ onBeforeUnmount(() => {
           <StockNotesEntry v-if="candidate" :key="catalogBasis + ':' + reset" :figure="candidate.itemType === 'minifigure'"
             :condition="preferences.condition" :saving="saving" @change="editStockNotes" />
         </section>
+        <section v-if="candidate && eligibleFigure && identityConfirmed" class="panel pane entry" aria-label="Minifigure inspection">
+          <div class="verify-actions">
+            <button v-if="!inspecting" type="button" :disabled="!enabled" @click="beginInspection">Verify pieces</button>
+            <button v-else type="button" :aria-expanded="expanded" @click="expanded = !expanded">
+              {{ expanded ? 'Collapse inspection' : 'Resume inspection' }}</button>
+            <button v-if="inspecting && !checks.length" type="button" @click="clearInspection()">Close empty inspection</button>
+            <span v-if="inspecting && !expanded">{{ totals.present }} of {{ totals.required }} present</span>
+          </div>
+          <p v-if="draftWarning" role="status">{{ draftWarning }}</p>
+          <template v-if="inspecting && expanded">
+            <button v-if="previous && !checks.length" type="button" :disabled="!enabled" @click="reuse">
+              Use list from {{ previous.reference }} · clear all checks</button>
+            <FigureInspection v-model="checks" :figure="candidate" :workspace-id="workspaceId" :catalog="workspace.catalog"
+              :disabled="saving || !enabled" @failure="emit('failure',$event)" />
+            <label v-if="checks.length" class="check"><input v-model="listConfirmed" type="checkbox">
+              I confirmed the required parts and alternatives for this figure.</label>
+          </template>
+          <template v-if="bagging">
+            <p class="hint">Keep this figure off sale until every piece is verified. Each bag holds one figure.</p>
+            <label>Holding location (optional)<input v-model="holding" maxlength="80" placeholder="Tray or drawer"></label>
+          </template>
+        </section>
         <section class="panel pane entry" aria-label="Count and pricing">
           <h2>Count and pricing</h2>
           <div class="fields">
@@ -663,7 +759,7 @@ onBeforeUnmount(() => {
               @input="editCost(($event.target as HTMLInputElement).value)"></label>
           </div>
           <p v-if="pieces && currency" class="hint">Receipt item cost · {{ amounts.costInvalid ? 'Review unit cost' : money(amounts.cost, currency) }}</p>
-          <div class="pricing">
+          <div v-if="!bagging" class="pricing">
             <label class="check"><input v-model="draft" type="checkbox"> Create an unpublished draft offer</label>
             <div v-if="ready && recordedPrices.length" class="recorded-prices" role="group" aria-label="Matching offer prices">
               <strong>Recorded prices for matching stock</strong>
@@ -689,22 +785,22 @@ onBeforeUnmount(() => {
               <label>Selling currency<input v-model="priceCurrency" maxlength="3"></label>
             </div>
           </div>
-          <IntakeLabelOptions v-if="candidate?.itemType === 'minifigure'" :key="catalogBasis + ':' + reset" :stations="stations" :catalog-id="candidate.id"
+          <IntakeLabelOptions v-if="!bagging && candidate?.itemType === 'minifigure'" :key="catalogBasis + ':' + reset" :stations="stations" :catalog-id="candidate.id"
             :preferred-station="preferences.station"
             :catalog-revision="candidate.revision" @change="(intent, valid) => { intakeLabel = intent; labelValid = valid }" />
         </section>
-        <div class="panel pane">
+        <div v-if="!bagging" class="panel pane">
           <AddPartBins v-model="selectedBin" ref="destination" :workspace-id="workspaceId" :catalog="candidate" :quantity="pieces"
             :connected="ready" :as-of="workspace.asOf" :reset="reset" @choice="confirmedBin = $event" @failure="emit('failure',$event)" />
         </div>
       </div>
     </div>
-    <div class="bench-save" aria-label="Add Part actions" role="group">
-      <div><p v-if="missing" class="hint">{{ missing }}</p><p v-else>{{ purchase?.reference }} · {{ confirmedBin?.location.code }}{{ confirmedBin?.lockBin ? ' · Lock bin on save' : '' }}</p>
+    <div v-if="!showBags" class="bench-save" aria-label="Add Part actions" role="group">
+      <div><p v-if="missing" class="hint">{{ missing }}</p><p v-else-if="bagging">{{ purchase?.reference }} · One figure off sale</p><p v-else>{{ purchase?.reference }} · {{ confirmedBin?.location.code }}{{ confirmedBin?.lockBin ? ' · Lock bin on save' : '' }}</p>
         <p v-if="message" role="alert" class="warning">{{ message }}</p></div>
       <button type="button" :disabled="saving" @click="resetEntry(false)">Clear part</button>
       <button class="primary" type="button" :disabled="!!missing" aria-keyshortcuts="Control+Enter" @click="save()">
-        {{ saving ? 'Saving…' : pieces && confirmedBin ? 'Save ' + pieces + ' to ' + confirmedBin.location.code : 'Save part' }}
+        {{ saving ? 'Saving…' : bagging ? 'Save to Awaiting Parts' : pieces && confirmedBin ? 'Save ' + pieces + ' to ' + confirmedBin.location.code : 'Save part' }}
       </button>
     </div>
   </div>
@@ -714,6 +810,7 @@ onBeforeUnmount(() => {
 .add-part{display:grid;gap:.85rem;min-width:0}.bench-context,.pane{padding:.8rem 1rem}
 .bench-context{display:flex;align-items:end;gap:.7rem 1rem;flex-wrap:wrap}.bench-context a{align-self:center;margin-left:auto}.add-part a{color:#355340;text-underline-offset:2px}
 .bench-context .check{min-height:35px}
+.verify-actions{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem}
 .add-part :deep(:is(button, input, select, summary, textarea)){scroll-margin-block:1rem 6rem}
 .bench-context label:not(.check),.fields label{display:grid;gap:.22rem;min-width:0}.bench-context label{max-width:100%}.bench-context select{max-width:100%}
 .bench-columns{display:grid;grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr);gap:.85rem;align-items:start}

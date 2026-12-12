@@ -37,6 +37,14 @@ def seed_order_collection_hold(client):
 def run_project(lab, project, port, browser, run_tests, *, include_recovery=False):
     from verify_lot_ownership import qualify_lot_workspace, signed_in
 
+    if project == "figure-repairs":
+        from verify_figure_repairs import check_repairs, seed_figures
+        with isolated_instance(lab, "figure-api", port) as instance:
+            check_repairs(instance, signed_in(browser, instance))
+        with isolated_instance(lab, "figure-workbench", port) as instance:
+            seed_figures(signed_in(browser, instance))
+            run_tests(instance, "figure-repairs")
+        return
     if project == "stock-notes":
         from verify_stock_notes import qualify_stock_notes
         qualify_stock_notes(lab, port, browser, run_tests)

@@ -19,7 +19,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ failure: [unknown]; refreshStations: [] }>()
 type Step = 'receive' | 'putaway' | 'offer'
-const pendingLines = computed(() => props.purchase.deliveries.filter(d => d.intakeQuantity > 0))
+const pendingLines = computed(() => props.purchase.deliveries.filter(d => d.intakeQuantity > 0 && !d.awaitingParts))
 const remaining = computed(() => props.purchase.orderedQuantity - props.purchase.deliveries.reduce((total, delivery) => total + delivery.quantity, 0))
 const eligible = computed(() => props.workspace.catalog.filter(c => c.integrationEligible))
 const placements = computed(() => purchasePositions(props.purchase))

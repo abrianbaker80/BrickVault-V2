@@ -14,7 +14,7 @@ export function effective(piece: Piece) { return piece.alternate ?? piece.part }
 export function sameIdentity(recorded: Catalog, latest?: Catalog) {
   return !!latest?.integrationEligible && latest.id === recorded.id && latest.itemType === recorded.itemType &&
     latest.itemNumber === recorded.itemNumber && latest.variant === recorded.variant && latest.source === recorded.source &&
-    latest.condition === recorded.condition && latest.colorState === recorded.colorState && latest.colorId === recorded.colorId
+    latest.completeness === recorded.completeness && latest.condition === recorded.condition && latest.colorState === recorded.colorState && latest.colorId === recorded.colorId
 }
 
 export function combinedShortages(bags: Bag[]) {

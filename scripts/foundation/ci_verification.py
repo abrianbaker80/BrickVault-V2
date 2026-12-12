@@ -21,7 +21,11 @@ SHA = re.compile(r"[0-9a-f]{40}")
 PATH = re.compile(r"[A-Za-z0-9_./-]+")
 PLAIN_DOC = re.compile(r"docs/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\.md")
 SCREENS = {
-    "AddPart.vue": ("add-part", "add-part-camera", "bin-locks", "catalog-visuals", "stock-notes"),
+    "AddPart.vue": ("add-part", "add-part-camera", "bin-locks", "catalog-visuals", "figure-repairs", "stock-notes"),
+    "FigureInspection.vue": ("figure-repairs",),
+    "FigureThumbnail.vue": ("figure-repairs",),
+    "FigureRepair.vue": ("figure-repairs",),
+    "AwaitingParts.vue": ("figure-repairs",),
     "StockNotesEntry.vue": ("stock-notes",),
     "BinLockSettings.vue": ("bin-locks",),
     "LocationBinLock.vue": ("bin-locks",),

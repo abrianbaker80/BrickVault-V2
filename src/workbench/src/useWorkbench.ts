@@ -21,7 +21,7 @@ export function useWorkbench(page: Ref<string>) {
   const signedOut = ref(false)
   const readState = ref<ReadState>('loading')
   const error = ref('')
-  const notice = ref<{ message: string; correlationId: string; sourceLocationId?: string; countLink?: string; lossLink?: string; recountLink?: string; quarantineReceipt?: string; withdrawalLink?: string; closureReceipt?:string; recoveryReceipt?:string; partOutReceipt?:string; registryReceipt?:string; capacityReceipt?:string; setReceipt?:string; addPart?:AddPartNotice } | null>(null)
+  const notice = ref<{ message: string; correlationId: string; sourceLocationId?: string; countLink?: string; lossLink?: string; recountLink?: string; quarantineReceipt?: string; withdrawalLink?: string; closureReceipt?:string; recoveryReceipt?:string; partOutReceipt?:string; registryReceipt?:string; capacityReceipt?:string; setReceipt?:string; addPart?:AddPartNotice; savedBag?:string } | null>(null)
   const pending = shallowRef<Command[]>([])
   const held = shallowRef<Held[]>([])
   const journalError = ref('')
@@ -398,7 +398,11 @@ export function useWorkbench(page: Ref<string>) {
         }) : await api.save(command, csrf)
       forget(command)
       loadPending()
-      const savedNotice = { message: 'Saved ' + commandLabel(command) + ' · revision ' + receipt.revision + '.',
+      const savedNotice = { message: 'figure' in receipt
+          ? receipt.figure.reference + (receipt.figure.placementId ? ' · Repair complete. One figure placed in stock.' : ' · Saved to Awaiting Parts. Write this code on the bag.')
+          : 'Saved ' + commandLabel(command) + ' · revision ' + receipt.revision + '.',
+        savedBag: command.kind === 'figure-bag' ? 'bv2:add-part:' + command.workspaceId + ':' + encodeURIComponent(session.value.actor) +
+          ':inspection:' + command.body.purchaseId + ':' + command.body.catalogId + ':' + command.body.catalogRevision : undefined,
         addPart: command.kind === 'add-part' && 'addPart' in receipt ? { receipt: receipt.addPart,
           catalogId: command.body.catalogId, catalogRevision: command.body.catalogRevision, quantity: command.body.quantity,
           binCode: command.body.confirmedLocationCode } : undefined,
@@ -487,9 +491,11 @@ export function useWorkbench(page: Ref<string>) {
         loadPending()
         await refresh()
         error.value = explain(reason) + ' Review current lot ownership before confirming again.'
-      } else if ((isOwnershipCommand(command) || command.kind === 'customer-demand-hold-release' || command.kind === 'add-part') &&
+      } else if ((isOwnershipCommand(command) || command.kind === 'customer-demand-hold-release' || command.kind === 'add-part' ||
+          command.kind === 'figure-bag' || command.kind === 'figure-repair') &&
           reason instanceof ApiFailure && reason.detail?.code === 'command_mismatch') {
-        const original = command.kind === 'add-part' ? 'Add Part save'
+        const original = command.kind === 'figure-bag' || command.kind === 'figure-repair' ? 'figure save'
+          : command.kind === 'add-part' ? 'Add Part save'
           : command.kind === 'customer-demand-hold-release' ? 'buyer hold release' : 'lot ownership command'
         error.value = 'Confirmation is still pending. The recorded request differs from the original ' + original + '. Reference ' + reason.detail.correlationId + '.'
         readState.value = 'disconnected'
@@ -503,6 +509,8 @@ export function useWorkbench(page: Ref<string>) {
           ['invalid_quarantine','unknown_quarantine_receipt','quarantine_position_mismatch','quarantine_bin_conflict','quarantine_catalog_conflict',
             'quarantine_shortage_open','quarantine_quantity_unavailable','quarantine_capacity_unavailable','stock_loss_quarantine_unresolved','invalid_draft_backing_withdrawal','draft_backing_bin_conflict','draft_backing_position_mismatch','draft_backing_offer_mismatch',
             'draft_backing_authority_unverified','draft_backing_quantity_unavailable','draft_backing_total_conflict','invalid_recount', 'empty_recount_preview', 'recount_preview_used', 'unknown_recount_preview',
+            'figure_pending','figure_bin','figure_source','figure_revision','figure_shortage','figure_grade','figure_conflict',
+            'figure_catalog','figure_currency','figure_output','figure_input','figure_bag','figure_cost',
             'stock_notes_invalid','stock_description_mismatch','pooled_offer_unapplied','set_contents_mismatch','set_contents_unverified','set_contents_not_set','set_contents_already_recorded','set_inspection_identity',
             'set_inspection_committed','set_inspection_quantity','set_inspection_bin','invalid_set_inspection',
             'invalid_location_capacity','invalid_location_label','invalid_location_archive','invalid_location_registry_command','duplicate_location_label','location_destination_archived',

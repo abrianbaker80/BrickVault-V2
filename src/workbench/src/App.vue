@@ -338,7 +338,7 @@ function openBenchCatalog(seed: import('./addPart').CatalogSeed) {
             <template v-else-if="page === 'add-part'">
               <AddPart v-if="receiving" :key="session.workspaceId + ':' + session.actor" :stock="receiving" :workspace="workspace"
                 :workspace-id="session.workspaceId" :actor="session.actor" :csrf="session.csrfToken"
-                :ready="readState === 'ready'" :enabled="canCreate" :saved="notice?.addPart" :dispatch="record"
+                :ready="readState === 'ready'" :enabled="canCreate" :saved="notice?.addPart" :saved-bag="notice?.savedBag" :dispatch="record"
                 :catalog-open="!!dialogKind" :registered-catalog-id="addPartCatalogId" @failure="expired" @register-item="openBenchCatalog" />
               <p v-else role="status">{{ readState === 'loading' ? 'Loading purchases and catalog…' : 'Purchases are unavailable.' }}</p>
             </template>

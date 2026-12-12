@@ -48,7 +48,7 @@ def server(profile=FOCUSED):
 class RoutingTests(unittest.TestCase):
     def test_add_part_screen_includes_camera_review_once(self):
         changes = [ci.Change("src/workbench/src/" + name) for name in ("AddPart.vue", "AddPartBins.vue")]
-        self.assertEqual(ci.classify(changes), ci.Route("focused", ("add-part", "add-part-camera", "bin-locks", "catalog-visuals", "stock-notes")))
+        self.assertEqual(ci.classify(changes), ci.Route("focused", ("add-part", "add-part-camera", "bin-locks", "catalog-visuals", "figure-repairs", "stock-notes")))
         self.assertEqual(ci.classify([ci.Change("src/workbench/src/BinLockSettings.vue")]), ci.Route("focused", ("bin-locks",)))
         self.assertEqual(ci.classify([ci.Change("src/workbench/src/CatalogReferences.vue")]),
                          ci.Route("focused", ("catalog-visuals",)))

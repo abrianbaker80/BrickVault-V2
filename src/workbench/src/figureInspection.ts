@@ -15,7 +15,7 @@ export function unchecked(row: PieceCheck) {
 }
 
 export function isInspectionPart(item: Catalog, figure: Catalog) {
-  return item.itemType === 'part' && item.integrationEligible && item.colorState === 'known' &&
+  return item.itemType === 'part' && item.completeness !== 'incomplete' && item.integrationEligible && item.colorState === 'known' &&
     item.colorId !== null && (figure.condition !== 'new' || item.condition === 'new')
 }
 

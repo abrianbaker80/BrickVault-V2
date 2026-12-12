@@ -46,15 +46,16 @@ const amount = (value: number | string | null, precision?: string) => receiptCos
           <IntakeReceiptTools v-if="deliveries.has(d.id)" :key="d.id" :context="intakeContext" :delivery-id="d.id"
             :minifigure="isMinifigure(d.catalogId)" :ready="intakeReady" :stations="stations"
             @failure="emit('failure',$event)" @refresh-stations="emit('refreshStations')" />
+          <small v-if="d.partOut?.parentTransformationId && !d.partOut.sourcePositionId">Repaired figure · <a :href="'#inventory/lot/'+d.partOut.sourceDeliveryId">Original bag</a></small>
           <small v-if="d.partOut?.parentTransformationId && d.partOut.sourcePositionId"><a :href="partOutLink(d.partOut.sourcePositionId,d.partOut.parentTransformationId)">Part-out output receipt</a> · <a :href="'#inventory/lot/'+d.id">Inspect output lot</a></small>
           <small v-if="d.fulfillment">{{ d.fulfillment.outsideBinQuantity }} in totes or parcels · {{ d.fulfillment.netShippedQuantity }} shipped, less returns · Shipped item basis {{ amount(d.fulfillment.netShippedItemCostMinor, d.itemCostPrecision) }}</small>
-          <small v-if="d.partOut?.consumedQuantity">{{ d.partOut.consumedQuantity }} used in part-outs · Input cost consumed {{ amount(d.partOut.consumedItemCostMinor, d.itemCostPrecision) }} · Remaining layer cost {{ amount(d.remainingItemCostMinor, d.itemCostPrecision) }}</small>
+          <small v-if="d.partOut?.consumedQuantity">{{ d.partOut.consumedQuantity }} used in part-outs or repairs · Input cost consumed {{ amount(d.partOut.consumedItemCostMinor, d.itemCostPrecision) }} · Remaining layer cost {{ amount(d.remainingItemCostMinor, d.itemCostPrecision) }}</small>
           <small v-if="d.quarantinedQuantity">{{ d.quarantinedQuantity }} quarantined in bin positions</small>
           <template v-if="d.recoveryTotals?.recoveredQuantity"><small>{{ d.recoveryTotals.grossLostQuantity }} originally lost · {{ d.recoveryTotals.recoveredQuantity }} recovered · {{ d.lostQuantity }} still missing</small>
             <small>Gross loss cost {{ amount(d.recoveryTotals.grossAllocatedItemCostMinor, d.itemCostPrecision) }} · Restored {{ amount(d.recoveryTotals.restoredItemCostMinor, d.itemCostPrecision) }} · Remaining loss {{ amount(d.allocatedLostItemCostMinor, d.itemCostPrecision) }} · Remaining delivery cost {{ amount(d.remainingItemCostMinor, d.itemCostPrecision) }}</small></template>
           <small v-else-if="d.lostQuantity">{{ d.lostQuantity }} lost · Allocated item cost {{ amount(d.allocatedLostItemCostMinor, d.itemCostPrecision) }} · Remaining delivery cost {{ amount(d.remainingItemCostMinor, d.itemCostPrecision) }}</small>
           <ul class="bin-rows">
-            <li v-if="d.intakeQuantity"><span>{{ d.catalogId ? 'Intake' : 'Quarantine' }}</span><strong>{{ d.intakeQuantity }}</strong></li>
+            <li v-if="d.intakeQuantity"><span>{{ d.awaitingParts ? 'Awaiting Parts' : d.catalogId ? 'Intake' : 'Quarantine' }}</span><strong>{{ d.intakeQuantity }}</strong></li>
             <li v-for="p in d.placements" :key="p.id"><span>Bin {{ p.locationCode }}<small>{{ itemLabel(catalog, p.catalogId, p.catalogRevision) }}</small>
               <small v-if="p.setContents || isSet(p.catalogId)">{{ contentLabel(p.setContents) }}
                 <a v-if="!p.setContents && stock.setContentsSupported" :href="inspectionLink(p.id)">Inspect set contents</a>

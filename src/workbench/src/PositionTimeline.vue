@@ -29,7 +29,7 @@ const titles: Record<TimelineEvent['kind'], string> = {
   'putaway': 'Put away', 'transfer-in': 'Transferred in', 'transfer-out': 'Transferred out',
   'count': 'Count witnessed', 'hold': 'Build hold placed', 'hold-release': 'Build hold released',
   'quarantine': 'Quarantined in bin', 'quarantine-release': 'Released after inspection',
-  'part-out': 'Consumed in part-out', 'part-out-output': 'Produced by part-out',
+  'figure-input': 'Used in minifigure repair', 'part-out': 'Consumed in part-out', 'part-out-output': 'Produced by part-out',
   'offer-withdrawal': 'Draft offer backing withdrawn', 'stock-loss-recovery': 'Recovered after inspection',
   'shortage-closure': 'Shortage closed after exact recount', 'stock-loss': 'Stock loss posted', 'offer-backing': 'Offer backing added',
 }
