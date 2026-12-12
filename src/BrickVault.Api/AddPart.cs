@@ -8,6 +8,7 @@ using static BrickVault.Api.Database;
 namespace BrickVault.Api;
 
 internal sealed record AddPartDraftPrice([property: JsonRequired] int UnitPriceMinor, [property: JsonRequired] string Currency);
+internal sealed record AddPartBinLock([property: JsonRequired] int ExpectedVersion);
 
 internal sealed record AddPartCommand : PurchaseChange
 {
@@ -25,6 +26,8 @@ internal sealed record AddPartCommand : PurchaseChange
     public IntakeDeliveryConfirmation? IntakeConfirmation { get; init; }
     public IntakeLabelIntent? IntakeLabel { get; init; }
     public AddPartDraftPrice? DraftPrice { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public AddPartBinLock? LockBin { get; init; }
 
     protected override bool Valid() => ValidParent && ExpectedRevision <= int.MaxValue - (DraftPrice is null ? 2 : 3) &&
         CatalogId != Guid.Empty && CatalogRevision > 0 && LocationId != Guid.Empty && Text(ConfirmedLocationCode, 48) &&
@@ -33,6 +36,7 @@ internal sealed record AddPartCommand : PurchaseChange
         (IntakeConfirmation is null || (IntakeConfirmation.Valid && IntakeConfirmation.CatalogId == CatalogId &&
             IntakeConfirmation.CatalogRevision == CatalogRevision)) &&
         (IntakeLabel is null || (IntakeLabel.Valid && IntakeLabel.CatalogId == CatalogId && IntakeLabel.CatalogRevision == CatalogRevision)) &&
+        (LockBin is null || LockBin.ExpectedVersion is >= 0 and < int.MaxValue) &&
         (DraftPrice is null || (DraftPrice.UnitPriceMinor > 0 && Money(DraftPrice.UnitPriceMinor) && CurrencyCode(DraftPrice.Currency)));
 }
 
@@ -87,6 +91,15 @@ internal sealed partial class Receiving
         // Children belong to the grouped request. An otherwise identical standalone write cannot replay their journal rows.
         var placement = await SaveWithin(connection, tx, putaway, digest, Guid.NewGuid(), priceScaleSupported,
             stations, workspaceId, token);
+        if (request.LockBin is { } requested)
+        {
+            var binLock = new BinLockCommand
+            {
+                CommandId = AddPartChild(correlation, "bin-lock"), ExpectedVersion = requested.ExpectedVersion,
+                LocationId = request.LocationId, CatalogId = request.CatalogId, CatalogRevision = request.CatalogRevision
+            };
+            await BinLocks.SaveWithin(connection, tx, binLock, digest, Guid.NewGuid(), token);
+        }
         Receipt? offer = null;
         if (request.DraftPrice is { } price)
         {
@@ -160,6 +173,7 @@ internal sealed partial class Receiving
                     ORDER BY revision DESC LIMIT 1
                 ) c ON true
                 WHERE NOT EXISTS (SELECT 1 FROM brickvault.location_registry_events a WHERE a.location_id=l.id AND a.kind='archived')
+                  AND brickvault.bin_allows_part(l.id, $1)
             )
             SELECT id,revision,code,name,matching_quantity,physical_quantity,piece_limit,remaining_quantity
             FROM candidates WHERE remaining_quantity IS NULL OR remaining_quantity >= $3

@@ -128,6 +128,10 @@ internal sealed partial class LocationRegistry(NpgsqlDataSource db)
     internal static ApiError WireError(HttpRequest request, Fault fault, Guid correlationId)
     {
         var code = fault.Code;
+        // A retained location client only clears a pending placement for a known definitive rejection.
+        if (code == "bin_lock_conflict" && request.Headers[ContractHeader].ToString() is "1" or "2" &&
+            request.Headers["X-BV-Bin-Locks"].ToString() != "1")
+            code = "bin_confirmation_mismatch";
         if (!SupportsContract(request, 1))
         {
             // A retained Workbench clears its pending journal only for a recognized definitive rejection.

@@ -217,6 +217,7 @@ try
                 BadHttpRequestException { StatusCode: StatusCodes.Status413PayloadTooLarge } => new Fault(413,
                     "request_too_large", "This request exceeds the allowed size. Reduce the payload and submit it again."),
                 BadHttpRequestException bad => new Fault(bad.StatusCode, "invalid_request", "The request could not be read."),
+                PostgresException pg when BinLocks.Rejection(pg.ConstraintName) is { } rejected => rejected,
                 PostgresException { ConstraintName: "customer_demand_priority" } => new Fault(409, "customer_demand_priority",
                     "An open buyer commitment has priority at this position. Review it before changing project holds."),
                 PostgresException { ConstraintName: "buyer_reserved_stock_unavailable" } => new Fault(409, "buyer_reserved_stock_unavailable",
@@ -290,6 +291,26 @@ try
     api.MapGet("/workspace", (HttpContext c, CancellationToken ct) =>
         references.Workspace(ct, c.Request.Query["audit"] == "all", SetContentsContract.Negotiate(c), PurchaseInvoices.Negotiate(c)));
     api.MapPost("/catalog", (HttpContext c, CancellationToken ct) => Save<CatalogCommand>(c, references.Save, ct));
+    var binLocks = new BinLocks(db);
+    api.MapGet("/bin-locks", (HttpContext c, CancellationToken ct) =>
+    {
+        ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
+        return binLocks.Snapshot(ct);
+    });
+    api.MapPost("/bin-locks", async (HttpContext c, CancellationToken ct) =>
+    {
+        var input = await RequestBody<BinLockCommand>(c, ct);
+        var saved = await binLocks.Save(input, (Guid)c.Items[typeof(Guid)]!, ct);
+        c.Response.Headers["X-Correlation-Id"] = saved.Correlation.ToString();
+        return saved.Result;
+    });
+    api.MapPost("/bin-locks/policy", async (HttpContext c, CancellationToken ct) =>
+    {
+        var input = await RequestBody<BinLockPolicyCommand>(c, ct);
+        var saved = await binLocks.Save(input, (Guid)c.Items[typeof(Guid)]!, ct);
+        c.Response.Headers["X-Correlation-Id"] = saved.Correlation.ToString();
+        return saved.Result;
+    });
     var visuals = new CatalogVisuals(db);
     api.MapGet("/catalog/visuals/colors", (HttpContext c, CancellationToken ct) =>
     {

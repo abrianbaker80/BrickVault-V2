@@ -13,6 +13,79 @@ public sealed class ContractTests
     private const string StableId = "4aa585b5-8599-4590-803a-a14fa87f140b";
 
     [Fact]
+    public void BinLocksRequireExplicitUnlockAndVersionedPolicyChoices()
+    {
+        var fields = JsonSerializer.Serialize(new { CommandId = StableId, ExpectedVersion = 0, LocationId = Guid.NewGuid() }, Wire.Json)[..^1];
+        Assert.Throws<JsonException>(() => JsonSerializer.Deserialize<BinLockCommand>(fields + "}", Wire.Json));
+        Assert.Throws<JsonException>(() => JsonSerializer.Deserialize<BinLockCommand>(fields + ",\"catalogId\":null}", Wire.Json));
+        var clear = JsonSerializer.Deserialize<BinLockCommand>(fields + ",\"catalogId\":null,\"catalogRevision\":null}", Wire.Json)!;
+        clear.Validate();
+        var create = clear with { CatalogId = Guid.NewGuid(), CatalogRevision = 1 };
+        create.Validate();
+        foreach (var invalid in new[] {
+            create with { CatalogId = null }, create with { CatalogRevision = null }, create with { CatalogRevision = 0 },
+            create with { CatalogId = Guid.Empty }, create with { LocationId = Guid.Empty }, clear with { CommandId = Guid.Empty },
+            create with { ExpectedVersion = -1 }, clear with { ExpectedVersion = int.MaxValue } })
+            Assert.Equal("invalid_bin_lock", Assert.Throws<Fault>(invalid.Validate).Code);
+        Assert.NotEqual(clear.Digest(), create.Digest());
+        Assert.NotEqual(create.Digest(), (create with { CatalogRevision = 2 }).Digest());
+        Assert.NotEqual(create.Digest(), (create with { ExpectedVersion = 2 }).Digest());
+        Assert.NotEqual(create.Digest(), (create with { LocationId = Guid.NewGuid() }).Digest());
+
+        Assert.Throws<JsonException>(() => JsonSerializer.Deserialize<BinLockPolicyCommand>(
+            $$"""{"commandId":"{{StableId}}","expectedVersion":0}""", Wire.Json));
+        var policy = new BinLockPolicyCommand { CommandId = create.CommandId, ExpectedVersion = 0, Enabled = false };
+        policy.Validate();
+        Assert.Throws<Fault>((policy with { ExpectedVersion = -1 }).Validate);
+        Assert.NotEqual(policy.Digest(), (policy with { Enabled = true }).Digest());
+        Assert.NotEqual(policy.Digest(), (policy with { ExpectedVersion = 2 }).Digest());
+    }
+
+    [Fact]
+    public void OptionalBinLockPreservesExistingAddPartReplayAndBindsLockVersion()
+    {
+        var id = Guid.Parse(StableId);
+        var prior = new { CatalogId = id, CatalogRevision = 1, LocationId = id, ConfirmedLocationCode = "TRAIN-01",
+            Quantity = 3, ItemCostMinor = (int?)null, Reference = (string?)null, AmountScaleVersion = (int?)null,
+            SetContents = (SetContents?)null, IntakeConfirmation = (IntakeDeliveryConfirmation?)null,
+            IntakeLabel = (IntakeLabelIntent?)null, DraftPrice = (AddPartDraftPrice?)null,
+            PurchaseId = id, CommandId = id, ExpectedRevision = 1 };
+        var json = JsonSerializer.Serialize(prior, Wire.Json);
+        var baseline = JsonSerializer.Deserialize<AddPartCommand>(json, Wire.Json)!;
+        baseline.Validate();
+        Assert.Equal(SHA256.HashData(Encoding.UTF8.GetBytes("add-part\n" + json)), baseline.Digest());
+        Assert.Throws<JsonException>(() => JsonSerializer.Deserialize<AddPartCommand>(json[..^1] + ",\"lockBin\":{}}", Wire.Json));
+        var locked = baseline with { LockBin = new(0) };
+        locked.Validate();
+        Assert.NotEqual(baseline.Digest(), locked.Digest());
+        Assert.NotEqual(locked.Digest(), (locked with { LockBin = new(2) }).Digest());
+        Assert.Throws<Fault>((locked with { LockBin = new(-1) }).Validate);
+        Assert.Throws<Fault>((locked with { LockBin = new(int.MaxValue) }).Validate);
+    }
+
+    [Fact]
+    public void LegacyRejectionsAreDefinitiveAndCurrentClientsReceiveBinLockConflict()
+    {
+        var request = new DefaultHttpContext().Request;
+        var fault = BinLocks.Rejection("bin_lock_conflict")!;
+        var correlation = Guid.NewGuid();
+        Assert.Equal(409, fault.Status);
+        Assert.Equal("bin_lock_conflict", LocationRegistry.WireError(request, fault, correlation).Code);
+        foreach (var level in new[] { "1", "2" })
+        {
+            request.Headers[LocationRegistry.ContractHeader] = level;
+            request.Headers.Remove("X-BV-Bin-Locks");
+            Assert.Equal("bin_confirmation_mismatch", LocationRegistry.WireError(request, fault, correlation).Code);
+            request.Headers["X-BV-Bin-Locks"] = "1";
+            var result = LocationRegistry.WireError(request, fault, correlation);
+            Assert.Equal("bin_lock_conflict", result.Code);
+            Assert.Equal(fault.Message, result.Message);
+            Assert.Equal(correlation, result.CorrelationId);
+        }
+        Assert.Null(BinLocks.Rejection("location_capacity_exceeded"));
+    }
+
+    [Fact]
     public void PaletteKeysUseTheOriginalCatalogSourceContract()
     {
         using var stream = typeof(CatalogVisualColor).Assembly.GetManifestResourceStream("BrickVault.Api.openapi.v1.json")!;
