@@ -42,7 +42,7 @@ def run_project(lab, project, port, browser, run_tests, *, include_recovery=Fals
         with isolated_instance(lab, "figure-api", port) as instance:
             check_repairs(instance, signed_in(browser, instance))
         with isolated_instance(lab, "figure-workbench", port) as instance:
-            seed_figures(signed_in(browser, instance))
+            seed_figures(instance, signed_in(browser, instance))
             run_tests(instance, "figure-repairs")
         return
     if project == "stock-notes":

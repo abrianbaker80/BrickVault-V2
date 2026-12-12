@@ -3,7 +3,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 
-from verify_add_part import CAPACITY, base_request, bin_with_capacity, save
+from verify_add_part import CAPACITY, base_request, bin_with_capacity, save, seed_cached_guide
 from verify_intake_receiving import item, purchase, signed_in, write
 from verify_intake_stations import unique_id
 from verify_receiving import check_stock, purchase_row
@@ -13,7 +13,7 @@ BAGS = "receiving/intake/figures"
 FINISH = BAGS + "/complete"
 
 
-def seed_figures(owner):
+def seed_figures(instance, owner):
     source = bin_with_capacity(owner, "SPARES", None)
     bin_with_capacity(owner, "READY", 3)
     write(owner, "catalog", 0, itemType="minifigure", itemNumber="MF-1", variant=None, name="Training mechanic",
@@ -24,6 +24,17 @@ def seed_figures(owner):
     purchase(owner, "Figure repairs", 3)
     donor = purchase(owner, "Loose parts", 3)
     save(owner, dict(base_request(hands, donor, source, "SPARES"), itemCostMinor=101, amountScaleVersion=1))
+
+    # One exact guide and a different-color observation. The two repair parts have no guide.
+    tools = item(owner, "part", "TOOL-1", "Wrench", 7)
+    batch = purchase(owner, "Tool reference", 3)
+    shelf = bin_with_capacity(owner, "TOOLS", None)
+    receipt = save(owner, dict(base_request(tools, batch, shelf, "TOOLS"),
+                              draftPrice={"currency": "USD", "unitPriceMinor": 150}))
+    rule = owner.call("pricing/rules", "POST", {"commandId": unique_id(), "currency": "USD", "expectedRevision": 0,
+        "guideType": "sold", "statistic": "average", "multiplierBasisPoints": 10000, "maxAgeHours": 24,
+        "reason": "Practice piece reference values"})
+    seed_cached_guide(instance, receipt["offerId"], rule["id"], number="TOOL-1", color=7)
 
 
 def check_repairs(instance, owner):
