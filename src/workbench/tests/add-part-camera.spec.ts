@@ -1,0 +1,131 @@
+import { expect as configured } from '@playwright/test'
+import { audit, signIn } from './bin-fixture'
+import { test } from './trusted'
+
+const expect = configured.configure({ timeout: 15000 })
+
+test('reviews exact camera variants, registers a missing color and continues manually after a failed or delayed capture', async ({ page }, info) => {
+  test.setTimeout(120000)
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await page.goto('/#add-part')
+  await signIn(page)
+  const bench = page.getByRole('region', { name: 'Capture bench' })
+  const capture = bench.getByRole('button', { name: 'Capture item', exact: true })
+  const identity = page.getByRole('region', { name: 'Item identity' })
+  const verify = identity.getByRole('checkbox', { name: /I verified this item/ })
+  const search = identity.getByRole('textbox', { name: 'Search catalog' })
+  const matches = identity.getByRole('list', { name: 'Catalog matches' })
+  const quantity = page.getByRole('spinbutton', { name: 'Quantity', exact: true })
+  const bin = page.getByRole('group', { name: 'Ranked bins' }).getByRole('button', { name: /^CAM-01/ })
+  const save = page.getByRole('group', { name: 'Add Part actions' }).getByRole('button', { name: /^Save / })
+  const form = page.getByRole('dialog', { name: 'New catalog item' })
+  const register = async (color: number) => {
+    await form.getByRole('combobox', { name: 'Color state' }).selectOption('known')
+    await form.getByRole('spinbutton', { name: 'Color ID' }).fill(String(color))
+    await form.getByRole('combobox', { name: 'Completeness' }).selectOption('complete')
+    await form.getByRole('textbox', { name: 'Catalog source' }).fill('Fictional intake reference')
+    await form.getByRole('combobox', { name: 'Source license' }).selectOption('operator-owned')
+    await form.getByRole('combobox', { name: 'Catalog mapping' }).selectOption('confirmed')
+    await form.getByRole('button', { name: 'Save catalog item' }).click()
+    await expect(form).toHaveCount(0)
+  }
+  const receive = async (count: number) => {
+    await quantity.fill(String(count))
+    await bin.click()
+    await expect(save).toHaveText('Save ' + count + ' to CAM-01')
+    const request = page.waitForRequest(r => r.method() === 'POST' && r.url().endsWith('/receiving/intake/add-part'))
+    await save.click()
+    const body = (await request).postDataJSON()
+    await expect(search).toHaveValue('')
+    await expect(capture).toBeEnabled()
+    return body
+  }
+  await page.getByRole('combobox', { name: 'Purchase or batch' }).selectOption({ label: 'Camera practice · 16 remaining' })
+  await bench.getByRole('combobox', { name: 'Intake workstation' }).selectOption({ label: 'Camera bench · Online' })
+
+  await test.step('add a color missing from the only existing catalog match', async () => {
+    await capture.click()
+    await expect(verify).toBeFocused()
+    await expect(identity).toContainText('Camera color suggestion · Blue')
+    await expect(identity).not.toContainText('EX-310')
+    await bench.getByRole('button', { name: 'Register EX-98' }).click()
+    await form.getByRole('button', { name: 'Cancel', exact: true }).click()
+    await identity.getByRole('button', { name: 'Register catalog variant' }).click()
+    await expect(form.getByRole('textbox', { name: 'Item number' })).toHaveValue('EX-31')
+    await expect(form.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue('Training plate')
+    await register(19)
+    await expect(verify).not.toBeChecked()
+    await expect(identity).toContainText('Color ID 19')
+    await quantity.fill('1')
+    await bin.click()
+    await expect(save).toBeDisabled()
+    await verify.press('Space')
+    await expect(bench).toContainText('Camera match confirmed')
+    await expect(quantity).toBeFocused()
+    expect((await receive(1)).intakeConfirmation.camera.candidateIndex).toBe(0)
+  })
+
+  await test.step('review an alternate without including longer part numbers', async () => {
+    await capture.click()
+    const alternate = bench.getByRole('button', { name: 'Review EX-42', exact: true })
+    await expect(alternate).toBeVisible()
+    await expect(search).toHaveValue('')
+    await alternate.click()
+    await expect(search).toHaveValue('EX-42')
+    await expect(identity).toContainText('Camera color suggestion · Red')
+    await expect(matches.getByRole('listitem')).toHaveCount(2)
+    await expect(matches).not.toContainText('EX-420')
+    await page.evaluate(() => window.scrollTo(0, 0))
+    await page.screenshot({ path: info.outputPath('camera-review.png') })
+    await audit(page)
+    await page.setViewportSize({ width: 390, height: 844 })
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+    await page.screenshot({ path: info.outputPath('camera-review-small.png'), fullPage: true })
+    await audit(page)
+    await matches.getByRole('button', { name: /Training slope.*Color ID 12/ }).click()
+    await expect(bench).toContainText('Camera match confirmed')
+    expect((await receive(2)).intakeConfirmation.camera.candidateIndex).toBe(1)
+    await page.setViewportSize({ width: 1280, height: 720 })
+  })
+
+  await test.step('retry an unknown result and complete the entry manually after disconnect', async () => {
+    await capture.click()
+    await expect(bench).toContainText('No item match')
+    await expect(search).toHaveValue('')
+    await capture.click()
+    await expect(bench).toContainText('Check the camera or enter the item manually.')
+    await expect(bench.getByRole('list', { name: 'Camera matches' })).toHaveCount(0)
+    await search.fill('EX-310')
+    await search.press('Enter')
+    expect((await receive(3)).intakeConfirmation).toBeUndefined()
+  })
+
+  await test.step('keep manual typing and focus when a result arrives late', async () => {
+    let resume!: () => void
+    const held = new Promise<void>(resolve => { resume = resolve })
+    await page.route('**/intake-stations/*/jobs', async route => {
+      const response = await route.fetch()
+      try { await held; await route.fulfill({ response }) }
+      finally { await response.dispose() }
+    }, { times: 1 })
+    try {
+      await capture.click()
+      await expect(bench).toContainText('Waiting for the station reading')
+      await search.fill('EX-310')
+    } finally { resume() }
+    await expect(bench.getByRole('button', { name: 'Review EX-31', exact: true })).toBeVisible()
+    await expect(search).toHaveValue('EX-310')
+    await expect(search).toBeFocused()
+    await page.getByRole('button', { name: 'Clear part', exact: true }).click()
+  })
+
+  await test.step('a corrected item number cannot inherit the unrelated camera match', async () => {
+    await capture.click()
+    await bench.getByRole('button', { name: 'Register EX-98' }).click()
+    await form.getByRole('textbox', { name: 'Item number' }).fill('EX-99')
+    await register(8)
+    await expect(search).toHaveValue('EX-99')
+    await expect(verify).toHaveCount(0)
+    expect((await receive(4)).intakeConfirmation).toBeUndefined()
+  })
+})

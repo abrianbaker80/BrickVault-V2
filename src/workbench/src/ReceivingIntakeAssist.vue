@@ -17,8 +17,8 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{
   identify: [id: string]; suggest: [id: string]; count: [quantity: number]; evidence: [IntakeConfirmation | null];
-  narrow: [itemNumber: string, type: string, color: string];
-  registerItem: [seed: CatalogSeed]; requestCapture: [];
+  narrow: [itemNumber: string, type: string];
+  registerItem: [seed: CatalogSeed, index: number]; requestCapture: [];
   failure: [unknown]; refreshStations: []
 }>()
 type DeviceKind = DeviceRequest['kind']
@@ -45,7 +45,8 @@ const draft = ref(crypto.randomUUID())
 const working = ref(false), weightBusy = ref(false), message = ref(''), weightIssue = ref('')
 const unfinished = shallowRef<DeviceRequest>()
 const camera = shallowRef<CameraJob>()
-const suggested = shallowRef<{ index: number; catalogId: string }>()
+const reviewing = ref<number>()
+let editedDuringCapture = false
 const preview = ref<InstanceType<typeof IntakeCameraPreview>>()
 const canPreview = computed(() => props.bench ? unfinished.value?.kind !== 'camera_recognition' : !working.value && !unfinished.value)
 function closePreviewWhenCollapsed(event: Event) {
@@ -88,19 +89,25 @@ function canKeepTare() {
   return props.bench && canSample.value && tare.value?.job.stationId === stationId.value &&
     Date.now() - Date.parse(tare.value.reading.sampledAt) < 10 * 60 * 1000
 }
-function clearReading(keepTare = false) {
-  ++generation
-  working.value = false
-  unfinished.value = undefined
-  camera.value = undefined
-  suggested.value = undefined
+function clearReading(keepTare = false, keepCapture = false) {
+  // A bench photo belongs to the current entry. Changing its catalog choice
+  // invalidates confirmation, but the operator can still review the same photo.
+  if (!keepCapture || unfinished.value?.kind !== 'camera_recognition') {
+    ++generation
+    working.value = false
+    unfinished.value = undefined
+    message.value = ''
+  }
+  if (!keepCapture) {
+    camera.value = undefined
+    reviewing.value = undefined
+  }
   acceptedCamera.value = undefined
   cameraLabel.value = ''
   if (!keepTare) tare.value = undefined
   sample.value = undefined
   acceptedScale.value = undefined
   acceptedQuantity.value = undefined
-  message.value = ''
 }
 watch(() => props.scopeKey, () => {
   draft.value = crypto.randomUUID()
@@ -110,7 +117,7 @@ watch([() => props.context.workspaceId, () => props.context.csrf, stationId], ()
   draft.value = crypto.randomUUID()
   clearReading()
 }, { flush: 'sync' })
-watch(catalogKey, () => clearReading(!!canKeepTare()), { flush: 'sync' })
+watch(catalogKey, () => clearReading(!!canKeepTare(), props.bench), { flush: 'sync' })
 watch(canSample, (available, previouslyAvailable) => {
   if (available || !previouslyAvailable) return
   tare.value = undefined
@@ -195,13 +202,14 @@ async function run(kind: DeviceKind) {
   const identifiers = { commandId: crypto.randomUUID(), draftId: draft.value }
   if (kind === 'scale_sample' && !tareJobId) return
   const command: DeviceRequest = unfinished.value ?? (kind === 'scale_sample' ? { ...identifiers, kind, tareJobId } : { ...identifiers, kind })
+  if (!unfinished.value && kind === 'camera_recognition') editedDuringCapture = false
   unfinished.value = command
   working.value = true
   message.value = ''
   if (kind === 'camera_recognition') {
     preview.value?.stop()
     camera.value = undefined
-    suggested.value = undefined
+    reviewing.value = undefined
     acceptedCamera.value = undefined
     cameraLabel.value = ''
   } else {
@@ -222,24 +230,16 @@ async function run(kind: DeviceKind) {
     if (['queued', 'dispatched'].includes(job.state)) throw new Error('The reading is pending. Check this same station job.')
     unfinished.value = undefined
     if (job.state !== 'succeeded') {
-      message.value = job.state === 'failed_before_effect' && kind !== 'camera_recognition' &&
+      if (kind === 'camera_recognition' && job.state === 'failed_before_effect')
+        message.value = 'The station could not capture an image. Check the camera or enter the item manually.'
+      else message.value = job.state === 'failed_before_effect' && kind !== 'camera_recognition' &&
         valid.IntakeStationScaleFailureEvidence(job.evidence) ? scaleFailure[job.evidence.reason] : jobStates[job.state] ?? job.state
       return
     }
     if (kind === 'camera_recognition' && valid.IntakeStationCameraEvidence(job.evidence)) {
-      const result = { job, reading: job.evidence }
-      const best = props.bench ? clearCandidate(result.reading) : undefined
-      if (best) {
-        const registered = matches(best.candidate)
-        if (registered.length === 1) emit('suggest', registered[0].id)
-        else emit('narrow', best.candidate.itemNumber, best.candidate.itemType,
-          best.candidate.colorName ?? result.reading.colors?.[0]?.name ?? '')
-        await nextTick()
-        if (draft.value !== job.draftId) return
-        if (registered.length === 1 && props.catalogId === registered[0].id)
-          suggested.value = { index: best.index, catalogId: registered[0].id }
-      }
-      camera.value = result
+      camera.value = { job, reading: job.evidence }
+      const best = props.bench && !editedDuringCapture ? clearCandidate(job.evidence) : undefined
+      if (best) reviewCandidate(best.index)
     } else if (kind === 'scale_tare' && valid.IntakeStationTareEvidence(job.evidence)) {
       tare.value = { job, reading: job.evidence }
       emit('refreshStations')
@@ -266,9 +266,13 @@ async function run(kind: DeviceKind) {
   }
 }
 
-function matches(candidate: CameraEvidence['candidates'][number]) {
+type Candidate = CameraEvidence['candidates'][number]
+function sameItem(candidate: Candidate, item: Catalog) {
   const type = candidate.itemType === 'minifig' ? 'minifigure' : candidate.itemType
-  return props.catalog.filter(item => item.itemType === type && item.itemNumber.toUpperCase() === candidate.itemNumber.toUpperCase())
+  return item.itemType === type && item.itemNumber.toUpperCase() === candidate.itemNumber.toUpperCase()
+}
+function matches(candidate: Candidate) {
+  return props.catalog.filter(item => sameItem(candidate, item))
 }
 function clearCandidate(reading: CameraEvidence) {
   const ranked = reading.candidates.map((candidate, index) => ({ candidate, index }))
@@ -277,6 +281,36 @@ function clearCandidate(reading: CameraEvidence) {
   const confidence = best?.candidate.confidence ?? 0
   if (!best || confidence < .8 || confidence - (ranked[1]?.candidate.confidence ?? 0) < .15) return
   return best
+}
+function manualEdit() {
+  if (unfinished.value?.kind === 'camera_recognition') editedDuringCapture = true
+}
+function reviewCandidate(index: number) {
+  const reading = camera.value?.reading
+  const candidate = reading?.candidates[index]
+  if (!props.enabled || !candidate) return
+  reviewing.value = index
+  const registered = matches(candidate)
+  if (registered.length === 1) emit('suggest', registered[0].id)
+  else emit('narrow', candidate.itemNumber, candidate.itemType)
+}
+function registerCandidate(index: number) {
+  const candidate = camera.value?.reading.candidates[index]
+  if (!candidate) return
+  emit('registerItem', { itemNumber: candidate.itemNumber, name: candidate.name,
+    itemType: candidate.itemType === 'minifig' ? 'minifigure' : candidate.itemType }, index)
+}
+const review = computed(() => {
+  const reading = camera.value?.reading
+  const candidate = reviewing.value === undefined ? undefined : reading?.candidates[reviewing.value]
+  if (!candidate) return undefined
+  return { ...candidate, colorName: candidate.itemType === 'part' ? candidate.colorName ?? reading?.colors?.[0]?.name : undefined }
+})
+function leaveReview() { reviewing.value = undefined }
+function reviewRegistration(item: Catalog, index = reviewing.value) {
+  const candidate = index === undefined ? undefined : camera.value?.reading.candidates[index]
+  reviewing.value = candidate && sameItem(candidate, item) ? index : undefined
+  return review.value
 }
 async function confirmCamera(index: number, item: Catalog) {
   const result = camera.value
@@ -287,19 +321,12 @@ async function confirmCamera(index: number, item: Catalog) {
   acceptedCamera.value = { stationId: result.job.stationId, jobId: result.job.id, candidateIndex: index }
   cameraLabel.value = itemLabel(props.catalog, item.id)
   camera.value = undefined
-  suggested.value = undefined
-}
-async function confirmSuggested() {
-  const match = suggested.value
-  if (!match || selected.value?.id !== match.catalogId) return
-  await confirmCamera(match.index, selected.value)
+  reviewing.value = undefined
 }
 async function chooseRecognizedVariant(id: string) {
   const item = props.catalog.find(row => row.id === id)
-  const candidates = camera.value?.reading.candidates
-  if (!item || !candidates || !props.enabled || working.value) return false
-  const index = candidates.findIndex(candidate => matches(candidate).some(row => row.id === id))
-  if (index < 0) return false
+  const index = reviewing.value
+  if (!item || index === undefined || !review.value || !sameItem(review.value, item)) return false
   await confirmCamera(index, item)
   return true
 }
@@ -312,7 +339,7 @@ function confirmCount() {
 }
 const canCapture = computed(() => !!(ready.value && chosen.value?.capabilities.includes('camera_recognition') &&
   !working.value && !unfinished.value && !preview.value?.pending))
-defineExpose({ canCapture, capture: () => run('camera_recognition'), confirmSuggested, chooseRecognizedVariant })
+defineExpose({ canCapture, capture: () => run('camera_recognition'), manualEdit, review, leaveReview, reviewRegistration, chooseRecognizedVariant })
 </script>
 
 <template>
@@ -344,7 +371,18 @@ defineExpose({ canCapture, capture: () => run('camera_recognition'), confirmSugg
       </p>
       <template v-if="camera">
         <p v-if="camera.reading.colors?.length">Suggested colors · {{ camera.reading.colors.map(color => color.name).join(', ') }}</p>
-        <p v-if="!camera.reading.candidates.length">No item match. Identify the item manually.</p>
+        <p v-if="!camera.reading.candidates.length" role="status">No item match. Identify the item manually.</p>
+        <template v-else-if="bench">
+          <p role="status">{{ camera.reading.candidates.length === 1 ? '1 possible match' : camera.reading.candidates.length + ' possible matches' }} · Check the physical item and color.</p>
+          <ul class="camera-matches" aria-label="Camera matches">
+            <li v-for="(candidate, index) in camera.reading.candidates" :key="index">
+              <button v-if="matches(candidate).length" type="button" :disabled="!enabled || working" :aria-pressed="reviewing === index"
+                @click="reviewCandidate(index)">Review {{ candidate.itemNumber }}</button>
+              <button v-else type="button" :disabled="!enabled || working" @click="registerCandidate(index)">Register {{ candidate.itemNumber }}</button>
+              <span>{{ candidate.name }}<small v-if="candidate.confidence != null"> · {{ Math.round(candidate.confidence * 100) }}% match</small></span>
+            </li>
+          </ul>
+        </template>
         <ul v-else>
           <li v-for="(candidate, index) in camera.reading.candidates" :key="index">
             <strong>{{ candidate.name }}</strong> · {{ candidate.itemNumber }}<span v-if="candidate.colorName"> · {{ candidate.colorName }}</span>
@@ -353,8 +391,6 @@ defineExpose({ canCapture, capture: () => run('camera_recognition'), confirmSugg
               <button v-for="item in matches(candidate)" :key="item.id" type="button" :disabled="!enabled"
                 @click="confirmCamera(index, item)">Use {{ itemLabel(catalog, item.id) }}</button>
             </template>
-            <p v-else-if="bench"><button type="button" :disabled="!enabled" @click="emit('registerItem', { itemNumber: candidate.itemNumber,
-              name: candidate.name, itemType: candidate.itemType === 'minifig' ? 'minifigure' : candidate.itemType })">Register {{ candidate.itemNumber }}</button></p>
             <p v-else>Choose another suggestion or <a href="#catalog" target="_blank" rel="noopener">register the item in Catalog</a>.</p>
           </li>
         </ul>
@@ -400,7 +436,12 @@ defineExpose({ canCapture, capture: () => run('camera_recognition'), confirmSugg
 .intake-assist summary{cursor:pointer;font-weight:600}.intake-assist section,.intake-assist p,.intake-assist button{margin:.4rem 0}
 .intake-assist label{display:grid;gap:.25rem;max-width:23rem}.intake-actions,.intake-weights{display:flex;flex-wrap:wrap;align-items:end;gap:.55rem}
 .bench{border:0;padding:0}.bench section+section{margin-top:1rem;padding-top:.6rem;border-top:1px solid var(--line)}
-.bench ul{padding-left:1.25rem}.capture-frame{display:grid;place-items:center;height:clamp(10rem,27vh,18rem);background:#181f1b;color:#e5eee8;border-radius:.4rem}
+.camera-matches{list-style:none;padding:0;margin:0;max-height:12rem;overflow:auto}
+.camera-matches li{display:flex;align-items:center;flex-wrap:wrap;gap:.1rem .6rem}
+.camera-matches li span{flex:1 1 9rem}.camera-matches small{color:var(--muted)}
+.camera-matches button{max-width:100%;white-space:normal;overflow-wrap:anywhere}
+.camera-matches button[aria-pressed=true]{background:#eaf5ed;border-color:#286448;color:#173d2b}
+.capture-frame{display:grid;place-items:center;height:clamp(10rem,27vh,18rem);background:#181f1b;color:#e5eee8;border-radius:.4rem}
 .bench .capture-result{display:flex;align-items:center;gap:.4rem .65rem;flex-wrap:wrap}
 .bench .reference-weight{margin-top:.4rem}.bench .reference-weight .intake-weights{margin-top:.4rem}
 @media(max-width:600px){.capture-frame{height:auto;aspect-ratio:4/3}}

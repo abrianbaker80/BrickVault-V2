@@ -83,11 +83,14 @@ const currency = computed(() => purchase.value?.currency ?? '')
 const costGroup = computed(() => currency.value ? currency.value + ':' + preferences.value.condition : '')
 const purchaseReady = computed(() => !!purchase.value && remainingQuantity.value > 0)
 const kind = ref<ItemType>('part')
-const filter = ref(''), catalogId = ref(''), cameraColor = ref('')
+const filter = ref(''), catalogId = ref(''), exactNumber = ref(false)
 const confirmedIdentity = ref('')
 const identitySuggested = ref(false)
 const searchField = ref<HTMLInputElement>(), quantityField = ref<HTMLInputElement>()
 const intake = ref<InstanceType<typeof ReceivingIntakeAssist>>()
+const physicalCheck = ref<HTMLInputElement>()
+const cameraMatch = computed(() => intake.value?.review)
+const cameraColor = computed(() => cameraMatch.value?.colorName)
 const destination = ref<InstanceType<typeof AddPartBins>>()
 const eligible = computed(() => props.workspace.catalog.filter(item => item.integrationEligible))
 const conditionCatalog = computed(() => eligible.value.filter(item => item.condition === preferences.value.condition))
@@ -139,7 +142,8 @@ const matches = computed(() => {
   const words = identityQuery.split(/\s+/).filter(Boolean)
   const searchText = (item: Catalog) => [item.itemNumber, item.name, item.variant, colorLabel(item)].join(' ').toUpperCase()
   return candidates.filter(item =>
-    (!exactColor || item.colorId === Number(exactColor[1])) && words.every(word => searchText(item).includes(word))
+    exactNumber.value ? item.itemNumber.toUpperCase() === query :
+      (!exactColor || item.colorId === Number(exactColor[1])) && words.every(word => searchText(item).includes(word))
   ).sort((a, b) =>
     Number(b.itemNumber.toUpperCase() === identityQuery) - Number(a.itemNumber.toUpperCase() === identityQuery) ||
     a.itemNumber.toUpperCase().localeCompare(b.itemNumber.toUpperCase()) ||
@@ -198,34 +202,36 @@ function chooseItem(id: string, suggested = false) {
   kind.value = row.itemType as ItemType
   catalogId.value = id
   filter.value = row.itemNumber
+  exactNumber.value = true
   identitySuggested.value = suggested
   confirmedIdentity.value = suggested ? '' : row.id + ':' + row.revision
-  void nextTick(() => quantityField.value?.focus())
+  void nextTick(() => (suggested ? physicalCheck.value : quantityField.value)?.focus())
 }
-function narrow(item: string, itemType: string, color: string) {
+function narrow(item: string, itemType: string) {
   kind.value = itemType === 'minifig' ? 'minifigure' : itemType as ItemType
   catalogId.value = ''
   filter.value = item
-  cameraColor.value = color
+  exactNumber.value = true
   identitySuggested.value = false
   void nextTick(() => searchField.value?.focus())
 }
 function editSearch(value: string) {
   filter.value = value
-  if (candidate.value && value.trim().toUpperCase() !== candidate.value.itemNumber.toUpperCase()) catalogId.value = ''
+  exactNumber.value = false
+  if (identitySuggested.value || (candidate.value && value.trim().toUpperCase() !== candidate.value.itemNumber.toUpperCase())) catalogId.value = ''
   identitySuggested.value = false
-  cameraColor.value = ''
+  intake.value?.leaveReview()
 }
 async function verifyIdentity(event: Event) {
-  confirmedIdentity.value = (event.target as HTMLInputElement).checked ? catalogBasis.value : ''
-  if (identityConfirmed.value) {
-    await intake.value?.confirmSuggested()
-    await nextTick()
-    quantityField.value?.focus()
-  }
+  if (!(event.target as HTMLInputElement).checked || !candidate.value) return
+  await intake.value?.chooseRecognizedVariant(candidate.value.id)
 }
 async function chooseMatch(id: string) {
-  if (!await intake.value?.chooseRecognizedVariant(id)) chooseItem(id)
+  manualEntryStarted()
+  if (!await intake.value?.chooseRecognizedVariant(id)) {
+    intake.value?.leaveReview()
+    chooseItem(id)
+  }
 }
 function enterMatch() {
   if (matches.value.length === 1) void chooseMatch(matches.value[0].id)
@@ -239,25 +245,38 @@ function clearRememberedCosts() {
   preferences.value.costs = {}
   cost.value = ''
 }
-function registerItem(input: CatalogSeed = {}) {
+let registeringMatch: number | undefined
+function registerItem(input: CatalogSeed = {}, index?: number) {
+  manualEntryStarted()
+  registeringMatch = index
   const entered = filter.value.trim()
   const itemNumber = entered.length <= 64 && /^[A-Za-z0-9._+\-]+$/.test(entered) ? entered : undefined
-  emit('registerItem', { itemNumber, itemType: kind.value, condition: preferences.value.condition, ...input })
+  emit('registerItem', { itemNumber, itemType: kind.value, condition: preferences.value.condition,
+    name: cameraMatch.value?.name ?? candidate.value?.name, ...input })
 }
 watch(() => props.registeredCatalogId, id => {
   if (!id) return
   const saved = eligible.value.find(item => item.id === id)
   if (saved && (saved.condition === 'new' || saved.condition === 'used')) {
     preferences.value.condition = saved.condition
-    chooseItem(saved.id)
+    const match = intake.value?.reviewRegistration(saved, registeringMatch)
+    chooseItem(saved.id, !!match)
   } else message.value = 'Catalog item saved. Complete its identity and mapping before using it for stock.'
 })
 
 watch(costGroup, key => { cost.value = preferences.value.costs[key] ?? '' }, { immediate: true })
 watch(currency, value => { priceCurrency.value = value; draft.value = false; price.value = '' }, { immediate: true })
 watch([kind, () => preferences.value.condition], () => {
-  if (!candidate.value) catalogId.value = ''
-  cameraColor.value = ''
+  if (!candidate.value) {
+    catalogId.value = ''
+    identitySuggested.value = false
+  }
+})
+watch(cameraMatch, match => {
+  if (!match && identitySuggested.value) {
+    catalogId.value = ''
+    identitySuggested.value = false
+  }
 })
 watch(catalogBasis, key => {
   if (scaleQuantityBasis.value && scaleQuantityBasis.value !== key) {
@@ -352,7 +371,7 @@ function resetEntry(keep: boolean) {
   scaleQuantityBasis.value = ''
   confirmedIdentity.value = ''
   identitySuggested.value = false
-  cameraColor.value = ''
+  exactNumber.value = !!retainedNumber.value
   intakeConfirmation.value = null
   intakeLabel.value = null
   labelValid.value = true
@@ -386,6 +405,7 @@ function cancelNextCapture() {
   message.value = 'Next capture canceled. You can continue with manual entry or capture again.'
 }
 function manualEntryStarted() {
+  intake.value?.manualEdit()
   if (nextCapture.value?.entry !== undefined) cancelNextCapture()
 }
 watch([() => props.enabled, stationRead, nextCapture, () => preferences.value.station,
@@ -485,7 +505,7 @@ onBeforeUnmount(() => {
         <option v-for="batch in stock.purchases" :key="batch.id" :value="batch.id">{{ batch.reference }} · {{ remaining(batch) }} remaining</option>
       </select></label>
       <a href="#receiving" target="_blank" rel="noopener">Open receiving purchases</a>
-      <label>Condition<select v-model="preferences.condition"><option value="used">Used</option><option value="new">New</option></select></label>
+      <label>Condition<select v-model="preferences.condition" @change="manualEntryStarted"><option value="used">Used</option><option value="new">New</option></select></label>
       <label class="check" title="Retains the part number and bin so you can choose the next color.">
         <input v-model="preferences.keep" type="checkbox"> Keep current part after save
       </label>
@@ -544,7 +564,7 @@ onBeforeUnmount(() => {
         <section class="panel pane entry" aria-label="Item identity">
           <h2>Item identity</h2>
           <div class="fields">
-            <label>Item type<select v-model="kind"><option value="part">Part</option><option value="minifigure">Minifigure</option><option value="set">Set</option></select></label>
+            <label>Item type<select v-model="kind" @change="intake?.leaveReview()"><option value="part">Part</option><option value="minifigure">Minifigure</option><option value="set">Set</option></select></label>
             <label>Search catalog<input ref="searchField" :value="filter" @input="editSearch(($event.target as HTMLInputElement).value)"
               @keydown.enter.exact.prevent="enterMatch" autocomplete="off" aria-keyshortcuts="Control+K"
               placeholder="Number, name, variant or color ID"></label>
@@ -566,14 +586,14 @@ onBeforeUnmount(() => {
           <button v-if="showMatches && matches.length > visibleMatches.length" ref="moreMatches" type="button" class="register-variant"
             @click="showMoreMatches">Show more matches ({{ matches.length - visibleMatches.length }} remaining)</button>
           <p v-if="filter && !matches.length && !candidate">No eligible catalog variants match.</p>
-          <button v-if="filter && !candidate" type="button" class="register-variant" :disabled="!enabled" @click="registerItem()">Register catalog variant</button>
+          <button v-if="filter && (!candidate || identitySuggested)" type="button" class="register-variant" :disabled="!enabled" @click="registerItem()">Register catalog variant</button>
           <div v-if="candidate" class="identity">
             <div><strong>{{ candidate.itemNumber }}</strong><span>{{ candidate.name }}</span><small>{{ identityDetails }}</small></div>
             <button v-if="partColor(candidate) !== undefined && (!showMatches || !visibleMatches.some(item => item.id === candidate?.id))"
               type="button" class="favorite-color selected-color" :aria-pressed="favoriteColor(candidate)"
               @click="toggleFavoriteColor(candidate, $event)">Favorite color ID {{ candidate.colorId }}</button>
             <p v-if="identitySuggested">Camera suggestion · confirm the physical variant.</p>
-            <label v-if="identitySuggested" class="check"><input type="checkbox" :checked="identityConfirmed" @change="verifyIdentity">
+            <label v-if="identitySuggested" class="check"><input ref="physicalCheck" type="checkbox" :checked="identityConfirmed" :disabled="!enabled" @change="verifyIdentity">
               I verified this item, color and condition.
             </label>
           </div>
