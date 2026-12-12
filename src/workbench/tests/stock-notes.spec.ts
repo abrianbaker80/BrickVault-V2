@@ -29,6 +29,9 @@ test('the recorded price follows the inspected box and instructions for this set
   await expect(prices.getByRole('button')).toHaveCount(1)
   await prices.getByRole('button', { name: /32\.00/ }).click()
   await expect(price).toHaveValue('32.00')
+  await manual.selectOption('yes')
+  await expect(price).toBeEmpty()
+  await expect(prices).toHaveCount(0)
 })
 
 test('drafts use one buyer description across purchases while private notes stay on each source', async ({ page }, info) => {
