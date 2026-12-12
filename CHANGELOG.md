@@ -2,6 +2,8 @@
 
 ## M7 workstation and Add Part
 
+- Bag labels use the printer’s resolution to keep text at six points or larger even when margins reduce the printable area. The connector rejects text that cannot fit before submitting a print job.
+
 - Receiving shows the number of unfinished figures and opens their purchase’s **Awaiting Parts** list. Clients that cannot show stock transformations must upgrade before reading affected histories or losses.
 - The Windows connector checks the capture deadline again before sending a photo. Workbench distinguishes a local failure from an uncertain recognition request. Custom installations keep their own pairing, and a second connector cannot share an active station.
 

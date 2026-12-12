@@ -2,6 +2,7 @@
 
 from datetime import datetime, timezone
 import logging
+import math
 from pathlib import Path
 import os
 
@@ -32,8 +33,11 @@ def wrap_label_text(text, font, width):
         yield line
 
 
-def label_image(payload, size):
+def label_image(payload, size, *, vertical_dpi):
     width, height = size
+    # Driver margins reduce the number of usable rows, not the dots per inch.
+    # Round up so a nominal six-point font never falls below that size.
+    minimum_pixels = math.ceil(vertical_dpi * 6 / 72)
     fonts = Path(os.environ["WINDIR"]) / "Fonts"
     margin = round(width * 0.032)
     fields = [
@@ -54,7 +58,7 @@ def label_image(payload, size):
         for value, fraction, bold in fields:
             font = ImageFont.truetype(
                 str(fonts / ("arialbd.ttf" if bold else "arial.ttf")),
-                max(round(height / 15), round(height * fraction * scale)),
+                max(minimum_pixels, round(height * fraction * scale)),
             )
             for line in wrap_label_text(value, font, width - 2 * margin):
                 left, top, right, bottom = font.getbbox(line, anchor="lt")
@@ -141,7 +145,7 @@ def submit(queue, job_id, payload, execute_before):
         printable = tuple(dc.GetDeviceCaps(k) for k in (wc.HORZRES, wc.VERTRES))
         if printable[0] < 0.9 * width or printable[1] < 0.85 * height:
             raise ValueError("The driver printable area is too small.")
-        dib = ImageWin.Dib(label_image(payload, printable))
+        dib = ImageWin.Dib(label_image(payload, printable, vertical_dpi=dy))
         doc = DocInfo(ctypes.sizeof(DocInfo), "BrickVault bag " + job_id, None, None, 0)
         if datetime.now(timezone.utc) >= execute_before:
             raise ValueError("The print authorization expired before spool submission.")

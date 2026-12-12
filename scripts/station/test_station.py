@@ -19,6 +19,34 @@ import scale
 
 
 class DeviceTests(unittest.TestCase):
+    def test_bag_layout_keeps_complete_text_and_six_points_with_printer_margins(self):
+        from PIL import Image, ImageChops, ImageDraw
+
+        fields = dict(itemNumber="LAB-" + "35A255" * 10, condition="used",
+                      itemName="Training mechanic with dark blue coveralls and printed tool belt",
+                      price="USD 12.50", notes="Fictional accessories inspected")
+        original = ImageDraw.ImageDraw.text
+
+        def draw(canvas, xy, line, *args, **kwargs):
+            lines.append(line)
+            self.assertGreaterEqual(kwargs["font"].size * 72, dpi * 6)
+            return original(canvas, xy, line, *args, **kwargs)
+
+        for dpi, size in ((203, (456, 254)), (203, (411, 216)), (300, (608, 319))):
+            with self.subTest(dpi=dpi, size=size), patch.object(ImageDraw.ImageDraw, "text", draw):
+                lines = []
+                image = labels.label_image(fields, size, vertical_dpi=dpi)
+                self.assertEqual(image.size, size)
+                self.assertEqual("".join("".join(lines).split()), "".join("".join(fields.values()).split()))
+                self.assertGreater(len(lines), len(fields))
+                bounds = ImageChops.difference(image, Image.new("RGB", size, "white")).getbbox()
+                self.assertIsNotNone(bounds)
+                x, y, right, bottom = bounds
+                self.assertGreaterEqual(min(x, y, size[0] - right, size[1] - bottom), round(size[0] * .032) - 1)
+
+        with self.assertRaisesRegex(ValueError, "legible capacity"):
+            labels.label_image(dict(fields, itemName="W" * 160, notes="W" * 160), (411, 216), vertical_dpi=203)
+
     def test_driver_setup_cannot_submit_after_expiration_and_cleanup_preserves_spool_id(self):
         import win32con as wc
 
@@ -40,7 +68,7 @@ class DeviceTests(unittest.TestCase):
         with (
             patch.object(labels, "printer_dc", return_value=dc),
             patch.object(ctypes, "WinDLL", return_value=library),
-            patch.object(labels, "label_image"),
+            patch.object(labels, "label_image") as render,
             patch("PIL.ImageWin.Dib"),
             self.assertLogs("station", "WARNING"),
         ):
@@ -49,6 +77,7 @@ class DeviceTests(unittest.TestCase):
             library.StartDocW.assert_not_called()
             self.assertEqual(labels.submit("fixture", "id", {}, future), "51")
             library.StartDocW.assert_called_once()
+            render.assert_called_with({}, (456, 254), vertical_dpi=203)
 
     def test_repair_requires_rejected_credential_and_preserves_binding(self):
         with TemporaryDirectory() as folder:
