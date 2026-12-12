@@ -3,6 +3,34 @@ import type { ReceivingWorkspace } from '../src/api'
 import { audit, signIn } from './bin-fixture'
 import { test } from './trusted'
 
+test('the recorded price follows the inspected box and instructions for this set', async ({ page }) => {
+  await page.goto('/#add-part')
+  await signIn(page)
+  const batch = page.getByLabel('Purchase or batch')
+  await batch.selectOption((await batch.locator('option').filter({ hasText: /^Later intake/ }).getAttribute('value'))!)
+  const item = page.getByRole('region', { name: 'Item identity' })
+  await item.getByLabel('Item type').selectOption('set')
+  await item.getByLabel('Search catalog').fill('NS-1')
+  await item.getByRole('button', { name: /^NS-1 / }).click()
+  const box = item.getByLabel('Original box')
+  const manual = item.getByLabel('Printed instructions')
+  const prices = page.getByRole('group', { name: 'Matching offer prices' })
+  const price = page.getByLabel('Selling price per unit')
+  await box.selectOption('yes')
+  await expect(prices).toHaveCount(0)
+  await manual.selectOption('yes')
+  await expect(prices.getByRole('button')).toHaveCount(1)
+  await prices.getByRole('button', { name: /48\.00/ }).click()
+  await expect(price).toHaveValue('48.00')
+  await box.selectOption('no')
+  await expect(price).toBeEmpty()
+  await expect(prices).toHaveCount(0)
+  await manual.selectOption('no')
+  await expect(prices.getByRole('button')).toHaveCount(1)
+  await prices.getByRole('button', { name: /32\.00/ }).click()
+  await expect(price).toHaveValue('32.00')
+})
+
 test('drafts use one buyer description across purchases while private notes stay on each source', async ({ page }, info) => {
   test.setTimeout(90000)
   await page.goto('/#receiving')

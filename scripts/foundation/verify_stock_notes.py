@@ -36,6 +36,12 @@ def seed_workspace(owner):
                      "reference": buyer, "expectedRevision": revision, "stockNotes": notes(buyer, local)})
     distinct = item(owner, "part", "NOTE-2", "Different brick", 7)
     save(owner, {**base_request(distinct, first, a, "NOTE-A"), "reference": "Other item", "expectedRevision": 5})
+    train = item(owner, "set", "NS-1", "Training train")
+    for included, price in ((True, 4800), (False, 3200)):
+        contents = dict(includesBox=included, includesInstructions=included)
+        source = purchase(owner, "Boxed train" if included else "Loose train", 3)
+        save(owner, {**base_request(train, source, b, "NOTE-B"), "setContents": contents,
+                     "draftPrice": dict(unitPriceMinor=price, currency="USD")})
 
 
 def check_notes(instance, owner, store, simulator_port):
