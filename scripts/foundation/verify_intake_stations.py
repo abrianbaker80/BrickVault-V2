@@ -4,7 +4,6 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 import json
 import secrets
-import ssl
 import urllib.error
 import urllib.request
 from uuid import uuid4
@@ -33,8 +32,10 @@ def utc_now():
 
 class Agent:
     def __init__(self, instance, token=None):
+        from verify import verification_transport
+
         self.origin = instance.origin
-        self.trust = ssl.create_default_context(cafile=str(instance.ca))
+        self.client = urllib.request.build_opener(urllib.request.ProxyHandler({}), verification_transport(instance))
         self.token = token
 
     def call(self, path, body, *, expected=200, headers=None):
@@ -44,7 +45,7 @@ class Agent:
         request = urllib.request.Request(self.origin + f"/api/v1/{AGENT}/{path}",
                                          method="POST", data=json.dumps(body).encode(), headers=request_headers)
         try:
-            reply = urllib.request.urlopen(request, context=self.trust, timeout=10)
+            reply = self.client.open(request, timeout=10)
         except urllib.error.HTTPError as error:
             reply = error
         with reply:
