@@ -13273,6 +13273,8 @@
               "stock-loss-recovery",
               "part-out",
               "part-out-output",
+              "figure-input",
+              "figure-repair",
               "location-label",
               "location-archive",
               "location-capacity",

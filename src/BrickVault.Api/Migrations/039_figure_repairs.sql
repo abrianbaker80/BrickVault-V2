@@ -61,7 +61,7 @@ BEGIN
     FROM brickvault.deliveries d JOIN brickvault.purchases p ON p.id=d.purchase_id
     JOIN brickvault.catalog c ON c.id=d.catalog_id AND c.revision=d.catalog_revision
     JOIN brickvault.commands j ON j.command_id=d.command_id AND j.kind='delivery' AND j.entity_id=d.id
-    WHERE d.id=NEW.delivery_id AND d.quantity=1 AND c.item_type='minifigure' AND c.integration_eligible
+    WHERE d.id=NEW.delivery_id AND d.quantity=1 AND c.item_type='minifigure' AND c.integration_eligible AND c.completeness<>'incomplete'
     FOR UPDATE OF p FOR SHARE OF c;
     IF NOT FOUND OR EXISTS (SELECT FROM brickvault.placements WHERE delivery_id=NEW.delivery_id) THEN
         RAISE check_violation USING CONSTRAINT='figure_bag';
@@ -173,7 +173,7 @@ CROSS JOIN LATERAL (
         -coalesce((SELECT sum(quantity) FROM brickvault.current_offer_backing WHERE placement_id=p.id),0)
         -coalesce((SELECT sum(remaining_quantity) FROM brickvault.current_build_holds WHERE position_id=p.id),0))::integer AS quantity
 ) free
-WHERE p.quantity>0 AND free.quantity>0 AND c.integration_eligible AND c.item_type='part' AND c.color_state='known'
+WHERE p.quantity>0 AND free.quantity>0 AND c.integration_eligible AND c.item_type='part' AND c.color_state='known' AND c.completeness<>'incomplete'
     AND NOT EXISTS (SELECT FROM brickvault.location_registry_events WHERE location_id=p.location_id AND kind='archived')
     AND NOT EXISTS (SELECT FROM brickvault.stock_shortage_cases WHERE position_id=p.id AND resolved_by_command_id IS NULL)
     AND NOT EXISTS (SELECT FROM brickvault.customer_priority_positions WHERE position_id=p.id);
@@ -203,6 +203,9 @@ BEGIN
         JOIN brickvault.placement_positions p ON p.id=(src->>'positionId')::uuid
     );
     PERFORM id FROM brickvault.locations WHERE id=ANY(bins) ORDER BY id FOR SHARE;
+    IF NOT EXISTS (SELECT FROM brickvault.locations WHERE id=NEW.destination_location_id) THEN
+        RAISE check_violation USING CONSTRAINT='figure_destination';
+    END IF;
     PERFORM brickvault.lock_location_capacity_fences(bins);
     RETURN NEW;
 END;
@@ -284,6 +287,7 @@ BEGIN
         WHERE b.delivery_id=repair.bag_delivery_id AND original.purchase_id=NEW.purchase_id
             AND c.id=NEW.catalog_id AND c.integration_eligible AND c.item_type='minifigure'
             AND c.item_number=b.recorded_figure->>'itemNumber' AND c.source=b.recorded_figure->>'source'
+            AND c.completeness=b.recorded_figure->>'completeness' AND c.completeness<>'incomplete'
             AND c.condition=b.recorded_figure->>'condition' AND c.color_state=b.recorded_figure->>'colorState'
             AND c.color_id IS NOT DISTINCT FROM (b.recorded_figure->>'colorId')::integer
             AND c.variant IS NOT DISTINCT FROM (b.recorded_figure->>'variant')
@@ -386,3 +390,73 @@ UNION ALL
 SELECT r.id,f.source_delivery_id,range_agg(f.basis_slots),1,0,r.output_delivery_id,1,1,0::bigint
 FROM brickvault.figure_repairs r JOIN brickvault.figure_consumption f ON f.repair_id=r.id
 GROUP BY r.id,r.output_delivery_id,f.source_delivery_id;
+
+-- An unallocated charge on a donor purchase affects the finished figure and
+-- all subsequent transformations, even before it has any allocated slots.
+CREATE VIEW brickvault.financial_layer_purchases AS
+WITH RECURSIVE origins(delivery_id,purchase_id) AS (
+    SELECT id,purchase_id FROM brickvault.deliveries
+    UNION
+    SELECT t.child_delivery_id,o.purchase_id FROM origins o
+    JOIN brickvault.financial_transform_weights t ON t.source_delivery_id=o.delivery_id
+)
+SELECT delivery_id,purchase_id FROM origins;
+
+CREATE OR REPLACE VIEW brickvault.financial_position_basis AS
+WITH positions AS (
+    SELECT p.id AS position_id,p.delivery_id,p.purchase_id,p.quantity,
+        (sum(p.quantity) OVER (PARTITION BY p.delivery_id ORDER BY p.id)-p.quantity)::integer AS assigned_before
+    FROM brickvault.current_placement_stock p WHERE p.quantity>0
+), slices AS (
+    SELECT p.*,precision.known_item_cost_minor AS item_cost_minor,precision.item_cost_precision,d.quantity AS delivery_quantity,b.currency,
+        brickvault.slice_basis_slots(brickvault.open_stock_basis_slots(d.id),p.assigned_before,p.quantity) AS slots
+    FROM positions p JOIN brickvault.deliveries d ON d.id=p.delivery_id JOIN brickvault.purchases b ON b.id=p.purchase_id
+    JOIN brickvault.financial_receipt_precision precision ON precision.delivery_id=d.id
+)
+SELECT p.position_id,p.delivery_id,p.purchase_id,p.quantity,p.currency,
+    CASE WHEN size.quantity=p.quantity THEN brickvault.basis_slot_amount(p.slots,p.delivery_quantity,p.item_cost_minor) END AS basis_minor,
+    CASE WHEN size.quantity=p.quantity THEN totals.amount END AS landed_adjustment_minor,
+    size.quantity=p.quantity AND totals.complete AS landed_coverage_complete,p.item_cost_precision,
+    CASE WHEN size.quantity=p.quantity AND p.item_cost_minor IS NOT NULL THEN p.quantity ELSE 0 END AS known_basis_units
+FROM slices p
+CROSS JOIN LATERAL (SELECT coalesce(sum(upper(span)-lower(span)),0) quantity FROM unnest(p.slots) span) size
+CROSS JOIN LATERAL (
+    SELECT sum(brickvault.basis_slot_amount(p.slots,l.slot_denominator,l.slot_amount)) AS amount,
+        coalesce(bool_and(l.slot_amount IS NOT NULL),true) AND NOT EXISTS(
+            SELECT FROM brickvault.financial_invoice_residuals i WHERE i.purchase_id IN (
+                SELECT origin.purchase_id FROM brickvault.financial_layer_purchases origin WHERE origin.delivery_id=p.delivery_id)
+                AND (i.residual_minor IS NULL OR i.residual_minor<>0)) AS complete
+    FROM brickvault.financial_cost_layers l WHERE l.delivery_id=p.delivery_id
+) totals;
+
+CREATE OR REPLACE VIEW brickvault.financial_receipt_basis AS
+SELECT d.purchase_id,d.id AS delivery_id,d.reference,p.currency,d.quantity AS original_quantity,
+    precision.known_item_cost_minor AS original_item_cost_minor,basis.open_count AS open_quantity,
+    brickvault.basis_slot_amount(basis.open_slots,d.quantity,precision.known_item_cost_minor) AS remaining_item_cost_minor,
+    adjustment.remaining AS remaining_landed_adjustment_minor,adjustment.lost AS known_lost_adjustment_minor,
+    unresolved.amount AS unallocated_transform_adjustment_minor,adjustment.complete AS landed_coverage_complete,parent.source_delivery_id,
+    precision.raw_item_cost_minor,precision.item_cost_precision,precision.root_delivery_id,
+    CASE WHEN precision.known_item_cost_minor IS NOT NULL THEN basis.open_count ELSE 0 END AS known_basis_units
+FROM brickvault.deliveries d JOIN brickvault.purchases p ON p.id=d.purchase_id
+JOIN brickvault.financial_receipt_precision precision ON precision.delivery_id=d.id
+LEFT JOIN brickvault.delivery_part_out_balances parent ON parent.delivery_id=d.id
+CROSS JOIN LATERAL (
+    SELECT brickvault.open_stock_basis_slots(d.id) open_slots,
+        (SELECT coalesce(range_agg(basis_slots),'{}'::int4multirange)
+            FROM brickvault.active_stock_loss_basis b WHERE b.delivery_id=d.id) lost_slots
+) slots
+CROSS JOIN LATERAL (
+    SELECT slots.open_slots,coalesce(sum(upper(span)-lower(span)),0)::integer open_count FROM unnest(slots.open_slots) span
+) basis
+CROSS JOIN LATERAL (
+    SELECT
+        sum(brickvault.basis_slot_amount(slots.open_slots,l.slot_denominator,l.slot_amount)) remaining,
+        sum(brickvault.basis_slot_amount(slots.lost_slots,l.slot_denominator,l.slot_amount)) lost,
+        coalesce(bool_and(l.slot_amount IS NOT NULL),true) AND NOT EXISTS (
+            SELECT FROM brickvault.financial_invoice_residuals i WHERE i.purchase_id IN (
+                SELECT origin.purchase_id FROM brickvault.financial_layer_purchases origin WHERE origin.delivery_id=d.id)
+               AND (i.residual_minor IS NULL OR i.residual_minor<>0)) complete
+    FROM brickvault.financial_cost_layers l WHERE l.delivery_id=d.id
+) adjustment
+CROSS JOIN LATERAL (SELECT sum(a.unresolved_minor)::bigint amount FROM brickvault.financial_transform_adjustments a
+    WHERE a.source_delivery_id=d.id) unresolved;

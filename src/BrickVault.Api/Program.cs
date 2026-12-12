@@ -219,6 +219,7 @@ try
                 BadHttpRequestException bad => new Fault(bad.StatusCode, "invalid_request", "The request could not be read."),
                 PostgresException { ConstraintName: "figure_pending" } => new Fault(409, "figure_pending",
                     "Complete this bag in Add Part → Awaiting Parts before putting it away."),
+                PostgresException { ConstraintName: "figure_destination" } => new Fault(409,"bin_confirmation_mismatch","Check the destination bin."),
                 PostgresException { ConstraintName: "figure_bin" } => new Fault(409,"figure_bin","Confirm the current source bin code."),
                 PostgresException pg when pg.ConstraintName is "figure_bag" or "figure_revision" or "figure_catalog" or
                     "figure_source" or "figure_currency" or "figure_output" or "figure_input" or "figure_cost" =>

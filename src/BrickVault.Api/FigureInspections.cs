@@ -70,8 +70,8 @@ internal sealed partial class Receiving
                 license,mapping,integration_eligible FROM brickvault.catalog
             WHERE id=ANY($1) AND integration_eligible ORDER BY id FOR SHARE
             """, r => References.ReadCatalog(r,0), token, ids)).ToDictionary(x => x.Id);
-        if (items.Count != ids.Length || items[id] is not { ItemType: "minifigure" } figure || figure.Revision != revision ||
-            items.Values.Any(x => x.Id != id && (x.ItemType != "part" || x.ColorState != "known" || x.ColorId is null ||
+        if (items.Count != ids.Length || items[id] is not { ItemType: "minifigure" } figure || figure.Revision != revision || figure.Completeness == "incomplete" ||
+            items.Values.Any(x => x.Id != id && (x.ItemType != "part" || x.Completeness == "incomplete" || x.ColorState != "known" || x.ColorId is null ||
                 (figure.Condition == "new" && x.Condition != "new")))) throw FigureCatalog();
         return items;
     }

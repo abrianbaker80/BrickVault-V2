@@ -46,7 +46,8 @@ internal sealed partial class FinancialReports
                     SELECT FROM brickvault.financial_invoice_components i
                     LEFT JOIN LATERAL (SELECT sum(a.amount_minor) amount FROM brickvault.financial_component_allocations a
                         WHERE a.component_id=i.id AND a.effective_at<$2) assigned ON true
-                    WHERE i.purchase_id=m.purchase_id AND i.effective_at<$2
+                    WHERE i.purchase_id IN (SELECT origin.purchase_id FROM brickvault.financial_layer_purchases origin
+                        WHERE origin.delivery_id=m.delivery_id) AND i.effective_at<$2
                     AND (i.amount_minor IS NULL OR i.amount_minor<>coalesce(assigned.amount,0)))
                     OR EXISTS(SELECT FROM brickvault.financial_cost_layers l
                         JOIN brickvault.financial_component_allocations a USING(allocation_id)
