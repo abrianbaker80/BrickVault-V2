@@ -171,7 +171,10 @@ test('reviews exact camera variants, registers a missing color and continues man
     await capture.click()
     await expect(verify).toBeFocused()
     await expect(page.getByRole('group', { name: 'Verify pieces' })).toHaveCount(0)
-    await verify.check()
+    // Confirmation replaces the suggested identity and its checkbox with the reviewed figure.
+    await verify.click()
+    await expect(verify).toHaveCount(0)
+    await expect(bench).toContainText('Camera match confirmed')
     const inspection = page.getByRole('group', { name: 'Verify pieces' })
     await inspection.getByLabel('Add a required piece').fill('EX-310')
     await inspection.getByRole('button', { name: /^Add EX-310 / }).click()

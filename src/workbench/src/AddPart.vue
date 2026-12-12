@@ -383,11 +383,23 @@ const { board, opened: showBags, loading: loadingBags, error: bagError, pending:
   inspecting, expanded, confirmed: listConfirmed, checks, holding, draftWarning, previous, totals, stale: staleList,
   commandId: inspectionId, revised: revisedFigure, recheck, start, reuse, clear: clearInspection } = useFigures({
   key: preferenceKey, workspaceId: props.workspaceId, ready: () => props.ready, failure: reason => emit('failure', reason),
+  invalidate: () => {
+    resetEntry(false)
+    message.value = 'The inspection changed in another tab. Select the figure again to review the latest checks.'
+  },
   item: candidate, purchase, catalog: () => props.workspace.catalog, reset: () => reset.value, purchases: () => props.stock.purchases
 })
 const eligibleFigure = computed(() => candidate.value?.itemType === 'minifigure' && candidate.value.completeness !== 'incomplete')
 const bagging = computed(() => inspecting.value && checks.value.length > 0 &&
   (totals.value.problems > 0 || totals.value.unchecked > 0))
+function confirmChangedFigure() {
+  if (!candidate.value || !eligibleFigure.value || !revisedFigure.value || !props.enabled) return
+  intake.value?.useManualIdentity()
+  intakeConfirmation.value = null
+  identitySuggested.value = false
+  confirmedIdentity.value = catalogBasis.value
+  recheck()
+}
 function beginInspection() {
   if (!eligibleFigure.value || !identityConfirmed.value || inspecting.value) return
   start()
@@ -615,16 +627,15 @@ onBeforeUnmount(() => {
       <label class="check" title="Retains the part number and bin so you can choose the next color.">
         <input v-model="preferences.keep" type="checkbox"> Keep current part after save
       </label>
-      <button type="button" :aria-expanded="showBags" @click="showBags = !showBags">
-        {{ showBags ? 'Back to intake' : 'Awaiting Parts' }}{{ awaitingCount !== undefined ? ' · ' + awaitingCount : '' }}
-      </button>
       <a href="#receiving" target="_blank" rel="noopener" aria-label="Open receiving purchases">Open receiving</a>
     </section>
     <p v-if="preferenceIssue" role="status" class="warning">{{ preferenceIssue }}</p>
     <p v-if="bagError && (showBags || inspecting)" role="alert" class="warning">{{ bagError }}
       <button type="button" :disabled="!ready || loadingBags" @click="refreshBags()">Retry bags</button></p>
     <section v-if="showBags" class="panel pane entry" aria-label="Minifigure repairs">
-      <h2>Awaiting Parts</h2>
+      <div class="bench-heading"><h2>Awaiting Parts</h2>
+        <button type="button" @click="showBags = false">Back to intake</button>
+      </div>
       <p v-if="loadingBags" role="status">Checking bags and available pieces…</p>
       <AwaitingParts v-if="board" :board="board" :workspace="workspace" :workspace-id="workspaceId" :draft-key="preferenceKey"
         :disabled="!enabled || loadingBags || saving" @finish="finishFigure" @failure="emit('failure',$event)" @refresh="refreshBags()" />
@@ -632,7 +643,10 @@ onBeforeUnmount(() => {
     <div v-show="!showBags" class="bench-columns">
       <div class="bench-camera">
         <section class="panel pane" aria-label="Capture bench">
-          <h2>Capture and count</h2>
+          <div class="bench-heading">
+            <h2>Capture and count</h2>
+            <button type="button" @click="showBags = true">Awaiting Parts{{ awaitingCount !== undefined ? ' · ' + awaitingCount : '' }}</button>
+          </div>
           <div v-if="capturePrompt" class="capture-prompt" role="group" aria-label="Capture with unsaved changes">
             <p>Save or discard this part before starting another capture.</p>
             <div>
@@ -736,7 +750,7 @@ onBeforeUnmount(() => {
           <StockNotesEntry v-if="candidate" :key="catalogBasis + ':' + reset" :figure="candidate.itemType === 'minifigure'"
             :condition="preferences.condition" :saving="saving" @change="editStockNotes" />
         </section>
-        <section v-if="candidate && eligibleFigure && identityConfirmed" class="panel pane entry" aria-label="Minifigure inspection">
+        <section v-if="candidate && eligibleFigure && (identityConfirmed || revisedFigure)" class="panel pane entry" aria-label="Minifigure inspection">
           <div class="verify-actions">
             <button v-if="!inspecting" type="button" :disabled="!enabled" @click="beginInspection">Verify pieces</button>
             <button v-else type="button" :aria-expanded="expanded" @click="expanded = !expanded">
@@ -750,7 +764,7 @@ onBeforeUnmount(() => {
               Use list from {{ previous.reference }} · clear all checks</button>
             <div v-if="revisedFigure" class="warning" role="alert">
               The figure catalog entry changed. Review its identity and recheck the original list.
-              <button type="button" @click="recheck">Use current figure and clear checks</button>
+              <button type="button" :disabled="!enabled" @click="confirmChangedFigure">Confirm current figure and clear checks</button>
             </div>
             <FigureInspection v-model="checks" :figure="candidate" :workspace-id="workspaceId" :catalog="workspace.catalog"
               :disabled="saving || !enabled || revisedFigure" @failure="emit('failure',$event)" />
@@ -824,6 +838,8 @@ onBeforeUnmount(() => {
 .add-part{display:grid;gap:.85rem;min-width:0}.bench-context,.pane{padding:.8rem 1rem}
 .bench-context{display:flex;align-items:end;gap:.7rem 1rem;flex-wrap:wrap}.bench-context a{align-self:center;margin-left:auto}.add-part a{color:#355340;text-underline-offset:2px}
 .bench-context .check{min-height:35px}
+.bench-heading{display:flex;justify-content:space-between;align-items:center;gap:.25rem;flex-wrap:wrap}
+.bench-heading h2{margin:0}.bench-heading button{font-size:.82rem;min-height:1.9rem;padding:.22rem .5rem}
 .verify-actions{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem}
 .add-part :deep(:is(button, input, select, summary, textarea)){scroll-margin-block:1rem 6rem}
 .bench-context label:not(.check),.fields label{display:grid;gap:.22rem;min-width:0}.bench-context label{max-width:100%}.bench-context select{max-width:100%}

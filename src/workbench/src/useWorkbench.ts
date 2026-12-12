@@ -399,9 +399,11 @@ export function useWorkbench(page: Ref<string>) {
             return api.save(command, csrf)
           throw reason
         }) : await api.save(command, csrf)
+      let cleanupIssue = ''
       if (command.kind === 'figure-bag' || (command.kind === 'add-part' && command.body.inspection)) {
         const bench = 'bv2:add-part:' + command.workspaceId + ':' + encodeURIComponent(actor)
-        retireInspection(inspectionStorage(bench, command.body.purchaseId, command.body.catalogId), command.body.commandId)
+        try { retireInspection(inspectionStorage(bench, command.body.purchaseId, command.body.catalogId), command.body.commandId) }
+        catch { cleanupIssue = ' The local inspection could not be cleared. Check the saved receipt before starting another figure.' }
       }
       forget(command)
       loadPending()
@@ -430,7 +432,7 @@ export function useWorkbench(page: Ref<string>) {
         if (read?.workspaceId !== command.workspaceId) return
         notice.value = savedNotice
       } else {
-        notice.value = savedNotice
+        notice.value = { ...savedNotice, message: savedNotice.message + cleanupIssue }
         await refresh()
       }
       return receipt

@@ -21,7 +21,7 @@ export function retireInspection(key: string, commandId: string) {
 
 export function useFigures(options: {
   key: string; workspaceId: string; ready: () => boolean; failure: (reason: unknown) => void
-  item: ComputedRef<Catalog | undefined>; purchase: ComputedRef<Purchase | undefined>
+  invalidate: () => void; item: ComputedRef<Catalog | undefined>; purchase: ComputedRef<Purchase | undefined>
   catalog: () => Catalog[]; reset: () => number; purchases: () => Purchase[]
 }) {
   const board = shallowRef<FigureBoard>()
@@ -47,7 +47,18 @@ export function useFigures(options: {
       (row.alternateId && parts.get(row.alternateId) !== row.alternateRevision))
   })
   let generation = 0
-  onBeforeUnmount(() => { generation++ })
+  function anotherTab(event: StorageEvent) {
+    if (!inspecting.value || !key.value || (event.key !== null && event.key !== key.value)) return
+    // Do not allow a stale tab to issue a second payload for a saved physical figure.
+    inspecting.value = expanded.value = confirmed.value = false
+    checks.value = []
+    holding.value = ''
+    commandId.value = crypto.randomUUID()
+    draftWarning.value = 'The inspection changed in another tab. Clear the selection and choose the figure again to review it.'
+    options.invalidate()
+  }
+  window.addEventListener('storage', anotherTab)
+  onBeforeUnmount(() => { generation++; window.removeEventListener('storage', anotherTab) })
   async function refresh() {
     if (!options.ready()) return
     const id = ++generation

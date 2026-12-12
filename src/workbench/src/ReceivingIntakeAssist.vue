@@ -349,7 +349,7 @@ function confirmCount() {
   emit('count', proposed.value)
 }
 const canCapture = computed(() => ready.value && stationCamera.value && !working.value && !unfinished.value && !preview.value?.pending)
-defineExpose({ canCapture, canReview, capture: () => run('camera_recognition'), manualEdit, review, leaveReview, reviewRegistration, chooseRecognizedVariant })
+defineExpose({ canCapture, canReview, capture: () => run('camera_recognition'), manualEdit, review, leaveReview, reviewRegistration, chooseRecognizedVariant, useManualIdentity })
 </script>
 
 <template>

@@ -42,13 +42,35 @@ For an eligible offer, **Manage simulator listing** shows the recorded buyer des
 
 After building, run `python scripts/foundation/manage.py verify --profile focused --project stock-notes --port 25440`. The disposable workspace verifies condition and grade compatibility, retries, transfer lineage, matching and incompatible contributions, the listing preview and a simulated listing readback. The simulator uses loopback only.
 
-### Remaining V1 intake behavior
+### Reuse a recorded offer price
 
 **Recorded prices for matching stock** lists earlier offer prices for the same catalog revision, currency, set contents and buyer description. A pooled offer contributes its total units once. Choosing a price creates an editable proposal for this entry. Changing the description or set configuration clears a copied price. Review any change to an existing listing separately in **Pricing**.
 
-When a confirmed scan identifies a minifigure, open **Verify pieces** with the reference image and required components. Keep one inspection per physical figure, with present, damaged, wrong, missing and unchecked counts. Use the version of the component list that the operator inspected, including any confirmed alternatives. Allow the operator to close the inspection and resume it from Add Part. Show component valuation only when price evidence is available.
+### Verify pieces and save to Awaiting Parts
 
-**Save to Awaiting Parts** records a durable bag reference and optional holding location for each figure. The queue retains its purchase and cost, original inspection and repair progress. It can produce one illustrated list of shortages from the selected figures. A verified completion transfers that intake into sellable stock once, records its confirmed bin and retains the inspection and holding history. Until then the pending figure is unavailable to offers. Qualify an incomplete figure, a catalog revision during inspection, an interrupted save and a repaired figure before calling this path equivalent to V1.
+Choose a purchase in **Add Part**. Confirm the camera match for a minifigure or select one manually and choose **Verify pieces**. Use the catalog entry for the finished figure. Enter one physical figure at a time. The reference picture appears when that exact revision has an image.
+
+Build the required list from the local catalog. After the first saved inspection for a figure, **Use list** brings back its required quantities and alternatives with all checks cleared. Workbench does not fetch an external bill of materials. **Edit list** changes quantities or selects an alternate for the whole row. Check each piece as **Present**, **Missing**, **Damaged** or **Wrong**. Leave anything still to check unmarked. A new figure requires new parts. Recheck changed catalog entries before saving.
+
+**Component reference values** checks the recorded simulator guides on request. A total requires a current price for every required piece using one rule and currency. A missing price remains unknown. These suggestions leave stock costs and offers unchanged.
+
+Collapse the inspection to keep it open for later. The same browser remembers the piece checks and holding location for this operator, workspace, purchase and figure. Select the same item to resume after a reload, then review the physical figure, grade, cost and notes again. **Clear part** discards that inspection. Once every piece is present, confirm the list and save to the chosen bin in one step.
+
+For a shortage or an unchecked piece, confirm the required list and select **Save to Awaiting Parts**. Leave the Never Assembled grade clear on figures that may need repairs. Write the displayed MF code on the bag and keep it in the recorded holding location. Receiving counts one unit toward the purchase. It stays unavailable to offers and ordinary putaway.
+
+### Complete a repair
+
+Open **Add Part → Awaiting Parts**. Select several bags to see combined shortages with reference pictures where available. Unchecked pieces have a separate count. Choose **Repair** and account for each gap.
+
+- **Found during recheck** covers previously unchecked pieces already in the bag.
+- **Untracked spares** records loose replacements without taking anything out of stock or transferring cost.
+- **Add tracked stock** selects a matching part from a specific receipt and bin in the same currency. Use more than one source if needed. Confirm each source code. Held, reserved, quarantined or offer-backed units remain protected. Resolve outstanding discrepancies before using the affected position.
+
+Progress before completion stays in this browser. It reserves no stock. Recheck the bin codes after reloading. Choose the destination, confirm its code and verify the finished figure and notes before **Complete repair**. If a reply is lost, use **Retry command** to recover the same receipt. Look up the bag under **History** to see the original inspection and final choices.
+
+The finished figure is one new stock layer. The original supplier delivery remains in the purchase history. The finished layer carries the bag cost plus the assigned receipt costs of tracked replacements. Any unknown tracked basis keeps the combined basis unknown. Later invoice adjustments follow the exact units consumed. An unallocated charge on a donor purchase keeps landed cost coverage incomplete. Normal offer review still applies.
+
+After building, run `python scripts/foundation/manage.py verify --profile focused --project figure-repairs --project add-part-camera --port 25440` against disposable workspaces. Check the direct and pending paths, mixed replacements, competing saves, interrupted replies, catalog revisions, source protection, cost allocation, narrow layout and keyboard access. Physical qualification and any external source for required lists remain separate.
 
 ## Scope
 

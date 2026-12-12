@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { expect } from '@playwright/test'
 import { audit, signIn } from './bin-fixture'
 import { test } from './trusted'
@@ -77,9 +78,25 @@ test('resume one inspection, recover both saves and consume only tracked replace
   await expect(inspection).toContainText('2 unchecked')
   await expect(confirmation).not.toBeChecked()
   await hand.getByRole('button', { name: 'Wrong' }).click()
-  await confirmation.check()
-  await save.click()
-  await expect(item.getByLabel('Search catalog')).toBeEmpty()
+  // A second tab has the same physical inspection open when the first one saves it.
+  const other = await page.context().newPage()
+  try {
+    await other.goto('/#add-part')
+    const batch = other.getByLabel('Purchase or batch')
+    await batch.selectOption(await purchase.inputValue())
+    const identity = other.getByRole('region', { name: 'Item identity' })
+    await identity.getByLabel('Item type').selectOption('minifigure')
+    await identity.getByLabel('Search catalog').fill('MF-1')
+    await identity.getByRole('button', { name: /^MF-1 / }).click()
+    await expect(other.getByRole('group', { name: /^Inspect HAND-1/ }).getByRole('button', { name: 'Wrong' }))
+      .toHaveAttribute('aria-pressed', 'true')
+    await confirmation.check()
+    await save.click()
+    await expect(item.getByLabel('Search catalog')).toBeEmpty()
+    await expect(other.getByText(/inspection changed in another tab/)).toBeVisible()
+    await expect(identity.getByLabel('Search catalog')).toBeEmpty()
+    await expect(other.getByRole('button', { name: 'Save to Awaiting Parts' })).toHaveCount(0)
+  } finally { await other.close() }
   await open.click()
   const select = board.getByRole('checkbox', { name: /^Select MF-/ })
   await expect(select).toHaveCount(2)
@@ -145,10 +162,30 @@ test('resume one inspection, recover both saves and consume only tracked replace
   await page.getByRole('button', { name: 'Verify pieces' }).click()
   await page.getByRole('button', { name: /^Use list from MF-/ }).click()
   await hand.getByRole('button', { name: 'Present' }).click()
+  // Another operator revises the reference during the live inspection.
+  const { workspaceId, csrfToken } = await (await page.request.get('/api/v1/session')).json()
+  const { catalog } = await (await page.request.get('/api/v1/workspace')).json()
+  const { id, revision } = catalog.find((row: { itemNumber: string }) => row.itemNumber === 'MF-1')
+  const changed = await page.request.post('/api/v1/catalog', { headers: {
+    Origin: new URL(page.url()).origin, 'X-Workspace-Id': workspaceId, 'X-CSRF-Token': csrfToken
+  }, data: { id, commandId: randomUUID(), expectedRevision: revision, itemType: 'minifigure', itemNumber: 'MF-1',
+    variant: null, name: 'Mechanic with gloves', colorId: 0, colorState: 'known', condition: 'used',
+    completeness: 'not-applicable', source: 'Practice catalog', license: 'operator-owned', mapping: 'confirmed' } })
+  expect(changed.status()).toBe(200)
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+  await page.getByRole('button', { name: 'Confirm current figure and clear checks' }).click()
+  await expect(inspection).toContainText('2 unchecked')
+  await hand.getByRole('button', { name: 'Present' }).click()
   await cap.getByRole('button', { name: 'Present' }).click()
   await confirmation.check()
   await page.getByRole('group', { name: 'Ranked bins' }).getByRole('button', { name: /^READY/ }).click()
+  // An unreadable optional local draft must not turn a confirmed server receipt into a retry.
+  await page.evaluate(() => {
+    const key = Object.keys(localStorage).find(key => key.includes(':inspection:'))!
+    localStorage.setItem(key, '{')
+  })
   await page.getByRole('button', { name: 'Save 1 to READY' }).click()
+  await expect(page.getByText(/local inspection could not be cleared/)).toBeVisible()
   await expect(item.getByLabel('Search catalog')).toBeEmpty()
   await open.click()
   await expect(board).toContainText('1 awaiting parts · 2 completed')

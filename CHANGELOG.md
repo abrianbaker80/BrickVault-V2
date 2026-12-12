@@ -2,6 +2,8 @@
 
 ## M7 workstation and Add Part
 
+- **Verify pieces** keeps a separate inspection for each minifigure. Send incomplete figures to **Awaiting Parts**, combine shortages across bags, then use stock or untracked spares to finish the repair. Only tracked replacements reduce inventory and transfer cost.
+
 - Add Part shows recorded offer prices and quantities for matching stock. Choosing one fills the new draft and leaves the earlier offers alone.
 - **Condition notes** separates buyer-visible details from private receipt notes. Add Part offers six minifigure grades, quick flaw buttons and a buyer preview. Receiving groups matching descriptions across purchases and keeps distinct descriptions on separate offers.
 - **Settings → Enforce bin locks** controls whether other parts or colors can enter an assigned bin. Add Part can lock a bin on save. Locations can assign or unlock individual bins. Pausing enforcement keeps the assignments and the usual piece limits.
