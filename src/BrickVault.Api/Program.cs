@@ -560,7 +560,7 @@ try
     });
     intakeReceives.MapPost("/add-part", async (HttpContext c, CancellationToken ct) =>
     {
-        var request = await RequestBody<AddPartCommand>(c, ct);
+        var request = await RequestBody<AddPartCommand>(c, ct, 65536);
         var saved = await receiving.SaveAddPart(request, (Guid)c.Items[typeof(Guid)]!, OfferPriceScale.Supported(c.Request.Headers),
             intakeStations, ((Session)c.Items[typeof(Session)]!).WorkspaceId, ct);
         c.Response.Headers["X-Correlation-Id"] = saved.CorrelationId.ToString();

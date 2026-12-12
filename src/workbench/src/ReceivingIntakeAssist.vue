@@ -13,7 +13,7 @@ import * as valid from './validators.cjs'
 
 const props = defineProps<{
   context: StationContext; scopeKey: string; enabled: boolean; stations: Station[]; catalog: Catalog[];
-  catalogId: string; quantity?: number; remaining: number; bench?: boolean; benchEnabled?: boolean
+  catalogId: string; quantity?: number; remaining: number; bench?: boolean; benchEnabled?: boolean; benchHidden?: boolean
 }>()
 const emit = defineEmits<{
   identify: [id: string]; suggest: [id: string]; count: [quantity: number]; evidence: [IntakeConfirmation | null];
@@ -364,7 +364,7 @@ defineExpose({ canCapture, canReview, capture: () => run('camera_recognition'), 
     <p v-if="unfinished && working" role="status">Waiting for the station reading…</p>
     <button v-if="unfinished && !working" type="button" :disabled="!ready" @click="run(unfinished.kind)">Check pending station reading</button>
     <section v-if="bench || stationCamera" aria-label="Camera identification">
-      <IntakeCameraPreview v-if="canPreview" :key="bench ? 'local' : chosen?.id" ref="preview" :station-name="chosen?.name"
+      <IntakeCameraPreview v-if="canPreview && !benchHidden" :key="bench ? 'local' : chosen?.id" ref="preview" :station-name="chosen?.name"
         :framed="bench" :auto-start="bench && stationCamera && ready && previewEnabled" @preference="previewEnabled = $event">
         <template v-if="bench" #actions>
           <button type="button" :disabled="!canCapture"

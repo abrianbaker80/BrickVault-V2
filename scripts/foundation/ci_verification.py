@@ -24,6 +24,7 @@ SCREENS = {
     "AddPart.vue": ("add-part", "add-part-camera", "bin-locks", "catalog-visuals", "figure-repairs", "stock-notes"),
     "FigureInspection.vue": ("figure-repairs",),
     "FigureThumbnail.vue": ("figure-repairs",),
+    "FigureValues.vue": ("figure-repairs",),
     "FigureRepair.vue": ("figure-repairs",),
     "AwaitingParts.vue": ("figure-repairs",),
     "StockNotesEntry.vue": ("stock-notes",),

@@ -26,6 +26,9 @@ internal sealed record AddPartCommand : PurchaseChange
     public IntakeDeliveryConfirmation? IntakeConfirmation { get; init; }
     public IntakeLabelIntent? IntakeLabel { get; init; }
     public AddPartDraftPrice? DraftPrice { get; init; }
+    [System.Diagnostics.CodeAnalysis.DisallowNull]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public PieceCheck[]? Inspection { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public AddPartBinLock? LockBin { get; init; }
     [System.Diagnostics.CodeAnalysis.DisallowNull]
@@ -41,6 +44,8 @@ internal sealed record AddPartCommand : PurchaseChange
         (IntakeLabel is null || (IntakeLabel.Valid && IntakeLabel.CatalogId == CatalogId && IntakeLabel.CatalogRevision == CatalogRevision)) &&
         (LockBin is null || LockBin.ExpectedVersion is >= 0 and < int.MaxValue) &&
         (StockNotes is null || StockNotes.Valid) &&
+        (Inspection is null || (Quantity == 1 && PieceCheck.ValidList(Inspection) &&
+            Inspection.All(x => x.Required == x.Present) && IntakeConfirmation?.Scale is null)) &&
         (DraftPrice is null || (DraftPrice.UnitPriceMinor > 0 && Money(DraftPrice.UnitPriceMinor) && CurrencyCode(DraftPrice.Currency)));
 }
 
@@ -95,6 +100,8 @@ internal sealed partial class Receiving
         // Children belong to the grouped request. An otherwise identical standalone write cannot replay their journal rows.
         var placement = await SaveWithin(connection, tx, putaway, digest, Guid.NewGuid(), priceScaleSupported,
             stations, workspaceId, token);
+        if (request.Inspection is { } inspection)
+            await RecordInspection(connection,tx,delivery.EntityId,request.CatalogId,request.CatalogRevision,inspection,null,true,token);
         if (request.LockBin is { } requested)
         {
             var binLock = new BinLockCommand

@@ -72,7 +72,7 @@ internal sealed partial class Receiving
         var bag = (await Rows(c,tx,"""
             SELECT b.recorded_figure,b.inspection,d.figure_grade
             FROM brickvault.figure_bags b JOIN brickvault.deliveries d ON d.id=b.delivery_id
-            WHERE d.id=$1 AND d.purchase_id=$2 AND d.catalog_id=$3
+            WHERE d.id=$1 AND d.purchase_id=$2 AND d.catalog_id=$3 AND NOT b.placed_directly
               AND NOT EXISTS (SELECT FROM brickvault.figure_repairs f WHERE f.bag_delivery_id=d.id)
             """, r => new { Figure = JsonSerializer.Deserialize<CatalogRow>(r.GetString(0),Wire.Json)!,
                 Pieces = JsonSerializer.Deserialize<InspectedPiece[]>(r.GetString(1),Wire.Json)!,

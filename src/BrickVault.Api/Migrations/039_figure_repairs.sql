@@ -14,7 +14,8 @@ CREATE TABLE brickvault.figure_bags (
     delivery_id uuid PRIMARY KEY REFERENCES brickvault.deliveries(id),
     holding_location text CHECK (length(btrim(holding_location)) BETWEEN 1 AND 160),
     inspection jsonb NOT NULL CHECK (jsonb_typeof(inspection)='array' AND jsonb_array_length(inspection) BETWEEN 1 AND 64),
-    recorded_figure jsonb NOT NULL
+    recorded_figure jsonb NOT NULL,
+    placed_directly boolean NOT NULL DEFAULT false
 );
 
 CREATE TABLE brickvault.figure_repairs (
@@ -63,7 +64,10 @@ BEGIN
     JOIN brickvault.commands j ON j.command_id=d.command_id AND j.kind='delivery' AND j.entity_id=d.id
     WHERE d.id=NEW.delivery_id AND d.quantity=1 AND c.item_type='minifigure' AND c.integration_eligible AND c.completeness<>'incomplete'
     FOR UPDATE OF p FOR SHARE OF c;
-    IF NOT FOUND OR EXISTS (SELECT FROM brickvault.placements WHERE delivery_id=NEW.delivery_id) THEN
+    IF NOT FOUND OR NEW.placed_directly <> EXISTS (SELECT FROM brickvault.placements WHERE delivery_id=NEW.delivery_id)
+        OR NEW.placed_directly = EXISTS (SELECT FROM jsonb_array_elements(NEW.inspection) AS rows(piece)
+            WHERE piece->'check'->>'required' IS DISTINCT FROM piece->'check'->>'present')
+        OR (NEW.placed_directly AND NEW.holding_location IS NOT NULL) THEN
         RAISE check_violation USING CONSTRAINT='figure_bag';
     END IF;
     RETURN NEW;
@@ -186,7 +190,7 @@ BEGIN
     PERFORM 1 FROM brickvault.figure_bags b JOIN brickvault.deliveries d ON d.id=b.delivery_id
         JOIN brickvault.purchases p ON p.id=d.purchase_id
         JOIN brickvault.commands j ON j.command_id=NEW.command_id AND j.revision=p.revision
-        WHERE b.delivery_id=NEW.bag_delivery_id AND j.entity_id=NEW.output_delivery_id AND j.kind='figure-repair'
+        WHERE b.delivery_id=NEW.bag_delivery_id AND NOT b.placed_directly AND j.entity_id=NEW.output_delivery_id AND j.kind='figure-repair'
         FOR UPDATE OF p;
     IF NOT FOUND THEN RAISE check_violation USING CONSTRAINT='figure_revision'; END IF;
     IF EXISTS (SELECT FROM brickvault.deliveries WHERE id=NEW.output_delivery_id) THEN

@@ -30,7 +30,9 @@ function invalidate() {
   results.value = []
   window.clearTimeout(expiryTimer)
 }
-watch([() => props.workspaceId, () => props.currency, () => props.checks, rows], invalidate, { deep: true, flush: 'sync' })
+const scopeKey = computed(() => JSON.stringify([props.workspaceId, props.currency, props.checks,
+  rows.value.map(row => row.item?.revision)]))
+watch(scopeKey, invalidate, { flush: 'sync' })
 onBeforeUnmount(invalidate)
 
 function reference(item: Catalog, guide: AddPartGuide, currency: string): Pick<Result, 'value' | 'reason'> {

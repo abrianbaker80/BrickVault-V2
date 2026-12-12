@@ -9,19 +9,32 @@ export type FigureBoard = Schema['FigureBoard']
 export type FigureRepairCommand = Schema['FigureRepairCommand']
 export type FigureBagCommand = Schema['FigureBagCommand']
 
+export function inspectionStorage(bench: string, purchase: string, figure: string) {
+  return bench + ':inspection:' + purchase + ':' + figure
+}
+
+// Only the confirmed command may retire its inspection, including after navigation or reload.
+export function retireInspection(key: string, commandId: string) {
+  const stored = localStorage.getItem(key)
+  if (stored && JSON.parse(stored).commandId === commandId) localStorage.removeItem(key)
+}
+
 export function useFigures(options: {
   key: string; workspaceId: string; ready: () => boolean; failure: (reason: unknown) => void
   item: ComputedRef<Catalog | undefined>; purchase: ComputedRef<Purchase | undefined>
-  catalog: () => Catalog[]; reset: () => number
+  catalog: () => Catalog[]; reset: () => number; purchases: () => Purchase[]
 }) {
   const board = shallowRef<FigureBoard>()
   const opened = ref(false), loading = ref(false), error = ref('')
   const inspecting = ref(false), expanded = ref(false), confirmed = ref(false)
   const checks = shallowRef<PieceCheck[]>([])
+  const commandId = ref(crypto.randomUUID())
+  const inspectedRevision = ref(0)
   const holding = ref(''), draftWarning = ref('')
   const figure = computed(() => options.item.value?.itemType === 'minifigure' ? options.item.value : undefined)
   const key = computed(() => figure.value && options.purchase.value
-    ? options.key + ':inspection:' + options.purchase.value.id + ':' + figure.value.id + ':' + figure.value.revision : '')
+    ? inspectionStorage(options.key, options.purchase.value.id, figure.value.id) : '')
+  const revised = computed(() => inspecting.value && inspectedRevision.value !== figure.value?.revision)
   const previous = computed(() => board.value?.bags.find(bag => bag.figure.id === figure.value?.id &&
     bag.figure.revision === figure.value?.revision))
   const pending = computed(() => board.value?.bags.filter(row => !row.completed).length)
@@ -58,13 +71,17 @@ export function useFigures(options: {
       }
     } finally { if (id === generation) loading.value = false }
   }
-  watch([options.ready, opened, inspecting], ([ready, show, inspect]) => {
+  const purchases = computed(() => opened.value ? options.purchases().map(p => p.id + ':' + p.revision).join(',') : '')
+  watch([options.ready, opened, inspecting, purchases], ([ready, show, inspect]) => {
     if (!ready) { generation++; loading.value = false }
     else if (show || inspect) void refresh()
   }, { immediate: true })
 
   // Never reuse physical checks for a different purchase or the next bag.
   function start(rows: PieceCheck[] = []) {
+    commandId.value = crypto.randomUUID()
+    inspectedRevision.value = figure.value?.revision ?? 0
+    draftWarning.value = ''
     checks.value = rows
     inspecting.value = expanded.value = true
     confirmed.value = false
@@ -73,9 +90,12 @@ export function useFigures(options: {
     if (!previous.value || checks.value.length) return
     start(previous.value.inspection.map(({ check }) => ({ ...check, ...emptyCounts })))
   }
+  function recheck() {
+    start(checks.value.map(row => ({ ...row, ...emptyCounts })))
+  }
   function clear(storageKey = key.value) {
     if (storageKey) {
-      try { localStorage.removeItem(storageKey) }
+      try { retireInspection(storageKey,commandId.value) }
       catch { draftWarning.value = 'Could not clear this browser’s saved inspection. Recheck before reuse.' }
     }
     inspecting.value = expanded.value = confirmed.value = false
@@ -93,7 +113,11 @@ export function useFigures(options: {
         const draft = JSON.parse(raw)
         if (!Array.isArray(draft.checks) || !draft.checks.length || draft.checks.length > 64 ||
             !draft.checks.every(valid.PieceCheck) || typeof draft.holding !== 'string') throw new ContractFailure()
+        if (!Number.isInteger(draft.revision) || typeof draft.commandId !== 'string' || !/^[0-9a-f-]{36}$/.test(draft.commandId))
+          throw new ContractFailure()
         start(draft.checks)
+        inspectedRevision.value = draft.revision
+        commandId.value = draft.commandId
         holding.value = draft.holding
         draftWarning.value = 'Resumed the unsaved inspection on this browser. Confirm the same physical figure before saving.'
       }
@@ -103,10 +127,11 @@ export function useFigures(options: {
     confirmed.value = false
     if (!key.value || !inspecting.value) return
     try {
-      if (checks.value.length) localStorage.setItem(key.value, JSON.stringify({ checks: checks.value, holding: holding.value }))
-      else localStorage.removeItem(key.value)
+      if (checks.value.length) localStorage.setItem(key.value, JSON.stringify({
+        checks: checks.value, holding: holding.value, commandId: commandId.value, revision: inspectedRevision.value }))
+      else retireInspection(key.value, commandId.value)
     } catch { draftWarning.value = 'This browser could not retain your inspection. Keep it open until saved.' }
   })
   return { board, opened, loading, error, pending, refresh, inspecting, expanded, confirmed, checks, holding, draftWarning,
-    previous, totals, stale, key, start, reuse, clear }
+    previous, totals, stale, revised, commandId, start, reuse, clear, recheck }
 }

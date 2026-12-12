@@ -108,7 +108,8 @@ watch([() => props.board.bags, () => props.draftKey], () => {
           <div>
             <strong>Completed · {{ time(bag.completed.completedAt) }} · {{ bag.completed.locationCode }}</strong>
             <p>Output cost · {{ money(bag.completed.itemCostMinor, bag.currency) }}</p>
-            <p>Transferred from stock · {{ bag.itemCostMinor === null || bag.completed.itemCostMinor === null ? 'Unknown' :
+            <p v-if="bag.completed.deliveryId === bag.deliveryId">Verified at intake</p>
+            <p v-else>Transferred from stock · {{ bag.itemCostMinor === null || bag.completed.itemCostMinor === null ? 'Unknown' :
               money(bag.completed.itemCostMinor - bag.itemCostMinor, bag.currency) }}</p>
           </div>
           <div v-for="(piece, index) in bag.inspection" :key="piece.part.id" class="history">

@@ -180,4 +180,19 @@ def check_repairs(instance, owner):
             SELECT count(*) FROM brickvault.figure_inputs i JOIN brickvault.figure_repairs f ON f.id=i.repair_id
             WHERE f.bag_delivery_id='{one["deliveryId"]}'
         """) == ("1" if tracked else "0")
-    print("Figure bag replay, protected donors, repair races, slot costs and late freight passed.", flush=True)
+    finished = purchase(owner, "Verified at intake", 1)
+    full_check = dict(piece, required=1, present=1, missing=0, damaged=0)
+    ready = dict(base_request(figure, finished, destination, "REPAIR-READY"), quantity=1, catalogRevision=2,
+                 inspection=[full_check])
+    save(owner, dict(ready, inspection=[piece]), expected=400)
+    save(owner, dict(ready, quantity=2), expected=400)
+    save(owner, dict(ready, inspection=[dict(full_check, alternateRevision=3)]), expected=409)
+    direct = save(owner, ready)
+    assert save(owner, ready) == direct
+    record, = [row for row in owner.call(BAGS)["bags"] if row["deliveryId"] == direct["deliveryId"]]
+    assert record["inspection"][0]["check"] == full_check and record["completed"]["replacements"] == []
+    assert record["completed"]["placementId"] == direct["placementId"]
+    assert record["completed"]["deliveryId"] == direct["deliveryId"]
+    assert not purchase_row(owner, finished)["deliveries"][0].get("awaitingParts")
+    finish(dict(repair, commandId=unique_id(), purchaseId=finished, expectedRevision=3, deliveryId=direct["deliveryId"]), 409)
+    print("Inspections, bag replay, protected donors, repair races, slot costs and late freight passed.", flush=True)

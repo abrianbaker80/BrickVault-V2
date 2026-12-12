@@ -8,6 +8,7 @@ import { registryLink, sameLabel } from './binLabels'
 import { recoverInspection } from './recoverInspection'
 import { partOutLink, recoveryLink, closureLink, countReceiptLink, lossReceiptLink, draftBackingLink, quarantineLink } from './countLinks'
 import { recoverStockLoss } from './stockLoss'
+import { inspectionStorage, retireInspection } from './figures'
 import { addPartReadback, type AddPartNotice } from './addPart'
 import type { CatalogInput, Command, Held, LocationInput, ReceivingWorkspace, Session, Workspace } from './api'
 
@@ -165,8 +166,10 @@ export function useWorkbench(page: Ref<string>) {
   const canCreate = computed(() => canSend.value && !pending.value.length)
 
   async function resolveSizeRejection(command: Command, reason: ApiFailure, firstAttempt: boolean) {
-    if (!firstAttempt && (isOwnershipCommand(command) || command.kind === 'customer-demand-hold-release')) {
-      const original = command.kind === 'customer-demand-hold-release' ? 'buyer hold release' : 'lot ownership command'
+    if (!firstAttempt && (isOwnershipCommand(command) || command.kind === 'figure-repair' || command.kind === 'figure-bag' ||
+        command.kind === 'customer-demand-hold-release')) {
+      const original = command.kind === 'figure-repair' || command.kind === 'figure-bag' ? 'figure save'
+        : command.kind === 'customer-demand-hold-release' ? 'buyer hold release' : 'lot ownership command'
       error.value = 'The retry was too large. Confirmation is still pending for the original ' + original + '.'
       readState.value = 'disconnected'
       return
@@ -389,20 +392,23 @@ export function useWorkbench(page: Ref<string>) {
     notice.value = null
     error.value = ''
     try {
-      const csrf = session.value.csrfToken
+      const { csrfToken: csrf, actor } = session.value
       const receipt = !firstAttempt && command.kind === 'add-part'
         ? await addPartReadback(command.workspaceId, command.body).catch(reason => {
           if (reason instanceof ApiFailure && reason.status === 404 && reason.detail?.code === 'add_part_receipt_missing')
             return api.save(command, csrf)
           throw reason
         }) : await api.save(command, csrf)
+      if (command.kind === 'figure-bag' || (command.kind === 'add-part' && command.body.inspection)) {
+        const bench = 'bv2:add-part:' + command.workspaceId + ':' + encodeURIComponent(actor)
+        retireInspection(inspectionStorage(bench, command.body.purchaseId, command.body.catalogId), command.body.commandId)
+      }
       forget(command)
       loadPending()
       const savedNotice = { message: 'figure' in receipt
           ? receipt.figure.reference + (receipt.figure.placementId ? ' · Repair complete. One figure placed in stock.' : ' · Saved to Awaiting Parts. Write this code on the bag.')
           : 'Saved ' + commandLabel(command) + ' · revision ' + receipt.revision + '.',
-        savedBag: command.kind === 'figure-bag' ? 'bv2:add-part:' + command.workspaceId + ':' + encodeURIComponent(session.value.actor) +
-          ':inspection:' + command.body.purchaseId + ':' + command.body.catalogId + ':' + command.body.catalogRevision : undefined,
+        savedBag: command.kind === 'figure-bag' ? command.body.commandId : undefined,
         addPart: command.kind === 'add-part' && 'addPart' in receipt ? { receipt: receipt.addPart,
           catalogId: command.body.catalogId, catalogRevision: command.body.catalogRevision, quantity: command.body.quantity,
           binCode: command.body.confirmedLocationCode } : undefined,

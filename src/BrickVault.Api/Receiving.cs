@@ -286,7 +286,7 @@ internal sealed partial class Receiving(NpgsqlDataSource db)
                 po.transformed_out_quantity,po.transformed_out_item_cost_minor,d.set_contents,
                 f.outside_bin,f.buyer_custody,f.recovery,f.dispatched,f.cogs,precision.item_cost_precision,
                 d.figure_grade,d.buyer_note,d.private_note,
-                EXISTS (SELECT FROM brickvault.figure_bags b WHERE b.delivery_id=d.id) AND po.transformed_out_quantity=0
+                EXISTS (SELECT FROM brickvault.figure_bags b WHERE b.delivery_id=d.id AND NOT b.placed_directly) AND po.transformed_out_quantity=0
             FROM brickvault.deliveries d JOIN brickvault.delivery_loss_balances losses ON losses.delivery_id=d.id
             JOIN brickvault.delivery_part_out_balances po ON po.delivery_id=d.id LEFT JOIN brickvault.fulfillment_delivery_totals f ON f.delivery_id=d.id
             JOIN brickvault.financial_receipt_precision precision ON precision.delivery_id=d.id

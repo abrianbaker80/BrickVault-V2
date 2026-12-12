@@ -13,6 +13,11 @@ internal sealed record PieceCheck(
     [property: JsonRequired] int Missing, [property: JsonRequired] int Damaged, [property: JsonRequired] int Wrong,
     [property: JsonRequired] Guid? AlternateId, [property: JsonRequired] int? AlternateRevision)
 {
+    internal static bool ValidList(PieceCheck[]? rows) => rows is { Length: >= 1 and <= 64 } &&
+        rows.All(x => x is { Valid: true }) &&
+        rows.Select(x => x.CatalogId).Distinct().Count() == rows.Length &&
+        rows.Select(x => x.EffectiveId).Distinct().Count() == rows.Length;
+
     internal Guid EffectiveId => AlternateId ?? CatalogId;
     internal bool Valid => CatalogId != Guid.Empty && CatalogRevision > 0 &&
         (AlternateId is null ? AlternateRevision is null :
@@ -38,10 +43,8 @@ internal sealed record FigureBagCommand : PurchaseChange
         (StockNotes is null || (StockNotes.Valid && StockNotes.Grade != "New: Never Assembled")) &&
         (IntakeConfirmation is null || (IntakeConfirmation.Valid && IntakeConfirmation.CatalogId == CatalogId &&
             IntakeConfirmation.CatalogRevision == CatalogRevision && IntakeConfirmation.Scale is null)) &&
-        (HoldingLocation is null || Text(HoldingLocation, 80)) && Inspection is { Length: >= 1 and <= 64 } &&
-        Inspection.All(x => x is { Valid: true }) &&
-        Inspection.Select(x => x.CatalogId).Distinct().Count() == Inspection.Length &&
-        Inspection.Select(x => x.EffectiveId).Distinct().Count() == Inspection.Length;
+        (HoldingLocation is null || Text(HoldingLocation, 80)) && PieceCheck.ValidList(Inspection) &&
+        Inspection.Any(x => x.Required != x.Present);
 }
 
 internal sealed record InspectedPiece(PieceCheck Check, CatalogRow Part, CatalogRow? Alternate);
@@ -94,23 +97,30 @@ internal sealed partial class Receiving
         };
         if (request.IntakeConfirmation is { } proof) receipt = receipt with { IntakeConfirmation = proof };
         var saved = await SaveWithin(c, tx, receipt, digest, correlation, scaleSupported, stations, workspaceId, token);
-        var catalog = await FigureCatalogs(c, tx, request.CatalogId, request.CatalogRevision,
-            request.Inspection.SelectMany(x => new[] { x.CatalogId, x.EffectiveId }), token);
-        var recorded = request.Inspection.Select(x =>
+        await RecordInspection(c, tx, saved.EntityId, request.CatalogId, request.CatalogRevision,
+            request.Inspection, request.HoldingLocation, false, token);
+        var result = await FigureReadback(c, tx, saved.CommandId, token);
+        await CommitReceiving(tx, token);
+        return result;
+    }
+
+    private static async Task RecordInspection(NpgsqlConnection c, NpgsqlTransaction tx, Guid deliveryId,
+        Guid catalogId, int revision, PieceCheck[] checks, string? holding, bool placed, CancellationToken token)
+    {
+        var catalog = await FigureCatalogs(c, tx, catalogId, revision,
+            checks.SelectMany(x => new[] { x.CatalogId, x.EffectiveId }), token);
+        var recorded = checks.Select(x =>
         {
             var part = catalog[x.CatalogId];
             var alt = x.AlternateId is { } key ? catalog[key] : null;
-            if (part.Id == request.CatalogId || alt?.Id == request.CatalogId || part.Revision != x.CatalogRevision ||
+            if (part.Id == catalogId || alt?.Id == catalogId || part.Revision != x.CatalogRevision ||
                 alt?.Revision != x.AlternateRevision) throw FigureCatalog();
             return new InspectedPiece(x, part, alt);
         }).ToArray();
         await using var bag = Query(c, tx, """
-            INSERT INTO brickvault.figure_bags(delivery_id,holding_location,inspection) VALUES ($1,$2,$3::jsonb)
-            """, saved.EntityId, Nullable(NpgsqlDbType.Text,request.HoldingLocation), JsonSerializer.Serialize(recorded, Wire.Json));
+            INSERT INTO brickvault.figure_bags(delivery_id,holding_location,inspection,placed_directly) VALUES ($1,$2,$3::jsonb,$4)
+            """, deliveryId, Nullable(NpgsqlDbType.Text,holding), JsonSerializer.Serialize(recorded, Wire.Json),placed);
         await bag.ExecuteNonQueryAsync(token);
-        var result = await FigureReadback(c, tx, saved.CommandId, token);
-        await CommitReceiving(tx, token);
-        return result;
     }
 
     private static async Task<FigureResult> FigureReadback(NpgsqlConnection c, NpgsqlTransaction tx, Guid command, CancellationToken token) =>
@@ -131,14 +141,15 @@ internal sealed partial class Receiving
         await Migration.CheckWithin(c, tx, token);
         var bags = await Rows(c, tx, """
             SELECT d.id,d.command_id,d.reference,d.purchase_id,p.revision,p.reference,p.currency,d.item_cost_minor,
-                b.holding_location,a.occurred_at,b.recorded_figure,b.inspection,f.command_id,f.output_delivery_id,
-                placed.id,placed.location_code,o.item_cost_minor,done.occurred_at,f.replacements,
+                b.holding_location,a.occurred_at,b.recorded_figure,b.inspection,
+                CASE WHEN b.placed_directly THEN d.command_id ELSE f.command_id END,o.id,
+                placed.id,placed.location_code,o.item_cost_minor,done.occurred_at,coalesce(f.replacements,'[]'::jsonb),
                 d.figure_grade,d.buyer_note,d.private_note
             FROM brickvault.figure_bags b JOIN brickvault.deliveries d ON d.id=b.delivery_id
             JOIN brickvault.purchases p ON p.id=d.purchase_id JOIN brickvault.audit a ON a.command_id=d.command_id
             LEFT JOIN brickvault.figure_repairs f ON f.bag_delivery_id=d.id
-            LEFT JOIN brickvault.audit done ON done.command_id=f.command_id
-            LEFT JOIN brickvault.deliveries o ON o.id=f.output_delivery_id
+            LEFT JOIN brickvault.deliveries o ON o.id=CASE WHEN b.placed_directly THEN d.id ELSE f.output_delivery_id END
+            LEFT JOIN brickvault.audit done ON done.command_id=o.command_id
             LEFT JOIN brickvault.placements placed ON placed.delivery_id=o.id
             ORDER BY a.occurred_at DESC,d.id
             """, r => new FigureBag(r.GetGuid(0),r.GetGuid(1),r.GetString(2),r.GetGuid(3),r.GetInt32(4),r.GetString(5),

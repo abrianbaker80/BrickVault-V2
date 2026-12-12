@@ -13,8 +13,9 @@ def respond_to_captures(agent, stop, jobs):
     plate = {"itemType": "part", "itemNumber": "EX-31", "name": "Training plate", "colorName": "Blue", "confidence": .96}
     slope = {"itemType": "part", "itemNumber": "EX-42", "name": "Training slope", "colorName": "Red", "confidence": .47}
     unknown = {"itemType": "part", "itemNumber": "EX-98", "name": "Unlisted training tile", "confidence": .02}
+    figure = {"itemType": "minifig", "itemNumber": "MECH-1", "name": "Training mechanic", "confidence": .98}
     frames = iter(([plate, unknown], [{**plate, "confidence": .49}, slope], [],
-                   "failed_before_effect", "uncertain", [plate], [unknown], [plate]))
+                   "failed_before_effect", "uncertain", [plate], [unknown], [plate], [figure]))
     while not stop.wait(.2):
         job = agent.poll(CAMERA)
         if not job:
@@ -38,6 +39,8 @@ def qualify_add_part_camera(lab, port, browser, run_tests):
         item(owner, "part", "EX-42", "Training slope", 7)
         slope = item(owner, "part", "EX-42", "Training slope", 12)
         item(owner, "part", "EX-420", "Long training slope", 12)
+        item(owner, "minifigure", "MECH-1", "Training mechanic")
+        figures = purchase(owner, "Mechanics", 1)
         batch = purchase(owner, "Camera practice", 16)
         bin_with_capacity(owner, "CAM-01", 40)
         agent = Agent(instance)
@@ -52,7 +55,11 @@ def qualify_add_part_camera(lab, port, browser, run_tests):
                 stop.set()
                 thread.result()
 
-        assert len(jobs) == 8
+        assert len(jobs) == 9
+        queued, = owner.call("receiving/intake/figures")["bags"]
+        assert queued["purchaseId"] == figures and queued["completed"] is None
+        proof = owner.call(f"{EVIDENCE}/{queued['deliveryId']}")["camera"]
+        assert proof["jobId"] == jobs[-1] and proof["itemNumber"] == "MECH-1"
         saved = next(row for row in owner.call("receiving/current")["purchases"] if row["id"] == batch)
         rows = saved["deliveries"]
         assert len(rows) == 5 and all(len(row["placements"]) == 1 for row in rows)

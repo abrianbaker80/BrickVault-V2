@@ -71,13 +71,26 @@ function removeTracked(choice: Choice, index: number) {
   choice.sources.splice(index, 1)
 }
 
-watch([() => props.bag, () => props.sources, () => props.workspace.asOf], () => {
+// Workspace refreshes often. Only a changed physical or purchase fact invalidates a scan.
+const scope = computed(() => JSON.stringify([props.bag.deliveryId, props.bag.purchaseRevision,
+  figure.value?.revision, lines.value.map(line => line.current?.revision)]))
+// Adding another donor must not invalidate a previously confirmed bin.
+watch(() => props.sources, (current, previous) => {
+  for (const position of Object.keys(sourceCodes.value)) {
+    const changed = (rows: Source[]) => JSON.stringify(rows.find(s => s.positionId === position))
+    if (changed(current) !== changed(previous)) delete sourceCodes.value[position]
+  }
+})
+watch(scope, () => {
   sourceCodes.value = {}
   destinationCode.value = ''
   revised.value = false
 })
 watch(() => draft.value.locationId, () => { destinationCode.value = '' })
-watch([draft, sourceCodes, destinationCode, revised, changed], () => { verified.value = false }, { deep: true, flush: 'sync' })
+const binFacts = computed(() => JSON.stringify([destination.value?.code, room.value?.archived,
+  room.value?.physicalQuantity, room.value?.capacity, lock.snapshot.value?.policy.version, lock.row.value?.version]))
+watch(binFacts, () => { verified.value = false })
+watch([draft, sourceCodes, destinationCode, revised], () => { verified.value = false }, { deep: true, flush: 'sync' })
 
 const review = computed(() => {
   const replacements: Replacement[] = []
@@ -161,7 +174,8 @@ function finish() {
         </div>
         <div v-for="({ entry, source }, index) in line.selected" :key="entry.positionId" class="donor">
           <template v-if="source">
-            <strong>{{ source.locationCode }} · {{ source.purchaseReference }} · {{ source.reference }} · {{ source.freeQuantity }} free</strong>
+            <strong>{{ source.locationCode }} · {{ source.purchaseReference }} · {{ source.freeQuantity }} free</strong>
+            <small>Receipt {{ source.reference }}</small>
             <div class="counts">
               <label>Tracked quantity<input v-model="entry.quantity" inputmode="numeric" autocomplete="off" maxlength="3"></label>
               <label>Confirm source bin {{ source.locationCode }}
