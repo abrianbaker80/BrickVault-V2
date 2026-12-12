@@ -154,7 +154,11 @@ function setOther(purchase: Purchase, positionId: string, value: string) {
   }
 }
 watch(offerItem, () => { offeredRevision.value = offerIdentity.value?.revision; offerConfiguration.value = '' }, {flush:'sync'})
-watch([offerItem, offerConfiguration], () => { descriptionChoice.value = undefined; clearBacking() }, {flush:'sync'})
+watch([offerItem, offerConfiguration], ([item, contents], [previousItem, previousContents]) => {
+  if ((previousItem && previousItem !== item) || (previousContents && previousContents !== contents)) price.value = ''
+  descriptionChoice.value = undefined
+  clearBacking()
+}, {flush:'sync'})
 watch(descriptionChoice, (choice, previous) => {
   if (choice !== undefined && previous !== undefined) price.value = ''
   clearBacking()

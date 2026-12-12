@@ -24,7 +24,8 @@ def seed_workspace(owner):
           colorId=None, colorState="not-applicable", condition="new", completeness="complete",
           source="Fictional intake catalog", license="operator-owned", mapping="confirmed")
     purchase(owner, "Figure intake", 10)
-    first = purchase(owner, "Note sources", 6)
+    purchase(owner, "Later intake", 4)
+    first = purchase(owner, "Note sources", 9)
     second = purchase(owner, "Similar sources", 3)
     third = purchase(owner, "Other sources", 3)
     for source, revision, buyer, local in (
@@ -33,6 +34,8 @@ def seed_workspace(owner):
     ):
         save(owner, {**base_request(part, source, a if revision == 1 else b, "NOTE-A" if revision == 1 else "NOTE-B"),
                      "reference": buyer, "expectedRevision": revision, "stockNotes": notes(buyer, local)})
+    distinct = item(owner, "part", "NOTE-2", "Different brick", 7)
+    save(owner, {**base_request(distinct, first, a, "NOTE-A"), "reference": "Other item", "expectedRevision": 5})
 
 
 def check_notes(instance, owner, store, simulator_port):

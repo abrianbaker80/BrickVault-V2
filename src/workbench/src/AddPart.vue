@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { explain, type Catalog, type Dispatch, type ReceivingWorkspace, type Workspace } from './api'
-import { exactReceiptCost, suggestAddPartPrice, unitCostSyntax, type AddPartBody, type AddPartDestination, type AddPartGuide, type AddPartNotice, type CatalogSeed } from './addPart'
+import { exactReceiptCost, matchingOfferPrices, suggestAddPartPrice, unitCostSyntax, type AddPartBody, type AddPartDestination, type AddPartGuide, type AddPartNotice, type CatalogSeed } from './addPart'
 import AddPartBins from './AddPartBins.vue'
 import CatalogReferences from './CatalogReferences.vue'
 import { similarColors, sourceLabel, usePalette } from './catalogVisuals'
@@ -11,11 +11,11 @@ import IntakeLabelOptions from './IntakeLabelOptions.vue'
 import IntakeReceiptTools from './IntakeReceiptTools.vue'
 import SetContentsFields from './SetContentsFields.vue'
 import StockNotesEntry from './StockNotesEntry.vue'
-import type { StockNotes } from './stockNotes'
+import { buyerDescription, type StockNotes } from './stockNotes'
 import { jobStates, resumeSavedLabel, type IntakeConfirmation, type IntakeLabelIntent } from './intakeStation'
 import { useIntakeStationDirectory } from './useIntakeStationDirectory'
-import { recordedContents, type Presence } from './setContents'
-import { itemLabel, money, parseMoney } from './receiving'
+import { contentKey, recordedContents, type Presence } from './setContents'
+import { fractionDigits, itemLabel, money, parseMoney } from './receiving'
 
 const props = defineProps<{
   workspaceId: string; actor: string; csrf: string; ready: boolean; enabled: boolean; saved?: AddPartNotice;
@@ -326,7 +326,23 @@ watch([catalogBasis, priceCurrency, () => props.ready], (_, __, cleanup) => {
   cleanup(() => { current = false; window.clearTimeout(timer) })
 }, { immediate: true })
 
-watch(() => priceCurrency.value.trim().toUpperCase(), () => { price.value = '' }, { flush: 'sync' })
+const denomination = computed(() => priceCurrency.value.trim().toUpperCase())
+const description = computed(() => buyerDescription(stockNotes.value))
+const recordedPrices = computed(() => candidate.value && !notesIssue.value && props.stock.complete
+  ? matchingOfferPrices(props.stock.purchases, candidate.value, denomination.value, setContents.value, description.value) : [])
+const copiedPrice = ref(false), showAllPrices = ref(false)
+watch(denomination, () => { price.value = ''; copiedPrice.value = false }, { flush: 'sync' })
+watch([catalogBasis, denomination, description, () => contentKey(setContents.value), reset], () => {
+  showAllPrices.value = false
+  if (copiedPrice.value) price.value = ''
+  copiedPrice.value = false
+})
+function enterPrice(minor: number, scale: number, copied: boolean) {
+  const digits = String(minor).padStart(scale + 1, '0')
+  price.value = scale ? digits.slice(0, -scale) + '.' + digits.slice(-scale) : digits
+  draft.value = true
+  copiedPrice.value = copied
+}
 function applyPrice() {
   const recommendation = guide.value?.recommendation
   const recommended = recommendation?.price
@@ -336,9 +352,7 @@ function applyPrice() {
     guideError.value = 'The cached price guide expired. Enter a selling price or select the item again.'
     return
   }
-  const digits = String(recommended.minor).padStart(recommended.scale + 1, '0')
-  price.value = recommended.scale ? digits.slice(0, -recommended.scale) + '.' + digits.slice(-recommended.scale) : digits
-  draft.value = true
+  enterPrice(recommended.minor, recommended.scale, false)
 }
 const guideText: Record<string, string> = {
   rule_required: 'Set a pricing rule to use cached market evidence.',
@@ -355,11 +369,10 @@ const amounts = computed(() => {
   try { total = exactReceiptCost(cost.value, pieces.value, currency.value) }
   catch (reason) { return { cost: null, draft: undefined, error: (reason as Error).message, costInvalid: true } }
   try {
-    const denomination = priceCurrency.value.trim().toUpperCase()
-    if (draft.value && !/^[A-Z]{3}$/.test(denomination)) throw new Error('Enter a three-letter selling currency.')
-    const unitPriceMinor = draft.value ? parseMoney(price.value, denomination) : 0
+    if (draft.value && !/^[A-Z]{3}$/.test(denomination.value)) throw new Error('Enter a three-letter selling currency.')
+    const unitPriceMinor = draft.value ? parseMoney(price.value, denomination.value) : 0
     if (draft.value && unitPriceMinor <= 0) throw new Error('Enter a positive selling price for the draft offer.')
-    return { cost: total, draft: draft.value ? { unitPriceMinor, currency: denomination } : undefined, error: '', costInvalid: false }
+    return { cost: total, draft: draft.value ? { unitPriceMinor, currency: denomination.value } : undefined, error: '', costInvalid: false }
   } catch (reason) { return { cost: total, draft: undefined, error: (reason as Error).message, costInvalid: false } }
 })
 const missing = computed(() => {
@@ -652,6 +665,18 @@ onBeforeUnmount(() => {
           <p v-if="pieces && currency" class="hint">Receipt item cost · {{ amounts.costInvalid ? 'Review unit cost' : money(amounts.cost, currency) }}</p>
           <div class="pricing">
             <label class="check"><input v-model="draft" type="checkbox"> Create an unpublished draft offer</label>
+            <div v-if="ready && recordedPrices.length" class="recorded-prices" role="group" aria-label="Matching offer prices">
+              <strong>Recorded prices for matching stock</strong>
+              <div class="guide">
+                <button v-for="row in recordedPrices.slice(0, showAllPrices ? undefined : 3)" :key="row.minor"
+                  type="button" :disabled="saving" @click="enterPrice(row.minor, fractionDigits(denomination), true)">
+                  Use {{ money(row.minor, denomination) }} · {{ row.units }} {{ row.units === 1 ? 'unit' : 'units' }}
+                </button>
+                <button v-if="recordedPrices.length > 3" type="button" :aria-expanded="showAllPrices"
+                  @click="showAllPrices = !showAllPrices">{{ showAllPrices ? 'Show fewer' : 'Show all prices' }}</button>
+              </div>
+              <small>Use a price for this draft only. Review existing listings in Pricing.</small>
+            </div>
             <p v-if="guideBusy" role="status">Reading cached price guide…</p>
             <div v-if="guide?.recommendation" class="guide">
               <span>Guide · {{ money(guide.recommendation.price.minor, guide.recommendation.price.currency) }} per unit</span>
@@ -660,7 +685,7 @@ onBeforeUnmount(() => {
             <p v-else-if="guide?.reason" class="hint">{{ guideText[guide.reason] ?? 'No current guide price for this variant.' }}</p>
             <p v-if="guideError" class="warning" role="status">{{ guideError }}</p>
             <div v-if="draft" class="fields">
-              <label>Selling price per unit<input v-model="price" inputmode="decimal"></label>
+              <label>Selling price per unit<input v-model="price" inputmode="decimal" @input="copiedPrice = false"></label>
               <label>Selling currency<input v-model="priceCurrency" maxlength="3"></label>
             </div>
           </div>
@@ -717,6 +742,8 @@ onBeforeUnmount(() => {
 .shades{margin-top:.45rem;row-gap:.3rem}.shades button{max-width:100%;overflow-wrap:anywhere}
 .identity p,.saved p,.guide,.hint,.bench-save p{margin:.25rem 0}.hint{color:var(--muted)}
 .pricing{display:grid;gap:.4rem}.guide{display:flex;align-items:center;gap:.6rem;flex-wrap:wrap}
+.recorded-prices{display:grid;gap:.4rem;padding:.55rem;background:var(--soft);border-radius:.35rem}
+.recorded-prices small{color:var(--muted)}.recorded-prices button{white-space:normal}
 .bench-save{position:sticky;bottom:0;z-index:2;display:flex;gap:.55rem;align-items:center;justify-content:flex-end;flex-wrap:wrap;
   background:var(--panel,#fff);border:1px solid var(--line);border-radius:.45rem;padding:.55rem .7rem;box-shadow:0 -2px 10px #1c302218}
 .bench-save div{margin-right:auto;min-width:0;overflow-wrap:anywhere}.bench-save .primary{min-width:8rem}

@@ -44,7 +44,7 @@ After building, run `python scripts/foundation/manage.py verify --profile focuse
 
 ### Remaining V1 intake behavior
 
-A proposed price remains editable. Repricing stock already on sale requires its own explicit review.
+**Recorded prices for matching stock** lists earlier offer prices for the same catalog revision, currency, set contents and buyer description. A pooled offer contributes its total units once. Choosing a price creates an editable proposal for this entry. Changing the description or set configuration clears a copied price. Review any change to an existing listing separately in **Pricing**.
 
 When a confirmed scan identifies a minifigure, open **Verify pieces** with the reference image and required components. Keep one inspection per physical figure, with present, damaged, wrong, missing and unchecked counts. Use the version of the component list that the operator inspected, including any confirmed alternatives. Allow the operator to close the inspection and resume it from Add Part. Show component valuation only when price evidence is available.
 

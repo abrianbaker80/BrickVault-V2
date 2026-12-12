@@ -2,6 +2,7 @@
 
 ## M7 workstation and Add Part
 
+- Add Part shows recorded offer prices and quantities for matching stock. Choosing one fills the new draft and leaves the earlier offers alone.
 - **Condition notes** separates buyer-visible details from private receipt notes. Add Part offers six minifigure grades, quick flaw buttons and a buyer preview. Receiving groups matching descriptions across purchases and keeps distinct descriptions on separate offers.
 - **Settings → Enforce bin locks** controls whether other parts or colors can enter an assigned bin. Add Part can lock a bin on save. Locations can assign or unlock individual bins. Pausing enforcement keeps the assignments and the usual piece limits.
 - Add Part can search by a sourced color name and show a swatch beside its ID. A local reference photo follows one catalog variant and revision. Workbench sends only a small RGB preview and the source and usage rights you enter. The original image file stays on your computer.
