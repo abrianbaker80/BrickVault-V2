@@ -28,9 +28,10 @@ from runtime import (
 
 
 FOCUSED_PROJECTS = (
-    "fulfillment-orders", "fulfillment-custody", "fulfillment-shipping", "pricing", "financials", "management-exports",
+    "fulfillment-orders", "fulfillment-custody", "fulfillment-shipping", "workstation", "pricing", "financials", "management-exports",
     "set-stock", "market-observations", "order-discovery", "order-revisions", "lot-ownership",
     "set-lot-readback", "customer-demand", "customer-demand-history", "publication", "inventory-reconciliation",
+    "intake-station", "intake-receiving", "add-part", "add-part-camera", "catalog-visuals", "bin-locks", "stock-notes", "figure-repairs",
 )
 
 

@@ -37,6 +37,46 @@ def seed_order_collection_hold(client):
 def run_project(lab, project, port, browser, run_tests, *, include_recovery=False):
     from verify_lot_ownership import qualify_lot_workspace, signed_in
 
+    if project == "figure-repairs":
+        from verify_figure_repairs import check_repairs, seed_figures
+        with isolated_instance(lab, "figure-api", port) as instance:
+            check_repairs(instance, signed_in(browser, instance))
+        with isolated_instance(lab, "figure-workbench", port) as instance:
+            seed_figures(instance, signed_in(browser, instance))
+            run_tests(instance, "figure-repairs")
+        return
+    if project == "stock-notes":
+        from verify_stock_notes import qualify_stock_notes
+        qualify_stock_notes(lab, port, browser, run_tests)
+        return
+    if project == "bin-locks":
+        from verify_bin_locks import qualify_bin_locks
+        qualify_bin_locks(lab, port, browser, run_tests)
+        return
+    if project == "catalog-visuals":
+        from verify_catalog_visuals import qualify_catalog_visuals
+        from verify_catalog_visual_workbench import qualify_catalog_visual_workbench
+        qualify_catalog_visuals(lab, port, browser)
+        qualify_catalog_visual_workbench(lab, port, browser, run_tests)
+        return
+    if project == "add-part-camera":
+        from verify_add_part_camera import qualify_add_part_camera
+        qualify_add_part_camera(lab, port, browser, run_tests)
+        return
+    if project == "add-part":
+        from verify_add_part import qualify_add_part
+        from verify_add_part_workbench import qualify_add_part_workbench
+        qualify_add_part(lab, port, browser)
+        qualify_add_part_workbench(lab, port, browser, run_tests)
+        return
+    if project == "intake-station":
+        from verify_intake_stations import qualify_intake_stations
+        qualify_intake_stations(lab, port, browser, include_recovery=include_recovery)
+        return
+    if project == "intake-receiving":
+        from verify_intake_receiving import qualify_intake_receiving
+        qualify_intake_receiving(lab, port, browser, run_tests)
+        return
     if project == "pricing":
         from verify_pricing import qualify_pricing
         qualify_pricing(lab, port, browser, run_tests, include_recovery=include_recovery)
@@ -60,6 +100,10 @@ def run_project(lab, project, port, browser, run_tests, *, include_recovery=Fals
     if project == "fulfillment-shipping":
         from verify_fulfillment_shipping import qualify_shipping_workbench
         qualify_shipping_workbench(lab, port, browser, run_tests, include_recovery=include_recovery)
+        return
+    if project == "workstation":
+        from verify_workstation import qualify_workstation
+        qualify_workstation(lab, port, browser, run_tests)
         return
     if project == "inventory-reconciliation":
         from verify_inventory_reconciliation import qualify_inventory_reconciliation

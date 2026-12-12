@@ -139,6 +139,17 @@ def caddyfile(s):
             header_up X-BrickVault-Gateway {{$BV_GATEWAY_TOKEN}}
         }}
     }}
+    @intake_agent {{
+        method POST
+        path /api/v1/intake-station-agent/*
+    }}
+    handle @intake_agent {{
+        reverse_proxy 127.0.0.1:{s.port+1} {{
+            header_up -X-BrickVault-Actor
+            header_up -X-BrickVault-Readiness
+            header_up X-BrickVault-Gateway {{$BV_GATEWAY_TOKEN}}
+        }}
+    }}
     handle {{
         reverse_proxy 127.0.0.1:{s.port+1} {{
             header_up -Authorization

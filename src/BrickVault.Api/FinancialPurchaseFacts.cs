@@ -100,6 +100,26 @@ internal sealed partial class FinancialReports
                 PurchaseId:r.GetGuid(1),DeliveryId:r.GetGuid(2),PositionId:r.GetGuid(3),Quantity:r.GetInt32(4),Slots:String(r,8),
                 RecordedMinor:Optional<int>(r,5),AmountPrecision:r.GetString(9)),
                 token,start,end));
+        facts.AddRange(await Rows(c,tx,"""
+            SELECT f.repair_id,d.purchase_id,d.id,f.quantity,f.source_item_cost_minor,p.currency,a.occurred_at,
+                precision.item_cost_precision,f.basis_slots::text,'figure-input',r.output_delivery_id
+            FROM brickvault.figure_consumption f JOIN brickvault.figure_repairs r ON r.id=f.repair_id
+            JOIN brickvault.audit a ON a.command_id=r.command_id JOIN brickvault.deliveries d ON d.id=f.source_delivery_id
+            JOIN brickvault.purchases p ON p.id=d.purchase_id
+            JOIN brickvault.financial_receipt_precision precision ON precision.delivery_id=d.id
+            WHERE a.occurred_at >= $1 AND a.occurred_at < $2
+            UNION ALL
+            SELECT r.id,d.purchase_id,d.id,1,d.item_cost_minor,p.currency,a.occurred_at,
+                precision.item_cost_precision,NULL,'figure-output',r.bag_delivery_id
+            FROM brickvault.figure_repairs r JOIN brickvault.audit a ON a.command_id=r.command_id
+            JOIN brickvault.deliveries d ON d.id=r.output_delivery_id JOIN brickvault.purchases p ON p.id=d.purchase_id
+            JOIN brickvault.financial_receipt_precision precision ON precision.delivery_id=d.id
+            WHERE a.occurred_at >= $1 AND a.occurred_at < $2
+            """,r=>new FinancialFact(r.GetString(9),"basis-transfer",r.GetDateTime(6),"transformation-recorded",
+                r.GetString(5),Receipt(KnownMinor(r,4,7),r.GetString(5)),r.GetGuid(0),
+                r.IsDBNull(8) ? "Completed figure from inspected bag" : "Receipt slots used in figure repair",
+                r.GetGuid(10).ToString(),PurchaseId:r.GetGuid(1),DeliveryId:r.GetGuid(2),Quantity:r.GetInt32(3),
+                Slots:String(r,8),RecordedMinor:Optional<int>(r,4),AmountPrecision:r.GetString(7)),token,start,end));
         return facts;
     }
 

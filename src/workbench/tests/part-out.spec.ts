@@ -148,7 +148,7 @@ test('part out a recovered input into usable stock and retained quarantine, pres
   await x.f.write('receiving/stock-losses',released.revision+1,{...x.base,caseId:laterWitness,expectedObservationId:laterWitness,offerReductions:[],reason:'Remaining input missing'})
   await page.goto('/#inventory/lot/'+x.deliveryId)
   await expect(page.getByText('Originally received',{exact:true}).locator('+ dd')).toHaveText('3')
-  await expect(page.getByText('Cost consumed by part-outs',{exact:true}).locator('+ dd')).toHaveText('USD 0.33')
+  await expect(page.getByText('Cost consumed by part-outs or repairs',{exact:true}).locator('+ dd')).toHaveText('USD 0.33')
   const [after]=await purchases(page,[x.purchaseId])
   expect(after.deliveries[0]).toMatchObject({quantity:3,itemCostMinor:100,lostQuantity:2,allocatedLostItemCostMinor:67,remainingItemCostMinor:0})
   await page.getByRole('link',{name:'View part-out receipt',exact:true}).last().click()

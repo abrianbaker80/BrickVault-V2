@@ -8,6 +8,8 @@ import { registryLink, sameLabel } from './binLabels'
 import { recoverInspection } from './recoverInspection'
 import { partOutLink, recoveryLink, closureLink, countReceiptLink, lossReceiptLink, draftBackingLink, quarantineLink } from './countLinks'
 import { recoverStockLoss } from './stockLoss'
+import { inspectionStorage, retireInspection } from './figures'
+import { addPartReadback, type AddPartNotice } from './addPart'
 import type { CatalogInput, Command, Held, LocationInput, ReceivingWorkspace, Session, Workspace } from './api'
 
 type ReadState = 'loading' | 'ready' | 'disconnected' | 'partial'
@@ -20,7 +22,7 @@ export function useWorkbench(page: Ref<string>) {
   const signedOut = ref(false)
   const readState = ref<ReadState>('loading')
   const error = ref('')
-  const notice = ref<{ message: string; correlationId: string; sourceLocationId?: string; countLink?: string; lossLink?: string; recountLink?: string; quarantineReceipt?: string; withdrawalLink?: string; closureReceipt?:string; recoveryReceipt?:string; partOutReceipt?:string; registryReceipt?:string; capacityReceipt?:string; setReceipt?:string } | null>(null)
+  const notice = ref<{ message: string; correlationId: string; sourceLocationId?: string; countLink?: string; lossLink?: string; recountLink?: string; quarantineReceipt?: string; withdrawalLink?: string; closureReceipt?:string; recoveryReceipt?:string; partOutReceipt?:string; registryReceipt?:string; capacityReceipt?:string; setReceipt?:string; addPart?:AddPartNotice; savedBag?:string } | null>(null)
   const pending = shallowRef<Command[]>([])
   const held = shallowRef<Held[]>([])
   const journalError = ref('')
@@ -28,6 +30,7 @@ export function useWorkbench(page: Ref<string>) {
   const submitting = ref(false)
   let generation = 0
   let timer: number | undefined
+  const needsReceiving = () => page.value === 'receiving' || page.value === 'add-part'
 
   function loadPending() {
     if (!session.value) return
@@ -79,7 +82,7 @@ export function useWorkbench(page: Ref<string>) {
       const allAudit = page.value === 'activity'
       const finished = Promise.all([
         (page.value === 'catalog' || page.value === 'locations' ? verified?.references : undefined) ?? api.workspace(allAudit),
-        page.value === 'receiving' ? api.receiving() : null
+        needsReceiving() ? api.receiving() : null
       ]).then(([result, stock]) => {
         if (current !== generation) return
         if (result.complete && stock?.complete && !validOfferCatalog(stock,result.catalog)) throw new ContractFailure()
@@ -138,7 +141,7 @@ export function useWorkbench(page: Ref<string>) {
     if (document.visibilityState === 'visible' && session.value && readState.value === 'ready' &&
         !submitting.value && !authBusy.value) void refresh(true)
   }
-  watch(() => page.value === 'receiving' || page.value === 'activity' ? page.value : 'references',
+  watch(() => needsReceiving() ? 'receiving' : page.value === 'activity' ? 'activity' : 'references',
     () => { if (session.value) void refresh() })
   onMounted(() => {
     loadPending()
@@ -163,8 +166,10 @@ export function useWorkbench(page: Ref<string>) {
   const canCreate = computed(() => canSend.value && !pending.value.length)
 
   async function resolveSizeRejection(command: Command, reason: ApiFailure, firstAttempt: boolean) {
-    if (!firstAttempt && (isOwnershipCommand(command) || command.kind === 'customer-demand-hold-release')) {
-      const original = command.kind === 'customer-demand-hold-release' ? 'buyer hold release' : 'lot ownership command'
+    if (!firstAttempt && (isOwnershipCommand(command) || command.kind === 'figure-repair' || command.kind === 'figure-bag' ||
+        command.kind === 'customer-demand-hold-release')) {
+      const original = command.kind === 'figure-repair' || command.kind === 'figure-bag' ? 'figure save'
+        : command.kind === 'customer-demand-hold-release' ? 'buyer hold release' : 'lot ownership command'
       error.value = 'The retry was too large. Confirmation is still pending for the original ' + original + '.'
       readState.value = 'disconnected'
       return
@@ -387,10 +392,28 @@ export function useWorkbench(page: Ref<string>) {
     notice.value = null
     error.value = ''
     try {
-      const receipt = await api.save(command, session.value.csrfToken)
+      const { csrfToken: csrf, actor } = session.value
+      const receipt = !firstAttempt && command.kind === 'add-part'
+        ? await addPartReadback(command.workspaceId, command.body).catch(reason => {
+          if (reason instanceof ApiFailure && reason.status === 404 && reason.detail?.code === 'add_part_receipt_missing')
+            return api.save(command, csrf)
+          throw reason
+        }) : await api.save(command, csrf)
+      let cleanupIssue = ''
+      if (command.kind === 'figure-bag' || (command.kind === 'add-part' && command.body.inspection)) {
+        const bench = 'bv2:add-part:' + command.workspaceId + ':' + encodeURIComponent(actor)
+        try { retireInspection(inspectionStorage(bench, command.body.purchaseId, command.body.catalogId), command.body.commandId) }
+        catch { cleanupIssue = ' The local inspection could not be cleared. Check the saved receipt before starting another figure.' }
+      }
       forget(command)
       loadPending()
-      const savedNotice = { message: 'Saved ' + commandLabel(command) + ' · revision ' + receipt.revision + '.',
+      const savedNotice = { message: 'figure' in receipt
+          ? receipt.figure.reference + (receipt.figure.placementId ? ' · Repair complete. One figure placed in stock.' : ' · Saved to Awaiting Parts. Write this code on the bag.')
+          : 'Saved ' + commandLabel(command) + ' · revision ' + receipt.revision + '.',
+        savedBag: command.kind === 'figure-bag' ? command.body.commandId : undefined,
+        addPart: command.kind === 'add-part' && 'addPart' in receipt ? { receipt: receipt.addPart,
+          catalogId: command.body.catalogId, catalogRevision: command.body.catalogRevision, quantity: command.body.quantity,
+          binCode: command.body.confirmedLocationCode } : undefined,
         setReceipt: command.kind==='set-inspection' ? inspectionLink(command.body.positionId,receipt.entityId) : undefined,
         capacityReceipt: command.kind==='location-capacity' ? capacityLink(command.body.locationId,receipt.entityId) : undefined,
         registryReceipt: command.kind==='location-label' || command.kind==='location-archive' ? registryLink(command.body.locationId,receipt.entityId) : undefined,
@@ -409,7 +432,7 @@ export function useWorkbench(page: Ref<string>) {
         if (read?.workspaceId !== command.workspaceId) return
         notice.value = savedNotice
       } else {
-        notice.value = savedNotice
+        notice.value = { ...savedNotice, message: savedNotice.message + cleanupIssue }
         await refresh()
       }
       return receipt
@@ -476,9 +499,12 @@ export function useWorkbench(page: Ref<string>) {
         loadPending()
         await refresh()
         error.value = explain(reason) + ' Review current lot ownership before confirming again.'
-      } else if ((isOwnershipCommand(command) || command.kind === 'customer-demand-hold-release') &&
+      } else if ((isOwnershipCommand(command) || command.kind === 'customer-demand-hold-release' || command.kind === 'add-part' ||
+          command.kind === 'figure-bag' || command.kind === 'figure-repair') &&
           reason instanceof ApiFailure && reason.detail?.code === 'command_mismatch') {
-        const original = command.kind === 'customer-demand-hold-release' ? 'buyer hold release' : 'lot ownership command'
+        const original = command.kind === 'figure-bag' || command.kind === 'figure-repair' ? 'figure save'
+          : command.kind === 'add-part' ? 'Add Part save'
+          : command.kind === 'customer-demand-hold-release' ? 'buyer hold release' : 'lot ownership command'
         error.value = 'Confirmation is still pending. The recorded request differs from the original ' + original + '. Reference ' + reason.detail.correlationId + '.'
         readState.value = 'disconnected'
       } else if ((command.kind === 'pooled-offer' || command.kind === 'invoice-component') && !firstAttempt && reason instanceof ApiFailure &&
@@ -491,12 +517,17 @@ export function useWorkbench(page: Ref<string>) {
           ['invalid_quarantine','unknown_quarantine_receipt','quarantine_position_mismatch','quarantine_bin_conflict','quarantine_catalog_conflict',
             'quarantine_shortage_open','quarantine_quantity_unavailable','quarantine_capacity_unavailable','stock_loss_quarantine_unresolved','invalid_draft_backing_withdrawal','draft_backing_bin_conflict','draft_backing_position_mismatch','draft_backing_offer_mismatch',
             'draft_backing_authority_unverified','draft_backing_quantity_unavailable','draft_backing_total_conflict','invalid_recount', 'empty_recount_preview', 'recount_preview_used', 'unknown_recount_preview',
-            'pooled_offer_unapplied','set_contents_mismatch','set_contents_unverified','set_contents_not_set','set_contents_already_recorded','set_inspection_identity',
+            'figure_pending','figure_bin','figure_source','figure_revision','figure_shortage','figure_grade','figure_conflict',
+            'figure_catalog','figure_currency','figure_output','figure_input','figure_bag','figure_cost',
+            'stock_notes_invalid','stock_description_mismatch','pooled_offer_unapplied','set_contents_mismatch','set_contents_unverified','set_contents_not_set','set_contents_already_recorded','set_inspection_identity',
             'set_inspection_committed','set_inspection_quantity','set_inspection_bin','invalid_set_inspection',
             'invalid_location_capacity','invalid_location_label','invalid_location_archive','invalid_location_registry_command','duplicate_location_label','location_destination_archived',
+            'bin_lock_conflict','bin_lock_stale','bin_lock_disabled','bin_lock_identity','bin_lock_state','bin_lock_archived','bin_lock_policy_stale',
             'location_archive_stock_changed','location_already_archived','location_label_mismatch','invalid_reference', 'duplicate_reference', 'invalid_receiving', 'duplicate_receiving_reference',
             'revision_conflict', 'command_mismatch', 'invoice_currency_mismatch', 'catalog_ineligible', 'catalog_reconfirmation_required', 'bin_confirmation_mismatch',
             'quantity_unavailable', 'delivery_mismatch', 'backing_mismatch', 'invalid_transfer', 'transfer_source_mismatch',
+            'station_evidence_unavailable', 'intake_identity_changed', 'intake_evidence_mismatch', 'intake_evidence_used', 'intake_weight_stale',
+            'intake_label_not_minifigure', 'intake_label_station_missing', 'invalid_station_request',
             'transfer_bin_confirmation_mismatch', 'transfer_quantity_unavailable', 'transfer_backing_unavailable', 'transfer_all_backing_requires_full', 'unknown_location',
             'invalid_count', 'count_position_mismatch', 'count_bin_confirmation_mismatch', 'stock_shortage_open', 'invalid_hold', 'hold_position_mismatch',
             'hold_bin_confirmation_mismatch', 'hold_catalog_ineligible', 'hold_quantity_unavailable', 'hold_shortage_frontier_conflict',

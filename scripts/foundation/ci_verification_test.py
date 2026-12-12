@@ -46,6 +46,13 @@ def server(profile=FOCUSED):
 
 
 class RoutingTests(unittest.TestCase):
+    def test_add_part_screen_includes_camera_review_once(self):
+        changes = [ci.Change("src/workbench/src/" + name) for name in ("AddPart.vue", "AddPartBins.vue")]
+        self.assertEqual(ci.classify(changes), ci.Route("focused", ("add-part", "add-part-camera", "bin-locks", "catalog-visuals", "figure-repairs", "stock-notes")))
+        self.assertEqual(ci.classify([ci.Change("src/workbench/src/BinLockSettings.vue")]), ci.Route("focused", ("bin-locks",)))
+        self.assertEqual(ci.classify([ci.Change("src/workbench/src/CatalogReferences.vue")]),
+                         ci.Route("focused", ("catalog-visuals",)))
+
     def test_docs_and_prototype_changes_skip_foundation(self):
         self.assertEqual(ci.classify([ci.Change("README.md"), ci.Change("docs/a/verification.md")]), ci.Route("skip"))
         self.assertEqual(ci.classify([ci.Change("prototypes/m1/src/App.vue")]), ci.Route("skip"))
@@ -57,7 +64,7 @@ class RoutingTests(unittest.TestCase):
         self.assertEqual(ci.classify(changes), FOCUSED)
         mixed = ci.classify(changes + [ci.Change(ORDERS), ci.Change(PREVIEW)])
         self.assertEqual(mixed.projects, ("customer-demand-history", "lot-ownership", "market-observations",
-                                          "order-revisions", "set-lot-readback", "set-stock"))
+                                          "order-revisions", "set-lot-readback", "set-stock", "stock-notes"))
         for path in ("OpenAPI.yaml", "scripts/foundation/manage.py", "tests/something.py", ci.WORKFLOW,
                      "src/workbench/src/App.vue", "src/workbench/src/CustomerDemandLine.vue",
                      "src/workbench/src/PurchaseInvoice.vue", "src/workbench/src/api.ts"):

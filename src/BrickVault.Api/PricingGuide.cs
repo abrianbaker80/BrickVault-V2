@@ -71,15 +71,19 @@ internal sealed partial class Pricing
         }
     }
 
-    private static bool GuideItem(PricingLotIdentity lot) =>
-        lot.ItemType is "MINIFIG" or "PART" or "SET" or "BOOK" or "GEAR" or "CATALOG" or "INSTRUCTION" or "UNSORTED_LOT" or "ORIGINAL_BOX" &&
-        lot.Condition is "N" or "U" && lot.ColorId >= 0 && lot.ItemNumber is { Length: > 0 and <= 160 } &&
-        char.IsAsciiLetterOrDigit(lot.ItemNumber[0]) &&
-        lot.ItemNumber.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.');
+    private static bool GuideItem(PricingLotIdentity lot) => GuideItem(lot.ItemType, lot.ItemNumber, lot.Condition, lot.ColorId);
+
+    private static bool GuideItem(string itemType, string itemNumber, string condition, int colorId) =>
+        itemType is "MINIFIG" or "PART" or "SET" or "BOOK" or "GEAR" or "CATALOG" or "INSTRUCTION" or "UNSORTED_LOT" or "ORIGINAL_BOX" &&
+        condition is "N" or "U" && colorId >= 0 && itemNumber is { Length: > 0 and <= 160 } &&
+        char.IsAsciiLetterOrDigit(itemNumber[0]) && itemNumber.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.');
 
     private static PricingGuideScope GuideScope(PricingLotIdentity offer, string guideType) =>
-        new(Source, offer.ItemType, offer.ItemNumber, offer.Condition, offer.ColorId, guideType, offer.Currency,
-            offer.ItemType == "SET" ? "set-completeness-box-instructions-unspecified" : "item-condition-color");
+        GuideScope(offer.ItemType, offer.ItemNumber, offer.Condition, offer.ColorId, guideType, offer.Currency);
+
+    private static PricingGuideScope GuideScope(string itemType, string itemNumber, string condition, int colorId, string guideType, string currency) =>
+        new(Source, itemType, itemNumber, condition, colorId, guideType, currency,
+            itemType == "SET" ? "set-completeness-box-instructions-unspecified" : "item-condition-color");
 
     private async Task<(string Status, PricingGuideEvidence? Evidence, string? Failure)> ReadGuide(PricingGuideScope scope, CancellationToken token)
     {

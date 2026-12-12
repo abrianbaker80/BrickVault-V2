@@ -54,7 +54,7 @@ const choices = computed(() => {
     if (!row || row.itemNumber !== item.itemNumber || simulatorItemTypes.get(row.itemType) !== item.itemType.toUpperCase() ||
         row.condition !== (item.condition === 'N' ? 'new' : 'used')) return []
     const contents = row.itemType === 'set' ? contentLabel(offer.setContents) : row.name
-    return [{ id: offer.id, label: [contents, recordedOfferPrice(offer), purchase.reference, offer.id].join(' · ') }]
+    return [{ id: offer.id, label: [contents, offer.buyerDescription, recordedOfferPrice(offer), purchase.reference, offer.id].filter(Boolean).join(' · ') }]
   }))
 })
 const set = computed(() => lot.value?.itemType.toUpperCase() === 'SET')
@@ -217,6 +217,7 @@ function retire() {
           <div>
             <h3>Selected local offer</h3>
             <p v-if="set"><strong>{{ contentLabel(comparison.setContents) }}</strong></p>
+            <p v-if="comparison.buyerDescription">Recorded buyer description · {{ comparison.buyerDescription }}</p>
             <p>Local price {{ recordedOfferPrice(comparison) }} · {{ comparison.backedQuantity }} backed</p>
             <p>{{ comparison.id }}</p>
           </div>

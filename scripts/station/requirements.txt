@@ -1,0 +1,5 @@
+Pillow==12.3.0
+cv2-enumerate-cameras==1.4.0
+pyserial==3.5
+pywin32==312
+requests==2.34.2

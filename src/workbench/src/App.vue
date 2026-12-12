@@ -10,6 +10,7 @@ import listChecks from 'lucide-static/icons/list-checks.svg?raw'
 import tags from 'lucide-static/icons/tags.svg?raw'
 import chart from 'lucide-static/icons/chart-no-axes-combined.svg?raw'
 import download from 'lucide-static/icons/download.svg?raw'
+import settings from 'lucide-static/icons/settings.svg?raw'
 import brand from './assets/brand.webp'
 import Register from './Register.vue'
 import Activity from './Activity.vue'
@@ -23,6 +24,7 @@ import { migratePublicationJournal } from './publicationJournal'
 import { time } from './presentation'
 
 const Receiving = defineAsyncComponent(() => import('./Receiving.vue'))
+const AddPart = defineAsyncComponent(() => import('./AddPart.vue'))
 const Inventory = defineAsyncComponent(() => import('./Inventory.vue'))
 const InventoryObservations = defineAsyncComponent(() => import('./InventoryObservations.vue'))
 const InventoryReconciliation = defineAsyncComponent(() => import('./InventoryReconciliation.vue'))
@@ -38,30 +40,35 @@ const FulfillmentShipping = defineAsyncComponent(() => import('./FulfillmentShip
 const Pricing = defineAsyncComponent(() => import('./Pricing.vue'))
 const Financials = defineAsyncComponent(() => import('./Financials.vue'))
 const ManagementExports = defineAsyncComponent(() => import('./ManagementExports.vue'))
+const BinLockSettings = defineAsyncComponent(() => import('./BinLockSettings.vue'))
 const pages = {
   fulfillment: { title: 'Orders', icon: listChecks, description: 'Review orders, pick reserved stock and prepare parcels for handoff.' },
   catalog: { title: 'Catalog', icon: boxes, description: 'Inspect item identity, source rights and catalog mappings.' },
   inventory: { title: 'Inventory', icon: stockIcon, description: 'Find receipt-layer stock across bins and trace its custody.' },
   locations: { title: 'Locations', icon: locations, description: 'Register storage locations and inspect the stock confirmed in each bin.' },
+  'add-part': { title: 'Add Part', icon: intake, description: 'Identify, count and put away stock in one save.' },
   receiving: { title: 'Receiving', icon: intake, description: 'Receive deliveries, confirm bin counts and prepare unpublished offers.' },
   observations: { title: 'BrickLink inventory', icon: store, description: 'Review lot observations from the simulated BrickLink store.' },
   'order-discovery': { title: 'Order discovery', icon: listChecks, description: 'Review received order IDs discovered in the simulated BrickLink store.' },
   pricing: { title: 'Pricing', icon: tags, description: 'Review market observations, price rules and the selected lots in each price change.' },
   financials: { title: 'Profitability', icon: chart, description: 'Reconcile merchandise, expenses and receipt-layer costs by currency and effective date.' },
   exports: { title: 'Data exports', icon: download, description: 'Download reconcilable stock and order records as CSV.' },
-  activity: { title: 'Activity', icon: activity, description: 'Trace recorded changes and check background work.' }
+  activity: { title: 'Activity', icon: activity, description: 'Trace recorded changes and check background work.' },
+  settings: { title: 'Settings', icon: settings, description: 'Manage shared preferences for this workspace.' }
 }
 type Page = keyof typeof pages
+const repairRoute = /^#add-part\/awaiting-parts\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/
 const route = () => {
   const hash = window.location.hash.slice(1)
   if (hash === 'fulfillment' || hash.startsWith('fulfillment/')) return 'fulfillment'
   if (hash === 'inventory' || hash.startsWith('inventory/')) return 'inventory'
   if (hash === 'receiving' || hash.startsWith('receiving/')) return 'receiving'
+  if (hash === 'add-part' || repairRoute.test(window.location.hash)) return 'add-part'
   if (hash === 'locations' || hash.startsWith('locations/')) return 'locations'
   if (hash === 'observations' || hash.startsWith('observations/')) return 'observations'
   if (hash === 'order-discovery' || hash.startsWith('order-discovery/')) return 'order-discovery'
   if (hash === 'pricing' || hash.startsWith('pricing/')) return 'pricing'
-  if (hash === 'financials' || hash === 'exports') return hash
+  if (hash === 'financials' || hash === 'exports' || hash === 'settings') return hash
   return hash === 'activity' ? hash : 'catalog'
 }
 const page = ref<Page>(route())
@@ -107,11 +114,13 @@ const stockReceipt = computed(() => {
   return !!(link?.receiptId || link?.quarantineReceiptId || link?.lossReceiptId || link?.recovery?.receipt)
 })
 const bins=provideBinRegistry(()=>session.value?.workspaceId,()=>workspace.value,
-  ()=>(page.value==='locations' && !stockReceipt.value) || page.value==='receiving' || hash.value.startsWith('#inventory/part-out/'),
+  ()=>(page.value==='locations' && !stockReceipt.value) || page.value==='receiving' || page.value==='add-part' || hash.value.startsWith('#inventory/part-out/'),
   ()=>readState.value!=='disconnected',expired)
 const referencePage = computed(() => page.value === 'catalog' || page.value === 'locations')
 const password = ref('')
 const dialogKind = ref<'catalog' | 'location' | null>(null)
+const catalogSeed = ref<import('./addPart').CatalogSeed>()
+const addPartCatalogId = ref('')
 const formWorkspace = ref('')
 const heading = ref<HTMLElement>()
 const orderRefresh = ref(0)
@@ -124,6 +133,8 @@ function refreshPage() {
 }
 watch(() => session.value?.workspaceId, async workspaceId => {
   dialogKind.value = null
+  catalogSeed.value = undefined
+  addPartCatalogId.value = ''
   if (workspaceId) {
     try { migratePublicationJournal(workspaceId) }
     catch { /* The publication journal reports an unreadable legacy record and pauses its commands. */ }
@@ -140,6 +151,7 @@ async function navigate() {
     (page.value === 'observations' && !wasDetail && !lotRoute.value && !publicationRoute.value && !publicationRequestRoute.value && !publicationIssuerRoute.value && !reconciliationRoute.value))
   page.value = route()
   dialogKind.value = null
+  catalogSeed.value = undefined
   await nextTick()
   if (!viewHandlesFocus) heading.value?.focus()
 }
@@ -156,12 +168,15 @@ function login() {
 }
 async function closeForm() {
   dialogKind.value = null
+  catalogSeed.value = undefined
   await nextTick()
   if (addButton.value && !addButton.value.disabled) addButton.value.focus()
   else heading.value?.focus()
 }
 async function submit(input: { kind: 'catalog'; fields: CatalogInput } | { kind: 'location'; fields: LocationInput }) {
-  await create(input, formWorkspace.value)
+  const fromBench = page.value === 'add-part' && !!catalogSeed.value && input.kind === 'catalog'
+  const saved = await create(input, formWorkspace.value)
+  if (fromBench && saved && page.value === 'add-part' && session.value?.workspaceId === formWorkspace.value) addPartCatalogId.value = saved.entityId
   if (notice.value || pending.value.length || !session.value) await closeForm()
 }
 function openForm() {
@@ -169,7 +184,16 @@ function openForm() {
   formWorkspace.value = session.value.workspaceId
   error.value = ''
   notice.value = null
+  catalogSeed.value = undefined
   dialogKind.value = page.value === 'catalog' ? 'catalog' : 'location'
+}
+function openBenchCatalog(seed: import('./addPart').CatalogSeed) {
+  if (!session.value || !canCreate.value) return
+  formWorkspace.value = session.value.workspaceId
+  error.value = ''
+  notice.value = null
+  catalogSeed.value = seed
+  dialogKind.value = 'catalog'
 }
 </script>
 <template>
@@ -189,7 +213,7 @@ function openForm() {
         <div class="breadcrumb">Workspace <span aria-hidden="true">/</span><strong>{{ session ? pages[page].title : 'Sign in' }}</strong></div>
         <div v-if="session" class="session"><span>{{ session.actor }}</span><button :disabled="authBusy || submitting" @click="signOut">Sign out</button></div>
       </header>
-      <main id="workspace">
+      <main id="workspace" :class="{ 'intake-page': session && page === 'add-part' }">
         <template v-if="!session">
           <div class="page-heading"><h1 ref="heading" tabindex="-1">Operator sign-in</h1></div>
           <section v-if="signedOut" class="panel login" aria-label="Sign in">
@@ -259,9 +283,11 @@ function openForm() {
           <ManagementExports v-else-if="page === 'exports'" :key="session.workspaceId" :workspace-id="session.workspaceId" />
           <template v-else-if="page === 'fulfillment'">
             <FulfillmentCustody v-if="fulfillmentRoute?.[2] === 'custody'" :key="session.workspaceId + hash"
-              :workspace-id="session.workspaceId" :order-id="fulfillmentRoute[1]" :enabled="canCreate" :refresh-key="ownershipRefresh" :csrf="session.csrfToken" @failure="expired" />
-            <FulfillmentShipping v-else-if="fulfillmentRoute?.[2] === 'shipping'" :key="session.workspaceId + hash"
-              :workspace-id="session.workspaceId" :order-id="fulfillmentRoute[1]" :enabled="canCreate" :refresh-key="ownershipRefresh" :csrf="session.csrfToken" @failure="expired" />
+              :workspace-id="session.workspaceId" :order-id="fulfillmentRoute[1]" :connected="readState === 'ready'"
+              :enabled="canCreate" :refresh-key="ownershipRefresh" :csrf="session.csrfToken" @failure="expired" />
+            <FulfillmentShipping v-else-if="fulfillmentRoute?.[2] === 'shipping'" :key="session.workspaceId + ':' + session.actor + hash"
+              :workspace-id="session.workspaceId" :actor="session.actor" :order-id="fulfillmentRoute[1]" :connected="readState === 'ready'"
+              :enabled="canCreate" :refresh-key="ownershipRefresh" :csrf="session.csrfToken" @failure="expired" />
             <FulfillmentOrders v-else-if="fulfillmentRoute" :key="session.workspaceId" :workspace-id="session.workspaceId"
               :order-id="fulfillmentRoute[1]" :enabled="canCreate" :refresh-key="ownershipRefresh" :csrf="session.csrfToken" @failure="expired" />
             <p v-else class="warning" role="alert">Invalid order link. <a href="#fulfillment">Open the order queue</a></p>
@@ -298,22 +324,40 @@ function openForm() {
               <Activity v-if="activityWorkspace" :key="session.workspaceId" :workspace="activityWorkspace" :connected="readState === 'ready'" @failure="expired" />
               <p v-else role="status">{{ readState === 'loading' ? 'Loading audit history…' : 'Audit history is unavailable.' }}</p>
             </template>
+            <BinLockSettings v-else-if="page === 'settings'" :key="session.workspaceId" :workspace-id="session.workspaceId"
+              :csrf="session.csrfToken" :as-of="workspace.asOf" :connected="readState === 'ready'" :enabled="canCreate" @failure="expired" />
             <Inventory v-else-if="page === 'inventory'" :key="session.workspaceId" :workspace="workspace" :connected="readState !== 'disconnected'"
               :csrf="session.csrfToken" :controls="{ enabled: canCreate, pending: pending.length > 0, feedback: error || journalError, workspaceId: session.workspaceId, dispatch: record }" @failure="expired" @refresh="refresh()" />
             <InventoryObservations v-else-if="page === 'observations'" :key="session.workspaceId" :workspace="workspace" :workspace-id="session.workspaceId"
               :connected="readState !== 'disconnected'" :sweep-id="hash.slice('#observations/'.length)" @failure="expired" />
             <template v-else-if="page === 'receiving'">
-              <Receiving v-if="receiving" :key="session.workspaceId" :stock="receiving" :workspace="workspace" :workspace-id="session.workspaceId" :ready="readState === 'ready'" :enabled="canCreate" :uncertain="pending.length > 0 && !submitting" :dispatch="record" @failure="expired" @refresh="refresh()" />
+              <Receiving v-if="receiving" :key="session.workspaceId" :stock="receiving" :workspace="workspace" :workspace-id="session.workspaceId"
+                :csrf="session.csrfToken" :ready="readState === 'ready'" :enabled="canCreate" :uncertain="pending.length > 0 && !submitting"
+                :dispatch="record" @failure="expired" @refresh="refresh()" />
               <p v-else role="status">{{ readState === 'loading' ? 'Loading receiving records…' : 'Receiving records are unavailable.' }}</p>
             </template>
+            <template v-else-if="page === 'add-part'">
+              <AddPart v-if="receiving" :key="session.workspaceId + ':' + session.actor" :stock="receiving" :workspace="workspace"
+                :workspace-id="session.workspaceId" :actor="session.actor" :csrf="session.csrfToken"
+                :ready="readState === 'ready'" :enabled="canCreate" :saved="notice?.addPart" :saved-bag="notice?.savedBag" :dispatch="record"
+                :repair-purchase="repairRoute.exec(hash)?.[1]"
+                :catalog-open="!!dialogKind" :registered-catalog-id="addPartCatalogId" @failure="expired" @register-item="openBenchCatalog" />
+              <p v-else role="status">{{ readState === 'loading' ? 'Loading purchases and catalog…' : 'Purchases are unavailable.' }}</p>
+            </template>
             <Register v-else :key="session.workspaceId + page" :page="page" :workspace="workspace" :connected="readState !== 'disconnected'" :workspace-ready="readState === 'ready'" :workspace-loading="readState === 'loading'"
+              :csrf="session.csrfToken"
               :transfers="{ enabled: canCreate, pending: pending.length > 0, feedback: error || journalError, workspaceId: session.workspaceId, dispatch: record }"
               :count-link="countLink" :confirmed-source-id="notice?.sourceLocationId" @failure="expired" />
           </div>
           <RecordForm v-if="dialogKind" :kind="dialogKind" :enabled="canCreate" :saving="submitting"
+            :catalog-seed="catalogSeed"
             :error="error || journalError || (readState === 'disconnected' ? 'Reconnect before sending.' : '')" @close="closeForm" @save="submit" />
         </template>
       </main>
     </div>
   </div>
 </template>
+
+<style scoped>
+@media(min-width:761px){.rail{overflow-y:auto}.rail nav{flex-shrink:0}}
+</style>

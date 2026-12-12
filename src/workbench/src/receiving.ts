@@ -29,7 +29,7 @@ export function itemLabel(catalog: Catalog[], id: string, recordedRevision?: num
 // Non-default minor units from ISO 4217 List One, published 2026-09-17.
 const currencyScales: Readonly<Record<string, number>> = offerCurrencyScales
 
-function fractionDigits(currency: string) {
+export function fractionDigits(currency: string) {
   return currencyScales[currency.toUpperCase()] ?? 2
 }
 export function money(minor: number | string | null, currency: string) {

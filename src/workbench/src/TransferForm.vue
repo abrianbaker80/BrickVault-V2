@@ -1,14 +1,17 @@
 <script setup lang="ts">
 import {capacityPreview,exceedsCapacity} from './binCapacity'
 import { useBinRegistry } from './useBinRegistry'
+import { useDestinationLock } from './useDestinationLock'
 import { computed, onMounted, ref, watch } from 'vue'
 import type { Location, TransferControls, TransferPosition } from './api'
 import { itemLabel, recordedOfferPrice } from './receiving'
 import { contentKey, positionContents } from './setContents'
+import { buyerDescription } from './stockNotes'
+import SavedStockNotes from './SavedStockNotes.vue'
 
 const props = defineProps<{ source: Location; locations: Location[]; original: TransferPosition;
   current?: TransferPosition; reserved: number; buyerReserved: number; ready: boolean; confirmedBin: boolean; controls: TransferControls }>()
-const emit = defineEmits<{ close: []; recover: [] }>()
+const emit = defineEmits<{ close: []; recover: []; failure: [reason: unknown] }>()
 const dialog = ref<HTMLDialogElement>()
 const destinationId = ref('')
 const destination = computed(() => props.locations.find(l => l.id === destinationId.value))
@@ -25,19 +28,22 @@ const issue = ref('')
 const sending = ref(false)
 const attempted = ref(false)
 const line = props.original.layer
+const lock = useDestinationLock(() => props.controls.workspaceId, () => props.ready, reason => emit('failure', reason),
+  () => destinationId.value, () => line.currentCatalog, () => props.current?.purchaseRevision, () => line.catalogRevision)
 const sourceAtOpen = props.source.code
 const restricted = computed(() => props.reserved + props.buyerReserved + (line.quarantinedQuantity ?? 0))
 const movable = computed(() => line.quantity - restricted.value)
 const movableUnbacked = computed(() => line.unbackedQuantity - restricted.value)
 const stale = computed(() => !props.current || props.current.purchaseRevision !== props.original.purchaseRevision ||
   props.source.code !== sourceAtOpen || props.current.layer.currentCatalog.revision !== line.currentCatalog.revision ||
+  buyerDescription(props.current.layer.stockNotes) !== buyerDescription(line.stockNotes) ||
   contentKey(props.current.layer.setContents) !== contentKey(line.setContents))
 const backing = computed(() => props.original.backing.map(offer => ({
   offerId: offer.offerId, quantity: Number(quantities.value[offer.offerId] || 0)
 })).filter(row => row.quantity > 0))
 const movedBacking = computed(() => moveAll.value ? line.backedQuantity : backing.value.reduce((total, row) => total + row.quantity, 0))
 const editable = computed(() => movable.value > 0 && props.confirmedBin && props.controls.enabled && !stale.value && !sending.value)
-const available = computed(() => editable.value && props.ready && !tooFull.value && bins.confirmed.value && (!destinationId.value || bins.isActive(destinationId.value)) && !bins.pending(sourceCode.value) && !bins.pending(destinationCode.value))
+const available = computed(() => editable.value && props.ready && lock.allowed.value && !tooFull.value && bins.confirmed.value && (!destinationId.value || bins.isActive(destinationId.value)) && !bins.pending(sourceCode.value) && !bins.pending(destinationCode.value))
 watch(() => destination.value?.code, () => { destinationCode.value = ''; issue.value = '' })
 watch([sourceCode, destinationCode, count, reason, moveAll, movedBacking], () => { issue.value = ''; attempted.value = false })
 onMounted(() => dialog.value?.showModal())
@@ -82,6 +88,7 @@ async function submit() {
       <div><strong>{{ line.purchaseReference }} · {{ line.deliveryReference }}</strong>
         <p class="field-hint">{{ itemLabel([line.currentCatalog], line.catalogId) }}</p>
         <p v-if="positionContents(line)">{{ positionContents(line) }}</p>
+        <SavedStockNotes v-if="line.stockNotes" :notes="line.stockNotes" />
         <p>{{ line.quantity }} in {{ sourceAtOpen }} · {{ line.unbackedQuantity }} unbacked</p>
         <p v-if="restricted" class="field-hint">{{ reserved }} reserved for builds · <template v-if="buyerReserved">{{ buyerReserved }} reserved for buyers · </template><template v-if="line.quarantinedQuantity">{{ line.quarantinedQuantity }} quarantined · </template>{{ movable }} can move, including {{ movableUnbacked }} without offer backing.</p></div>
       <p v-if="line.catalogRevision !== line.currentCatalog.revision || !line.currentCatalog.integrationEligible" class="warning">
@@ -93,8 +100,11 @@ async function submit() {
       <fieldset class="fields" :disabled="!editable">
         <label class="span">Destination bin<select v-model="destinationId" required autofocus>
           <option disabled value="">Choose a different bin</option>
-          <option v-for="bin in bins.destinations.value.filter(l => l.id !== source.id)" :key="bin.id" :value="bin.id">{{ bin.code }} · {{ bin.name }}</option>
+          <option v-for="bin in bins.destinations.value.filter(l => l.id !== source.id)" :key="bin.id" :value="bin.id">{{ bin.code }} · {{ bin.name }}{{ lock.suffix(bin.id) }}</option>
         </select></label>
+        <p v-if="lock.error.value" class="span warning" role="status">Could not check bin locks. {{ lock.error.value }}
+          <button type="button" @click="lock.refresh()">Retry bin locks</button></p>
+        <p v-if="lock.description.value" class="span" :class="lock.blocked.value ? 'warning' : 'field-hint'" role="status">{{ lock.description.value }}</p>
         <p v-if="destinationId && bins.confirmed.value" :class="tooFull?'warning':'field-hint'" role="status">{{ capacityPreview(targetRow,Math.max(0,Number(count || 0))) }}</p>
         <p v-if="destinationId && bins.rows.value.get(destinationId)?.archived" class="warning">The selected destination is archived. Choose an active bin.</p>
         <label>Confirm source bin code<input v-model="sourceCode" required maxlength="48" autocomplete="off" spellcheck="false" /></label>

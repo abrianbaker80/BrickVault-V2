@@ -104,11 +104,24 @@ SCHEMA_FACTS[31] = SCHEMA_FACTS[30] + (
 SCHEMA_FACTS[32] = SCHEMA_FACTS[31] + (
     "financial_settlement_entries", "financial_invoice_allocations", "financial_invoice_allocation_closures",
 )
+SCHEMA_FACTS[33] = SCHEMA_FACTS[32] + (
+    "intake_stations", "intake_station_jobs", "intake_station_events",
+)
+SCHEMA_FACTS[34] = SCHEMA_FACTS[33] + ("intake_unit_weights", "intake_receipt_evidence", "intake_receipt_label_intents")
+SCHEMA_FACTS[35] = SCHEMA_FACTS[34]
+SCHEMA_FACTS[36] = SCHEMA_FACTS[35] + ("catalog_visual_colors", "catalog_visual_images")
+SCHEMA_FACTS[37] = SCHEMA_FACTS[36] + ("bin_lock_policy_events", "bin_lock_policy_fence", "bin_lock_events")
+SCHEMA_FACTS[38] = SCHEMA_FACTS[37]
+SCHEMA_FACTS[39] = SCHEMA_FACTS[38] + ("figure_bags", "figure_repairs", "figure_inputs")
 
 
 # Only the stopped-copy upgrade uses these column introductions to reconstruct
 # the historical row shape. Backups and restores sign every current column.
 ADDED_COLUMNS = {
+    38: {
+        "deliveries": ("figure_grade", "buyer_note", "private_note"),
+        "offers": ("buyer_description",),
+    },
     32: {
         "fulfillment_events": ("basis_mode",),
         "deliveries": ("item_cost_scale_verified",),
@@ -447,6 +460,7 @@ def activate(s, target):
                 s.config["publicationStoreId"] = store
             s.config["workspaceId"] = proof["workspaceId"]
             s.config["database"] = target
+            s.config["intakeGeneration"] = str(uuid.uuid4())
             s.save()
             s.database = target
         finally:

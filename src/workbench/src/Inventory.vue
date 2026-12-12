@@ -10,6 +10,7 @@ import RecountWork from './RecountWork.vue'
 import PartOut from './PartOut.vue'
 import SetInspection from './SetInspection.vue'
 import { positionContents } from './setContents'
+import SavedStockNotes from './SavedStockNotes.vue'
 
 const props = defineProps<{ workspace: Workspace; connected: boolean; controls: TransferControls; csrf: string }>()
 const emit = defineEmits<{ failure: [reason: unknown]; refresh: [] }>()
@@ -224,6 +225,7 @@ onBeforeUnmount(() => {
               <small>{{ label(layer.currentCatalog.itemType) }} · {{ layer.currentCatalog.itemNumber }}{{ layer.currentCatalog.variant ? ' · ' + layer.currentCatalog.variant : '' }}</small></button>
               <small class="bin-short">Bin {{ location.code }}</small>
               <small v-if="positionContents(layer)">{{ positionContents(layer) }}</small>
+              <SavedStockNotes v-if="layer.stockNotes" :notes="layer.stockNotes" />
               <small class="receipt-short">{{ layer.purchaseReference }} · {{ layer.deliveryReference }}</small>
               <small v-if="layer.catalogRevision !== layer.currentCatalog.revision" class="identity-note">Catalog revision changed</small></td>
             <td class="bin-col">{{ location.code }}</td><td class="receipt-col">{{ layer.purchaseReference }}<small>{{ layer.deliveryReference }}</small></td>

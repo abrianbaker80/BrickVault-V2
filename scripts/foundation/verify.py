@@ -5,6 +5,7 @@ import errno
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from unittest.mock import patch
+import http.client
 import http.cookiejar
 import hashlib
 import json
@@ -62,16 +63,67 @@ def require(ok, reason):
         raise AssertionError(reason)
 
 
+class LocalGateway(urllib.request.HTTPSHandler):
+    """Use the lab's IPv4 listener while retaining the canonical HTTPS identity."""
+
+    def __init__(self, port, trust):
+        super().__init__(context=trust)
+        self.port = port
+        self.trust = trust
+
+    def https_open(self, request):
+        if request.host != f"localhost:{self.port}":
+            raise urllib.error.URLError("Unexpected isolated gateway authority.")
+        return self.do_open(self.connection, request)
+
+    def connection(self, host, timeout):
+        # As in runtime.ready, dial the address actually bound by the test gateway.
+        # A fresh Windows localhost connection otherwise waits for ::1 to fail first.
+        connection = http.client.HTTPSConnection(host, timeout=timeout, context=self.trust)
+        try:
+            with socket.create_connection(("127.0.0.1", self.port), timeout=timeout) as sock:
+                connection.sock = self.trust.wrap_socket(sock, server_hostname=connection.host)
+        except OSError as error:
+            raise urllib.error.URLError(error) from error
+        return connection
+
+
+def verification_transport(s):
+    trust = ssl.create_default_context(cafile=str(s.ca))
+    if s.gateway_bind == "127.0.0.1" and s.origin == f"https://localhost:{s.port}":
+        return LocalGateway(s.port, trust)
+    return urllib.request.HTTPSHandler(context=trust)
+
+
+def qualify_local_gateway(s):
+    if s.gateway_bind != "127.0.0.1":
+        return
+    client = Browser(s)
+    client.call("workspace", expected=401)
+    try:
+        client.client.open(f"https://other.invalid:{s.port}/api/v1/workspace", timeout=3)
+    except urllib.error.URLError as error:
+        require(error.reason == "Unexpected isolated gateway authority.", "Gateway accepted another authority.")
+    else:
+        raise AssertionError("Gateway accepted another authority.")
+    untrusted = LocalGateway(s.port, ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT))
+    try:
+        untrusted.connection(f"localhost:{s.port}", timeout=3).close()
+    except urllib.error.URLError as error:
+        require(isinstance(error.reason, ssl.SSLCertVerificationError), "Expected a certificate verification failure.")
+        return
+    raise AssertionError("The isolated transport accepted an untrusted certificate.")
+
+
 class Browser:
     def __init__(self, s):
         self.s = s
         self.token = None
         self.lineage = None
         self.client = urllib.request.build_opener(
+            urllib.request.ProxyHandler({}),
             urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()),
-            urllib.request.HTTPSHandler(
-                context=ssl.create_default_context(cafile=str(s.ca))
-            ),
+            verification_transport(s),
         )
 
     def call(self, path, method="GET", data=None, headers=None, expected=200, *, price_scale=True, receipt_precision=True):
@@ -392,7 +444,7 @@ def migration_test(s):
             and s.sql("SELECT to_regclass('brickvault.sim_marketplace_policy') IS NULL", db) == "t"
             and s.sql(inspect, db) == expected, "A failed admission migration changed the prior database.")
     s.sql("DROP TABLE brickvault.sim_marketplace_calls", db, "bv_migrator")
-    for version in (30, 31, CURRENT_SCHEMA):
+    for version in (30, 31, 32):
         s.migrate(db, to=version)
         s.grants(db)
         # Starting with schema 31, signed-in guide reads journal their request and outcome.
@@ -410,6 +462,54 @@ def migration_test(s):
             FROM unnest(ARRAY['brickvault.sim_marketplace_calls',
                               'brickvault.sim_marketplace_call_outcomes']) AS ledgers(ledger)
             """, db) == "t", f"Schema {version} changed admission evidence or its append-only permissions.")
+    s.sql("CREATE TABLE brickvault.intake_station_events(test boolean)", db, "bv_migrator")
+    expected_failure(lambda: s.migrate(db))
+    require(s.sql("SELECT max(version) FROM brickvault.schema_version", db) == "32"
+            and s.sql("SELECT to_regclass('brickvault.intake_stations') IS NULL", db) == "t"
+            and s.sql(inspect, db) == expected, "An interrupted intake migration changed the preceding database.")
+    s.sql("DROP TABLE brickvault.intake_station_events", db, "bv_migrator")
+    s.migrate(db, to=33)
+    s.sql("CREATE TABLE brickvault.intake_receipt_evidence(test boolean)", db, "bv_migrator")
+    expected_failure(lambda: s.migrate(db))
+    require(s.sql("SELECT max(version) FROM brickvault.schema_version", db) == "33"
+            and s.sql("SELECT to_regclass('brickvault.intake_unit_weights') IS NULL", db) == "t"
+            and s.sql(inspect, db) == expected, "An interrupted receipt-evidence migration changed the preceding database.")
+    s.sql("DROP TABLE brickvault.intake_receipt_evidence", db, "bv_migrator")
+    s.migrate(db, to=35)
+    s.sql("CREATE TABLE brickvault.catalog_visual_images(test boolean)", db, "bv_migrator")
+    expected_failure(lambda: s.migrate(db))
+    require(s.sql("SELECT max(version) FROM brickvault.schema_version", db) == "35"
+            and s.sql("SELECT to_regclass('brickvault.catalog_visual_colors') IS NULL", db) == "t"
+            and s.sql("""SELECT pg_get_constraintdef(oid) NOT LIKE '%catalog-visual-%'
+                         FROM pg_constraint WHERE conrelid='brickvault.commands'::regclass
+                         AND conname='commands_kind_check'""", db) == "t"
+            and s.sql(inspect, db) == expected, "An interrupted catalog visual upgrade changed the prior database.")
+    s.sql("DROP TABLE brickvault.catalog_visual_images", db, "bv_migrator")
+    s.migrate(db, to=36)
+    s.sql("CREATE TABLE brickvault.bin_lock_events(test boolean)", db, "bv_migrator")
+    expected_failure(lambda: s.migrate(db))
+    require(s.sql("SELECT max(version) FROM brickvault.schema_version", db) == "36"
+            and s.sql("SELECT to_regclass('brickvault.bin_lock_policy_events') IS NULL", db) == "t"
+            and s.sql("SELECT to_regclass('brickvault.bin_lock_policy_fence') IS NULL", db) == "t"
+            and s.sql(inspect, db) == expected, "An interrupted bin lock upgrade changed the prior database.")
+    s.sql("DROP TABLE brickvault.bin_lock_events", db, "bv_migrator")
+    s.migrate(db, to=37)
+    s.sql("ALTER TABLE brickvault.offers ADD COLUMN buyer_description text", db, "bv_migrator")
+    expected_failure(lambda: s.migrate(db))
+    require(s.sql("SELECT max(version) FROM brickvault.schema_version", db) == "37"
+            and s.sql("""SELECT NOT EXISTS (SELECT FROM pg_attribute WHERE attrelid='brickvault.deliveries'::regclass
+                        AND attname IN ('figure_grade','buyer_note','private_note') AND NOT attisdropped)""", db) == "t"
+            and s.sql(inspect, db) == expected, "Interrupted stock notes upgrade changed the prior database.")
+    s.sql("ALTER TABLE brickvault.offers DROP COLUMN buyer_description", db, "bv_migrator")
+    s.migrate(db, to=38)
+    s.sql("CREATE TABLE brickvault.figure_inputs(test boolean)", db, "bv_migrator")
+    expected_failure(lambda: s.migrate(db))
+    require(s.sql("SELECT max(version) FROM brickvault.schema_version", db) == "38"
+            and s.sql("SELECT to_regclass('brickvault.figure_bags') IS NULL", db) == "t"
+            and s.sql(inspect, db) == expected, "Interrupted figure repair upgrade changed the prior database.")
+    s.sql("DROP TABLE brickvault.figure_inputs", db, "bv_migrator")
+    s.migrate(db)
+    s.grants(db)
     require(
         s.sql(inspect, db, "bv_api") == expected,
         "Retried upgrade lost the original record.",
@@ -530,6 +630,12 @@ def qualify_staged_upgrade(lab, port, source_version):
                 SELECT brickvault.record_sim_inventory_scope('{previous_sweep}','Y','read',NULL,'{json.dumps([prior_lot])}'::jsonb);
                 SELECT brickvault.record_sim_inventory_scope('{previous_sweep}','S','read',NULL,'[]'::jsonb);
             """, role="bv_worker")
+        if source_version == 34:
+            original.sql(f"""
+                INSERT INTO brickvault.intake_receipt_evidence(delivery_id,draft_id,camera_job_id,camera)
+                SELECT id,'{fixture}','{fixture}',jsonb_build_object('itemNumber','Prior training part')
+                FROM brickvault.deliveries WHERE purchase_id='{records[0]}' ORDER BY id LIMIT 1
+                """, role="bv_migrator")
         expected_failure(lambda: stage_upgrade(original, output))
         require(not output.exists(), "Running source created a staged directory.")
     finally:
@@ -558,6 +664,15 @@ def qualify_staged_upgrade(lab, port, source_version):
                 inst.sql(query, role="bv_api") == "OLD-01",
                 "Upgrade lost a baseline location.",
             )
+            if source_version == 34:
+                evidence = inst.sql(f"""
+                    SELECT camera->>'itemNumber', EXISTS (
+                        SELECT 1 FROM pg_constraint WHERE conname='intake_receipt_evidence_tare_job_id_key'
+                        AND conrelid='brickvault.intake_receipt_evidence'::regclass)
+                    FROM brickvault.intake_receipt_evidence WHERE draft_id='{fixture}'
+                    """, role="bv_api")
+                require(evidence == ("Prior training part|f" if inst is candidate else "Prior training part|t"),
+                        "The stopped-copy upgrade changed prior intake evidence or the source tare constraint.")
             if source_version == 22:
                 check = " AND protected_buyer_quantity IS NULL" if inst is candidate else ""
                 require(inst.sql(f"SELECT lost_quantity=1{check} FROM brickvault.stock_loss_postings WHERE id='{prior_loss}'",
@@ -583,6 +698,70 @@ def qualify_staged_upgrade(lab, port, source_version):
                         AND NOT has_table_privilege('bv_worker','brickvault.financial_invoice_allocation_closures','SELECT')
                     FROM unnest(ARRAY[{names}]) AS entries(name)
                     """) == "t", "The M6 migration changed append-only evidence or worker access.")
+            if source_version == 32 and inst is candidate:
+                require(inst.sql("""
+                    SELECT bool_and(NOT has_table_privilege('bv_worker', name, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE')
+                        AND NOT has_table_privilege('bv_api', name, 'DELETE,TRUNCATE'))
+                      AND NOT has_any_column_privilege('bv_api','brickvault.intake_station_events','UPDATE')
+                    FROM unnest(ARRAY['brickvault.intake_stations','brickvault.intake_station_jobs',
+                                      'brickvault.intake_station_events']) AS entries(name)
+                    """) == "t", "The intake migration exposed station data or audit mutations.")
+            if source_version == 33 and inst is candidate:
+                require(inst.sql("""
+                    SELECT bool_and(has_table_privilege('bv_api',name,'SELECT')
+                        AND has_table_privilege('bv_api',name,'INSERT')
+                        AND NOT has_any_column_privilege('bv_api',name,'UPDATE')
+                        AND NOT has_table_privilege('bv_api',name,'DELETE,TRUNCATE')
+                        AND NOT has_table_privilege('bv_worker',name,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE'))
+                    FROM unnest(ARRAY['brickvault.intake_unit_weights','brickvault.intake_receipt_evidence',
+                                      'brickvault.intake_receipt_label_intents']) AS entries(name)
+                    """) == "t", "Receipt evidence or its weight reference lost append-only operator access.")
+            if source_version == 37 and inst is candidate:
+                require(inst.sql("""
+                    SELECT NOT EXISTS (SELECT FROM brickvault.deliveries
+                                     WHERE num_nonnulls(figure_grade,buyer_note,private_note)>0)
+                      AND NOT EXISTS (SELECT FROM brickvault.offers WHERE buyer_description IS NOT NULL)
+                      AND NOT has_column_privilege('bv_worker','brickvault.deliveries','private_note','SELECT')
+                      AND NOT has_column_privilege('bv_worker','brickvault.offers','buyer_description','SELECT')
+                      AND NOT has_column_privilege('bv_api','brickvault.deliveries','buyer_note','UPDATE')
+                      AND NOT has_function_privilege('bv_worker','brickvault.position_buyer_description(uuid)','EXECUTE')
+                      AND has_function_privilege('bv_worker','brickvault.read_offer_with_description(uuid[])','EXECUTE')
+                    """) == "t", "Stock notes changed existing stock or exposed unrelated receipts.")
+            if source_version == 36 and inst is candidate:
+                require(inst.sql("""
+                    SELECT bool_and(has_table_privilege('bv_api',name,'SELECT')
+                        AND has_table_privilege('bv_api',name,'INSERT')
+                        AND NOT has_any_column_privilege('bv_api',name,'UPDATE')
+                        AND NOT has_table_privilege('bv_api',name,'DELETE,TRUNCATE')
+                        AND NOT has_any_column_privilege('bv_worker',name,'SELECT,INSERT,UPDATE')
+                        AND NOT has_table_privilege('bv_worker',name,'DELETE,TRUNCATE'))
+                        AND NOT has_table_privilege('bv_api','brickvault.bin_lock_policy_fence','INSERT,UPDATE,DELETE,TRUNCATE')
+                        AND NOT has_table_privilege('bv_worker','brickvault.bin_lock_policy_fence','INSERT,UPDATE,DELETE,TRUNCATE')
+                        AND (SELECT count(*)=1 FROM brickvault.bin_lock_policy_fence)
+                        AND NOT EXISTS (SELECT FROM brickvault.bin_lock_events)
+                        AND NOT EXISTS (SELECT FROM brickvault.bin_lock_policy_events)
+                    FROM unnest(ARRAY['brickvault.bin_lock_policy_events','brickvault.bin_lock_events']) AS entries(name)
+                    """) == "t", "Unexpected bin restrictions or permissions after upgrade.")
+            if source_version == 38 and inst is candidate:
+                require(inst.sql("""
+                    SELECT bool_and(has_table_privilege('bv_api',name,'SELECT')
+                        AND has_table_privilege('bv_api',name,'INSERT')
+                        AND NOT has_any_column_privilege('bv_api',name,'UPDATE')
+                        AND NOT has_table_privilege('bv_api',name,'DELETE,TRUNCATE')
+                        AND NOT has_any_column_privilege('bv_worker',name,'SELECT,INSERT,UPDATE')
+                        AND NOT has_table_privilege('bv_worker',name,'DELETE,TRUNCATE'))
+                    FROM unnest(ARRAY['brickvault.figure_bags','brickvault.figure_repairs','brickvault.figure_inputs']) AS entries(name)
+                    """) == "t", "Figure inspection or repair history lost append-only access.")
+            if source_version == 35 and inst is candidate:
+                require(inst.sql("""
+                    SELECT bool_and(has_table_privilege('bv_api',name,'SELECT')
+                        AND has_table_privilege('bv_api',name,'INSERT')
+                        AND NOT has_any_column_privilege('bv_api',name,'UPDATE')
+                        AND NOT has_table_privilege('bv_api',name,'DELETE,TRUNCATE')
+                        AND NOT has_any_column_privilege('bv_worker',name,'SELECT,INSERT,UPDATE')
+                        AND NOT has_table_privilege('bv_worker',name,'DELETE,TRUNCATE'))
+                    FROM unnest(ARRAY['brickvault.catalog_visual_colors','brickvault.catalog_visual_images']) AS entries(name)
+                    """) == "t", "Catalog visual history lost append-only operator access.")
             if inst is candidate and source_version >= 3:
                 offer_currency = "IQD" if source_version >= 16 else basis
                 was_verified = "true" if source_version >= 16 else "false"
@@ -733,9 +912,8 @@ def qualify_gateway_error(s):
     """Exercise a normal readiness check with the backend stopped and inspect its actual log."""
     gateway = start_gateway(s)
     try:
-        ctx = ssl.create_default_context(cafile=str(s.ca))
         client = urllib.request.build_opener(
-            urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=ctx)
+            urllib.request.ProxyHandler({}), verification_transport(s)
         )
         request = urllib.request.Request(
             s.origin + "/internal/ready",
@@ -1060,6 +1238,7 @@ def run_workbench_tests(instance, project):
 
 
 def run_api_tests(instance):
+    qualify_local_gateway(instance)
     # A transformed layer permanently changes what a legacy workspace-wide reader can represent.
     # Keep compatibility tests on their own workspace regardless of xUnit execution order.
     testdb = "bv_m2_test_contract"
@@ -1096,9 +1275,9 @@ def verify(port, *, profile="routine", projects=()):
     projects = tuple(dict.fromkeys(projects))
     if profile == "focused":
         if not projects or any(project not in FOCUSED_PROJECTS for project in projects):
-            raise ValueError("Select at least one supported Playwright project for focused qualification.")
+            raise ValueError("Select at least one supported project for focused qualification.")
     elif projects:
-        raise ValueError("Playwright project selection requires focused qualification.")
+        raise ValueError("Project selection requires focused qualification.")
     if profile in ("smoke", "focused"):
         if not 1024 <= port <= 65533:
             raise ValueError("Qualification needs three consecutive unprivileged ports.")
@@ -1124,7 +1303,9 @@ def verify(port, *, profile="routine", projects=()):
         lab = Path(tmp)
         for source_version in range(2, CURRENT_SCHEMA):
             qualify_staged_upgrade(lab, port, source_version)
-        for project in ("fulfillment-orders", "fulfillment-custody", "fulfillment-shipping", "pricing", "financials", "management-exports"):
+        for project in ("fulfillment-orders", "fulfillment-custody", "fulfillment-shipping", "workstation",
+                        "pricing", "financials", "management-exports", "intake-station", "intake-receiving", "add-part",
+                        "add-part-camera", "catalog-visuals", "bin-locks", "stock-notes", "figure-repairs"):
             run_project(lab, project, port, Browser, run_workbench_tests, include_recovery=include_recovery)
         from verify_pooled_offers import qualify_set_workspace
         qualify_set_workspace(lab, port, init, Browser, run_workbench_tests, poll, include_recovery=include_recovery)

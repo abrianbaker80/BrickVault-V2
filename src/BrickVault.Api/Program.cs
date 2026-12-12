@@ -133,10 +133,12 @@ try
     if (args is not ["serve"]) throw new InvalidOperationException("Unknown invocation.");
     var settings = Foundation.Gateway();
     var sessions = new Sessions(db, settings);
+    using var intakeStations = new IntakeStations(db, settings);
     var references = new References(db);
     var locationRegistry = new LocationRegistry(db);
     var capacities = new LocationCapacities(db);
     var receiving = new Receiving(db);
+    var intakeReceipts = new IntakeReceiptEvidence(db);
     var offerTargets = new OfferTargetPreviews(db);
     var observations = new InventoryObservations(db);
     var orderDiscovery = new OrderDiscovery(db);
@@ -190,10 +192,18 @@ try
             if (ctx.Request.Path.StartsWithSegments("/api"))
             {
                 var isRead = HttpMethods.IsGet(ctx.Request.Method) || HttpMethods.IsHead(ctx.Request.Method);
-                if (!isRead) sessions.RequireOrigin(ctx);
-                if (!(ctx.Request.Path == "/api/v1/session" && HttpMethods.IsPost(ctx.Request.Method)))
-                    ctx.Items[typeof(Session)] = await sessions.Authenticate(ctx, !isRead, ctx.RequestAborted);
-                await Migration.Check(db, ctx.RequestAborted);
+                if (ctx.Request.Path.StartsWithSegments(IntakeStationRoutes.AgentPath))
+                {
+                    if (ctx.Request.Headers.ContainsKey("Origin") || ctx.Request.Headers.ContainsKey("Cookie"))
+                        throw IntakeStationContract.Credential();
+                }
+                else
+                {
+                    if (!isRead) sessions.RequireOrigin(ctx);
+                    if (!(ctx.Request.Path == "/api/v1/session" && HttpMethods.IsPost(ctx.Request.Method)))
+                        ctx.Items[typeof(Session)] = await sessions.Authenticate(ctx, !isRead, ctx.RequestAborted);
+                    await Migration.Check(db, ctx.RequestAborted);
+                }
             }
             await next(ctx);
         }
@@ -207,6 +217,14 @@ try
                 BadHttpRequestException { StatusCode: StatusCodes.Status413PayloadTooLarge } => new Fault(413,
                     "request_too_large", "This request exceeds the allowed size. Reduce the payload and submit it again."),
                 BadHttpRequestException bad => new Fault(bad.StatusCode, "invalid_request", "The request could not be read."),
+                PostgresException { ConstraintName: "figure_pending" } => new Fault(409, "figure_pending",
+                    "Complete this bag in Add Part → Awaiting Parts before putting it away."),
+                PostgresException { ConstraintName: "figure_destination" } => new Fault(409,"bin_confirmation_mismatch","Check the destination bin."),
+                PostgresException { ConstraintName: "figure_bin" } => new Fault(409,"figure_bin","Confirm the current source bin code."),
+                PostgresException pg when pg.ConstraintName is "figure_bag" or "figure_revision" or "figure_catalog" or
+                    "figure_source" or "figure_currency" or "figure_output" or "figure_input" or "figure_cost" =>
+                    new Fault(409,pg.ConstraintName,"Review the bag, current catalog and available replacement stock before trying again."),
+                PostgresException pg when BinLocks.Rejection(pg.ConstraintName) is { } rejected => rejected,
                 PostgresException { ConstraintName: "customer_demand_priority" } => new Fault(409, "customer_demand_priority",
                     "An open buyer commitment has priority at this position. Review it before changing project holds."),
                 PostgresException { ConstraintName: "buyer_reserved_stock_unavailable" } => new Fault(409, "buyer_reserved_stock_unavailable",
@@ -234,6 +252,7 @@ try
         return Results.NoContent();
     });
     var api = app.MapGroup("/api/v1");
+    IntakeStationRoutes.Map(api, intakeStations);
     api.MapPost("/session", (HttpContext c, CancellationToken ct) => sessions.Login(c, ct));
     api.MapGet("/session", (HttpContext c) => (Session)c.Items[typeof(Session)]!);
     api.MapDelete("/session", async (HttpContext c, CancellationToken ct) =>
@@ -279,6 +298,56 @@ try
     api.MapGet("/workspace", (HttpContext c, CancellationToken ct) =>
         references.Workspace(ct, c.Request.Query["audit"] == "all", SetContentsContract.Negotiate(c), PurchaseInvoices.Negotiate(c)));
     api.MapPost("/catalog", (HttpContext c, CancellationToken ct) => Save<CatalogCommand>(c, references.Save, ct));
+    var binLocks = new BinLocks(db);
+    api.MapGet("/bin-locks", (HttpContext c, CancellationToken ct) =>
+    {
+        ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
+        return binLocks.Snapshot(ct);
+    });
+    api.MapPost("/bin-locks", async (HttpContext c, CancellationToken ct) =>
+    {
+        var input = await RequestBody<BinLockCommand>(c, ct);
+        var saved = await binLocks.Save(input, (Guid)c.Items[typeof(Guid)]!, ct);
+        c.Response.Headers["X-Correlation-Id"] = saved.Correlation.ToString();
+        return saved.Result;
+    });
+    api.MapPost("/bin-locks/policy", async (HttpContext c, CancellationToken ct) =>
+    {
+        var input = await RequestBody<BinLockPolicyCommand>(c, ct);
+        var saved = await binLocks.Save(input, (Guid)c.Items[typeof(Guid)]!, ct);
+        c.Response.Headers["X-Correlation-Id"] = saved.Correlation.ToString();
+        return saved.Result;
+    });
+    var visuals = new CatalogVisuals(db);
+    api.MapGet("/catalog/visuals/colors", (HttpContext c, CancellationToken ct) =>
+    {
+        ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
+        return visuals.Colors(ct);
+    });
+    api.MapGet("/catalog/visuals/image", (HttpContext c, CancellationToken ct) =>
+    {
+        ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
+        var query = c.Request.Query;
+        if (query.Count != 2 || query["catalogId"].Count != 1 || query["catalogRevision"].Count != 1 ||
+            !Guid.TryParseExact(query["catalogId"][0], "D", out var id) ||
+            !int.TryParse(query["catalogRevision"][0], System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture, out var revision)) throw Fault.Invalid();
+        return visuals.ReadImage(id, revision, ct);
+    });
+    api.MapPost("/catalog/visuals/colors", async (HttpContext c, CancellationToken ct) =>
+    {
+        var input = await RequestBody<CatalogVisualColorCommand>(c, ct);
+        var saved = await visuals.Save(input, (Guid)c.Items[typeof(Guid)]!, ct);
+        c.Response.Headers["X-Correlation-Id"] = saved.Correlation.ToString();
+        return saved.Result;
+    });
+    api.MapPost("/catalog/visuals/image", async (HttpContext c, CancellationToken ct) =>
+    {
+        var input = await RequestBody<CatalogVisualImageCommand>(c, ct, CatalogVisualImageCommand.BodyLimit);
+        var saved = await visuals.Save(input, (Guid)c.Items[typeof(Guid)]!, ct);
+        c.Response.Headers["X-Correlation-Id"] = saved.Correlation.ToString();
+        return saved.Result;
+    });
     api.MapPost("/locations", (HttpContext c, CancellationToken ct) => Save<LocationCommand>(c, references.Save, ct));
     api.MapGet("/locations/registry", (Guid? after, int? limit, bool? capacity, CancellationToken ct) =>
         locationRegistry.List(after, limit ?? 25, ct, capacity == true));
@@ -464,7 +533,51 @@ try
     api.MapPost("/receiving/invoice-components", (HttpContext c, CancellationToken ct) => Save<InvoiceComponentCommand>(c,
         (request, correlation, token) => receiving.Save(request, correlation, token, OfferPriceScale.Supported(c.Request.Headers)), ct));
     api.MapPost("/receiving/deliveries", (HttpContext c, CancellationToken ct) => Save<DeliveryCommand>(c,
-        (request, correlation, token) => receiving.Save(request, correlation, token, OfferPriceScale.Supported(c.Request.Headers)), ct));
+        (request, correlation, token) => receiving.Save(request, correlation, token, OfferPriceScale.Supported(c.Request.Headers),
+            intakeStations, ((Session)c.Items[typeof(Session)]!).WorkspaceId), ct));
+    var intakeReceives = api.MapGroup("/receiving/intake").AddEndpointFilter(async (context, next) =>
+    {
+        var request = context.HttpContext;
+        ((Session)request.Items[typeof(Session)]!).RequireWorkspace(request.Request.Headers);
+        return await next(context);
+    });
+    intakeReceives.MapGet("/weights/{catalogId:guid}", (Guid catalogId, CancellationToken ct) => intakeReceipts.ReadWeight(catalogId, ct));
+    intakeReceives.MapGet("/figures", (CancellationToken ct) => receiving.AwaitingParts(ct));
+    intakeReceives.MapPost("/figures", async (HttpContext c, CancellationToken ct) =>
+    {
+        var input = await RequestBody<FigureBagCommand>(c,ct,65536);
+        var saved = await receiving.SaveFigureBag(input,(Guid)c.Items[typeof(Guid)]!,OfferPriceScale.Supported(c.Request.Headers),
+            intakeStations,((Session)c.Items[typeof(Session)]!).WorkspaceId,ct);
+        c.Response.Headers["X-Correlation-Id"] = saved.CorrelationId.ToString();
+        return saved;
+    });
+    intakeReceives.MapPost("/figures/complete", async (HttpContext c, CancellationToken ct) =>
+    {
+        var input = await RequestBody<FigureRepairCommand>(c,ct,2097152);
+        var saved = await receiving.FinishFigure(input,(Guid)c.Items[typeof(Guid)]!,OfferPriceScale.Supported(c.Request.Headers),ct);
+        c.Response.Headers["X-Correlation-Id"] = saved.CorrelationId.ToString();
+        return saved;
+    });
+    intakeReceives.MapPost("/add-part", async (HttpContext c, CancellationToken ct) =>
+    {
+        var request = await RequestBody<AddPartCommand>(c, ct, 65536);
+        var saved = await receiving.SaveAddPart(request, (Guid)c.Items[typeof(Guid)]!, OfferPriceScale.Supported(c.Request.Headers),
+            intakeStations, ((Session)c.Items[typeof(Session)]!).WorkspaceId, ct);
+        c.Response.Headers["X-Correlation-Id"] = saved.CorrelationId.ToString();
+        return saved;
+    });
+    intakeReceives.MapGet("/add-part/{commandId:guid}", (Guid commandId, CancellationToken ct) => receiving.AddPartReceiptFor(commandId, ct));
+    intakeReceives.MapGet("/add-part/bins", (Guid catalogId, int catalogRevision, int quantity, int? limit, CancellationToken ct) =>
+        receiving.SuggestAddPartBins(catalogId, catalogRevision, quantity, limit ?? 8, ct));
+    var pricing = new Pricing(db);
+    intakeReceives.MapGet("/add-part/price-guide", (Guid catalogId, int catalogRevision, string currency, CancellationToken ct) =>
+        pricing.AddPartGuide(catalogId, catalogRevision, currency, ct));
+    intakeReceives.MapPost("/weights", (HttpContext c, CancellationToken ct) => Save<IntakeWeightCommand>(c, intakeReceipts.SaveWeight, ct));
+    intakeReceives.MapGet("/receipts/{deliveryId:guid}", (Guid deliveryId, CancellationToken ct) => intakeReceipts.ReadReceipt(deliveryId, ct));
+    intakeReceives.MapPost("/receipts/{deliveryId:guid}/label", async (Guid deliveryId, HttpContext c, CancellationToken ct) =>
+        await intakeReceipts.ResumeLabel(intakeStations, deliveryId, await RequestBody<IntakeLabelResume>(c, ct), (Guid)c.Items[typeof(Guid)]!, ct));
+    intakeReceives.MapPost("/receipts/{deliveryId:guid}/label-reassignment", async (Guid deliveryId, HttpContext c, CancellationToken ct) =>
+        await intakeReceipts.ReassignLabel(intakeStations, deliveryId, await RequestBody<IntakeLabelReassignment>(c, ct), ct));
     api.MapPost("/receiving/putaway", (HttpContext c, CancellationToken ct) => Save<PutawayCommand>(c, receiving.Save, ct));
     api.MapPost("/receiving/offers", (HttpContext c, CancellationToken ct) => Save<OfferCommand>(c,
         (request, correlation, token) => receiving.Save(request, correlation, token, OfferPriceScale.Supported(c.Request.Headers)), ct));
@@ -507,7 +620,7 @@ try
         if (!supportsInvoices && diagnostic.Kind == "invoice-component") throw PurchaseInvoices.Upgrade();
         return diagnostic;
     });
-    PricingRoutes.Map(api, new Pricing(db));
+    PricingRoutes.Map(api, pricing);
     FinancialRoutes.Map(api, new FinancialReports(db),
         (context, write, ct) => Save(context, write, ct), (context, write, ct) => Save(context, write, ct),
         (context, write, ct) => Save(context, write, ct));

@@ -2,23 +2,24 @@
 import { onMounted, ref } from 'vue'
 import { label } from './presentation'
 import type { CatalogInput, LocationInput } from './api'
+import type { CatalogSeed } from './addPart'
 
-const props = defineProps<{ kind: 'catalog' | 'location'; enabled: boolean; saving: boolean; error: string }>()
+const props = defineProps<{ kind: 'catalog' | 'location'; enabled: boolean; saving: boolean; error: string; catalogSeed?: CatalogSeed }>()
 const emit = defineEmits<{
   close: []
   save: [input: { kind: 'catalog'; fields: CatalogInput } | { kind: 'location'; fields: LocationInput }]
 }>()
 const dialog = ref<HTMLDialogElement>()
 onMounted(() => dialog.value?.showModal())
-const name = ref('')
+const name = ref(props.catalogSeed?.name ?? '')
 const code = ref('')
-const itemNumber = ref('')
+const itemNumber = ref(props.catalogSeed?.itemNumber ?? '')
 const variant = ref('')
 const source = ref('')
-const itemType = ref<CatalogInput['itemType']>('part')
+const itemType = ref<CatalogInput['itemType']>(props.catalogSeed?.itemType ?? 'part')
 const colorState = ref<CatalogInput['colorState']>('unknown')
 const colorId = ref<number | ''>('')
-const condition = ref<CatalogInput['condition']>('unknown')
+const condition = ref<CatalogInput['condition']>(props.catalogSeed?.condition ?? 'unknown')
 const completeness = ref<CatalogInput['completeness']>('unknown')
 const license = ref<CatalogInput['license']>('unknown')
 const mapping = ref<CatalogInput['mapping']>('unmapped')

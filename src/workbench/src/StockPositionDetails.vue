@@ -5,6 +5,7 @@ import { partOutLink, countPositionLink, draftBackingLink, quarantineLink } from
 import { receiptCost } from './receiving'
 import { label, time } from './presentation'
 import { inspectionLink, positionContents } from './setContents'
+import SavedStockNotes from './SavedStockNotes.vue'
 
 const props = defineProps<{ record: StockPosition; asOf: string }>()
 const emit = defineEmits<{ inspect: [id: string]; lot: [id: string] }>()
@@ -17,6 +18,7 @@ const layer = computed(() => props.record.layer)
       <small>{{ layer.currentCatalog.colorState === 'known' ? 'Color ' + layer.currentCatalog.colorId : label(layer.currentCatalog.colorState) + ' color' }} · {{ label(layer.currentCatalog.condition) }} · {{ label(layer.currentCatalog.completeness) }}</small></div>
     <p v-if="layer.catalogRevision !== layer.currentCatalog.revision" class="warning" role="status">Recorded at catalog revision {{ layer.catalogRevision }}. Item details show current revision {{ layer.currentCatalog.revision }}.</p>
     <p v-if="positionContents(layer)">{{ positionContents(layer) }}</p>
+    <SavedStockNotes v-if="layer.stockNotes" :notes="layer.stockNotes" show-private />
     <p v-if="layer.quantity === 0" class="held-note">No units remain in this position.</p>
     <p v-if="layer.currentCatalog.itemType === 'set'"><a :href="inspectionLink(layer.placementId)">Inspect set contents</a></p>
     <h3>Stock position</h3><dl class="details">
@@ -47,7 +49,7 @@ const layer = computed(() => props.record.layer)
 </template>
 <style scoped>
 .position-details { overflow-wrap: anywhere }
-.position-details h3, .position-details p, .identity, .ids, .history-time { margin: 0; padding: 8px 16px }
+.position-details h3, .position-details p, .identity, .ids, .history-time, .saved-notes { margin: 0; padding: 8px 16px }
 .position-details h3 { font-size: 15px }
 .position-details p, .identity small, .history-time, .ids { font-size: 13px }
 .position-details .warning, .held-note { margin: 5px 12px; padding: 8px }

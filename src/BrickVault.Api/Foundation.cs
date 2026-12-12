@@ -49,11 +49,14 @@ internal static class Foundation
         var workspace = Required("BV_WORKSPACE_ID");
         if (!Guid.TryParseExact(workspace, "D", out var workspaceId) || workspace.Length != 36 || workspaceId == Guid.Empty)
             throw new StartupFault("invalid_workspace_id");
-        return new GatewaySettings(origin, gatewayToken, sessionKey, new IPEndPoint(IPAddress.Loopback, port), workspaceId);
+        if (!Guid.TryParseExact(Required("BV_INTAKE_EPOCH"), "D", out var intakeEpoch) || intakeEpoch == Guid.Empty)
+            throw new StartupFault("invalid_intake_epoch");
+        return new GatewaySettings(origin, gatewayToken, sessionKey, new IPEndPoint(IPAddress.Loopback, port), workspaceId, intakeEpoch);
     }
 }
 
-internal sealed record GatewaySettings(string Origin, string Token, byte[] SessionKey, IPEndPoint Listener, Guid WorkspaceId);
+internal sealed record GatewaySettings(string Origin, string Token, byte[] SessionKey, IPEndPoint Listener, Guid WorkspaceId,
+    Guid IntakeEpoch);
 
 // Codes come only from program literals and fixed setting names. Never attach exception text or setting values.
 internal sealed class StartupFault(string code) : InvalidOperationException(code)

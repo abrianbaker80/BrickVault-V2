@@ -5,6 +5,137 @@
     "version": "1.0.0"
   },
   "paths": {
+    "/api/v1/receiving/intake/figures": {
+      "get": {
+        "operationId": "awaitingParts",
+        "description": "Read the original inspections, available replacement stock and completed figures.",
+        "parameters": [{"name":"X-Workspace-Id","in":"header","required":true,"schema":{"type":"string","format":"uuid"}}],
+        "responses": {"200":{"description":"Success","content":{"application/json":{"schema":{"$ref":"#/components/schemas/FigureBoard"}}}},"default":{"description":"Application error","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}}}
+      },
+      "post": {
+        "operationId": "saveFigureBag",
+        "description": "Receive a single inspected minifigure off sale.",
+        "parameters": [{"name":"X-Workspace-Id","in":"header","required":true,"schema":{"type":"string","format":"uuid"}},{"name":"X-CSRF-Token","in":"header","required":true,"schema":{"type":"string"}},{"name":"X-BV-Location-Contract","in":"header","required":false,"schema":{"type":"string","const":"2"}},{"$ref":"#/components/parameters/OfferPriceScale"},{"$ref":"#/components/parameters/BinLockErrors"}],
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/FigureBagCommand"}}}},
+        "responses": {"200":{"description":"Success","content":{"application/json":{"schema":{"$ref":"#/components/schemas/FigureResult"}}}},"default":{"description":"Application error","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}}}
+      }
+    },
+    "/api/v1/receiving/intake/figures/complete": {
+      "post": {
+        "operationId": "finishFigure",
+        "description": "Verify a bag, transfer tracked replacements and place one repaired figure atomically.",
+        "parameters": [{"name":"X-Workspace-Id","in":"header","required":true,"schema":{"type":"string","format":"uuid"}},{"name":"X-CSRF-Token","in":"header","required":true,"schema":{"type":"string"}},{"name":"X-BV-Location-Contract","in":"header","required":false,"schema":{"type":"string","const":"2"}},{"$ref":"#/components/parameters/OfferPriceScale"},{"$ref":"#/components/parameters/BinLockErrors"}],
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/FigureRepairCommand"}}}},
+        "responses": {"200":{"description":"Success","content":{"application/json":{"schema":{"$ref":"#/components/schemas/FigureResult"}}}},"default":{"description":"Application error","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}}}
+      }
+    },
+    "/api/v1/receiving/intake/add-part": {
+      "post": {
+        "operationId": "saveAddPart",
+        "description": "Atomically record the selected purchase delivery, putaway, station evidence, optional bin lock and optional internal draft offer. Retrying the same command and body returns the original receipt.",
+        "parameters": [
+          {"$ref":"#/components/parameters/BinLockErrors"},
+          {"name":"X-Workspace-Id","in":"header","required":true,"schema":{"type":"string","format":"uuid"}},
+          {"name":"X-CSRF-Token","in":"header","required":true,"schema":{"type":"string"}},
+          {
+            "name": "X-BV-Location-Contract",
+            "in": "header",
+            "required": false,
+            "schema": {"type":"string","const":"2"}
+          },
+          {"$ref":"#/components/parameters/OfferPriceScale"}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json":{"schema":{"$ref":"#/components/schemas/AddPartCommand"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/AddPartReceipt"}}}
+          },
+          "default": {
+            "description": "Application error",
+            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}
+          }
+        }
+      }
+    },
+    "/api/v1/receiving/intake/add-part/{commandId}": {
+      "get": {
+        "operationId": "readAddPartReceipt",
+        "description": "Read the original result of an Add Part command by its command ID.",
+        "parameters": [
+          {"name":"X-Workspace-Id","in":"header","required":true,"schema":{"type":"string","format":"uuid"}},
+          {"name":"commandId","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/AddPartReceipt"}}}
+          },
+          "default": {
+            "description": "Application error",
+            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}
+          }
+        }
+      }
+    },
+    "/api/v1/receiving/intake/add-part/bins": {
+      "get": {
+        "operationId": "suggestAddPartBins",
+        "description": "Rank active candidate bins by matching current catalog identity and recorded capacity. Bin confirmation and capacity are checked again when saving.",
+        "parameters": [
+          {"name":"X-Workspace-Id","in":"header","required":true,"schema":{"type":"string","format":"uuid"}},
+          {"name":"catalogId","in":"query","required":true,"schema":{"type":"string","format":"uuid"}},
+          {"name":"catalogRevision","in":"query","required":true,"schema":{"type":"integer","minimum":1}},
+          {
+            "name": "quantity",
+            "in": "query",
+            "required": true,
+            "schema": {"type":"integer","minimum":1,"maximum":1000000}
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {"type":"integer","minimum":1,"maximum":25,"default":8}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/AddPartBinSuggestions"}}}
+          },
+          "default": {
+            "description": "Application error",
+            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}
+          }
+        }
+      }
+    },
+    "/api/v1/receiving/intake/add-part/price-guide": {
+      "get": {
+        "operationId": "readAddPartPriceGuide",
+        "description": "Read the exact cached part or regular minifigure price guide and the current currency rule. This operation reads local records only.",
+        "parameters": [
+          {"name":"X-Workspace-Id","in":"header","required":true,"schema":{"type":"string","format":"uuid"}},
+          {"name":"catalogId","in":"query","required":true,"schema":{"type":"string","format":"uuid"}},
+          {"name":"catalogRevision","in":"query","required":true,"schema":{"type":"integer","minimum":1}},
+          {"name":"currency","in":"query","required":true,"schema":{"type":"string","pattern":"^[A-Z]{3}$"}}
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/AddPartPriceGuide"}}}
+          },
+          "default": {
+            "description": "Application error",
+            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}
+          }
+        }
+      }
+    },
     "/api/v1/financials/invoice-allocation-closures": {
       "post": {
         "operationId": "closeFinancialAllocation",
@@ -682,6 +813,97 @@
         ]
       }
     },
+    "/api/v1/bin-locks": {
+      "get": {
+        "operationId": "readBinLocks",
+        "description": "Read the workspace setting and latest version for each configured bin, including unlocks. An unconfigured bin has version zero.",
+        "parameters": [
+          {"name": "X-Workspace-Id", "in": "header", "required": true, "schema": {"type": "string", "format": "uuid"}}
+        ],
+        "responses": {
+          "200": {"description": "Success", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/BinLockSnapshot"}}}},
+          "default": {"description": "Application error", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}
+        }
+      },
+      "post": {
+        "operationId": "saveBinLock",
+        "description": "Lock to a known part and color, or explicitly clear a lock with null catalogId and catalogRevision. A different lock requires a separate unlock first.",
+        "parameters": [
+          {"name": "X-Workspace-Id", "in": "header", "required": true, "schema": {"type": "string", "format": "uuid"}},
+          {"name": "X-CSRF-Token", "in": "header", "required": true, "schema": {"type": "string"}}
+        ],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/BinLockCommand"}}}},
+        "responses": {
+          "200": {"description": "Saved version", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/BinLockRow"}}}},
+          "default": {"description": "Application error", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}
+        }
+      }
+    },
+    "/api/v1/bin-locks/policy": {
+      "post": {
+        "operationId": "saveBinLockPolicy",
+        "description": "Change workspace-wide enforcement without clearing existing locks.",
+        "parameters": [
+          {"name": "X-Workspace-Id", "in": "header", "required": true, "schema": {"type": "string", "format": "uuid"}},
+          {"name": "X-CSRF-Token", "in": "header", "required": true, "schema": {"type": "string"}}
+        ],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/BinLockPolicyCommand"}}}},
+        "responses": {
+          "200": {"description": "Saved policy version", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/BinLockPolicy"}}}},
+          "default": {"description": "Application error", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}
+        }
+      }
+    },
+    "/api/v1/catalog/visuals/colors": {
+      "get": {
+        "operationId": "readCatalogVisualColors",
+        "parameters": [
+          {"name": "X-Workspace-Id", "in": "header", "required": true, "schema": {"type": "string", "format": "uuid"}}
+        ],
+        "responses": {
+          "200": {"description": "Success", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CatalogVisualColors"}}}},
+          "default": {"description": "Application error", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}
+        }
+      },
+      "post": {
+        "operationId": "saveCatalogVisualColor",
+        "parameters": [
+          {"name": "X-Workspace-Id", "in": "header", "required": true, "schema": {"type": "string", "format": "uuid"}},
+          {"name": "X-CSRF-Token", "in": "header", "required": true, "schema": {"type": "string"}}
+        ],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CatalogVisualColorCommand"}}}},
+        "responses": {
+          "200": {"description": "Success", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CatalogVisualColor"}}}},
+          "default": {"description": "Application error", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}
+        }
+      }
+    },
+    "/api/v1/catalog/visuals/image": {
+      "get": {
+        "operationId": "readCatalogVisualImage",
+        "parameters": [
+          {"name": "X-Workspace-Id", "in": "header", "required": true, "schema": {"type": "string", "format": "uuid"}},
+          {"name": "catalogId", "in": "query", "required": true, "schema": {"type": "string", "format": "uuid"}},
+          {"name": "catalogRevision", "in": "query", "required": true, "schema": {"type": "integer", "minimum": 1, "maximum": 2147483647}}
+        ],
+        "responses": {
+          "200": {"description": "Success", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CatalogVisualImage"}}}},
+          "default": {"description": "Application error", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}
+        }
+      },
+      "post": {
+        "operationId": "saveCatalogVisualImage",
+        "parameters": [
+          {"name": "X-Workspace-Id", "in": "header", "required": true, "schema": {"type": "string", "format": "uuid"}},
+          {"name": "X-CSRF-Token", "in": "header", "required": true, "schema": {"type": "string"}}
+        ],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CatalogVisualImageCommand"}}}},
+        "responses": {
+          "200": {"description": "Success", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CatalogVisualImage"}}}},
+          "default": {"description": "Application error", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}
+        }
+      }
+    },
     "/api/v1/catalog": {
       "post": {
         "operationId": "saveCatalog",
@@ -1078,10 +1300,291 @@
         }
       }
     },
+    "/api/v1/receiving/intake/weights/{catalogId}": {
+      "get": {
+        "operationId": "readIntakeUnitWeight",
+        "parameters": [
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "catalogId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntakeWeightReadback"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/receiving/intake/weights": {
+      "post": {
+        "operationId": "saveIntakeUnitWeight",
+        "parameters": [
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IntakeWeightCommand"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntakeWeightReceipt"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/receiving/intake/receipts/{deliveryId}": {
+      "get": {
+        "operationId": "readDeliveryIntakeEvidence",
+        "parameters": [
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "deliveryId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntakeReceiptReadback"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/receiving/intake/receipts/{deliveryId}/label": {
+      "post": {
+        "operationId": "resumeSavedIntakeLabel",
+        "parameters": [
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "deliveryId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IntakeLabelResume"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The separate station label record",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntakeStationJob"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/receiving/intake/receipts/{deliveryId}/label-reassignment": {
+      "post": {
+        "operationId": "reassignSavedIntakeLabel",
+        "parameters": [
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "deliveryId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IntakeLabelReassignment"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "New immutable station assignment for this label",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntakeLabelReadback"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/receiving/putaway": {
       "post": {
         "operationId": "confirmPutaway",
         "parameters": [
+          {"$ref":"#/components/parameters/BinLockErrors"},
           {
             "name": "X-Workspace-Id",
             "in": "header",
@@ -1447,6 +1950,7 @@
       "post": {
         "operationId": "transferPlacement",
         "parameters": [
+          {"$ref":"#/components/parameters/BinLockErrors"},
           {
             "name": "X-Workspace-Id",
             "in": "header",
@@ -2603,7 +3107,7 @@
               "maxLength": 65,
               "pattern": "^[0-9a-f]{32}\\.[0-9a-f]{32}$"
             },
-            "description": "Continue the selected postingÃ¢â‚¬â„¢s quarantine-attribution page. Requires quarantine=true."
+            "description": "Continue the selected postingÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢s quarantine-attribution page. Requires quarantine=true."
           },
           {
             "name": "quarantineLimit",
@@ -2724,7 +3228,7 @@
             "schema": {
               "type": "string",
               "maxLength": 85,
-              "pattern": "^[0-9a-f]{32}\\.(putaway|transfer-in|transfer-out|count|hold|hold-release|stock-loss|offer-backing|quarantine|quarantine-release|offer-withdrawal|shortage-closure|stock-loss-recovery|part-out|part-out-output|set-inspection|fulfillment-pick|fulfillment-handoff|fulfillment-return|fulfillment-recover|fulfillment-inspect)\\.[0-9a-f]{32}$"
+              "pattern": "^[0-9a-f]{32}\\.(putaway|transfer-in|transfer-out|count|hold|hold-release|stock-loss|offer-backing|quarantine|quarantine-release|offer-withdrawal|shortage-closure|stock-loss-recovery|part-out|part-out-output|figure-input|set-inspection|fulfillment-pick|fulfillment-handoff|fulfillment-return|fulfillment-recover|fulfillment-inspect)\\.[0-9a-f]{32}$"
             }
           },
           {
@@ -4436,6 +4940,7 @@
       "post": {
         "operationId": "saveStockPartOut",
         "parameters": [
+          {"$ref":"#/components/parameters/BinLockErrors"},
           {
             "name": "X-Workspace-Id",
             "in": "header",
@@ -6455,7 +6960,7 @@
     "/api/v1/marketplace/lot-ownership/resolve": {
       "post": {
         "operationId": "resolveSimOrderLot",
-        "description": "Record a selected accepted line’s historical lot ownership and dated backing evidence, or record its review reason.",
+        "description": "Record a selected accepted lineâ€™s historical lot ownership and dated backing evidence, or record its review reason.",
         "parameters": [
           {
             "in": "header",
@@ -6512,7 +7017,7 @@
     "/api/v1/marketplace/orders/{orderId}/revisions/{revision}/lot-ownership": {
       "get": {
         "operationId": "orderLotOwnership",
-        "description": "Trace the exact accepted order revision’s lines to dated binding and backing evidence.",
+        "description": "Trace the exact accepted order revisionâ€™s lines to dated binding and backing evidence.",
         "parameters": [
           {
             "in": "path",
@@ -8344,10 +8849,744 @@
           }
         ]
       }
+    },
+    "/api/v1/intake-stations": {
+      "get": {
+        "operationId": "listIntakeStations",
+        "description": "List operator-owned stations in the current workspace.",
+        "parameters": [
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {"type": "string", "format": "uuid"}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["stations"],
+                  "properties": {
+                    "stations": {"type": "array", "items": {"$ref": "#/components/schemas/IntakeStation"}, "maxItems": 200}
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          }
+        }
+      },
+      "post": {
+        "operationId": "createIntakeStation",
+        "description": "Create a private station enrollment with a single-use ten-minute code. Save the displayed code only long enough to enter it into the agent.",
+        "parameters": [
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {"type": "string", "format": "uuid"}
+          },
+          {"name": "X-CSRF-Token", "in": "header", "required": true, "schema": {"type": "string"}}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/IntakeStationCreate"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/IntakeStationEnrollment"}}}
+          },
+          "default": {
+            "description": "Application error",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          }
+        }
+      }
+    },
+    "/api/v1/intake-stations/{stationId}/revoke": {
+      "post": {
+        "operationId": "revokeIntakeStation",
+        "description": "Revoke the station credential and reconcile its pending dispatches.",
+        "parameters": [
+          {"name": "stationId", "in": "path", "required": true, "schema": {"type": "string", "format": "uuid"}},
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {"type": "string", "format": "uuid"}
+          },
+          {"name": "X-CSRF-Token", "in": "header", "required": true, "schema": {"type": "string"}}
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/IntakeStation"}}}
+          },
+          "default": {
+            "description": "Application error",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          }
+        }
+      }
+    },
+    "/api/v1/intake-stations/jobs": {
+      "get": {
+        "operationId": "listIntakeReceiptLabelJobs",
+        "description": "Read jobs for the saved receipt across all stations in the signed-in workspace.",
+        "parameters": [
+          {"name": "receiptId", "in": "query", "required": true, "schema": {"type": "string", "format": "uuid"}},
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {"type": "string", "format": "uuid"}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/IntakeStationJobs"}}}
+          },
+          "default": {
+            "description": "Application error",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          }
+        }
+      }
+    },
+    "/api/v1/intake-stations/{stationId}/jobs": {
+      "get": {
+        "operationId": "listIntakeStationJobs",
+        "description": "Read the selected stationâ€™s jobs and reconcile expired dispatches. Without a receipt filter, held labels appear first.",
+        "parameters": [
+          {"name": "X-BrickVault-Scale-Diagnostics", "in": "header", "schema": {"type": "string", "const": "1"}},
+          {
+            "name": "receiptId",
+            "in": "query",
+            "required": false,
+            "schema": {"type": "string", "format": "uuid"}
+          },
+          {"name": "stationId", "in": "path", "required": true, "schema": {"type": "string", "format": "uuid"}},
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {"type": "string", "format": "uuid"}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/IntakeStationJobs"}}}
+          },
+          "default": {
+            "description": "Application error",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          }
+        }
+      },
+      "post": {
+        "operationId": "queueIntakeStationJob",
+        "description": "Request a typed job for the exact station. Use the same command ID to retry. A queued minifigure label is held until explicitly released, and a replacement requires a settled prior attempt.",
+        "parameters": [
+          {"name": "X-BrickVault-Scale-Diagnostics", "in": "header", "schema": {"type": "string", "const": "1"}},
+          {"name": "stationId", "in": "path", "required": true, "schema": {"type": "string", "format": "uuid"}},
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {"type": "string", "format": "uuid"}
+          },
+          {"name": "X-CSRF-Token", "in": "header", "required": true, "schema": {"type": "string"}}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {"$ref": "#/components/schemas/IntakeStationDeviceJob"},
+                  {"$ref": "#/components/schemas/IntakeStationSampleJob"},
+                  {"$ref": "#/components/schemas/IntakeStationLabelJob"}
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/IntakeStationJob"}}}
+          },
+          "default": {
+            "description": "Application error",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          }
+        }
+      }
+    },
+    "/api/v1/intake-stations/{stationId}/jobs/{jobId}": {
+      "get": {
+        "operationId": "readIntakeStationJob",
+        "description": "Read the selected job and its recorded evidence.",
+        "parameters": [
+          {"name": "X-BrickVault-Scale-Diagnostics", "in": "header", "schema": {"type": "string", "const": "1"}},
+          {"name": "stationId", "in": "path", "required": true, "schema": {"type": "string", "format": "uuid"}},
+          {"name": "jobId", "in": "path", "required": true, "schema": {"type": "string", "format": "uuid"}},
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {"type": "string", "format": "uuid"}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/IntakeStationJob"}}}
+          },
+          "default": {
+            "description": "Application error",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          }
+        }
+      }
+    },
+    "/api/v1/intake-stations/{stationId}/jobs/{jobId}/release": {
+      "post": {
+        "operationId": "releaseHeldIntakeLabel",
+        "description": "Attest that the selected station has the matching label media loaded and release one held label. Retrying the same job cannot create another copy.",
+        "parameters": [
+          {"name": "stationId", "in": "path", "required": true, "schema": {"type": "string", "format": "uuid"}},
+          {"name": "jobId", "in": "path", "required": true, "schema": {"type": "string", "format": "uuid"}},
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {"type": "string", "format": "uuid"}
+          },
+          {"name": "X-CSRF-Token", "in": "header", "required": true, "schema": {"type": "string"}}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/IntakeStationRelease"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/IntakeStationJob"}}}
+          },
+          "default": {
+            "description": "Application error",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          }
+        }
+      }
+    },
+    "/api/v1/intake-stations/{stationId}/jobs/{jobId}/cancel": {
+      "post": {
+        "operationId": "cancelUnclaimedIntakeLabel",
+        "description": "Cancel a held or unclaimed label. A claimed label requires reconciliation.",
+        "parameters": [
+          {"name": "stationId", "in": "path", "required": true, "schema": {"type": "string", "format": "uuid"}},
+          {"name": "jobId", "in": "path", "required": true, "schema": {"type": "string", "format": "uuid"}},
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {"type": "string", "format": "uuid"}
+          },
+          {"name": "X-CSRF-Token", "in": "header", "required": true, "schema": {"type": "string"}}
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/IntakeStationJob"}}}
+          },
+          "default": {
+            "description": "Application error",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          }
+        }
+      }
+    },
+    "/api/v1/intake-stations/{stationId}/jobs/{jobId}/review": {
+      "post": {
+        "operationId": "reviewIntakeStationLabel",
+        "description": "Record the operatorâ€™s physical observation after checking paper output and the printer queue. A negative observation requires ensuring the previous attempt can no longer print.",
+        "parameters": [
+          {"name": "stationId", "in": "path", "required": true, "schema": {"type": "string", "format": "uuid"}},
+          {"name": "jobId", "in": "path", "required": true, "schema": {"type": "string", "format": "uuid"}},
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {"type": "string", "format": "uuid"}
+          },
+          {"name": "X-CSRF-Token", "in": "header", "required": true, "schema": {"type": "string"}}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/IntakeStationReview"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/IntakeStationJob"}}}
+          },
+          "default": {
+            "description": "Application error",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          }
+        }
+      }
+    },
+    "/api/v1/intake-station-agent/pair": {
+      "post": {
+        "operationId": "pairIntakeStationAgent",
+        "description": "Exchange the ownerâ€™s unused code for a station-only credential over the private HTTPS gateway.",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/IntakeStationPair"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/IntakeStationPairing"}}}
+          },
+          "default": {
+            "description": "Application error",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          }
+        }
+      }
+    },
+    "/api/v1/intake-station-agent/poll": {
+      "post": {
+        "operationId": "pollIntakeStationAgent",
+        "description": "Report available devices and claim at most one job. A committed dispatch is never returned again. Respect its execute-before time for physical actions.",
+        "security": [{"stationBearer": []}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/IntakeStationPoll"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["job"],
+                  "properties": {"job": {"anyOf": [{"$ref": "#/components/schemas/IntakeStationDispatch"}, {"type": "null"}]}}
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          }
+        }
+      }
+    },
+    "/api/v1/intake-station-agent/jobs/{jobId}/result": {
+      "post": {
+        "operationId": "settleIntakeStationAgentJob",
+        "description": "Submit fresh device evidence or a classified failure for a previously claimed job. Resend identical result data if its acknowledgement is lost.",
+        "parameters": [
+          {"name": "jobId", "in": "path", "required": true, "schema": {"type": "string", "format": "uuid"}},
+          {
+            "name": "X-BrickVault-Scale-Failure",
+            "in": "header",
+            "description": "Optional diagnostics for a failed tare or sample. Send failed_before_effect with null evidence.",
+            "schema": {"type": "string", "enum": ["no_reports", "unusable_reports", "unstable_readings"]}
+          }
+        ],
+        "security": [{"stationBearer": []}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/IntakeStationResult"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["jobId", "state"],
+                  "properties": {
+                    "jobId": {"type": "string", "format": "uuid"},
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "queued",
+                        "dispatched",
+                        "succeeded",
+                        "failed_before_effect",
+                        "uncertain",
+                        "submitted",
+                        "confirmed_printed",
+                        "confirmed_not_printed",
+                        "cancelled"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          }
+        }
+      }
     }
   },
   "components": {
     "schemas": {
+      "BinLockSnapshot": {
+        "type":"object","additionalProperties":false,"required":["policy","locks"],
+        "properties":{
+          "policy":{"$ref":"#/components/schemas/BinLockPolicy"},
+          "locks":{"type":"array","items":{"$ref":"#/components/schemas/BinLockRow"}}
+        }
+      },
+      "BinLockPolicy": {
+        "type":"object","additionalProperties":false,"required":["version","enabled","commandId"],
+        "properties":{
+          "version":{"type":"integer","minimum":0,"maximum":2147483647},
+          "enabled":{"type":"boolean"},
+          "commandId":{"type":["string","null"],"format":"uuid"}
+        },
+        "if":{"properties":{"version":{"const":0}}},
+        "then":{"properties":{"commandId":{"type":"null"},"enabled":{"const":true}}},
+        "else":{"properties":{"commandId":{"type":"string"}}}
+      },
+      "BinLockPart": {
+        "type":"object","additionalProperties":false,"required":["catalogId","source","itemNumber","variant","colorId"],
+        "properties":{
+          "catalogId":{"type":"string","format":"uuid"},
+          "source":{"type":"string","minLength":1,"maxLength":80},
+          "itemNumber":{"type":"string","minLength":1,"maxLength":64},
+          "variant":{"type":["string","null"],"maxLength":64},
+          "colorId":{"type":"integer","minimum":0,"maximum":2147483647}
+        }
+      },
+      "BinLockRow": {
+        "type":"object","additionalProperties":false,"required":["locationId","version","commandId","part"],
+        "properties":{
+          "locationId":{"type":"string","format":"uuid"},
+          "version":{"type":"integer","minimum":1,"maximum":2147483647},
+          "commandId":{"type":"string","format":"uuid"},
+          "part":{"anyOf":[{"$ref":"#/components/schemas/BinLockPart"},{"type":"null"}]}
+        }
+      },
+      "BinLockPolicyCommand": {
+        "type":"object","additionalProperties":false,"required":["commandId","expectedVersion","enabled"],
+        "properties":{
+          "commandId":{"type":"string","format":"uuid"},
+          "expectedVersion":{"type":"integer","minimum":0,"maximum":2147483646},
+          "enabled":{"type":"boolean"}
+        }
+      },
+      "BinLockCommand": {
+        "type":"object","additionalProperties":false,"required":["commandId","expectedVersion","locationId","catalogId","catalogRevision"],
+        "properties":{
+          "commandId":{"type":"string","format":"uuid"},
+          "expectedVersion":{"type":"integer","minimum":0,"maximum":2147483646},
+          "locationId":{"type":"string","format":"uuid"},
+          "catalogId":{"type":["string","null"],"format":"uuid"},
+          "catalogRevision":{"type":["integer","null"],"minimum":1,"maximum":2147483647}
+        },
+        "if":{"properties":{"catalogId":{"type":"null"}}},
+        "then":{"properties":{"catalogRevision":{"type":"null"}}},
+        "else":{"properties":{"catalogRevision":{"type":"integer"}}}
+      },
+      "AddPartBinLock": {
+        "type":"object","additionalProperties":false,"required":["expectedVersion"],
+        "properties":{"expectedVersion":{"type":"integer","minimum":0,"maximum":2147483646}}
+      },
+      "StockNotes": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["grade","buyerNote","privateNote"],
+        "properties": {
+          "grade": {"anyOf":[{"type":"string","enum":["New: Never Assembled","New: Assembled","Used: Excellent","Used: Good","Used: Fair","Used: Poor"]},{"type":"null"}]},
+          "buyerNote": {"type":"string","maxLength":512},
+          "privateNote": {"type":"string","maxLength":512}
+        }
+      },
+      "PieceCheck": {
+        "type": "object", "additionalProperties": false,
+        "required": ["catalogId","catalogRevision","required","present","missing","damaged","wrong","alternateId","alternateRevision"],
+        "properties": {
+          "catalogId": {"type":"string","format":"uuid"},
+          "catalogRevision": {"type":"integer","minimum":1},
+          "required": {"type":"integer","minimum":1,"maximum":100},
+          "present": {"type":"integer","minimum":0,"maximum":100},
+          "missing": {"type":"integer","minimum":0,"maximum":100},
+          "damaged": {"type":"integer","minimum":0,"maximum":100},
+          "wrong": {"type":"integer","minimum":0,"maximum":100},
+          "alternateId": {"anyOf":[{"type":"string","format":"uuid"},{"type":"null"}]},
+          "alternateRevision": {"anyOf":[{"type":"integer","minimum":1},{"type":"null"}]}
+        }
+      },
+      "FigureBagCommand": {
+        "type": "object", "additionalProperties": false,
+        "required": ["commandId","purchaseId","expectedRevision","catalogId","catalogRevision","itemCostMinor","holdingLocation","inspection","confirmed"],
+        "properties": {
+          "commandId": {"type":"string","format":"uuid"},
+          "purchaseId": {"type":"string","format":"uuid"},
+          "expectedRevision": {"type":"integer","minimum":1},
+          "catalogId": {"type":"string","format":"uuid"},
+          "catalogRevision": {"type":"integer","minimum":1},
+          "itemCostMinor": {"anyOf":[{"type":"integer","minimum":0,"maximum":100000000},{"type":"null"}]},
+          "amountScaleVersion": {"type":"integer","const":1},
+          "stockNotes": {"$ref":"#/components/schemas/StockNotes"},
+          "intakeConfirmation": {"$ref":"#/components/schemas/IntakeDeliveryConfirmation"},
+          "holdingLocation": {"anyOf":[{"type":"string","minLength":1,"maxLength":80},{"type":"null"}]},
+          "inspection": {"type":"array","items":{"$ref":"#/components/schemas/PieceCheck"},"minItems":1,"maxItems":64},
+          "confirmed": {"type":"boolean","const":true}
+        }
+      },
+      "FigureDonor": {
+        "type": "object", "additionalProperties": false,
+        "required": ["positionId","purchaseId","expectedRevision","confirmedLocationCode","quantity"],
+        "properties": {
+          "positionId": {"type":"string","format":"uuid"},
+          "purchaseId": {"type":"string","format":"uuid"},
+          "expectedRevision": {"type":"integer","minimum":1},
+          "confirmedLocationCode": {"type":"string","minLength":1,"maxLength":48},
+          "quantity": {"type":"integer","minimum":1,"maximum":100}
+        }
+      },
+      "FigureReplacement": {
+        "type": "object", "additionalProperties": false,
+        "required": ["catalogId","catalogRevision","untracked","found","sources"],
+        "properties": {
+          "catalogId": {"type":"string","format":"uuid"},
+          "catalogRevision": {"type":"integer","minimum":1},
+          "untracked": {"type":"integer","minimum":0,"maximum":100},
+          "found": {"type":"integer","minimum":0,"maximum":100},
+          "sources": {"type":"array","items":{"$ref":"#/components/schemas/FigureDonor"},"maxItems":100}
+        }
+      },
+      "FigureRepairCommand": {
+        "type": "object", "additionalProperties": false,
+        "required": ["commandId","purchaseId","expectedRevision","catalogId","catalogRevision","deliveryId","locationId","confirmedLocationCode","verified","replacements"],
+        "properties": {
+          "commandId": {"type":"string","format":"uuid"},
+          "purchaseId": {"type":"string","format":"uuid"},
+          "expectedRevision": {"type":"integer","minimum":1},
+          "catalogId": {"type":"string","format":"uuid"},
+          "catalogRevision": {"type":"integer","minimum":1},
+          "deliveryId": {"type":"string","format":"uuid"},
+          "locationId": {"type":"string","format":"uuid"},
+          "confirmedLocationCode": {"type":"string","minLength":1,"maxLength":48},
+          "verified": {"type":"boolean"},
+          "replacements": {"type":"array","items":{"$ref":"#/components/schemas/FigureReplacement"},"minItems":1,"maxItems":64}
+        }
+      },
+      "FigureResult": {
+        "type": "object", "additionalProperties": false,
+        "required": ["commandId","correlationId","deliveryId","reference","outputDeliveryId","placementId","itemCostMinor"],
+        "properties": {
+          "commandId": {"type":"string","format":"uuid"},
+          "correlationId": {"type":"string","format":"uuid"},
+          "deliveryId": {"type":"string","format":"uuid"},
+          "reference": {"type":"string"},
+          "outputDeliveryId": {"anyOf":[{"type":"string","format":"uuid"},{"type":"null"}]},
+          "placementId": {"anyOf":[{"type":"string","format":"uuid"},{"type":"null"}]},
+          "itemCostMinor": {"anyOf":[{"type":"integer","minimum":0,"maximum":100000000},{"type":"null"}]}
+        }
+      },
+      "InspectedPiece": {
+        "type": "object", "additionalProperties": false,
+        "required": ["check","part","alternate"],
+        "properties": {
+          "check": {"$ref":"#/components/schemas/PieceCheck"},
+          "part": {"$ref":"#/components/schemas/CatalogRow"},
+          "alternate": {"anyOf":[{"$ref":"#/components/schemas/CatalogRow"},{"type":"null"}]}
+        }
+      },
+      "FinishedFigure": {
+        "type": "object", "additionalProperties": false,
+        "required": ["commandId","deliveryId","placementId","locationCode","itemCostMinor","completedAt","replacements"],
+        "properties": {
+          "commandId": {"type":"string","format":"uuid"},
+          "deliveryId": {"type":"string","format":"uuid"},
+          "placementId": {"type":"string","format":"uuid"},
+          "locationCode": {"type":"string"},
+          "itemCostMinor": {"anyOf":[{"type":"integer","minimum":0,"maximum":100000000},{"type":"null"}]},
+          "completedAt": {"type":"string","format":"date-time"},
+          "replacements": {"type":"array","items":{"$ref":"#/components/schemas/FigureReplacement"},"maxItems":64}
+        }
+      },
+      "FigureBag": {
+        "type": "object", "additionalProperties": false,
+        "required": ["deliveryId","commandId","reference","purchaseId","purchaseRevision","purchaseReference","currency","itemCostMinor","holdingLocation","receivedAt","figure","inspection","stockNotes","completed"],
+        "properties": {
+          "deliveryId": {"type":"string","format":"uuid"},
+          "commandId": {"type":"string","format":"uuid"},
+          "reference": {"type":"string"},
+          "purchaseId": {"type":"string","format":"uuid"},
+          "purchaseRevision": {"type":"integer","minimum":1},
+          "purchaseReference": {"type":"string"},
+          "currency": {"type":"string"},
+          "itemCostMinor": {"anyOf":[{"type":"integer","minimum":0,"maximum":100000000},{"type":"null"}]},
+          "holdingLocation": {"anyOf":[{"type":"string"},{"type":"null"}]},
+          "receivedAt": {"type":"string","format":"date-time"},
+          "figure": {"$ref":"#/components/schemas/CatalogRow"},
+          "inspection": {"type":"array","items":{"$ref":"#/components/schemas/InspectedPiece"},"minItems":1,"maxItems":64},
+          "stockNotes": {"anyOf":[{"$ref":"#/components/schemas/StockNotes"},{"type":"null"}]},
+          "completed": {"anyOf":[{"$ref":"#/components/schemas/FinishedFigure"},{"type":"null"}]}
+        }
+      },
+      "FigureSource": {
+        "type": "object", "additionalProperties": false,
+        "required": ["positionId","catalogId","catalogRevision","purchaseId","purchaseRevision","purchaseReference","reference","currency","locationCode","freeQuantity"],
+        "properties": {
+          "positionId": {"type":"string","format":"uuid"},
+          "catalogId": {"type":"string","format":"uuid"},
+          "catalogRevision": {"type":"integer","minimum":1},
+          "purchaseId": {"type":"string","format":"uuid"},
+          "purchaseRevision": {"type":"integer","minimum":1},
+          "purchaseReference": {"type":"string"},
+          "reference": {"type":"string"},
+          "currency": {"type":"string"},
+          "locationCode": {"type":"string"},
+          "freeQuantity": {"type":"integer","minimum":1}
+        }
+      },
+      "FigureBoard": {
+        "type": "object", "additionalProperties": false,
+        "required": ["bags","sources"],
+        "properties": {
+          "bags": {"type":"array","items":{"$ref":"#/components/schemas/FigureBag"}},
+          "sources": {"type":"array","items":{"$ref":"#/components/schemas/FigureSource"}}
+        }
+      },
+      "AddPartCommand": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "commandId",
+          "purchaseId",
+          "expectedRevision",
+          "catalogId",
+          "catalogRevision",
+          "locationId",
+          "confirmedLocationCode",
+          "quantity",
+          "itemCostMinor"
+        ],
+        "properties": {
+          "stockNotes": {"$ref":"#/components/schemas/StockNotes"},
+          "commandId": {"type":"string","format":"uuid"},
+          "purchaseId": {"type":"string","format":"uuid"},
+          "expectedRevision": {"type":"integer","minimum":1},
+          "catalogId": {"type":"string","format":"uuid"},
+          "catalogRevision": {"type":"integer","minimum":1},
+          "locationId": {"type":"string","format":"uuid"},
+          "confirmedLocationCode": {"type":"string","minLength":1,"maxLength":48},
+          "quantity": {"type":"integer","minimum":1,"maximum":1000000},
+          "itemCostMinor": {"anyOf":[{"type":"integer","minimum":0,"maximum":100000000},{"type":"null"}]},
+          "reference": {"anyOf":[{"type":"string","minLength":1,"maxLength":64},{"type":"null"}]},
+          "amountScaleVersion": {"description":"Include version 1 with a documented item cost in the purchase currency's minor units.","anyOf":[{"type":"integer","const":1},{"type":"null"}]},
+          "setContents": {"anyOf":[{"$ref":"#/components/schemas/SetContents"},{"type":"null"}]},
+          "intakeConfirmation": {"anyOf":[{"$ref":"#/components/schemas/IntakeDeliveryConfirmation"},{"type":"null"}]},
+          "intakeLabel": {"anyOf":[{"$ref":"#/components/schemas/IntakeLabelIntent"},{"type":"null"}]},
+          "inspection": {"type":"array","items":{"$ref":"#/components/schemas/PieceCheck"},"minItems":1,"maxItems":64},
+          "lockBin": {"description":"Lock this bin to the selected part and color in the same transaction as the delivery and placement.","anyOf":[{"$ref":"#/components/schemas/AddPartBinLock"},{"type":"null"}]},
+          "draftPrice": {"anyOf":[{"$ref":"#/components/schemas/AddPartDraftPrice"},{"type":"null"}]}
+        }
+      },
+      "AddPartDraftPrice": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["unitPriceMinor","currency"],
+        "properties": {
+          "unitPriceMinor": {"type":"integer","minimum":1,"maximum":100000000},
+          "currency": {"type":"string","pattern":"^[A-Z]{3}$"}
+        }
+      },
+      "AddPartReceipt": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["commandId","correlationId","purchaseId","purchaseRevision","deliveryId","placementId","offerId"],
+        "properties": {
+          "commandId": {"type":"string","format":"uuid"},
+          "correlationId": {"type":"string","format":"uuid"},
+          "purchaseId": {"type":"string","format":"uuid"},
+          "purchaseRevision": {"type":"integer","minimum":1},
+          "deliveryId": {"type":"string","format":"uuid"},
+          "placementId": {"type":"string","format":"uuid"},
+          "offerId": {"anyOf":[{"type":"string","format":"uuid"},{"type":"null"}]}
+        }
+      },
+      "AddPartBinSuggestions": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["asOf","bins"],
+        "properties": {
+          "asOf": {"type":"string","format":"date-time"},
+          "bins": {"type":"array","items":{"$ref":"#/components/schemas/AddPartBinSuggestion"},"maxItems":25}
+        }
+      },
+      "AddPartBinSuggestion": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["location","matchingQuantity","physicalQuantity","pieceLimit","remainingQuantity"],
+        "properties": {
+          "location": {"$ref":"#/components/schemas/LocationRow"},
+          "matchingQuantity": {"type":"integer","minimum":0},
+          "physicalQuantity": {"type":"integer","minimum":0},
+          "pieceLimit": {"anyOf":[{"type":"integer","minimum":1},{"type":"null"}]},
+          "remainingQuantity": {"anyOf":[{"type":"integer","minimum":0},{"type":"null"}]}
+        }
+      },
+      "AddPartPriceGuide": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["asOf","rule","observation","recommendation","reason"],
+        "properties": {
+          "asOf": {"type":"string","format":"date-time"},
+          "rule": {"anyOf":[{"$ref":"#/components/schemas/PricingRule"},{"type":"null"}]},
+          "observation": {"anyOf":[{"$ref":"#/components/schemas/PricingGuideAttempt"},{"type":"null"}]},
+          "recommendation": {"anyOf":[{"$ref":"#/components/schemas/PricingRecommendation"},{"type":"null"}]},
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "rule_required",
+                  "guide_identity_unverified",
+                  "guide_does_not_match_set_contents",
+                  "guide_unavailable",
+                  "guide_expired",
+                  "recommendation_out_of_range"
+                ]
+              },
+              {"type":"null"}
+            ]
+          }
+        }
+      },
       "FinancialInvoiceClosureCommand": {
         "type": "object",
         "properties": {
@@ -10617,6 +11856,7 @@
           "evidenceToken"
         ],
         "properties": {
+          "buyerDescription": {"type":"string","minLength":1,"maxLength":540},
           "id": {
             "type": "string",
             "format": "uuid"
@@ -11425,6 +12665,76 @@
         },
         "additionalProperties": false
       },
+      "CatalogVisualColors": {
+        "type": "object",
+        "properties": {
+          "colors": {"type": "array", "items": {"$ref": "#/components/schemas/CatalogVisualColor"}}
+        },
+        "required": ["colors"],
+        "additionalProperties": false
+      },
+      "CatalogVisualColor": {
+        "type": "object",
+        "properties": {
+          "catalogSource": {"type": "string", "minLength": 1, "maxLength": 80},
+          "colorId": {"type": "integer", "minimum": 0, "maximum": 2147483647},
+          "version": {"type": "integer", "minimum": 1, "maximum": 2147483647},
+          "name": {"type": ["string", "null"], "minLength": 1, "maxLength": 80, "pattern": "^(?!\\s)(?!.*\\s$)[^\\u0000-\\u001f\\u007f-\\u009f]+$"},
+          "rgb": {"type": ["string", "null"], "pattern": "^#[0-9A-F]{6}$"},
+          "source": {"type": "string", "minLength": 1, "maxLength": 80, "pattern": "^(?!\\s)(?!.*\\s$)[^\\u0000-\\u001f\\u007f-\\u009f]+$"},
+          "license": {"type": "string", "enum": ["operator-owned", "permitted"]},
+          "commandId": {"type": "string", "format": "uuid"}
+        },
+        "required": ["catalogSource", "colorId", "version", "name", "rgb", "source", "license", "commandId"],
+        "if": { "properties": { "name": { "type": "null" } } },
+        "then": { "properties": { "rgb": { "type": "null" } } },
+        "additionalProperties": false
+      },
+      "CatalogVisualImage": {
+        "type": "object",
+        "properties": {
+          "catalogId": {"type": "string", "format": "uuid"},
+          "catalogRevision": {"type": "integer", "minimum": 1, "maximum": 2147483647},
+          "version": {"type": "integer", "minimum": 0, "maximum": 2147483647},
+          "pixels": {"type": ["string", "null"], "minLength": 102400, "maxLength": 102400, "pattern": "^[A-Za-z0-9+/]+$", "description": "Base64 of 160 x 160 row-major RGB pixels, three bytes per pixel. Null clears the image for this revision."},
+          "source": {"type": ["string", "null"], "minLength": 1, "maxLength": 80, "pattern": "^(?!\\s)(?!.*\\s$)[^\\u0000-\\u001f\\u007f-\\u009f]+$"},
+          "license": {"type": ["string", "null"], "enum": ["operator-owned", "permitted", null]},
+          "commandId": {"type": ["string", "null"], "format": "uuid"}
+        },
+        "required": ["catalogId", "catalogRevision", "version", "pixels", "source", "license", "commandId"],
+        "additionalProperties": false
+      },
+      "CatalogVisualColorCommand": {
+        "type": "object",
+        "properties": {
+          "commandId": {"type": "string", "format": "uuid"},
+          "catalogId": {"type": "string", "format": "uuid"},
+          "catalogRevision": {"type": "integer", "minimum": 1, "maximum": 2147483647},
+          "expectedVersion": {"type": "integer", "minimum": 0, "maximum": 2147483646},
+          "source": {"type": "string", "minLength": 1, "maxLength": 80, "pattern": "^(?!\\s)(?!.*\\s$)[^\\u0000-\\u001f\\u007f-\\u009f]+$"},
+          "license": {"type": "string", "enum": ["operator-owned", "permitted"]},
+          "name": {"type": ["string", "null"], "minLength": 1, "maxLength": 80, "pattern": "^(?!\\s)(?!.*\\s$)[^\\u0000-\\u001f\\u007f-\\u009f]+$"},
+          "rgb": {"type": ["string", "null"], "pattern": "^#[0-9A-F]{6}$"}
+        },
+        "required": ["commandId", "catalogId", "catalogRevision", "expectedVersion", "source", "license", "name", "rgb"],
+        "if": { "properties": { "name": { "type": "null" } } },
+        "then": { "properties": { "rgb": { "type": "null" } } },
+        "additionalProperties": false
+      },
+      "CatalogVisualImageCommand": {
+        "type": "object",
+        "properties": {
+          "commandId": {"type": "string", "format": "uuid"},
+          "catalogId": {"type": "string", "format": "uuid"},
+          "catalogRevision": {"type": "integer", "minimum": 1, "maximum": 2147483647},
+          "expectedVersion": {"type": "integer", "minimum": 0, "maximum": 2147483646},
+          "source": {"type": "string", "minLength": 1, "maxLength": 80, "pattern": "^(?!\\s)(?!.*\\s$)[^\\u0000-\\u001f\\u007f-\\u009f]+$"},
+          "license": {"type": "string", "enum": ["operator-owned", "permitted"]},
+          "pixels": {"type": ["string", "null"], "minLength": 102400, "maxLength": 102400, "pattern": "^[A-Za-z0-9+/]+$", "description": "Base64 of 160 x 160 row-major RGB pixels, three bytes per pixel. Null clears the image for this revision."}
+        },
+        "required": ["commandId", "catalogId", "catalogRevision", "expectedVersion", "source", "license", "pixels"],
+        "additionalProperties": false
+      },
       "CatalogCommand": {
         "type": "object",
         "properties": {
@@ -11964,6 +13274,8 @@
               "stock-loss-recovery",
               "part-out",
               "part-out-output",
+              "figure-input",
+              "figure-repair",
               "location-label",
               "location-archive",
               "location-capacity",
@@ -12158,6 +13470,520 @@
         ],
         "additionalProperties": false
       },
+      "IntakeCameraConfirmation": {
+        "type": "object",
+        "properties": {
+          "stationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "jobId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "candidateIndex": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 11
+          }
+        },
+        "required": [
+          "stationId",
+          "jobId",
+          "candidateIndex"
+        ],
+        "additionalProperties": false
+      },
+      "IntakeScaleConfirmation": {
+        "type": "object",
+        "properties": {
+          "stationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "tareJobId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sampleJobId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "weightId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "stationId",
+          "tareJobId",
+          "sampleJobId",
+          "weightId"
+        ],
+        "additionalProperties": false
+      },
+      "IntakeDeliveryConfirmation": {
+        "type": "object",
+        "properties": {
+          "draftId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "catalogId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "catalogRevision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "camera": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/IntakeCameraConfirmation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "scale": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/IntakeScaleConfirmation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "draftId",
+          "catalogId",
+          "catalogRevision"
+        ],
+        "additionalProperties": false
+      },
+      "IntakeLabelIntent": {
+        "type": "object",
+        "properties": {
+          "catalogId": { "type": "string", "format": "uuid" },
+          "catalogRevision": { "type": "integer", "minimum": 1 },
+          "stationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "direct",
+              "queued"
+            ]
+          },
+          "confirmedMedia": {
+            "oneOf": [
+              {
+                "const": "2.25x1.25-inch"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "labelNotes": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "labelPrice": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 1000000
+          },
+          "labelCurrency": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[A-Z]{3}$"
+          }
+        },
+        "required": [
+          "catalogId",
+          "catalogRevision",
+          "stationId",
+          "mode"
+        ],
+        "additionalProperties": false
+      },
+      "IntakeLabelResume": {
+        "type": "object",
+        "properties": {
+          "confirmedMedia": {
+            "oneOf": [
+              {
+                "const": "2.25x1.25-inch"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "IntakeLabelReassignment": {
+        "type": "object",
+        "properties": {
+          "expectedJobId": { "type": "string", "format": "uuid" },
+          "stationId": { "type": "string", "format": "uuid" },
+          "confirmedNoSubmission": { "const": true }
+        },
+        "required": ["expectedJobId", "stationId", "confirmedNoSubmission"],
+        "additionalProperties": false
+      },
+      "IntakeLabelReadback": {
+        "type": "object",
+        "properties": {
+          "jobId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "replacesJobId": { "type": ["string", "null"], "format": "uuid" },
+          "stationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "direct",
+              "queued"
+            ]
+          },
+          "labelNotes": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "labelPrice": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 1000000
+          },
+          "labelCurrency": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[A-Z]{3}$"
+          }
+        },
+        "required": [
+          "jobId",
+          "replacesJobId",
+          "stationId",
+          "mode",
+          "labelNotes",
+          "labelPrice",
+          "labelCurrency"
+        ],
+        "additionalProperties": false
+      },
+      "IntakeWeightCommand": {
+        "type": "object",
+        "properties": {
+          "commandId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "expectedRevision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "catalogId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "catalogRevision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "gramsPerPiece": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "exclusiveMaximum": 1000000
+          },
+          "source": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
+          }
+        },
+        "required": [
+          "commandId",
+          "expectedRevision",
+          "catalogId",
+          "catalogRevision",
+          "gramsPerPiece",
+          "source"
+        ],
+        "additionalProperties": false
+      },
+      "IntakeUnitWeight": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "catalogId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "catalogRevision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "gramsPerPiece": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "exclusiveMaximum": 1000000
+          },
+          "source": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
+          },
+          "recordedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "catalogId",
+          "catalogRevision",
+          "version",
+          "gramsPerPiece",
+          "source",
+          "recordedAt"
+        ],
+        "additionalProperties": false
+      },
+      "IntakeWeightReadback": {
+        "type": "object",
+        "properties": {
+          "catalogId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "catalogRevision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "weight": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/IntakeUnitWeight"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "catalogId",
+          "catalogRevision",
+          "weight"
+        ],
+        "additionalProperties": false
+      },
+      "IntakeWeightReceipt": {
+        "type": "object",
+        "properties": {
+          "commandId": { "type": "string", "format": "uuid" },
+          "entityId": { "type": "string", "format": "uuid" },
+          "kind": { "const": "intake-unit-weight" },
+          "revision": { "type": "integer", "minimum": 1 },
+          "correlationId": { "type": "string", "format": "uuid" }
+        },
+        "required": ["commandId", "entityId", "kind", "revision", "correlationId"],
+        "additionalProperties": false
+      },
+      "IntakeCameraReadback": {
+        "type": "object",
+        "properties": {
+          "stationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "jobId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "capturedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "itemType": {
+            "type": "string",
+            "enum": [
+              "part",
+              "minifig",
+              "set"
+            ]
+          },
+          "itemNumber": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
+          },
+          "colorName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "suggestedColors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "confirmedColorId": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          }
+        },
+        "required": [
+          "stationId",
+          "jobId",
+          "capturedAt",
+          "itemType",
+          "itemNumber",
+          "name",
+          "colorName",
+          "suggestedColors",
+          "confirmedColorId"
+        ],
+        "additionalProperties": false
+      },
+      "IntakeScaleReadback": {
+        "type": "object",
+        "properties": {
+          "stationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "tareJobId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sampleJobId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "taredAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "sampledAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "netGrams": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "exclusiveMaximum": 1000000
+          },
+          "unitWeight": {
+            "$ref": "#/components/schemas/IntakeUnitWeight"
+          },
+          "confirmedQuantity": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000000
+          }
+        },
+        "required": [
+          "stationId",
+          "tareJobId",
+          "sampleJobId",
+          "taredAt",
+          "sampledAt",
+          "netGrams",
+          "unitWeight",
+          "confirmedQuantity"
+        ],
+        "additionalProperties": false
+      },
+      "IntakeReceiptReadback": {
+        "type": "object",
+        "properties": {
+          "deliveryId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "camera": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/IntakeCameraReadback"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "scale": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/IntakeScaleReadback"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "labelIntent": {
+            "oneOf": [
+              { "$ref": "#/components/schemas/IntakeLabelReadback" },
+              { "type": "null" }
+            ]
+          }
+        },
+        "required": [
+          "deliveryId",
+          "camera",
+          "scale",
+          "labelIntent"
+        ],
+        "additionalProperties": false
+      },
       "DeliveryCommand": {
         "type": "object",
         "properties": {
@@ -12201,6 +14027,12 @@
           },
           "setContents": {
             "$ref": "#/components/schemas/SetContents"
+          },
+          "intakeConfirmation": {
+            "$ref": "#/components/schemas/IntakeDeliveryConfirmation"
+          },
+          "intakeLabel": {
+            "$ref": "#/components/schemas/IntakeLabelIntent"
           },
           "amountScaleVersion": {
             "const": 1,
@@ -12415,6 +14247,7 @@
       "DeliveryRow": {
         "type": "object",
         "properties": {
+          "stockNotes": {"$ref":"#/components/schemas/StockNotes"},
           "id": {
             "type": "string",
             "format": "uuid"
@@ -12492,6 +14325,7 @@
       "OfferRow": {
         "type": "object",
         "properties": {
+          "buyerDescription": {"type":"string","minLength":1,"maxLength":540},
           "id": {
             "type": "string",
             "format": "uuid"
@@ -13266,6 +15100,7 @@
       "CurrentOfferRow": {
         "type": "object",
         "properties": {
+          "buyerDescription": {"type":"string","minLength":1,"maxLength":540},
           "id": {
             "type": "string",
             "format": "uuid"
@@ -13513,6 +15348,7 @@
       "StockPositionLayer": {
         "type": "object",
         "properties": {
+          "stockNotes": {"$ref":"#/components/schemas/StockNotes"},
           "placementId": {
             "type": "string",
             "format": "uuid"
@@ -15373,6 +17209,7 @@
       "LossOfferRow": {
         "type": "object",
         "properties": {
+          "buyerDescription": {"type":"string","minLength":1,"maxLength":540},
           "id": {
             "type": "string",
             "format": "uuid"
@@ -15445,6 +17282,8 @@
       "LossDeliveryRow": {
         "type": "object",
         "properties": {
+          "awaitingParts": {"type":"boolean"},
+          "stockNotes": {"$ref":"#/components/schemas/StockNotes"},
           "fulfillment": {
             "$ref": "#/components/schemas/FulfilledLayer"
           },
@@ -15697,6 +17536,7 @@
               "stock-loss-recovery",
               "part-out",
               "part-out-output",
+              "figure-input",
               "set-inspection",
               "fulfillment-pick",
               "fulfillment-handoff",
@@ -15923,7 +17763,7 @@
               "null"
             ],
             "maxLength": 85,
-            "pattern": "^[0-9a-f]{32}\\.(putaway|transfer-in|transfer-out|count|hold|hold-release|stock-loss|offer-backing|quarantine|quarantine-release|offer-withdrawal|shortage-closure|stock-loss-recovery|part-out|part-out-output|set-inspection|fulfillment-pick|fulfillment-handoff|fulfillment-return|fulfillment-recover|fulfillment-inspect)\\.[0-9a-f]{32}$"
+            "pattern": "^[0-9a-f]{32}\\.(putaway|transfer-in|transfer-out|count|hold|hold-release|stock-loss|offer-backing|quarantine|quarantine-release|offer-withdrawal|shortage-closure|stock-loss-recovery|part-out|part-out-output|figure-input|set-inspection|fulfillment-pick|fulfillment-handoff|fulfillment-return|fulfillment-recover|fulfillment-inspect)\\.[0-9a-f]{32}$"
           },
           "events": {
             "type": "array",
@@ -20757,6 +22597,7 @@
       "OfferTargetPreview": {
         "type": "object",
         "properties": {
+          "buyerDescription": {"type":"string","minLength":1,"maxLength":540},
           "scope": {
             "type": "string",
             "const": "offer-target-preview"
@@ -22133,6 +23974,7 @@
       "LotOwnershipOffer": {
         "type": "object",
         "properties": {
+          "buyerDescription": {"type":"string","minLength":1,"maxLength":540},
           "id": {
             "type": "string",
             "format": "uuid"
@@ -25230,9 +27072,325 @@
           }
         },
         "additionalProperties": false
+      },
+      "IntakeStation": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "name", "state", "lastSeenAt", "agentVersion", "protocolVersion", "capabilities"],
+        "properties": {
+          "id": {"type": "string", "format": "uuid"},
+          "name": {"type": "string", "minLength": 1, "maxLength": 80},
+          "state": {
+            "type": "string",
+            "enum": ["pairing", "pairing_expired", "offline", "online", "revoked", "recovery_required"]
+          },
+          "lastSeenAt": {"anyOf": [{"type": "string", "format": "date-time"}, {"type": "null"}]},
+          "agentVersion": {"type": ["string", "null"], "minLength": 1, "maxLength": 40},
+          "protocolVersion": {"anyOf": [{"type": "integer", "const": 1}, {"type": "null"}]},
+          "capabilities": {
+            "type": "array",
+            "items": {"type": "string", "enum": ["camera_recognition", "scale_tare", "scale_sample", "minifig_label"]},
+            "maxItems": 4
+          }
+        }
+      },
+      "IntakeStationCreate": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name"],
+        "properties": {"name": {"type": "string", "minLength": 1, "maxLength": 80}}
+      },
+      "IntakeStationEnrollment": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["station", "pairingCode", "expiresAt"],
+        "properties": {
+          "station": {"$ref": "#/components/schemas/IntakeStation"},
+          "pairingCode": {"type": "string", "pattern": "^[A-Za-z0-9_-]{43}$"},
+          "expiresAt": {"type": "string", "format": "date-time"}
+        }
+      },
+      "IntakeStationPair": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["pairingCode", "protocolVersion", "agentVersion"],
+        "properties": {
+          "pairingCode": {"type": "string", "pattern": "^[A-Za-z0-9_-]{43}$"},
+          "protocolVersion": {"type": "integer", "const": 1},
+          "agentVersion": {"type": "string", "minLength": 1, "maxLength": 40}
+        }
+      },
+      "IntakeStationPairing": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["stationId", "workspaceId", "agentToken", "protocolVersion"],
+        "properties": {
+          "stationId": {"type": "string", "format": "uuid"},
+          "workspaceId": {"type": "string", "format": "uuid"},
+          "agentToken": {"type": "string", "pattern": "^[A-Za-z0-9_-]{43}$"},
+          "protocolVersion": {"type": "integer", "const": 1}
+        }
+      },
+      "IntakeStationPoll": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["protocolVersion", "agentVersion", "capabilities"],
+        "properties": {
+          "protocolVersion": {"type": "integer", "const": 1},
+          "agentVersion": {"type": "string", "minLength": 1, "maxLength": 40},
+          "capabilities": {
+            "type": "array",
+            "items": {"type": "string", "enum": ["camera_recognition", "scale_tare", "scale_sample", "minifig_label"]},
+            "maxItems": 4,
+            "uniqueItems": true
+          }
+        }
+      },
+      "IntakeStationDispatch": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "kind", "dispatchToken", "executeBefore", "payload"],
+        "properties": {
+          "id": {"type": "string", "format": "uuid"},
+          "kind": {"type": "string", "enum": ["camera_recognition", "scale_tare", "scale_sample", "minifig_label"]},
+          "dispatchToken": {"type": "string", "pattern": "^[A-Za-z0-9_-]{43}$"},
+          "executeBefore": {"type": "string", "format": "date-time"},
+          "payload": {
+            "oneOf": [
+              {"type": "object", "additionalProperties": false, "required": [], "properties": {}},
+              {"$ref": "#/components/schemas/IntakeStationSamplePayload"},
+              {"$ref": "#/components/schemas/IntakeStationLabelPayload"}
+            ]
+          }
+        }
+      },
+      "IntakeStationLabelPayload": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["receiptId", "itemNumber", "itemName", "condition", "quantity"],
+        "properties": {
+          "receiptId": {"type": "string", "format": "uuid"},
+          "itemNumber": {"type": "string", "minLength": 1, "maxLength": 64},
+          "itemName": {"type": "string", "minLength": 1, "maxLength": 160},
+          "condition": {"type": "string", "enum": ["new", "used", "unknown"]},
+          "quantity": {"type": "integer", "minimum": 1},
+          "notes": {"type": ["string", "null"], "minLength": 1, "maxLength": 80},
+          "price": {"type": ["string", "null"], "description": "Operator-entered retail amount formatted with its recorded currency."}
+        }
+      },
+      "IntakeStationDeviceJob": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["commandId", "kind", "draftId"],
+        "properties": {
+          "commandId": {"type": "string", "format": "uuid"},
+          "kind": {"type": "string", "enum": ["camera_recognition", "scale_tare"]},
+          "draftId": {"type": "string", "format": "uuid"}
+        }
+      },
+      "IntakeStationSamplePayload": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["tareJobId"],
+        "properties": {"tareJobId": {"type": "string", "format": "uuid"}}
+      },
+      "IntakeStationSampleJob": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Capture a fresh sample for this intake draft using the selected stationâ€™s latest successful tare. A valid tare can be reused across drafts for up to ten minutes.",
+        "required": ["commandId", "kind", "draftId"],
+        "properties": {
+          "commandId": {"type": "string", "format": "uuid"},
+          "kind": {"type": "string", "const": "scale_sample"},
+          "draftId": {"type": "string", "format": "uuid"},
+          "tareJobId": {"type": "string", "format": "uuid"}
+        }
+      },
+      "IntakeStationLabelJob": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["commandId", "kind", "receiptId", "mode"],
+        "properties": {
+          "commandId": {"type": "string", "format": "uuid"},
+          "kind": {"type": "string", "enum": ["minifig_label"]},
+          "receiptId": {"type": "string", "format": "uuid"},
+          "mode": {"type": "string", "enum": ["direct", "queued"]},
+          "replacesJobId": {"type": "string", "format": "uuid"},
+          "confirmedMedia": {"type": "string", "const": "2.25x1.25-inch"},
+          "labelNotes": {"type": "string", "minLength": 1, "maxLength": 80},
+          "labelPrice": {"type": "number", "minimum": 0, "maximum": 1000000},
+          "labelCurrency": {"type": "string", "pattern": "^[A-Z]{3}$"}
+        },
+        "if": {"properties": {"mode": {"const": "direct"}}},
+        "then": {"required": ["confirmedMedia"]}
+      },
+      "IntakeStationJobs": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["jobs"],
+        "properties": {"jobs": {"type": "array", "items": {"$ref": "#/components/schemas/IntakeStationJob"}, "maxItems": 100}}
+      },
+      "IntakeStationJob": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "stationId",
+          "kind",
+          "state",
+          "draftId",
+          "receiptId",
+          "mode",
+          "replacesJobId",
+          "createdAt",
+          "releasedAt",
+          "dispatchedAt",
+          "executeBefore",
+          "completedAt",
+          "evidence",
+          "reviewNote",
+          "tareJobId"
+        ],
+        "properties": {
+          "id": {"type": "string", "format": "uuid"},
+          "stationId": {"type": "string", "format": "uuid"},
+          "kind": {"type": "string", "enum": ["camera_recognition", "scale_tare", "scale_sample", "minifig_label"]},
+          "state": {
+            "type": "string",
+            "enum": [
+              "held",
+              "queued",
+              "dispatched",
+              "succeeded",
+              "failed_before_effect",
+              "uncertain",
+              "submitted",
+              "confirmed_printed",
+              "confirmed_not_printed",
+              "cancelled"
+            ]
+          },
+          "draftId": {"anyOf": [{"type": "string", "format": "uuid"}, {"type": "null"}]},
+          "receiptId": {"anyOf": [{"type": "string", "format": "uuid"}, {"type": "null"}]},
+          "mode": {"anyOf": [{"type": "string", "enum": ["direct", "queued"]}, {"type": "null"}]},
+          "replacesJobId": {"anyOf": [{"type": "string", "format": "uuid"}, {"type": "null"}]},
+          "createdAt": {"type": "string", "format": "date-time"},
+          "releasedAt": {"type": ["string", "null"], "format": "date-time"},
+          "dispatchedAt": {"anyOf": [{"type": "string", "format": "date-time"}, {"type": "null"}]},
+          "executeBefore": {"anyOf": [{"type": "string", "format": "date-time"}, {"type": "null"}]},
+          "completedAt": {"anyOf": [{"type": "string", "format": "date-time"}, {"type": "null"}]},
+          "evidence": {"anyOf": [{"$ref": "#/components/schemas/IntakeStationEvidence"}, {"$ref": "#/components/schemas/IntakeStationScaleFailureEvidence"}, {"type": "null"}]},
+          "reviewNote": {"type": ["string", "null"], "minLength": 1, "maxLength": 240},
+          "tareJobId": {"anyOf": [{"type": "string", "format": "uuid"}, {"type": "null"}]}
+        }
+      },
+      "IntakeStationRelease": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["confirmedMedia"],
+        "properties": {"confirmedMedia": {"type": "string", "const": "2.25x1.25-inch"}}
+      },
+      "IntakeStationReview": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["outcome", "note"],
+        "properties": {
+          "outcome": {"type": "string", "enum": ["confirmed_printed", "confirmed_not_printed"]},
+          "note": {"type": "string", "minLength": 1, "maxLength": 240}
+        }
+      },
+      "IntakeStationResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["dispatchToken", "outcome"],
+        "properties": {
+          "dispatchToken": {"type": "string", "pattern": "^[A-Za-z0-9_-]{43}$"},
+          "outcome": {"type": "string", "enum": ["succeeded", "failed_before_effect", "uncertain"]},
+          "evidence": {"anyOf": [{"$ref": "#/components/schemas/IntakeStationEvidence"}, {"type": "null"}]}
+        }
+      },
+      "IntakeStationEvidence": {
+        "oneOf": [
+          {"$ref": "#/components/schemas/IntakeStationCameraEvidence"},
+          {"$ref": "#/components/schemas/IntakeStationTareEvidence"},
+          {"$ref": "#/components/schemas/IntakeStationScaleEvidence"},
+          {"$ref": "#/components/schemas/IntakeStationLabelEvidence"}
+        ]
+      },
+      "IntakeStationCameraEvidence": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["capturedAt", "candidates"],
+        "properties": {
+          "capturedAt": {"type": "string", "format": "date-time", "pattern": "(?:Z|\\+00:00)$"},
+          "candidates": {
+            "type": "array",
+            "items": {"$ref": "#/components/schemas/IntakeStationCameraCandidate"},
+            "maxItems": 12
+          },
+          "colors": {
+            "type": ["array", "null"],
+            "items": {"$ref": "#/components/schemas/IntakeStationCameraColor"},
+            "maxItems": 5
+          }
+        }
+      },
+      "IntakeStationCameraCandidate": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["itemType", "itemNumber", "name"],
+        "properties": {
+          "itemType": {"type": "string", "enum": ["part", "minifig", "set"]},
+          "itemNumber": {"type": "string", "minLength": 1, "maxLength": 64},
+          "name": {"type": "string", "minLength": 1, "maxLength": 160},
+          "colorName": {"type": ["string", "null"], "minLength": 1, "maxLength": 80},
+          "confidence": {"anyOf": [{"type": "number", "minimum": 0, "maximum": 1}, {"type": "null"}]}
+        }
+      },
+      "IntakeStationCameraColor": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name"],
+        "properties": {
+          "name": {"type": "string", "minLength": 1, "maxLength": 80},
+          "confidence": {"type": ["number", "null"], "minimum": 0, "maximum": 1}
+        }
+      },
+      "IntakeStationTareEvidence": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["sampledAt"],
+        "properties": {"sampledAt": {"type": "string", "format": "date-time", "pattern": "(?:Z|\\+00:00)$"}}
+      },
+      "IntakeStationScaleEvidence": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["sampledAt", "grams", "stable", "tareJobId"],
+        "properties": {
+          "tareJobId": {"type": "string", "format": "uuid"},
+          "sampledAt": {"type": "string", "format": "date-time", "pattern": "(?:Z|\\+00:00)$"},
+          "grams": {"type": "number", "minimum": -100000, "maximum": 100000},
+          "stable": {"type": "boolean"}
+        }
+      },
+      "IntakeStationScaleFailureEvidence": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["reason"],
+        "properties": {"reason": {"type": "string", "enum": ["no_reports", "unusable_reports", "unstable_readings"]}}
+      },
+      "IntakeStationLabelEvidence": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["submittedAt", "spoolJobId"],
+        "properties": {
+          "submittedAt": {"type": "string", "format": "date-time", "pattern": "(?:Z|\\+00:00)$"},
+          "spoolJobId": {"type": "string", "minLength": 1, "maxLength": 80}
+        }
       }
     },
     "securitySchemes": {
+      "stationBearer": {"type":"http","scheme":"bearer"},
       "basic": {
         "type": "http",
         "scheme": "basic"
@@ -25245,6 +27403,13 @@
     },
     "parameters": {
       "ReceiptPrecision": {"name":"X-BrickVault-Receipt-Precision","in":"header","required":false,"schema":{"type":"string","enum":["1"]},"description":"Send with X-BrickVault-Price-Scale: 1 to request original receipt integers and their precision evidence."},
+      "BinLockErrors": {
+        "in": "header",
+        "name": "X-BV-Bin-Locks",
+        "required": false,
+        "description": "Use 1 to receive bin_lock_conflict for prohibited placements. Legacy location contracts 1 and 2 without this header receive bin_confirmation_mismatch so they can release a rejected pending command.",
+        "schema": {"type":"string","const":"1"}
+      },
       "OfferPriceScale": {
         "in": "header",
         "name": "X-BrickVault-Price-Scale",

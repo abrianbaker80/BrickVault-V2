@@ -1,16 +1,26 @@
 <script setup lang="ts">
 import {capacityPreview,exceedsCapacity} from './binCapacity'
 import { useBinRegistry } from './useBinRegistry'
-import { computed, ref, watch } from 'vue'
+import { useDestinationLock } from './useDestinationLock'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import type { Dispatch, Purchase, ReceivingWorkspace, Workspace } from './api'
+import { explain } from './api'
 import { itemLabel, legacyPriceCompatible, parseMoney, receiptCost } from './receiving'
 import { distinguishPositions, purchasePositions } from './pooledOffers'
 import SetContentsFields from './SetContentsFields.vue'
+import ReceivingIntakeAssist from './ReceivingIntakeAssist.vue'
+import IntakeLabelOptions from './IntakeLabelOptions.vue'
+import { jobStates, resumeSavedLabel, type IntakeConfirmation, type IntakeLabelIntent, type Station, type StationContext } from './intakeStation'
 import { contentKey, contentLabel, recordedContents, type Presence } from './setContents'
 
-const props = defineProps<{ purchase: Purchase; stock: ReceivingWorkspace; workspace: Workspace; workspaceId: string; enabled: boolean; dispatch: Dispatch }>()
+const props = defineProps<{
+  purchase: Purchase; stock: ReceivingWorkspace; workspace: Workspace; workspaceId: string; enabled: boolean; dispatch: Dispatch;
+  stations: Station[]; intakeContext: StationContext; intakeReady: boolean
+}>()
+const emit = defineEmits<{ failure: [unknown]; refreshStations: [] }>()
 type Step = 'receive' | 'putaway' | 'offer'
-const pendingLines = computed(() => props.purchase.deliveries.filter(d => d.intakeQuantity > 0))
+const pendingLines = computed(() => props.purchase.deliveries.filter(d => d.intakeQuantity > 0 && !d.awaitingParts))
+const awaitingCount = computed(() => props.purchase.deliveries.reduce((count, d) => count + (d.awaitingParts ? d.intakeQuantity : 0), 0))
 const remaining = computed(() => props.purchase.orderedQuantity - props.purchase.deliveries.reduce((total, delivery) => total + delivery.quantity, 0))
 const eligible = computed(() => props.workspace.catalog.filter(c => c.integrationEligible))
 const placements = computed(() => purchasePositions(props.purchase))
@@ -18,10 +28,21 @@ const step = ref<Step>(pendingLines.value.length ? 'putaway' : remaining.value ?
 const baseRevision = ref(props.purchase.revision)
 const stale = computed(() => props.purchase.revision !== baseRevision.value || (step.value === 'offer' && catalogChanged.value))
 const issue = ref('')
+const labelMessage = ref('')
+const labelIntent = ref<IntakeLabelIntent | null>(null)
+const validLabelIntent = ref(true)
+const labelSession = ref(0)
+let active = true
+onBeforeUnmount(() => { active = false })
 const deliveryReference = ref('')
 const counted = ref<number>()
 const identity = ref('')
 const receiptItem = ref('')
+const intakeProof = ref<IntakeConfirmation | null>(null)
+const intakeScope = computed(() => JSON.stringify([props.purchase.id, props.purchase.revision, deliveryReference.value.trim()]))
+const identifiedReceipt = computed(() => identity.value === 'identified' ? receiptItem.value : '')
+const minifigureReceipt = computed(() => eligible.value.find(item => item.id === identifiedReceipt.value && item.itemType === 'minifigure'))
+const labelScope = computed(() => minifigureReceipt.value ? minifigureReceipt.value.id + ':' + minifigureReceipt.value.revision : '')
 const box = ref<Presence>('')
 const instructions = ref<Presence>('')
 const inspected = computed(() => recordedContents(box.value, instructions.value))
@@ -40,6 +61,7 @@ const tooFull=computed(()=>exceedsCapacity(targetRow.value,Number(moved.value ||
 const offerItem = ref('')
 const offeredRevision = ref<number>()
 const offerConfiguration = ref('')
+const descriptionChoice = ref<string>()
 const sellingCurrency = ref(props.purchase.currency)
 const priceCurrency = computed(() => sellingCurrency.value.trim().toUpperCase())
 const price = ref('')
@@ -49,6 +71,8 @@ const otherRevisions = ref<Record<string, number>>({})
 const otherQuantities = ref<Record<string, number>>({})
 const selectedItem = computed(() => line.value?.catalogId || identifiedItem.value)
 const currentItem = computed(() => props.workspace.catalog.find(c => c.id === selectedItem.value))
+const lock = useDestinationLock(() => props.workspaceId, () => props.enabled && step.value === 'putaway',
+  reason => emit('failure', reason), () => target.value, () => currentItem.value, () => props.workspace.asOf)
 const placingSet = computed(() => currentItem.value?.itemType === 'set')
 const needsReconfirmation = computed(() => Boolean(line.value?.catalogId && currentItem.value &&
   currentItem.value.revision !== line.value.catalogRevision))
@@ -58,23 +82,33 @@ const verifiedIdentity = computed(() => currentItem.value?.integrationEligible &
 const available = computed(() => placements.value.filter(p => p.freeToBackQuantity > 0 &&
   eligible.value.some(c => c.id === p.catalogId && c.revision === p.catalogRevision &&
     (c.itemType !== 'set' || (props.stock.setContentsSupported && p.setContents)))))
+const repairOnly = computed(() => awaitingCount.value > 0 && !remaining.value && !pendingLines.value.length && !available.value.length)
 const itemsToOffer = computed(() => eligible.value.filter(c => available.value.some(p => p.catalogId === c.id)))
 const offerIdentity = computed(() => eligible.value.find(c => c.id === offerItem.value))
 const catalogChanged = computed(() => !!offerItem.value && offeredRevision.value !== offerIdentity.value?.revision)
 const configurations = computed(() => new Map(available.value.filter(p => p.catalogId === offerItem.value && p.setContents)
   .map(p => [contentKey(p.setContents), p.setContents!])))
 const promised = computed(() => configurations.value.get(offerConfiguration.value))
-const positions = computed(() => distinguishPositions(available.value.filter(p => p.catalogId === offerItem.value &&
-  (offerIdentity.value?.itemType !== 'set' || (promised.value && contentKey(p.setContents) === offerConfiguration.value)))))
-const otherSources = computed(() => {
+const configured = computed(() => available.value.filter(p => p.catalogId === offerItem.value &&
+  (offerIdentity.value?.itemType !== 'set' || (promised.value && contentKey(p.setContents) === offerConfiguration.value))))
+// No description is a distinct offer choice. Only an unselected radio group is undefined.
+const descriptions = computed(() => [...new Set(configured.value.map(p => p.buyerDescription))])
+const offeredDescription = computed(() => descriptions.value.length === 1 ? descriptions.value[0] : descriptionChoice.value)
+const positions = computed(() => distinguishPositions(configured.value.filter(p => p.buyerDescription === offeredDescription.value)))
+const otherCandidates = computed(() => {
   const item = offerIdentity.value
-  if (!props.stock.pooledOffersSupported || !item) return []
+  if (!props.stock.pooledOffersSupported || !item || offeredDescription.value === undefined) return []
   return props.stock.purchases.filter(p => p.id !== props.purchase.id).map(purchase => ({
-    purchase, positions: distinguishPositions(purchasePositions(purchase).filter(p => p.catalogId === item.id &&
+    purchase, positions: purchasePositions(purchase).filter(p => p.catalogId === item.id &&
       p.catalogRevision === item.revision && p.freeToBackQuantity > 0 &&
-      (item.itemType !== 'set' || (promised.value && contentKey(p.setContents) === offerConfiguration.value))))
-  })).filter(source => source.positions.length > 0)
+      (item.itemType !== 'set' || (promised.value && contentKey(p.setContents) === offerConfiguration.value)))
+  }))
 })
+const otherSources = computed(() => otherCandidates.value.map(({ purchase, positions }) => ({
+  purchase, positions: distinguishPositions(positions.filter(p => p.buyerDescription === offeredDescription.value))
+})).filter(source => source.positions.length > 0))
+const excludedOther = computed(() => otherCandidates.value.some(source =>
+  source.positions.some(p => p.buyerDescription !== offeredDescription.value)))
 const otherStale = computed(() => Object.entries(otherRevisions.value).some(([id, revision]) =>
   !props.stock.pooledOffersSupported || otherSources.value.find(source => source.purchase.id === id)?.purchase.revision !== revision))
 const extraBacking = computed(() => otherSources.value.map(source => ({
@@ -91,6 +125,8 @@ const label = (id: string) => itemLabel(props.workspace.catalog, id)
 function clearBin() { scanned.value = ''; moved.value = undefined; issue.value = '' }
 function clearPlacement() { identifiedItem.value = ''; confirmedRevision.value = null; target.value = ''; clearBin() }
 watch(deliveryId, clearPlacement)
+watch([identifiedReceipt, intakeScope, labelScope], () => { labelIntent.value = null; validLabelIntent.value = true })
+watch(() => props.intakeContext.csrf, () => { ++labelSession.value; labelIntent.value = null; validLabelIntent.value = true })
 watch([deliveryId,receiptItem,identity,selectedItem,step], () => { box.value = ''; instructions.value = '' })
 function identifyMixed(id: string) {
   identifiedItem.value = id
@@ -119,8 +155,17 @@ function setOther(purchase: Purchase, positionId: string, value: string) {
     if (!purchasePositions(purchase).some(position => otherQuantities.value[position.id] > 0)) delete otherRevisions.value[purchase.id]
   }
 }
-watch(offerItem, () => { offeredRevision.value = offerIdentity.value?.revision; offerConfiguration.value = ''; quantities.value = {}; resetOther(); issue.value = '' }, {flush:'sync'})
-watch(offerConfiguration, () => { quantities.value = {}; resetOther(); issue.value = '' })
+watch(offerItem, () => { offeredRevision.value = offerIdentity.value?.revision; offerConfiguration.value = '' }, {flush:'sync'})
+watch([offerItem, offerConfiguration], ([item, contents], [previousItem, previousContents]) => {
+  if ((previousItem && previousItem !== item) || (previousContents && previousContents !== contents)) price.value = ''
+  descriptionChoice.value = undefined
+  clearBacking()
+}, {flush:'sync'})
+watch(descriptionChoice, (choice, previous) => {
+  if (choice !== undefined && previous !== undefined) price.value = ''
+  clearBacking()
+})
+function clearBacking() { quantities.value = {}; resetOther(); issue.value = '' }
 watch(priceCurrency, () => { price.value = ''; issue.value = '' })
 function change(next: Step) {
   step.value = next
@@ -129,6 +174,9 @@ function change(next: Step) {
   clearPlacement()
   deliveryId.value = pendingLines.value[0]?.id || ''
   deliveryReference.value = ''; counted.value = undefined; identity.value = ''; receiptItem.value = ''; basis.value = ''; amount.value = ''
+  intakeProof.value = null
+  labelIntent.value = null
+  validLabelIntent.value = true
   offerItem.value = ''; sellingCurrency.value = props.purchase.currency; price.value = ''; quantities.value = {}; resetOther()
 }
 async function save() {
@@ -137,21 +185,46 @@ async function save() {
   const common = { commandId: crypto.randomUUID(), purchaseId: props.purchase.id, expectedRevision: baseRevision.value }
   const workspaceId = props.workspaceId
   if (step.value === 'receive') {
-    if (!counted.value || !identity.value || !basis.value) return
+    if (!counted.value || !identity.value || !basis.value || !validLabelIntent.value) return
     if (receivingSet.value && (!props.stock.setContentsSupported || !inspected.value)) return
     let itemCostMinor: number | null = null
     if (basis.value === 'known') {
       try { itemCostMinor = parseMoney(amount.value, props.purchase.currency) }
       catch (error) { issue.value = (error as Error).message; return }
     }
+    const proof = intakeProof.value
+    const label = labelIntent.value
+    const context = props.intakeContext
+    labelMessage.value = ''
+    if (proof && (!props.intakeReady || proof.catalogId !== identifiedReceipt.value ||
+        !eligible.value.some(item => item.id === proof.catalogId && item.revision === proof.catalogRevision))) {
+      issue.value = 'Review the current intake evidence before saving this delivery.'
+      return
+    }
     const result = await props.dispatch({ kind: 'delivery', workspaceId, body: { ...common,
       reference: deliveryReference.value.trim(), quantity: counted.value,
       catalogId: identity.value === 'identified' ? receiptItem.value : null, itemCostMinor,
       ...(itemCostMinor !== null && props.stock.receiptPrecisionSupported ? { amountScaleVersion: 1 as const } : {}),
+      ...(proof ? { intakeConfirmation: proof } : {}),
+      ...(label ? { intakeLabel: label } : {}),
       ...(receivingSet.value ? {setContents:inspected.value} : {}) } })
-    if (result) { change('putaway'); deliveryId.value = result.entityId }
+    if (result) {
+      change('putaway')
+      deliveryId.value = result.entityId
+      if (label && active && context.workspaceId === props.intakeContext.workspaceId && context.csrf === props.intakeContext.csrf) {
+        try {
+          const job = await resumeSavedLabel(context, result.entityId, label.confirmedMedia ?? undefined)
+          if (active) labelMessage.value = jobStates[job.state]
+        } catch (error) {
+          if (active) {
+            labelMessage.value = 'Delivery saved. Read its saved label request to continue. ' + explain(error)
+            emit('failure', error)
+          }
+        }
+      }
+    }
   } else if (step.value === 'putaway') {
-    if (!line.value || !moved.value || !location.value || !verifiedIdentity.value || tooFull.value) return
+    if (!line.value || !moved.value || !location.value || !verifiedIdentity.value || tooFull.value || !lock.allowed.value) return
     if (placingSet.value && (!props.stock.setContentsSupported || (!line.value.setContents && !inspected.value))) return
     if (!bins.isActive(location.value.id) || !bins.matches(location.value,scanned.value)) {
       issue.value = 'Bin code does not match the selected destination. Check the physical label before confirming.'
@@ -192,15 +265,20 @@ async function save() {
 <template>
   <section class="panel receiving-task" aria-label="Purchase workflow">
     <header class="panel-head"><div><h2>{{ purchase.reference }}</h2><small>{{ purchase.source }}</small></div>
-      <span class="tag" :class="{held: pendingLines.length}">{{ pendingLines.length ? 'Awaiting putaway' : remaining ? 'Open purchase' : 'Stored' }}</span></header>
-    <div class="receiving-steps" role="group" aria-label="Receiving actions">
+      <span class="tag" :class="{held: pendingLines.length || awaitingCount}">{{ pendingLines.length ? 'Awaiting putaway' : remaining ? 'Open purchase' : awaitingCount ? 'Awaiting Parts' : 'Stored' }}</span></header>
+    <p v-if="awaitingCount" class="repairs">
+      <span>{{ awaitingCount }} {{ awaitingCount === 1 ? 'figure' : 'figures' }} awaiting inspection or repair.</span>
+      <a :href="'#add-part/awaiting-parts/' + purchase.id">Review Awaiting Parts</a>
+    </p>
+    <div v-if="!repairOnly" class="receiving-steps" role="group" aria-label="Receiving actions">
       <button type="button" :aria-pressed="step === 'receive'" @click="change('receive')">Receive</button>
       <button type="button" :aria-pressed="step === 'putaway'" @click="change('putaway')">Put away</button>
       <button type="button" :aria-pressed="step === 'offer'" @click="change('offer')">Prepare offer</button>
     </div>
+    <p v-if="labelMessage" role="status">{{ labelMessage }}</p>
     <div v-if="stale" class="warning revision" role="status">{{ catalogChanged && step === 'offer' ? 'The selected catalog identity changed. Review the current item and stock.' : 'The purchase changed. Review its current balances before recording another action.' }}
       <button @click="change(step)">Review current balance</button></div>
-    <form class="form-body" @submit.prevent="save">
+    <form v-if="!repairOnly" class="form-body" @submit.prevent="save">
       <template v-if="step === 'receive'">
         <h3>Receive a delivery</h3>
         <p class="field-hint">{{ remaining }} of {{ purchase.orderedQuantity }} ordered units still to receive.</p>
@@ -211,6 +289,13 @@ async function save() {
             <option value="identified">Identified catalog item</option><option value="mixed">Unidentified · quarantine</option></select></label>
           <label v-if="identity === 'identified'">Received catalog item<select v-model="receiptItem" required><option disabled value="">Choose item</option>
             <option v-for="c in workspace.catalog" :key="c.id" :value="c.id">{{ label(c.id) }}</option></select></label>
+          <ReceivingIntakeAssist :context="intakeContext" :scope-key="intakeScope" :enabled="enabled && intakeReady && !stale"
+            :stations="stations" :catalog="eligible" :catalog-id="identifiedReceipt" :quantity="counted" :remaining="remaining"
+            @identify="item => { identity = 'identified'; receiptItem = item }" @count="counted = $event"
+            @evidence="intakeProof = $event" @failure="emit('failure',$event)" @refresh-stations="emit('refreshStations')" />
+          <IntakeLabelOptions v-if="minifigureReceipt" :key="intakeScope + labelScope + ':' + labelSession"
+            :stations="stations" :catalog-id="minifigureReceipt.id" :catalog-revision="minifigureReceipt.revision"
+            @change="(intent, valid) => { labelIntent = intent; validLabelIntent = valid }" />
           <template v-if="receivingSet">
             <SetContentsFields v-model:box="box" v-model:instructions="instructions" />
             <p class="span field-hint">Record sets with different box or instruction contents as separate deliveries.</p>
@@ -220,7 +305,7 @@ async function save() {
         </fieldset>
         <p v-if="remaining" class="field-hint">Received units stay unavailable until their destination and count are confirmed.</p>
         <p v-if="receivingSet && !stock.setContentsSupported" class="warning">Update the server to record this set’s box and instructions.</p>
-        <button v-if="remaining" class="primary" :disabled="!enabled || stale || (receivingSet && !stock.setContentsSupported)">Receive delivery</button>
+        <button v-if="remaining" class="primary" :disabled="!enabled || stale || !validLabelIntent || (receivingSet && !stock.setContentsSupported)">Receive delivery</button>
       </template>
       <template v-else-if="step === 'putaway'">
         <h3>Confirm putaway</h3>
@@ -245,16 +330,19 @@ async function save() {
                 I checked the physical item against catalog revision {{ currentItem.revision }}.</label>
             </div>
             <label class="span">Destination bin<select v-model="target" required><option disabled value="">Choose bin</option>
-              <option v-for="l in bins.destinations.value" :key="l.id" :value="l.id">{{ l.code }} · {{ l.name }}</option></select></label>
+              <option v-for="l in bins.destinations.value" :key="l.id" :value="l.id">{{ l.code }} · {{ l.name }}{{ lock.suffix(l.id) }}</option></select></label>
             <label>Confirm bin code<input v-model="scanned" required autocomplete="off" spellcheck="false" maxlength="48" /></label>
             <label>Count placed<input v-model="moved" type="number" inputmode="numeric" min="1" :max="line?.intakeQuantity" required /></label>
           </fieldset>
           <p class="field-hint">Read the physical bin label and count the units placed. Unconfirmed units stay in {{ line?.catalogId ? 'intake' : 'quarantine' }}.</p>
           <p v-if="target && bins.confirmed.value" :class="tooFull?'warning':'field-hint'" role="status">{{ capacityPreview(targetRow,Math.max(0,Number(moved || 0))) }}</p>
+          <p v-if="lock.error.value" class="warning" role="status">Could not check bin locks. {{ lock.error.value }}
+            <button type="button" @click="lock.refresh()">Retry bin locks</button></p>
+          <p v-if="lock.description.value" :class="lock.blocked.value ? 'warning' : 'field-hint'" role="status">{{ lock.description.value }}</p>
           <p v-if="target && bins.rows.value.get(target)?.archived" class="warning">The selected destination is archived. Choose an active bin.</p>
           <p v-if="bins.confirmed.value && !bins.destinations.value.length" class="field-hint">Register a bin in <a href="#locations">Locations</a> first.</p>
           <p v-if="!eligible.length || (line?.catalogId && !currentItem?.integrationEligible)" class="field-hint">Putaway needs an eligible item with verified identity, condition and source rights. Check the <a href="#catalog">Catalog</a>.</p>
-          <button class="primary" :disabled="!enabled || stale || tooFull || !verifiedIdentity || (placingSet && !stock.setContentsSupported) || (!bins.confirmed.value || !bins.destinations.value.length || (!!target && !bins.isActive(target)) || bins.pending(scanned))">Confirm putaway</button>
+          <button class="primary" :disabled="!enabled || stale || tooFull || !lock.allowed.value || !verifiedIdentity || (placingSet && !stock.setContentsSupported) || (!bins.confirmed.value || !bins.destinations.value.length || (!!target && !bins.isActive(target)) || bins.pending(scanned))">Confirm putaway</button>
         </template>
       </template>
       <template v-else>
@@ -268,6 +356,16 @@ async function save() {
               <option disabled value="">Choose the contents offered to the buyer</option>
               <option v-for="[key, contents] in configurations" :key="key" :value="key">{{ contentLabel(contents) }}</option>
             </select></label>
+            <fieldset v-if="descriptions.length > 1" class="span buyer-choices">
+              <legend>Buyer description for this offer</legend>
+              <label v-for="description in descriptions" :key="description">
+                <input type="radio" name="buyer-description" :value="description" required
+                  :checked="descriptionChoice === description" @change="descriptionChoice = description" />
+                <span v-if="description">{{ description }}</span><em v-else>No buyer description</em>
+              </label>
+            </fieldset>
+            <p v-else-if="offeredDescription" class="span buyer-description"><strong>Buyer description</strong> · {{ offeredDescription }}</p>
+            <p v-if="excludedOther" class="span field-hint">Other purchases with different buyer descriptions are excluded.</p>
             <label>Selling currency<input v-model="sellingCurrency" pattern="[A-Za-z]{3}" maxlength="3" required
               aria-describedby="selling-currency-hint" autocapitalize="characters" spellcheck="false" @change="sellingCurrency = priceCurrency" /></label>
             <label>Manual unit price{{ priceCurrency ? ' (' + priceCurrency + ')' : '' }}<input v-model="price" required inputmode="decimal" /></label>
@@ -307,3 +405,12 @@ async function save() {
     </form>
   </section>
 </template>
+<style scoped>
+.repairs { display: flex; flex-wrap: wrap; gap: 6px 12px; margin: 0; padding: 0 17px 14px }
+.repairs a { color: #355340; text-underline-offset: 2px }
+.buyer-choices { min-width: 0; margin: 0; padding: 0; border: 0 }
+.buyer-choices label { grid-template-columns: auto minmax(0,1fr); gap: 8px; padding-block: 6px; color: var(--ink) }
+.buyer-choices input[type=radio] { width: 16px; min-height: 16px; margin: 2px 0 }
+.buyer-choices span, .buyer-description { white-space: pre-wrap; overflow-wrap: anywhere }
+.buyer-description { margin: 0; font-size: 13px }
+</style>

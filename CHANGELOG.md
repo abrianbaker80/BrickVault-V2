@@ -1,5 +1,27 @@
 # Changelog
 
+## M7 workstation and Add Part
+
+- Bag labels use the printer’s resolution to keep text at six points or larger even when margins reduce the printable area. The connector rejects text that cannot fit before submitting a print job.
+
+- Receiving shows the number of unfinished figures and opens their purchase’s **Awaiting Parts** list. Clients that cannot show stock transformations must upgrade before reading affected histories or losses.
+- The Windows connector checks the capture deadline again before sending a photo. Workbench distinguishes a local failure from an uncertain recognition request. Custom installations keep their own pairing, and a second connector cannot share an active station.
+
+- **Verify pieces** keeps a separate inspection for each minifigure. Send incomplete figures to **Awaiting Parts**, combine shortages across bags, then use stock or untracked spares to finish the repair. Only tracked replacements reduce inventory and transfer cost.
+
+- Add Part shows recorded offer prices and quantities for matching stock. Choosing one fills the new draft and leaves the earlier offers alone.
+- **Condition notes** separates buyer-visible details from private receipt notes. Add Part offers six minifigure grades, quick flaw buttons and a buyer preview. Receiving groups matching descriptions across purchases and keeps distinct descriptions on separate offers.
+- **Settings → Enforce bin locks** controls whether other parts or colors can enter an assigned bin. Add Part can lock a bin on save. Locations can assign or unlock individual bins. Pausing enforcement keeps the assignments and the usual piece limits.
+- Add Part can search by a sourced color name and show a swatch beside its ID. A local reference photo follows one catalog variant and revision. Workbench sends only a small RGB preview and the source and usage rights you enter. The original image file stays on your computer.
+- The selected part offers quick corrections to similar catalog colors with known swatches. Choosing a different color switches to that exact catalog variant.
+- Add Part can preview the local IPEVO before station selection. A late recognition result preserves typed entry. Operators can review alternatives, register a missing color or correct the color of the same item while preserving the camera evidence on the receipt.
+- Workbench confirms typed items, bins and totes. A signed-in station can inspect an interrupted shipping print and deliberately reopen the same saved document.
+- Receiving can use a paired camera to suggest the part and colors. A stable scale reading and a sourced grams-per-piece measurement can propose a count for operator confirmation.
+- Saved minifigures can print one bag label or hold it for deliberate release. Workbench tracks spool submission, operator inspection and reprint separately. [Add Part and workstation qualification](docs/verification/m7-workstation.md)
+- Add Part keeps camera framing, editable identity, counting, pricing and bin choice on one bench. One save records receipt and placement. The operator can register a missing variant in place and retain the purchase and station for the next entry.
+- Add Part remembers favorite and recently received color IDs in the current browser. Operators can reopen a saved bag label from its purchase, release a held label and reconcile its output without leaving the bench.
+- The station measures scale stability over the full observation window at different report rates. Workbench explains when no reports arrived, when reports were unusable, and when readings failed to settle.
+
 ## M6 pricing and profitability
 
 - Workbench records versioned currency rules, dated price-guide observations, manual prices and locks. An operator can preview selected lots and trace each authorized simulator price change to its publication result.

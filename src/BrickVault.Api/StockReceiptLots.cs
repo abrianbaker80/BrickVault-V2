@@ -43,7 +43,8 @@ internal sealed class StockReceiptLots(NpgsqlDataSource db)
             SELECT transaction_timestamp(),d.reference,d.purchase_id,buy.reference,buy.revision,buy.source,buy.currency,
                 d.catalog_id,d.catalog_revision,d.command_id,c.correlation_id,c.revision,a.occurred_at,d.item_cost_minor,
                 d.quantity,s.active_lost_quantity::integer,s.active_allocated_item_cost_minor::integer,
-                d.quantity-COALESCE((SELECT sum(placed.quantity) FROM brickvault.placements placed WHERE placed.delivery_id=d.id),0)::integer,
+                d.quantity-(EXISTS (SELECT FROM brickvault.figure_repairs r WHERE r.bag_delivery_id=d.id))::integer
+                    -COALESCE((SELECT sum(placed.quantity) FROM brickvault.placements placed WHERE placed.delivery_id=d.id),0)::integer,
                 s.gross_lost_quantity::bigint,s.recovered_quantity::bigint,
                 s.gross_allocated_item_cost_minor::text,s.restored_item_cost_minor::text,
                 po.parent_transformation_id,po.source_delivery_id,po.source_position_id,

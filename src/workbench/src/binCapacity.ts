@@ -10,7 +10,9 @@ export function confirmsCapacityRejection(command:Command, failure:ApiFailure) {
 
   const bin=c.locationId.toLowerCase()
   switch(command.kind){
-    case 'putaway':
+    case 'figure-repair':
+      return command.body.locationId.toLowerCase() === bin && c.requestedNetQuantity === 1
+    case 'add-part': case 'putaway':
       return command.body.locationId.toLowerCase()===bin && command.body.quantity===c.requestedNetQuantity
     case 'transfer':
       return command.body.destinationLocationId.toLowerCase()===bin && command.body.sourceLocationId.toLowerCase()!==bin &&

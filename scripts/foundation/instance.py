@@ -254,12 +254,16 @@ class Instance:
             from inventory_reconciliation_worker import SETTINGS
             from publication_worker import SETTINGS as PUBLICATION_SETTINGS
 
+            intake_generation = self.config.get("intakeGeneration", "")
             environment.update(
                 BV_PUBLICATION_CONFIG=str(self.path / PUBLICATION_SETTINGS),
                 BV_INVENTORY_RECONCILIATION_SETTINGS=str(self.path / SETTINGS),
                 BV_WORKSPACE_ID=str(
                     uuid.UUID(self.config.get("workspaceId", self.config["id"]))
                 ),
+                # A copied database or activated recovery point must obtain freshly paired stations.
+                BV_INTAKE_EPOCH=str(uuid.uuid5(uuid.UUID(self.config["id"]),
+                    f"intake/{label(database or self.database)}/{intake_generation}")),
                 BV_GATEWAY_TOKEN=self.config["gateway"],
                 BV_SESSION_KEY=self.config["session"],
             )
@@ -551,6 +555,33 @@ class Instance:
                     GRANT INSERT ON brickvault.financial_settlement_entries,brickvault.financial_invoice_allocations,
                         brickvault.financial_invoice_allocation_closures TO bv_api;
                     GRANT SELECT ON brickvault.financial_receipt_fifo TO bv_worker;
+                END IF;
+                IF (SELECT max(version) FROM brickvault.schema_version) >= 33 THEN
+                    GRANT INSERT (id,workspace_id,epoch,name,pairing_digest,pairing_expires_at),
+                        UPDATE (pairing_digest,credential_digest,paired_at,last_seen_at,agent_version,protocol_version,capabilities,revoked_at)
+                        ON brickvault.intake_stations TO bv_api;
+                    GRANT INSERT (id,station_id,kind,draft_id,tare_job_id,receipt_id,mode,replaces_job_id,payload,state,queued_until),
+                        UPDATE (state,released_at,dispatch_digest,dispatched_at,execute_before,result_digest,evidence,review_note,completed_at)
+                        ON brickvault.intake_station_jobs TO bv_api;
+                    GRANT INSERT ON brickvault.intake_station_events TO bv_api;
+                END IF;
+                IF (SELECT max(version) FROM brickvault.schema_version) >= 34 THEN
+                    GRANT INSERT ON brickvault.intake_unit_weights,brickvault.intake_receipt_evidence,
+                        brickvault.intake_receipt_label_intents TO bv_api;
+                END IF;
+                IF (SELECT max(version) FROM brickvault.schema_version) >= 36 THEN
+                    GRANT INSERT ON brickvault.catalog_visual_colors,brickvault.catalog_visual_images TO bv_api;
+                END IF;
+                IF (SELECT max(version) FROM brickvault.schema_version) >= 37 THEN
+                    GRANT INSERT ON brickvault.bin_lock_policy_events,brickvault.bin_lock_events TO bv_api;
+                    GRANT EXECUTE ON FUNCTION brickvault.bin_allows_part(uuid,uuid,integer) TO bv_api;
+                END IF;
+                IF (SELECT max(version) FROM brickvault.schema_version) >= 38 THEN
+                    GRANT EXECUTE ON FUNCTION brickvault.position_buyer_description(uuid) TO bv_api;
+                    GRANT EXECUTE ON FUNCTION brickvault.read_offer_with_description(uuid[]) TO bv_api,bv_worker;
+                END IF;
+                IF (SELECT max(version) FROM brickvault.schema_version) >= 39 THEN
+                    GRANT INSERT ON brickvault.figure_bags,brickvault.figure_repairs,brickvault.figure_inputs TO bv_api;
                 END IF;
             END $grants$;
             COMMIT;
