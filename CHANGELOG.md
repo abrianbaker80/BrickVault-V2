@@ -2,6 +2,9 @@
 
 ## M7 workstation and Add Part
 
+- Receiving shows the number of unfinished figures and opens their purchase’s **Awaiting Parts** list. Clients that cannot show stock transformations must upgrade before reading affected histories or losses.
+- The Windows connector checks the capture deadline again before sending a photo. Workbench distinguishes a local failure from an uncertain recognition request. Custom installations keep their own pairing, and a second connector cannot share an active station.
+
 - **Verify pieces** keeps a separate inspection for each minifigure. Send incomplete figures to **Awaiting Parts**, combine shortages across bags, then use stock or untracked spares to finish the repair. Only tracked replacements reduce inventory and transfer cost.
 
 - Add Part shows recorded offer prices and quantities for matching stock. Choosing one fills the new draft and leaves the earlier offers alone.

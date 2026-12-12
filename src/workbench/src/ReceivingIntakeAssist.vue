@@ -29,10 +29,12 @@ const scaleFailure = {
 }
 type UnitWeight = NonNullable<Awaited<ReturnType<typeof unitWeight>>['weight']>
 type CameraJob = { job: StationJob; reading: CameraEvidence }
-const stations = computed(() => props.stations.filter(station =>
-  station.capabilities.includes('camera_recognition') || station.capabilities.includes('scale_tare') ||
-  station.capabilities.includes('scale_sample')))
 const stationId = defineModel<string>('stationId', { default: '' })
+// Keep the selected station visible when it reports a disconnect. A saved
+// request still belongs to that station even if it has no devices right now.
+const stations = computed(() => props.stations.filter(station =>
+  station.id === stationId.value || station.capabilities.includes('camera_recognition') ||
+  station.capabilities.includes('scale_tare') || station.capabilities.includes('scale_sample')))
 const previewEnabled = defineModel<boolean>('previewEnabled', { default: false })
 const chosen = computed(() => stations.value.find(station => station.id === stationId.value))
 const canTare = computed(() => chosen.value?.capabilities.includes('scale_tare') ?? false)
@@ -47,6 +49,8 @@ const working = ref(false), weightBusy = ref(false), message = ref(''), weightIs
 // a fresh directory read. The receipt still verifies the original job.
 const canReview = computed(() => (props.bench ? props.benchEnabled : props.enabled) && !working.value)
 const unfinished = shallowRef<DeviceRequest>()
+const checkingCapture = computed(() => unfinished.value?.kind === 'camera_recognition')
+const canCheck = computed(() => checkingCapture.value ? props.enabled && !!chosen.value : ready.value)
 const camera = shallowRef<CameraJob>()
 const reviewing = ref<number>()
 let editedDuringCapture = false
@@ -193,8 +197,10 @@ async function saveWeight() {
 async function run(kind: DeviceKind) {
   const station = chosen.value
   const tareJobId = tare.value?.job.id
-  if (!station || !ready.value || working.value || (kind !== 'camera_recognition' && weightBusy.value) || !station.capabilities.includes(kind) ||
-      (unfinished.value && unfinished.value.kind !== kind)) return
+  if (!station || working.value || (unfinished.value && unfinished.value.kind !== kind)) return
+  const readCapture = checkingCapture.value
+  if (readCapture ? !canCheck.value : !ready.value || !station.capabilities.includes(kind)) return
+  if (kind !== 'camera_recognition' && weightBusy.value) return
   if (kind === 'scale_sample' && tare.value && Date.now() - Date.parse(tare.value.reading.sampledAt) >= 10 * 60 * 1000) {
     tare.value = undefined
     unfinished.value = undefined
@@ -222,7 +228,10 @@ async function run(kind: DeviceKind) {
     if (kind === 'scale_tare') tare.value = undefined
   }
   try {
-    let job = await queueDevice(context, station.id, command)
+    // The broker uses the command ID as the job ID. A status check may
+    // retrieve a lost reply, but must never enqueue an unreceived capture.
+    let job = readCapture ? await getJob(context.workspaceId, station.id, command.commandId)
+      : await queueDevice(context, station.id, command)
     const deadline = Date.now() + 35000
     while (request === generation && ['queued', 'dispatched'].includes(job.state) && Date.now() < deadline) {
       await new Promise(resolve => window.setTimeout(resolve, 650))
@@ -362,7 +371,7 @@ defineExpose({ canCapture, canReview, capture: () => run('camera_recognition'), 
     <p v-if="chosen && !ready" role="status">Station controls are unavailable. Typed item and quantity entry is available when the workspace is connected.</p>
     <p v-if="message" class="warning" role="alert">{{ message }}</p>
     <p v-if="unfinished && working" role="status">Waiting for the station reading…</p>
-    <button v-if="unfinished && !working" type="button" :disabled="!ready" @click="run(unfinished.kind)">Check pending station reading</button>
+    <button v-if="unfinished && !working" type="button" :disabled="!canCheck" @click="run(unfinished.kind)">Check pending station reading</button>
     <section v-if="bench || stationCamera" aria-label="Camera identification">
       <IntakeCameraPreview v-if="canPreview && !benchHidden" :key="bench ? 'local' : chosen?.id" ref="preview" :station-name="chosen?.name"
         :framed="bench" :auto-start="bench && stationCamera && ready && previewEnabled" @preference="previewEnabled = $event">
@@ -374,7 +383,8 @@ defineExpose({ canCapture, canReview, capture: () => run('camera_recognition'), 
       <p v-else-if="bench" class="capture-frame" role="status">{{ working ? 'Capturing the part…' : 'Waiting for capture confirmation…' }}</p>
       <button v-if="!bench" type="button" :disabled="!ready || working || !!unfinished || preview?.pending"
         @click="run('camera_recognition')">Capture item</button>
-      <p v-if="bench && !stationCamera">Preview uses the IPEVO on this computer. Choose a paired camera station to capture, or enter the part manually.</p>
+      <p v-if="bench && chosen && !stationCamera" role="status">No camera is available at {{ chosen.name }}. Reconnect it, choose another station or type the item manually.</p>
+      <p v-else-if="bench && !stationCamera">Preview uses the IPEVO on this computer. Choose a paired camera station to capture, or enter the part manually.</p>
       <p v-else><template v-if="bench">Preview uses the IPEVO on this computer. </template>Capture item sends one image from the selected station camera to Brickognize.</p>
       <p v-if="acceptedCamera" class="capture-result" role="status">Camera match confirmed<span v-if="!bench"> · {{ cameraLabel }}</span>
         <button type="button" @click="useManualIdentity">Use manual identification</button>

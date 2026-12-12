@@ -118,8 +118,46 @@ test('reviews exact camera variants, registers a missing color and continues man
     await capture.click()
     await expect(bench).toContainText('No item match')
     await expect(search).toHaveValue('')
+    // Lose the queue acknowledgement and disconnect the camera. Checking
+    // the saved job must work without its capability and must send no POST.
+    const station = bench.getByRole('combobox', { name: 'Intake workstation' })
+    const original = await station.inputValue()
+    let jobId = ''
+    let submissions = 0
+    await page.route('**/intake-stations/*/jobs', async route => {
+      if (route.request().method() !== 'POST') return route.continue()
+      submissions++
+      const response = await route.fetch()
+      jobId = (await response.json()).id
+      await response.dispose()
+      await route.abort('failed')
+    })
     await capture.click()
+    const check = bench.getByRole('button', { name: 'Check pending station reading' })
+    await expect(check).toBeVisible()
+    const directory = '**/api/v1/intake-stations'
+    await page.route(directory, async route => {
+      const response = await route.fetch()
+      const data = await response.json()
+      for (const row of data.stations) if (row.id === original) row.capabilities = []
+      await route.fulfill({ response, json: data })
+      await response.dispose()
+    })
+    await page.getByText('Intake stations', { exact: true }).click()
+    const refresh = page.getByRole('button', { name: 'Refresh stations' })
+    await refresh.click()
+    await expect(bench).toContainText('No camera is available at Camera bench.')
+    await expect(station).toHaveValue(original)
+    await expect(capture).toBeDisabled()
+    const read = page.waitForResponse(r => r.request().method() === 'GET' && r.url().endsWith('/jobs/' + jobId))
+    await check.click()
+    expect((await read).ok()).toBe(true)
     await expect(bench).toContainText('No image was sent for recognition. Check the camera or enter the item manually.')
+    expect(submissions).toBe(1)
+    await page.unrouteAll({ behavior: 'wait' })
+    await refresh.click()
+    await expect(capture).toBeEnabled()
+    await page.getByText('Intake stations', { exact: true }).click()
     await capture.click()
     await expect(bench).toContainText('One image may have reached Brickognize.')
     await expect(bench.getByRole('list', { name: 'Camera matches' })).toHaveCount(0)

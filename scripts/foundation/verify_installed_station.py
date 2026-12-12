@@ -41,7 +41,9 @@ class BlockedCamera:
         return ["camera_recognition"]
     def execute(self, job):
         assert job["kind"] == "camera_recognition"
-        (state / "capturing").write_text(job["id"], encoding="ascii")
+        pending = state / "capturing.tmp"
+        pending.write_text(job["id"], encoding="ascii")
+        pending.replace(state / "capturing")
         time.sleep(120)
         raise AssertionError("The controller did not stop the process.")
 connector.Devices = BlockedCamera
