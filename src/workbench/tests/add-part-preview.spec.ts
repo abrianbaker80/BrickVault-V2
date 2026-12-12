@@ -7,6 +7,7 @@ type CameraDouble = {
   opens: number
   stops: number
   grant?: () => void
+  disconnect?: () => void
 }
 
 declare global {
@@ -37,6 +38,11 @@ async function openBench(page: Page) {
       const media = canvas.captureStream(12)
       const track = media.getVideoTracks()[0]
       Object.defineProperty(track, 'label', { value: 'IPEVO V4K' })
+      // Firefox canvas tracks ignore synthetic ended events. Model the device
+      // lifecycle separately from the real canvas stream used to render frames.
+      const device = new EventTarget()
+      track.addEventListener = device.addEventListener.bind(device)
+      camera.disconnect = () => device.dispatchEvent(new Event('ended'))
       const stop = track.stop.bind(track)
       track.stop = () => { camera.stops++; window.clearInterval(timer); stop() }
       return media
@@ -114,10 +120,7 @@ test('unidentified devices, denied permission and disconnects require a delibera
   expect(await page.evaluate(() => window.previewCamera.opens)).toBe(1)
   await open.click()
   await expect(preview).toBeVisible()
-  await preview.evaluate((video: HTMLVideoElement) => {
-    const track = (video.srcObject as MediaStream).getVideoTracks()[0]
-    track.dispatchEvent(new Event('ended'))
-  })
+  await page.evaluate(() => window.previewCamera.disconnect!())
   await expect(bench.getByRole('alert')).toContainText('disconnected')
   await visibility(page, 'hidden')
   await visibility(page, 'visible')
