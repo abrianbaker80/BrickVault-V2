@@ -485,6 +485,14 @@ def migration_test(s):
                          AND conname='commands_kind_check'""", db) == "t"
             and s.sql(inspect, db) == expected, "An interrupted catalog visual upgrade changed the prior database.")
     s.sql("DROP TABLE brickvault.catalog_visual_images", db, "bv_migrator")
+    s.migrate(db, to=36)
+    s.sql("CREATE TABLE brickvault.bin_lock_events(test boolean)", db, "bv_migrator")
+    expected_failure(lambda: s.migrate(db))
+    require(s.sql("SELECT max(version) FROM brickvault.schema_version", db) == "36"
+            and s.sql("SELECT to_regclass('brickvault.bin_lock_policy_events') IS NULL", db) == "t"
+            and s.sql("SELECT to_regclass('brickvault.bin_lock_policy_fence') IS NULL", db) == "t"
+            and s.sql(inspect, db) == expected, "An interrupted bin lock upgrade changed the prior database.")
+    s.sql("DROP TABLE brickvault.bin_lock_events", db, "bv_migrator")
     s.migrate(db)
     s.grants(db)
     require(
@@ -685,13 +693,25 @@ def qualify_staged_upgrade(lab, port, source_version):
                     """) == "t", "The intake migration exposed station data or audit mutations.")
             if source_version == 33 and inst is candidate:
                 require(inst.sql("""
-                    SELECT bool_and(has_table_privilege('bv_api',name,'SELECT,INSERT')
+                    SELECT bool_and(has_table_privilege('bv_api',name,'SELECT')
+                        AND has_table_privilege('bv_api',name,'INSERT')
                         AND NOT has_any_column_privilege('bv_api',name,'UPDATE')
                         AND NOT has_table_privilege('bv_api',name,'DELETE,TRUNCATE')
                         AND NOT has_table_privilege('bv_worker',name,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE'))
                     FROM unnest(ARRAY['brickvault.intake_unit_weights','brickvault.intake_receipt_evidence',
                                       'brickvault.intake_receipt_label_intents']) AS entries(name)
                     """) == "t", "Receipt evidence or its weight reference lost append-only operator access.")
+            if source_version == 36 and inst is candidate:
+                require(inst.sql("""
+                    SELECT bool_and(has_table_privilege('bv_api',name,'SELECT,INSERT')
+                        AND NOT has_any_column_privilege('bv_api',name,'UPDATE')
+                        AND NOT has_table_privilege('bv_api',name,'DELETE,TRUNCATE')
+                        AND NOT has_any_column_privilege('bv_worker',name,'SELECT,INSERT,UPDATE'))
+                        AND (SELECT count(*)=1 FROM brickvault.bin_lock_policy_fence)
+                        AND NOT EXISTS (SELECT FROM brickvault.bin_lock_events)
+                        AND NOT EXISTS (SELECT FROM brickvault.bin_lock_policy_events)
+                    FROM unnest(ARRAY['brickvault.bin_lock_policy_events','brickvault.bin_lock_events']) AS entries(name)
+                    """) == "t", "Unexpected bin restrictions or permissions after upgrade.")
             if source_version == 35 and inst is candidate:
                 require(inst.sql("""
                     SELECT bool_and(has_table_privilege('bv_api',name,'SELECT')

@@ -572,6 +572,10 @@ class Instance:
                 IF (SELECT max(version) FROM brickvault.schema_version) >= 36 THEN
                     GRANT INSERT ON brickvault.catalog_visual_colors,brickvault.catalog_visual_images TO bv_api;
                 END IF;
+                IF (SELECT max(version) FROM brickvault.schema_version) >= 37 THEN
+                    GRANT INSERT ON brickvault.bin_lock_policy_events,brickvault.bin_lock_events TO bv_api;
+                    GRANT EXECUTE ON FUNCTION brickvault.bin_allows_part(uuid,uuid,integer) TO bv_api;
+                END IF;
             END $grants$;
             COMMIT;
         """,
