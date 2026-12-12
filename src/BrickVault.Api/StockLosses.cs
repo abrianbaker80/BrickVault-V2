@@ -122,7 +122,8 @@ internal sealed class StockLosses(NpgsqlDataSource db)
                 q.quarantined_quantity_before,
                 COALESCE((SELECT sum(qa.quantity) FROM brickvault.stock_loss_quarantine_attributions qa WHERE qa.loss_id=l.id),0)::integer,
                 COALESCE(basis.had_prior_recovery,false),context.prior_transformed_quantity,context.prior_transformed_item_cost_minor,
-                EXISTS (SELECT 1 FROM brickvault.stock_part_out_outputs o WHERE o.delivery_id=l.delivery_id),l.protected_buyer_quantity
+                EXISTS (SELECT 1 FROM brickvault.delivery_part_out_balances
+                    WHERE delivery_id=l.delivery_id AND parent_transformation_id IS NOT NULL),l.protected_buyer_quantity
             FROM brickvault.stock_loss_postings l JOIN brickvault.commands c ON c.command_id=l.command_id
             LEFT JOIN brickvault.stock_loss_part_out_context context ON context.loss_id=l.id
             LEFT JOIN brickvault.stock_loss_basis_assignments basis ON basis.loss_id=l.id

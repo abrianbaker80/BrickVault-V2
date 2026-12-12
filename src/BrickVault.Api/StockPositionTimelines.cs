@@ -174,10 +174,10 @@ internal sealed class StockPositionTimelines(NpgsqlDataSource db)
                 EXISTS (SELECT 1 FROM events WHERE kind='offer-withdrawal'),
                 EXISTS (SELECT 1 FROM events WHERE kind='shortage-closure'),
                 EXISTS (SELECT 1 FROM events WHERE kind='stock-loss-recovery'),
-                EXISTS (SELECT 1 FROM events WHERE kind IN ('part-out','part-out-output'))
-                    OR EXISTS (SELECT 1 FROM brickvault.stock_part_out_outputs o
-                        JOIN brickvault.placement_positions p ON p.origin_placement_id=o.position_id WHERE p.id=$1)
-            """, r => (AsOf: r.GetDateTime(0), HasUndatedEvents: r.GetBoolean(1), HasQuarantine: r.GetBoolean(2), HasWithdrawals: r.GetBoolean(3), HasClosures: r.GetBoolean(4), HasRecoveries: r.GetBoolean(5), HasPartOuts: r.GetBoolean(6)), token, positionId)).Single();
+                EXISTS (SELECT 1 FROM events WHERE kind IN ('part-out','part-out-output','figure-input'))
+                    OR EXISTS (SELECT 1 FROM brickvault.delivery_part_out_balances
+                        WHERE delivery_id=$2 AND parent_transformation_id IS NOT NULL)
+            """, r => (AsOf: r.GetDateTime(0), HasUndatedEvents: r.GetBoolean(1), HasQuarantine: r.GetBoolean(2), HasWithdrawals: r.GetBoolean(3), HasClosures: r.GetBoolean(4), HasRecoveries: r.GetBoolean(5), HasPartOuts: r.GetBoolean(6)), token, positionId, position.Layer.DeliveryId)).Single();
         if (!quarantine && metadata.HasQuarantine) throw StockQuarantines.Upgrade();
         if (!withdrawals && metadata.HasWithdrawals) throw DraftBackingWithdrawals.Upgrade();
         if (!closures && metadata.HasClosures) throw StockShortageClosures.Upgrade();

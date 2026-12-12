@@ -7,6 +7,7 @@ from verify_add_part import CAPACITY, base_request, bin_with_capacity, save, see
 from verify_intake_receiving import item, purchase, signed_in, write
 from verify_intake_stations import unique_id
 from verify_receiving import check_stock, purchase_row
+from verify_stock_recoveries import post_loss
 
 
 BAGS = "receiving/intake/figures"
@@ -48,8 +49,8 @@ def check_repairs(instance, owner):
     stock = save(owner, dict(base_request(part, donor, source, "REPAIR-SOURCE"),
                              itemCostMinor=101, amountScaleVersion=1))
     position = stock["placementId"]
-    write(owner, "receiving/holds", 3, purchaseId=donor, positionId=position, locationId=source,
-          confirmedLocationCode="REPAIR-SOURCE", quantity=2, purpose="Display", reason="Fictional build")
+    hold = write(owner, "receiving/holds", 3, purchaseId=donor, positionId=position, locationId=source,
+                 confirmedLocationCode="REPAIR-SOURCE", quantity=2, purpose="Display", reason="Fictional build")
     piece = dict(catalogId=original, catalogRevision=1, required=4, missing=1, damaged=1, wrong=0, present=1,
                  alternateId=part, alternateRevision=1)
     notes = dict(grade="Used: Good", buyerNote="Faded print", privateNote="From the sample tray")
@@ -166,6 +167,35 @@ def check_repairs(instance, owner):
         """) == basis
     assert instance.sql(f"SELECT count(*) FROM brickvault.financial_supplier_layers WHERE purchase_id='{batch}'") == "1"
 
+    # A repair consumes one donor slot and creates a distinct output layer. Older clients
+    # cannot display those transformations, even when a later loss drains the last piece.
+    def timeline(placement):
+        path = f"inventory/positions/{placement}/timeline?quarantine=true&recoveries=true"
+        assert owner.call(path, expected=426)["code"] == "part_out_client_upgrade_required"
+        return owner.call(path + "&partOuts=true")
+
+    donor_history = timeline(position)
+    assert donor_history["deliveryId"] == stock["deliveryId"]
+    assert [e["physicalDelta"] for e in donor_history["events"] if e["kind"] == "figure-input"] == [-1]
+    output_position = result["placementId"]
+    assert timeline(output_position)["deliveryId"] == output
+
+    def loss_detail(order, placement, location, code, counted):
+        where = dict(purchaseId=order, positionId=placement, locationId=location, confirmedLocationCode=code)
+        _, loss = post_loss(owner, where, purchase_row(owner, order)["revision"], counted)
+        path = f"receiving/bins/{location}/positions/{placement}/posted-loss?postingId={loss['entityId']}"
+        assert owner.call(path, expected=426)["code"] == "stock_part_out_client_upgrade_required"
+        return owner.call(path + "&partOuts=true")
+
+    write(owner, "receiving/holds/release", purchase_row(owner, donor)["revision"], purchaseId=donor,
+          holdId=hold, quantity=1, reason="Release one piece for the practice count")
+    missing_part = loss_detail(donor, position, source, "REPAIR-SOURCE", 1)
+    assert (missing_part["priorTransformedQuantity"], missing_part["priorTransformedItemCostMinor"]) == (1, 33)
+    assert (missing_part["allocatedItemCostMinor"], missing_part["remainingDeliveryItemCostMinor"]) == (34, 34)
+    missing_figure = loss_detail(batch, output_position, destination, "REPAIR-READY", 0)
+    assert (missing_figure["allocatedItemCostMinor"], missing_figure["remainingDeliveryItemCostMinor"]) == (233, 0)
+    assert sum(e["physicalDelta"] for e in timeline(output_position)["events"]) == 0
+
     # The bag and a tracked donor may share a purchase. A genuinely unknown donor is not free.
     # A spare alone leaves the known bag cost intact and never deducts an inventory unit.
     for tracked in (True, False):
@@ -205,5 +235,7 @@ def check_repairs(instance, owner):
     assert record["completed"]["placementId"] == direct["placementId"]
     assert record["completed"]["deliveryId"] == direct["deliveryId"]
     assert not purchase_row(owner, finished)["deliveries"][0].get("awaitingParts")
+    # A verified direct receipt has no transformation and remains readable without partOuts.
+    assert owner.call(f"inventory/positions/{direct['placementId']}/timeline")["deliveryId"] == direct["deliveryId"]
     finish(dict(repair, commandId=unique_id(), purchaseId=finished, expectedRevision=3, deliveryId=direct["deliveryId"]), 409)
-    print("Inspections, bag replay, protected donors, repair races, slot costs and late freight passed.", flush=True)
+    print("Inspections, bag replay, protected donors, repair races, slot costs, late freight and loss compatibility passed.", flush=True)
