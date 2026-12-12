@@ -8,6 +8,8 @@ import { countPositionLink, holdPositionLink, draftBackingLink, quarantineLink, 
 import { itemLabel, receiptCost, recordedOfferPrice } from './receiving'
 import { time } from './presentation'
 import { contentKey, positionContents } from './setContents'
+import { buyerDescription } from './stockNotes'
+import SavedStockNotes from './SavedStockNotes.vue'
 
 const props = defineProps<{ location: Location; asOf: string; connected: boolean; workspaceLoading: boolean; locations: Location[]; catalog: Catalog[]; transfers: TransferControls; countLink?: CountLink }>()
 const emit = defineEmits<{ failure: [reason: unknown]; inspect: [id: string]; recover: [] }>()
@@ -57,6 +59,7 @@ function sameSource(original: TransferPosition, current: TransferPosition) {
       before.currentCatalog.id !== now.currentCatalog.id || now.currentCatalog.id !== now.catalogId ||
       before.currentCatalog.revision !== now.currentCatalog.revision || before.quantity !== now.quantity ||
       contentKey(before.setContents) !== contentKey(now.setContents) ||
+      buyerDescription(before.stockNotes) !== buyerDescription(now.stockNotes) ||
       before.unbackedQuantity !== now.unbackedQuantity || now.unbackedQuantity !== now.quantity - now.backedQuantity ||
       before.backedQuantity !== now.backedQuantity || before.quarantinedQuantity !== now.quarantinedQuantity ||
       original.backing.length !== current.backing.length) return false
@@ -228,6 +231,7 @@ watch(binScope,
             <div class="receipt-line-head"><strong>{{ layer.purchaseReference }} · {{ layer.deliveryReference }}</strong><span>{{ layer.quantity }} in bin</span></div>
             <p><strong v-if="layer.catalogRevision !== layer.currentCatalog.revision">Current catalog item · </strong>{{ itemLabel([layer.currentCatalog], layer.catalogId) }}</p>
             <p v-if="positionContents(layer)">{{ positionContents(layer) }}</p>
+            <SavedStockNotes v-if="layer.stockNotes" :notes="layer.stockNotes" />
             <p v-if="layer.catalogRevision !== layer.currentCatalog.revision" class="warning">Placed at catalog revision {{ layer.catalogRevision }}. Item details show current revision {{ layer.currentCatalog.revision }}.</p>
             <p v-if="!layer.currentCatalog.integrationEligible" class="warning">The current catalog item is ineligible for offer backing.</p>
             <small v-if="arrivals.has(layer.placementId)">Transferred from {{ arrivals.get(layer.placementId)?.sourceLocationCode }} · {{ time(arrivals.get(layer.placementId)!.occurredAt) }}</small>

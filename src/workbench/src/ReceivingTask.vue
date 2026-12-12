@@ -60,6 +60,7 @@ const tooFull=computed(()=>exceedsCapacity(targetRow.value,Number(moved.value ||
 const offerItem = ref('')
 const offeredRevision = ref<number>()
 const offerConfiguration = ref('')
+const descriptionChoice = ref<string>()
 const sellingCurrency = ref(props.purchase.currency)
 const priceCurrency = computed(() => sellingCurrency.value.trim().toUpperCase())
 const price = ref('')
@@ -86,17 +87,26 @@ const catalogChanged = computed(() => !!offerItem.value && offeredRevision.value
 const configurations = computed(() => new Map(available.value.filter(p => p.catalogId === offerItem.value && p.setContents)
   .map(p => [contentKey(p.setContents), p.setContents!])))
 const promised = computed(() => configurations.value.get(offerConfiguration.value))
-const positions = computed(() => distinguishPositions(available.value.filter(p => p.catalogId === offerItem.value &&
-  (offerIdentity.value?.itemType !== 'set' || (promised.value && contentKey(p.setContents) === offerConfiguration.value)))))
-const otherSources = computed(() => {
+const configured = computed(() => available.value.filter(p => p.catalogId === offerItem.value &&
+  (offerIdentity.value?.itemType !== 'set' || (promised.value && contentKey(p.setContents) === offerConfiguration.value))))
+// No description is a distinct offer choice. Only an unselected radio group is undefined.
+const descriptions = computed(() => [...new Set(configured.value.map(p => p.buyerDescription))])
+const offeredDescription = computed(() => descriptions.value.length === 1 ? descriptions.value[0] : descriptionChoice.value)
+const positions = computed(() => distinguishPositions(configured.value.filter(p => p.buyerDescription === offeredDescription.value)))
+const otherCandidates = computed(() => {
   const item = offerIdentity.value
-  if (!props.stock.pooledOffersSupported || !item) return []
+  if (!props.stock.pooledOffersSupported || !item || offeredDescription.value === undefined) return []
   return props.stock.purchases.filter(p => p.id !== props.purchase.id).map(purchase => ({
-    purchase, positions: distinguishPositions(purchasePositions(purchase).filter(p => p.catalogId === item.id &&
+    purchase, positions: purchasePositions(purchase).filter(p => p.catalogId === item.id &&
       p.catalogRevision === item.revision && p.freeToBackQuantity > 0 &&
-      (item.itemType !== 'set' || (promised.value && contentKey(p.setContents) === offerConfiguration.value))))
-  })).filter(source => source.positions.length > 0)
+      (item.itemType !== 'set' || (promised.value && contentKey(p.setContents) === offerConfiguration.value)))
+  }))
 })
+const otherSources = computed(() => otherCandidates.value.map(({ purchase, positions }) => ({
+  purchase, positions: distinguishPositions(positions.filter(p => p.buyerDescription === offeredDescription.value))
+})).filter(source => source.positions.length > 0))
+const excludedOther = computed(() => otherCandidates.value.some(source =>
+  source.positions.some(p => p.buyerDescription !== offeredDescription.value)))
 const otherStale = computed(() => Object.entries(otherRevisions.value).some(([id, revision]) =>
   !props.stock.pooledOffersSupported || otherSources.value.find(source => source.purchase.id === id)?.purchase.revision !== revision))
 const extraBacking = computed(() => otherSources.value.map(source => ({
@@ -143,8 +153,13 @@ function setOther(purchase: Purchase, positionId: string, value: string) {
     if (!purchasePositions(purchase).some(position => otherQuantities.value[position.id] > 0)) delete otherRevisions.value[purchase.id]
   }
 }
-watch(offerItem, () => { offeredRevision.value = offerIdentity.value?.revision; offerConfiguration.value = ''; quantities.value = {}; resetOther(); issue.value = '' }, {flush:'sync'})
-watch(offerConfiguration, () => { quantities.value = {}; resetOther(); issue.value = '' })
+watch(offerItem, () => { offeredRevision.value = offerIdentity.value?.revision; offerConfiguration.value = '' }, {flush:'sync'})
+watch([offerItem, offerConfiguration], () => { descriptionChoice.value = undefined; clearBacking() }, {flush:'sync'})
+watch(descriptionChoice, (choice, previous) => {
+  if (choice !== undefined && previous !== undefined) price.value = ''
+  clearBacking()
+})
+function clearBacking() { quantities.value = {}; resetOther(); issue.value = '' }
 watch(priceCurrency, () => { price.value = ''; issue.value = '' })
 function change(next: Step) {
   step.value = next
@@ -331,6 +346,16 @@ async function save() {
               <option disabled value="">Choose the contents offered to the buyer</option>
               <option v-for="[key, contents] in configurations" :key="key" :value="key">{{ contentLabel(contents) }}</option>
             </select></label>
+            <fieldset v-if="descriptions.length > 1" class="span buyer-choices">
+              <legend>Buyer description for this offer</legend>
+              <label v-for="description in descriptions" :key="description">
+                <input type="radio" name="buyer-description" :value="description" required
+                  :checked="descriptionChoice === description" @change="descriptionChoice = description" />
+                <span v-if="description">{{ description }}</span><em v-else>No buyer description</em>
+              </label>
+            </fieldset>
+            <p v-else-if="offeredDescription" class="span buyer-description"><strong>Buyer description</strong> · {{ offeredDescription }}</p>
+            <p v-if="excludedOther" class="span field-hint">Other purchases with different buyer descriptions are excluded.</p>
             <label>Selling currency<input v-model="sellingCurrency" pattern="[A-Za-z]{3}" maxlength="3" required
               aria-describedby="selling-currency-hint" autocapitalize="characters" spellcheck="false" @change="sellingCurrency = priceCurrency" /></label>
             <label>Manual unit price{{ priceCurrency ? ' (' + priceCurrency + ')' : '' }}<input v-model="price" required inputmode="decimal" /></label>
@@ -370,3 +395,10 @@ async function save() {
     </form>
   </section>
 </template>
+<style scoped>
+.buyer-choices { min-width: 0; margin: 0; padding: 0; border: 0 }
+.buyer-choices label { grid-template-columns: auto minmax(0,1fr); gap: 8px; padding-block: 6px; color: var(--ink) }
+.buyer-choices input[type=radio] { width: 16px; min-height: 16px; margin: 2px 0 }
+.buyer-choices span, .buyer-description { white-space: pre-wrap; overflow-wrap: anywhere }
+.buyer-description { margin: 0; font-size: 13px }
+</style>

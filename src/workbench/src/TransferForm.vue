@@ -6,6 +6,8 @@ import { computed, onMounted, ref, watch } from 'vue'
 import type { Location, TransferControls, TransferPosition } from './api'
 import { itemLabel, recordedOfferPrice } from './receiving'
 import { contentKey, positionContents } from './setContents'
+import { buyerDescription } from './stockNotes'
+import SavedStockNotes from './SavedStockNotes.vue'
 
 const props = defineProps<{ source: Location; locations: Location[]; original: TransferPosition;
   current?: TransferPosition; reserved: number; buyerReserved: number; ready: boolean; confirmedBin: boolean; controls: TransferControls }>()
@@ -34,6 +36,7 @@ const movable = computed(() => line.quantity - restricted.value)
 const movableUnbacked = computed(() => line.unbackedQuantity - restricted.value)
 const stale = computed(() => !props.current || props.current.purchaseRevision !== props.original.purchaseRevision ||
   props.source.code !== sourceAtOpen || props.current.layer.currentCatalog.revision !== line.currentCatalog.revision ||
+  buyerDescription(props.current.layer.stockNotes) !== buyerDescription(line.stockNotes) ||
   contentKey(props.current.layer.setContents) !== contentKey(line.setContents))
 const backing = computed(() => props.original.backing.map(offer => ({
   offerId: offer.offerId, quantity: Number(quantities.value[offer.offerId] || 0)
@@ -85,6 +88,7 @@ async function submit() {
       <div><strong>{{ line.purchaseReference }} · {{ line.deliveryReference }}</strong>
         <p class="field-hint">{{ itemLabel([line.currentCatalog], line.catalogId) }}</p>
         <p v-if="positionContents(line)">{{ positionContents(line) }}</p>
+        <SavedStockNotes v-if="line.stockNotes" :notes="line.stockNotes" />
         <p>{{ line.quantity }} in {{ sourceAtOpen }} · {{ line.unbackedQuantity }} unbacked</p>
         <p v-if="restricted" class="field-hint">{{ reserved }} reserved for builds · <template v-if="buyerReserved">{{ buyerReserved }} reserved for buyers · </template><template v-if="line.quarantinedQuantity">{{ line.quarantinedQuantity }} quarantined · </template>{{ movable }} can move, including {{ movableUnbacked }} without offer backing.</p></div>
       <p v-if="line.catalogRevision !== line.currentCatalog.revision || !line.currentCatalog.integrationEligible" class="warning">

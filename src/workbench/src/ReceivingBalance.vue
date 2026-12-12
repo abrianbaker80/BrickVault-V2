@@ -6,6 +6,7 @@ import { itemLabel, money, receiptCost, recordedOfferPrice } from './receiving'
 import { backingSummary, purchasePositions } from './pooledOffers'
 import { contentLabel, inspectionLink } from './setContents'
 import OfferTargetPreview from './OfferTargetPreview.vue'
+import SavedStockNotes from './SavedStockNotes.vue'
 import PurchaseInvoice from './PurchaseInvoice.vue'
 import IntakeReceiptTools from './IntakeReceiptTools.vue'
 import type { Station, StationContext } from './intakeStation'
@@ -41,6 +42,7 @@ const amount = (value: number | string | null, precision?: string) => receiptCos
           <div class="receipt-line-head"><strong>{{ d.reference }}</strong><span>{{ d.quantity }} {{ d.partOut?.parentTransformationId ? 'produced' : 'received' }}</span></div>
           <small>{{ d.catalogId ? itemLabel(catalog, d.catalogId, d.catalogRevision) : 'Mixed delivery' }} · Item cost {{ amount(d.itemCostMinor, d.itemCostPrecision) }}</small>
           <small v-if="d.setContents">{{ contentLabel(d.setContents) }}</small>
+          <SavedStockNotes v-if="d.stockNotes" :notes="d.stockNotes" show-private />
           <IntakeReceiptTools v-if="deliveries.has(d.id)" :key="d.id" :context="intakeContext" :delivery-id="d.id"
             :minifigure="isMinifigure(d.catalogId)" :ready="intakeReady" :stations="stations"
             @failure="emit('failure',$event)" @refresh-stations="emit('refreshStations')" />
@@ -88,6 +90,7 @@ const amount = (value: number | string | null, precision?: string) => receiptCos
             <span>{{ offer.backedQuantity }} backed{{ offer.pool ? ' by this purchase' : '' }}</span></div>
           <small>Offer {{ offer.id }}</small><small>{{ itemLabel(catalog, offer.catalogId, offer.catalogRevision) }}</small>
           <small v-if="offer.setContents || isSet(offer.catalogId)">{{ contentLabel(offer.setContents) }}</small>
+          <SavedStockNotes v-if="offer.buyerDescription" :description="offer.buyerDescription" />
           <p v-if="(offer.pool?.totalBackedQuantity ?? offer.backedQuantity) && !offer.backingCurrent" class="warning">The backing needs renewed catalog confirmation. Check the item revision before using this offer.</p>
           <template v-if="offer.pool">
             <strong>{{ backingSummary(offer.pool) }}</strong>
