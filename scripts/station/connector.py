@@ -23,7 +23,7 @@ import camera
 import labels
 import scale
 
-VERSION = "1.0.1"
+VERSION = "1.0.2"
 PROTOCOL = 1
 LOG = logging.getLogger("station")
 
@@ -77,6 +77,10 @@ class Server:
         return response.json() if response.content else None
 
 
+class CaptureUnavailable(Exception):
+    """Local acquisition failed before recognition could be requested."""
+
+
 class Devices:
     def __init__(self, settings):
         self.settings = settings
@@ -124,9 +128,13 @@ class Devices:
     def execute(self, job):
         kind = job["kind"]
         if kind == "camera_recognition":
-            image = camera.capture(self.settings["camera"])
+            deadline = datetime.fromisoformat(job["executeBefore"].replace("Z", "+00:00"))
+            try:
+                image = camera.capture(self.settings["camera"])
+            except Exception as exc:
+                raise CaptureUnavailable() from exc
             captured = now()
-            return {"capturedAt": captured, **camera.recognize(image)}
+            return {"capturedAt": captured, **camera.recognize(image, execute_before=deadline)}
         if kind in ("scale_tare", "scale_sample"):
             tare_id = job["id"] if kind == "scale_tare" else str(UUID(job["payload"]["tareJobId"]))
             value = self.scale.measure(kind == "scale_tare", tare_id)
@@ -207,6 +215,8 @@ def step(server, devices, journal):
         if deadline > datetime.now(timezone.utc) and job["kind"] in capabilities:
             evidence = devices.execute(job)
             outcome = "succeeded"
+    except (CaptureUnavailable, camera.CaptureExpired) as exc:
+        LOG.warning("Camera capture was not submitted (%s).", type(exc).__name__)
     except labels.OutputUncertain:
         outcome = "uncertain"
     except scale.NoStableReading as exc:
@@ -226,6 +236,10 @@ def step(server, devices, journal):
     return True
 
 
+class StationBusy(Exception):
+    """Another connector owns this station's journal and devices."""
+
+
 @contextmanager
 def exclusive(state):
     import msvcrt
@@ -235,7 +249,10 @@ def exclusive(state):
             handle.write(b"0")
             handle.flush()
         handle.seek(0)
-        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        try:
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        except PermissionError as exc:
+            raise StationBusy() from exc
         try:
             yield
         finally:
@@ -359,12 +376,22 @@ def enroll(args, cfg, settings):
     print("Workstation paired.")
 
 
+def default_state():
+    # Installed releases live under stations/<instance>/versions/<digest>.
+    # A manual launch from a custom release must never use the primary binding.
+    stations = Path(os.environ["LOCALAPPDATA"]) / "BrickVault-V2" / "stations"
+    release = Path(__file__).resolve().parent
+    if release.parent.name == "versions" and release.parent.parent.parent == stations.resolve():
+        return release.parent.parent / "state"
+    return stations / "intake-station" / "state"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--state",
         type=Path,
-        default=Path(os.environ["LOCALAPPDATA"]) / "BrickVault-V2" / "stations" / "intake-station" / "state",
+        default=default_state(),
     )
     tasks = parser.add_subparsers(dest="action", required=True)
     scan = tasks.add_parser("inventory")
@@ -404,4 +431,11 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except StationBusy:
+        message = "This station is already running. Stop its connector before starting another one."
+        LOG.error(message)
+        if sys.stderr:
+            print(message, file=sys.stderr)
+        sys.exit(4)

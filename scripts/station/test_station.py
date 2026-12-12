@@ -271,6 +271,38 @@ class JournalTests(unittest.TestCase):
         self.assertEqual(len(requests), 2)
         self.assertEqual(requests[0], requests[1])
 
+    def test_capture_lease_checked_at_upload_and_only_submitted_images_are_uncertain(self):
+        clock = datetime.now(timezone.utc)
+        self.job.update(kind="camera_recognition", executeBefore=(clock + timedelta(seconds=30)).isoformat())
+        devices = connector.Devices({"camera": {"identity": "fixture"}})
+        with (
+            patch.object(devices, "capabilities", return_value=["camera_recognition"]),
+            patch.object(camera, "capture", return_value=b"fictional image") as capture,
+            patch.object(camera, "datetime") as upload_clock,
+            patch.object(connector.requests, "Session") as session,
+            self.assertLogs("station", "WARNING"),
+        ):
+            post = session.return_value.__enter__.return_value.post
+            upload_clock.now.return_value = clock + timedelta(seconds=30)
+            connector.step(self.server, devices, self.journal)
+            capture.assert_called_once()
+            post.assert_not_called()
+            self.assertEqual(self.server.post.call_args.args[1]["outcome"], "failed_before_effect")
+
+            self.job["id"] = str(uuid4())
+            upload_clock.now.return_value = clock
+            capture.side_effect = OSError("Device unplugged")
+            connector.step(self.server, devices, self.journal)
+            post.assert_not_called()
+            self.assertEqual(self.server.post.call_args.args[1]["outcome"], "failed_before_effect")
+
+            self.job["id"] = str(uuid4())
+            capture.side_effect = None
+            post.side_effect = connector.requests.Timeout()
+            connector.step(self.server, devices, self.journal)
+            post.assert_called_once()
+            self.assertEqual(self.server.post.call_args.args[1]["outcome"], "uncertain")
+
     def test_expired_dispatch_never_acts(self):
         self.job["executeBefore"] = (datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat()
         connector.step(self.server, self.devices, self.journal)

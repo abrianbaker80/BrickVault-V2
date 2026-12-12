@@ -235,7 +235,7 @@ async function run(kind: DeviceKind) {
     unfinished.value = undefined
     if (job.state !== 'succeeded') {
       if (kind === 'camera_recognition' && job.state === 'failed_before_effect')
-        message.value = 'The station could not capture an image. Check the camera or enter the item manually.'
+        message.value = 'No image was sent for recognition. Check the camera or enter the item manually.'
       else if (kind === 'camera_recognition' && job.state === 'uncertain')
         message.value = 'Recognition could not be confirmed. One image may have reached Brickognize. Enter the item manually or choose Capture item to send a new photo.'
       else message.value = job.state === 'failed_before_effect' && kind !== 'camera_recognition' &&

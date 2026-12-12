@@ -23,8 +23,13 @@ $files = @('connector.py','camera.py','labels.py','scale.py','requirements.txt')
 $fingerprints = foreach ($file in $files) { (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot $file)).Hash }
 $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData(
     [Text.Encoding]::ASCII.GetBytes(($fingerprints -join '')))).ToLowerInvariant()
-$releasePath = Join-Path $versionPath $hash
+# pip's nested license files can exceed the Win32 path limit under a full
+# hexadecimal directory name. Keep the full digest as the release identity.
+$releasePath = Join-Path $versionPath $hash.Substring(0, 24)
 $stamp = Join-Path $releasePath 'installed'
+if ((Test-Path -LiteralPath $stamp) -and [IO.File]::ReadAllText($stamp) -cne $hash) {
+    throw 'Installed station release identity does not match the requested package.'
+}
 if (!(Test-Path -LiteralPath $stamp)) {
     $null = New-Item -ItemType Directory -Path $releasePath -Force
     foreach ($file in $files) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $releasePath -Force }
@@ -39,7 +44,12 @@ if (!(Test-Path -LiteralPath $stamp)) {
 }
 $client = Join-Path $releasePath 'connector.py'
 $interpreter = Join-Path $releasePath 'venv\Scripts\python.exe'
-Write-Output "Station installed. To list devices: & '$interpreter' '$client' inventory"
+$arguments = foreach ($path in @($interpreter, $client, $statePath)) { "'" + $path.Replace("'", "''") + "'" }
+$command = "& $($arguments[0]) $($arguments[1]) --state $($arguments[2])"
+Write-Output "Station installed. To list devices: $command inventory"
+Write-Output "Pair with the origin, CA and selected device options: $command pair"
+Write-Output "Replace a revoked binding: $command repair"
+Write-Output "Run the paired station: $command run"
 Write-Output "Station state: $statePath"
 if ($StartAtLogon) {
     if (!(Test-Path -LiteralPath (Join-Path $statePath 'station.json'))) {

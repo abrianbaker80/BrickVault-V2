@@ -1,5 +1,6 @@
 """DirectShow device identity and a single, explicitly requested recognition capture."""
 
+from datetime import datetime, timezone
 import hashlib
 import json
 import math
@@ -124,11 +125,19 @@ def candidates(result):
     return rows
 
 
-def recognize(image):
+class CaptureExpired(Exception):
+    """The dispatch lease ended before any upload was attempted."""
+
+
+def recognize(image, *, execute_before):
     import requests
 
     with requests.Session() as session:
         session.trust_env = False
+        # Device discovery and capture can outlast a valid dispatch. The last
+        # check belongs at the upload boundary, after local preparation.
+        if datetime.now(timezone.utc) >= execute_before:
+            raise CaptureExpired()
         with session.post(
             RECOGNITION_URL,
             params={"predict_color": "true", "top_k_items": 8},

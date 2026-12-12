@@ -119,7 +119,7 @@ test('reviews exact camera variants, registers a missing color and continues man
     await expect(bench).toContainText('No item match')
     await expect(search).toHaveValue('')
     await capture.click()
-    await expect(bench).toContainText('Check the camera or enter the item manually.')
+    await expect(bench).toContainText('No image was sent for recognition. Check the camera or enter the item manually.')
     await capture.click()
     await expect(bench).toContainText('One image may have reached Brickognize.')
     await expect(bench.getByRole('list', { name: 'Camera matches' })).toHaveCount(0)
