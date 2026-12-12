@@ -64,6 +64,7 @@ def check_colors(owner, peer, part):
     assert owner.call(COLORS) == {"colors": []}
     first = command(part, name="Azure", rgb="#00AAFF")
     for change in (dict(name=None), dict(name=" "), dict(rgb="#00aaff"), dict(license="unknown"),
+                   dict(name="\ufeffAzure"), dict(source="Training reference\ufeff"),
                    dict(name="A" * 81), dict(source=""), dict(source="A" * 81), dict(colorId=2)):
         owner.call(COLORS, "POST", {**first, **change}, expected=400)
     owner.call(COLORS, "POST", {**first, "name": "A" * (17 * 1024)}, expected=413)
@@ -89,6 +90,12 @@ def check_colors(owner, peer, part):
     assert {row["catalogSource"]: row for row in owner.call(COLORS)["colors"]} == {SOURCE: cleared, SOURCE.lower(): alternate}
     catalog(owner, "0001", id=other, expectedRevision=1, source=SOURCE.lower(), license="restricted")
     assert owner.call(COLORS) == {"colors": [cleared]}
+    # A copied BOM is valid in an existing catalog identity. Keep this key distinct.
+    original = "\ufeff" + SOURCE + "\ufeff"
+    copied = catalog(owner, "0001", source=original)
+    added = owner.call(COLORS, "POST", command(copied, name="Fictional blue", rgb=None))
+    assert added["version"] == 1 and added["catalogSource"] == original
+    assert {row["catalogSource"]: row for row in peer.call(COLORS)["colors"]} == {SOURCE: cleared, original: added}
 
 
 def check_images(owner, peer, part):
@@ -129,8 +136,8 @@ def qualify_catalog_visuals(lab, port, browser):
         check_images(owner, peer, part)
         assert all(row["kind"] == "catalog" for row in owner.call("workspace?audit=all")["audit"])
         assert instance.sql("""
-            SELECT count(*)=8 AND count(a.command_id)=8 AND count(j.command_id)=0
-                AND (SELECT count(*) FROM brickvault.catalog_visual_colors)=4
+            SELECT count(*)=9 AND count(a.command_id)=9 AND count(j.command_id)=0
+                AND (SELECT count(*) FROM brickvault.catalog_visual_colors)=5
                 AND (SELECT count(*) FROM brickvault.catalog_visual_images)=4
                 AND NOT EXISTS (SELECT FROM brickvault.deliveries)
                 AND NOT EXISTS (SELECT FROM brickvault.placements)

@@ -13,6 +13,17 @@ public sealed class ContractTests
     private const string StableId = "4aa585b5-8599-4590-803a-a14fa87f140b";
 
     [Fact]
+    public void PaletteKeysUseTheOriginalCatalogSourceContract()
+    {
+        using var stream = typeof(CatalogVisualColor).Assembly.GetManifestResourceStream("BrickVault.Api.openapi.v1.json")!;
+        using var document = JsonDocument.Parse(stream);
+        var schemas = document.RootElement.GetProperty("components").GetProperty("schemas");
+        Assert.True(JsonElement.DeepEquals(
+            schemas.GetProperty("CatalogRow").GetProperty("properties").GetProperty("source"),
+            schemas.GetProperty("CatalogVisualColor").GetProperty("properties").GetProperty("catalogSource")));
+    }
+
+    [Fact]
     public void VisualReferencesRequireAnExplicitValueOrClearAndRetainAttribution()
     {
         var common = $$"""
@@ -30,6 +41,8 @@ public sealed class ContractTests
         foreach (var invalid in new[] {
             command with { Name = null }, command with { Rgb = "#00bb00" }, command with { Rgb = "#000000\n" },
             command with { Name = "Blue " }, command with { Source = "\t" }, command with { License = "unknown" },
+            command with { Name = "\uFEFFBlue" }, command with { Name = "Blue\uFEFF" },
+            command with { Source = "\uFEFFSample" }, command with { Source = "Sample\uFEFF" },
             command with { ExpectedVersion = int.MaxValue }, command with { CatalogRevision = 0 } })
             Assert.Throws<Fault>(invalid.Validate);
         const string kind = "catalog-visual-color";

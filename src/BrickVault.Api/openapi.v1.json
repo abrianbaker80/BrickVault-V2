@@ -12381,7 +12381,7 @@
       "CatalogVisualColor": {
         "type": "object",
         "properties": {
-          "catalogSource": {"type": "string", "minLength": 1, "maxLength": 80, "pattern": "^(?!\\s)(?!.*\\s$)[^\\u0000-\\u001f\\u007f-\\u009f]+$"},
+          "catalogSource": {"type": "string", "minLength": 1, "maxLength": 80},
           "colorId": {"type": "integer", "minimum": 0, "maximum": 2147483647},
           "version": {"type": "integer", "minimum": 1, "maximum": 2147483647},
           "name": {"type": ["string", "null"], "minLength": 1, "maxLength": 80, "pattern": "^(?!\\s)(?!.*\\s$)[^\\u0000-\\u001f\\u007f-\\u009f]+$"},

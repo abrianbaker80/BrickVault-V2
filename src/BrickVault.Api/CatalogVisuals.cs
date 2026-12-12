@@ -16,8 +16,9 @@ internal abstract record CatalogVisualCommand
     public required string Source { get; init; }
     public required string License { get; init; }
 
+    // ECMAScript \s in the wire contract includes the byte-order mark. .NET Trim does not.
     protected static bool Text(string? value) => value is { Length: > 0 and <= 80 } &&
-        value == value.Trim() && !value.Any(char.IsControl);
+        value[0] != '\uFEFF' && value[^1] != '\uFEFF' && value == value.Trim() && !value.Any(char.IsControl);
 
     internal virtual void Validate()
     {
