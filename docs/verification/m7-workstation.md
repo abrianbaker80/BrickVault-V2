@@ -1,5 +1,19 @@
 # Add Part and workstation qualification
 
+## Qualification record
+
+This checkpoint covers the reviewed software through `c21ce2c`. The focused runs used disposable workspaces and fictional stock. A release requires the protected checks for the integrated revision and the outstanding physical observations below.
+
+| Requirement | Evidence collected | Remaining evidence |
+| --- | --- | --- |
+| H01 · Workstation | The operator identified both printed shipping samples and confirmed legibility. The keyboard test rejected the wrong item, bin and tote. It recovered a committed pick after losing the reply and restarting Firefox, with one write. | Confirm the actual distance between the printed calibration marks on the 4 × 6 sample. Retain the device and driver record privately. |
+| H02 · Windows connector | A temporary installed client paired with the private gateway. A second runner was blocked. Killing the first runner during a simulated capture left one uncertain job. Manual intake succeeded while offline. The client restarted, drained and accepted a replacement binding only after revocation. Workbench read a pending capture without requesting a second image. | Verify the selected devices on the paired workstation after reconnecting. |
+| H03 · Physical reader | Typed entry is covered. | Optional. No reader was selected. |
+| H04 · Camera | The operator reported a successful recognition after framing a real part. The camera-only browser workflow exercised ten simulated requests, variant and color selection, an unrecognized part, manual entry, disconnects, interrupted replies, and a minifigure bag. | Witness physical disconnect and recovery on Add Part, then verify the selected identity, quantity and bin on one saved test receipt. |
+| H05 · Counting scale | The earlier physical attempt did not establish a stable tare. | Verify empty tare, repeated known weight, piece count, stale reading rejection and a fresh tare after reconnecting. |
+| H06 · Minifigure bag labels | The shipping samples used different stock. | Verify a saved minifigure on 2¼ × 1¼ inch media, immediate and queued release, legibility, reconnect and deliberate reprint without another delivery. |
+| I02 and X15 · Intake and repairs | The focused API and browser runs covered a direct receipt, separate pending bags, combined shortages, interrupted saves, protected donors, mixed replacements, exact cost transfer, later losses and the purchase-specific queue. | The first component list uses the local catalog. External lists need source approval and mapping evidence. Preserve incomplete stock in migration rehearsals. |
+
 ## Add Part workflow acceptance
 
 Use the signed-in Add Part workspace to process several different parts against one purchase. Choose an intake station once. Frame and capture the first part, review the suggested identity and color, confirm the count and destination bin, and save. The purchase and station stay selected. The next entry starts where the operator can type or capture without reopening the intake controls. Keep the camera and form together on a desktop and check the same actions at a narrower viewport.
