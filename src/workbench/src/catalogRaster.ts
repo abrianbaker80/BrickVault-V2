@@ -62,9 +62,12 @@ function jpegFrame(view: DataView) {
     const start = offset
     while (offset + 1 < view.byteLength) {
       if (view.getUint8(offset) !== 0xff) { offset++; continue }
-      const next = view.getUint8(offset + 1)
-      if (next !== 0 && !(next >= 0xd0 && next <= 0xd7)) break
-      offset += 2
+      if (view.getUint8(offset + 1) === 0) { offset += 2; continue }
+      // A marker can have FF fill bytes. Only restart markers stay in this scan.
+      let code = offset + 1
+      while (code < view.byteLength && view.getUint8(code) === 0xff) code++
+      if (code === view.byteLength || view.getUint8(code) < 0xd0 || view.getUint8(code) > 0xd7) break
+      offset = code + 1
     }
     if (offset === start) break
     scan = true
