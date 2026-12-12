@@ -10,6 +10,7 @@ import listChecks from 'lucide-static/icons/list-checks.svg?raw'
 import tags from 'lucide-static/icons/tags.svg?raw'
 import chart from 'lucide-static/icons/chart-no-axes-combined.svg?raw'
 import download from 'lucide-static/icons/download.svg?raw'
+import settings from 'lucide-static/icons/settings.svg?raw'
 import brand from './assets/brand.webp'
 import Register from './Register.vue'
 import Activity from './Activity.vue'
@@ -39,6 +40,7 @@ const FulfillmentShipping = defineAsyncComponent(() => import('./FulfillmentShip
 const Pricing = defineAsyncComponent(() => import('./Pricing.vue'))
 const Financials = defineAsyncComponent(() => import('./Financials.vue'))
 const ManagementExports = defineAsyncComponent(() => import('./ManagementExports.vue'))
+const BinLockSettings = defineAsyncComponent(() => import('./BinLockSettings.vue'))
 const pages = {
   fulfillment: { title: 'Orders', icon: listChecks, description: 'Review orders, pick reserved stock and prepare parcels for handoff.' },
   catalog: { title: 'Catalog', icon: boxes, description: 'Inspect item identity, source rights and catalog mappings.' },
@@ -51,7 +53,8 @@ const pages = {
   pricing: { title: 'Pricing', icon: tags, description: 'Review market observations, price rules and the selected lots in each price change.' },
   financials: { title: 'Profitability', icon: chart, description: 'Reconcile merchandise, expenses and receipt-layer costs by currency and effective date.' },
   exports: { title: 'Data exports', icon: download, description: 'Download reconcilable stock and order records as CSV.' },
-  activity: { title: 'Activity', icon: activity, description: 'Trace recorded changes and check background work.' }
+  activity: { title: 'Activity', icon: activity, description: 'Trace recorded changes and check background work.' },
+  settings: { title: 'Settings', icon: settings, description: 'Manage shared preferences for this workspace.' }
 }
 type Page = keyof typeof pages
 const route = () => {
@@ -64,7 +67,7 @@ const route = () => {
   if (hash === 'observations' || hash.startsWith('observations/')) return 'observations'
   if (hash === 'order-discovery' || hash.startsWith('order-discovery/')) return 'order-discovery'
   if (hash === 'pricing' || hash.startsWith('pricing/')) return 'pricing'
-  if (hash === 'financials' || hash === 'exports') return hash
+  if (hash === 'financials' || hash === 'exports' || hash === 'settings') return hash
   return hash === 'activity' ? hash : 'catalog'
 }
 const page = ref<Page>(route())
@@ -320,6 +323,8 @@ function openBenchCatalog(seed: import('./addPart').CatalogSeed) {
               <Activity v-if="activityWorkspace" :key="session.workspaceId" :workspace="activityWorkspace" :connected="readState === 'ready'" @failure="expired" />
               <p v-else role="status">{{ readState === 'loading' ? 'Loading audit history…' : 'Audit history is unavailable.' }}</p>
             </template>
+            <BinLockSettings v-else-if="page === 'settings'" :key="session.workspaceId" :workspace-id="session.workspaceId"
+              :csrf="session.csrfToken" :as-of="workspace.asOf" :connected="readState === 'ready'" :enabled="canCreate" @failure="expired" />
             <Inventory v-else-if="page === 'inventory'" :key="session.workspaceId" :workspace="workspace" :connected="readState !== 'disconnected'"
               :csrf="session.csrfToken" :controls="{ enabled: canCreate, pending: pending.length > 0, feedback: error || journalError, workspaceId: session.workspaceId, dispatch: record }" @failure="expired" @refresh="refresh()" />
             <InventoryObservations v-else-if="page === 'observations'" :key="session.workspaceId" :workspace="workspace" :workspace-id="session.workspaceId"
@@ -338,6 +343,7 @@ function openBenchCatalog(seed: import('./addPart').CatalogSeed) {
               <p v-else role="status">{{ readState === 'loading' ? 'Loading purchases and catalog…' : 'Purchases are unavailable.' }}</p>
             </template>
             <Register v-else :key="session.workspaceId + page" :page="page" :workspace="workspace" :connected="readState !== 'disconnected'" :workspace-ready="readState === 'ready'" :workspace-loading="readState === 'loading'"
+              :csrf="session.csrfToken"
               :transfers="{ enabled: canCreate, pending: pending.length > 0, feedback: error || journalError, workspaceId: session.workspaceId, dispatch: record }"
               :count-link="countLink" :confirmed-source-id="notice?.sourceLocationId" @failure="expired" />
           </div>
@@ -349,3 +355,7 @@ function openBenchCatalog(seed: import('./addPart').CatalogSeed) {
     </div>
   </div>
 </template>
+
+<style scoped>
+@media(min-width:761px){.rail{overflow-y:auto}.rail nav{flex-shrink:0}}
+</style>
