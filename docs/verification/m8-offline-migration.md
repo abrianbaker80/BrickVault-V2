@@ -1,6 +1,6 @@
 # M8 offline migration rehearsals
 
-[Issue 93](https://github.com/abrianbaker80/BrickVault-V2/issues/93) tracks [MIG01–05](../architecture/FEATURE_MATRIX.md#m8--rehearse-data-migration-shadow-comparison-and-backout). MIG01–03 have partial evidence. Public fixtures and results are fictional. Keep all source-specific findings private. V1 remains the only publisher. All reports explicitly disable promotion and publication. The ledger command writes only to newly created disposable V2 databases.
+[Issue 93](https://github.com/abrianbaker80/BrickVault-V2/issues/93) tracks [MIG01–05](../architecture/FEATURE_MATRIX.md#m8--rehearse-data-migration-shadow-comparison-and-backout). MIG01–04 have partial evidence. Public fixtures and results are fictional. Keep all source-specific findings private. V1 remains the only live publisher. All reports explicitly disable promotion and publication. The ledger command writes only to newly created disposable V2 databases.
 
 ## Reproduce the fictional checks
 
@@ -56,6 +56,30 @@ The ordinary example keeps the three pieces at 1.2320 each as a possible weighte
 
 This is a reconciliation ledger only. Applying approved openings to operational inventory and financial workflows, establishing price and cost currency, resolving packed custody and authorizing any publisher require further evidence.
 
+## Rehearse order catch-up and shipment recovery
+
+After building the foundation, run the [installed rehearsal](../../scripts/migration/verify_catchup.py) with Python assertions enabled.
+
+```powershell
+python -B scripts/migration/verify_catchup.py
+```
+
+The command creates its own temporary PostgreSQL cluster, API, worker, HTTPS gateway and loopback simulators. It accepts no source archive, existing instance or provider address. It receives 14 used sets across four lots and binds each box and manual combination separately. It exercises operational V2 stock independently of the opening ledger.
+
+| Interruption | Evidence required |
+| --- | --- |
+| A buyer orders one box-only set while V2 is stopped. The unfiled list fails on restart. | Preserve the last complete scan and show a one-unit mismatch. After a fresh discovery, the installed automatic collector reserves one of four in the correct bin. |
+| The order moves to filed and a manual edit changes the listing description during a second outage. | A failed filed read leaves an older unfiled sighting visible. Require fresh evidence. Reusing the request returns the original receipt without another read. Detect the edit even though the quantities match. Correct the fictional listing in the fixture. Omitting one index scope must leave every scope total unknown. |
+| The buyer increases the order to two. The header changes before the items. | Keep the prior reservation and block picking during review. Accept the coherent amendment once, then reject the older pair. Verify two reserved, two left for sale and four on hand. |
+| The workstation loses its copy of the handoff receipt. | Keep all four on hand through packing. After restart, recover the committed receipt by command ID. Check one parcel, one USD 6.25 cost posting and USD 6.25 remaining. The same command returns its receipt and a second handoff is refused. |
+| The simulator applies the shipped update and drops the reply. | A competing V2 worker must yield while the tracking write is in flight. Disable the publisher, restart and inspect the unresolved status and unsent drive-through. Read back the shipment before completing the notice. Import the shipped revision and recheck its status before closing the order. Verify exactly one tracking update, one status update and one drive-through, with no additional stock or cost movement. |
+
+Both the first sale and the amendment require two distinct matching passes. Each checks the latest filed and unfiled receipts, sighting times, order contents, lot bindings, available and stockroom observations, [six-scope reconciliation](../../scripts/migration/verify_market.py) and persisted stock and demand. Verify the simulator received each expected read. The historical sighting list can retain older rows after a failed read. A previous complete result alone cannot qualify a new pass. Compare the stock backing every offer after picking, packing, handoff and dispatch to the same rows recorded immediately after the amended reservation.
+
+Catch-up and [local handoff recovery](../../scripts/migration/verify_handoff.py) allow only simulator GET requests. The separate [shipment exercise](../../scripts/migration/verify_dispatch.py) commissions the temporary simulator after checking the same filed order on that connection. A shared database lease coordinates the two V2 workers. This leaves cross-system V1 fencing, network isolation in production, transfer of authority and both rollback paths unverified.
+
+Timings include the injected failures and verification work in this small fixture. Record them separately from representative-volume downtime, recovery objectives and restore tests. A restart reuses the current database. An older copy would omit the new reservation, shipment and external effects.
+
 ## Register and fingerprints
 
 [`source_map.py`](../../scripts/migration/source_map.py) records ordered primary keys, dispositions and reasons. Static review matched 59 baseline tables through migration 080, 27 later definitions including the optional acknowledgement extension, and two schema history tables created by the migration runner. The 90 entries include two client streams. Presence of a definition in source does not establish its installation.
@@ -96,4 +120,4 @@ For the two Flutter preference streams, inventory every workstation, user profil
 
 1. Verify all required workstation and archive coverage, including related configuration, dictionaries, retrieval by key and consistency across database and files. Keep each private rehearsal and its authorization separate from public test evidence.
 2. Complete purchase and price history, offer visibility, operational openings, monetary controls, individual effect evidence and exception ownership. Compare two full snapshot translations against independent source and V2 controls. Neither fictional example qualifies as a restored V1 snapshot.
-3. Exercise timed outage catch-up, both rollback branches, no second writer and post-switch handoff recovery under MIG04. Reconcile exposures and prepare the operator runbook under MIG05. Shadow reads, hardware tests, a production window and any live write each retain their own approval boundaries.
+3. Repeat timed catch-up at representative volume with translated openings, prove V1 and V2 writer exclusion, and rehearse both rollback branches against fresh orders, physical evidence and uncertain sends under MIG04. Reconcile exposures and prepare the operator runbook under MIG05. Shadow reads, hardware tests, a production window and any live write each retain their own approval boundaries.

@@ -2,11 +2,11 @@
 
 from contextlib import contextmanager
 from pathlib import Path
-import secrets
 import sys
 from tempfile import TemporaryDirectory
 
 from opening import TABLES, opening_plan, receipt
+from rehearsal import local_port
 from snapshot import encode
 from values import require
 
@@ -22,17 +22,7 @@ def rehearsal_cluster():
         sys.path.pop(0)
     with TemporaryDirectory(prefix="bv-m8-ledger-") as directory:
         root = Path(directory)
-        for _ in range(50):
-            port = 20000 + secrets.randbelow(24000)
-            try:
-                for candidate in range(port, port + 3):
-                    probe_listener("127.0.0.1", candidate)
-                break
-            except OSError:
-                continue
-        else:
-            raise RuntimeError("no free local rehearsal port")
-        lab = init(root / "workspace", root / "keys", port)
+        lab = init(root / "workspace", root / "keys", local_port(probe_listener))
         lab.pg_start()
         try:
             yield lab
