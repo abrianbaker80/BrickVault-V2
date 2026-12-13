@@ -10,7 +10,7 @@ import effects
 import orders
 import stock
 from controls import check_controls
-from source_map import OPTIONAL, SOURCES
+from source_map import CLIENTS, OPTIONAL, SOURCES
 from values import integer, require, stamp, uuid_string
 
 FORMAT = "brickvault-fictional-v1"
@@ -103,6 +103,8 @@ def stage(bundle):
         require(entry["key"] == list(spec.key))
         integer(entry["count"], 0)
         fingerprint(entry["definition_sha256"])
+        if name in CLIENTS:
+            require(entry["definition_sha256"] == digest(["fiction", name, FIELDS[name]]))
         fingerprint(entry["checksum"])
         manifest[name] = {field: entry[field] for field in required}
         manifest[name].update(disposition=spec.disposition, reason=spec.reason)
@@ -119,9 +121,12 @@ def stage(bundle):
     controls = check_controls(tables, balances, custody, operations, catalog_rows, crosswalk)
     require(encode(controls) == encode(bundle["controls"]))
     targets = {r["source"] for r in crosswalk if r["stream"] in ("inventory_items", "orders")}
+    bindings = {r["source"]: r["bl_inventory_id"] for r in balances["lots"]}
     for row in operations["rows"]:
         if "target" in row and row["target"] not in targets:
             exceptions.append(dict(source=row["source"], reason="missing_effect_target"))
+        elif "attempt_remote_lot" in row and bindings.get(row.get("target")) != row["attempt_remote_lot"]:
+            exceptions.append(dict(source=row["source"], reason="verify_historical_binding"))
     for group in (catalog_rows, balances, custody, operations):
         exceptions.extend(group.pop("exceptions"))
     logical = dict(crosswalk=crosswalk, catalog=catalog_rows["rows"], stock=balances,

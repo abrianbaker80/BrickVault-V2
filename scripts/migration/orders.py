@@ -114,8 +114,9 @@ def stage_orders(tables, identify, stock):
                 if (any(line[k] != target[k] for k in ("item_type", "item_no", "condition", "color"))
                         or (line["remote_lot"] and line["remote_lot"] != target["bl_inventory_id"])):
                     flag(source, "demand_lot_mismatch")
-            if max(line["reserved"], line["picked"], line["packed"]) > line["quantity"]:
-                flag(source, "line_overallocated")
+        if (line["reserved"] + line["packed"] > line["quantity"]
+                or line["picked"] > line["quantity"] or line["packed"] > line["picked"]):
+            flag(source, "line_overallocated")
         if state == "cancelled" and any(line[k] for k in ("reserved", "picked", "packed")):
             flag(source, "cancelled_custody")
 
@@ -142,8 +143,14 @@ def stage_orders(tables, identify, stock):
             flag(source, "allocation_quantity_conflict")
         if consumed and released:
             flag(source, "conflicting_allocation_outcome")
+        if (consumed or not released) and place in places:
+            if places[place]["lot"] != line.get("lot") or row["is_substitution"]:
+                flag(source, "verify_substitution")
         if consumed:
             by_line[parent]["consumed"] += values["packed"]
+            by_line[parent]["consumed_picks"] += values["picked"]
+            if not values["packed"] or values["reserved"] > line.get("quantity", 0):
+                flag(source, "allocation_quantity_conflict")
             if state != "shipment_history":
                 flag(source, "verify_packed_deduction")
         elif not released:
@@ -153,8 +160,6 @@ def stage_orders(tables, identify, stock):
             if place in places:
                 actual = places[place]["lot"]
                 by_lot[actual] += values["reserved"]
-                if actual != line.get("lot") or row["is_substitution"]:
-                    flag(source, "verify_substitution")
             if state != "open" or values["packed"]:
                 flag(source, "unexpected_active_allocation")
         elif values["picked"] or values["packed"]:
@@ -172,11 +177,14 @@ def stage_orders(tables, identify, stock):
         balances = by_line[source]
         if line["packed"] != balances["consumed"] or line["reserved"] != balances["reserved"]:
             flag(source, "allocation_totals_disagree")
+        if (line["picked"] != balances["picked"] + balances["consumed_picks"]
+                or (state == "open" and line["packed"])):
+            flag(source, "verify_pick_or_pack")
         if state == "open":
-            if line["packed"] or line["picked"] != balances["picked"]:
-                flag(source, "verify_pick_or_pack")
             if line["quantity"] != balances["reserved"]:
                 flag(source, "uncovered_demand")
+        if state == "shipment_history" and balances["consumed"] != line["quantity"]:
+            flag(source, "verify_historical_deduction")
         if state == "packed_bridge" and balances["consumed"] != line["quantity"]:
             flag(source, "partial_packed_bridge")
     for source in orders.keys() - with_lines:
@@ -198,7 +206,7 @@ def stage_orders(tables, identify, stock):
 
     figures = []
     receipts = {r["request_id"] for r in tables["inventory_mutation_requests"]}
-    units = set()
+    units, completions = set(), set()
     for row in tables["pending_minifigures"]:
         source = identify("pending_minifigures", row["pending_id"])
         receipt = uuid_string(row["intake_request_id"])
@@ -214,6 +222,9 @@ def stage_orders(tables, identify, stock):
         original = ref("inventory_items", row["original_inventory_id"])
         if done:
             uuid_string(complete)
+            if complete in completions:
+                flag(source, "duplicate_figure_completion")
+            completions.add(complete)
             stamp(row["completed_at"], aware=True)
             require(original is not None)
             if lot and (lot != original or lot not in lots or lots[lot]["item_type"] != "MINIFIG"

@@ -3,6 +3,7 @@
 from collections import Counter, defaultdict
 from decimal import Decimal, localcontext
 
+from source_map import SOURCES
 from values import require
 
 
@@ -17,6 +18,15 @@ def source_controls(tables):
     allocations = tables["order_item_allocations"]
     lines = tables["order_items"]
     return {
+        # Without trustworthy currency metadata, compare amounts by source
+        # instead of aggregating across currencies or treating them as zero.
+        "money": {
+            "lot_cost_and_price": {str(r["inventory_id"]): [r["cost_per_unit"], r["price_per_unit"]]
+                                   for r in lots},
+            "line_price": {str(r["order_item_id"]): r["price_per_unit"] for r in lines},
+            "total_and_shipping": {str(r["order_id"]): [r["total_amount"], r["shipping_cost"]]
+                                   for r in tables["orders"]},
+        },
         "stock": {
             "recorded_units": sum(r["quantity"] for r in lots),
             "placed_units": sum(r["quantity"] for r in tables["inventory_locations"]),
@@ -40,8 +50,61 @@ def source_controls(tables):
     }
 
 
+def _check_rows(tables, stock, custody, crosswalk):
+    # Verify individual amounts and quantities, even if a mapper reports a
+    # correct summary with the wrong lot split, currency, or reservation.
+    keys = {r["source"]: r["key"] for r in crosswalk}
+    require(len(keys) == len(crosswalk))
+
+    def pairs(rows, name):
+        index = {row[SOURCES[name].key[0]]: row for row in tables[name]}
+        for row in rows:
+            require(keys[row["source"]] in index)
+            yield row, index[keys[row["source"]]]
+
+    def same(actual, expected):
+        require(type(actual) is type(expected) and actual == expected)
+
+    for lot, raw in pairs(stock["lots"], "inventory_items"):
+        for field in ("quantity", "item_type", "item_no", "condition", "set_subcondition"):
+            same(lot[field], raw[field])
+        if raw["item_type"] == "SET":
+            for field in ("has_box", "has_instructions"):
+                same(lot[field], raw[field])
+        for field in ("cost_per_unit", "price_per_unit", "price_paid", "price_currency", "price_source"):
+            same(lot["money"][field], raw[field])
+        remote = raw["bl_inventory_id"]
+        same(lot["bl_inventory_id"], None if remote is None else str(remote))
+    for place, raw in pairs(stock["placements"], "inventory_locations"):
+        same(place["quantity"], raw["quantity"])
+        same(place["is_primary"], raw["is_primary"])
+    for hold, raw in pairs(stock["build_holds"], "reserved_inventory"):
+        same(hold["quantity"], raw["quantity_reserved"])
+        same(hold["active"], raw["resolved_at"] is None)
+    for order, raw in pairs(custody["orders"], "orders"):
+        same(order["total"], raw["total_amount"])
+        same(order["shipping"], raw["shipping_cost"])
+    for group, name in (("lines", "order_items"), ("allocations", "order_item_allocations")):
+        for row, raw in pairs(custody[group], name):
+            for field in ("reserved", "picked", "packed"):
+                same(row[field], raw["quantity_" + field])
+            if group == "lines":
+                same(row["quantity"], raw["quantity"])
+                same(row["unit_price"], raw["price_per_unit"])
+            else:
+                same(row["consumed"], raw["consumed_at"])
+                same(row["released"], raw["released_at"])
+
+
 def check_controls(tables, stock, custody, effects, catalog, crosswalk):
+    ids = {r["source"]: str(r["key"]) for r in crosswalk}
     actual = {
+        "money": {
+            "lot_cost_and_price": {ids.get(r["source"]): [r["money"]["cost_per_unit"], r["money"]["price_per_unit"]]
+                                   for r in stock["lots"]},
+            "line_price": {ids.get(r["source"]): r["unit_price"] for r in custody["lines"]},
+            "total_and_shipping": {ids.get(r["source"]): [r["total"], r["shipping"]] for r in custody["orders"]},
+        },
         "stock": stock["controls"],
         "custody": {
             "ordered": sum(r["quantity"] for r in custody["lines"]),
@@ -66,4 +129,5 @@ def check_controls(tables, stock, custody, effects, catalog, crosswalk):
         for collection, stream in pairs.items():
             observed.update((stream, row["source"]) for row in group[collection])
     require(expected == observed and all(n == 1 for n in expected.values()))
+    _check_rows(tables, stock, custody, crosswalk)
     return actual

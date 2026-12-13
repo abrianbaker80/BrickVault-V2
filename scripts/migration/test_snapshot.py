@@ -134,6 +134,15 @@ class SnapshotTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             stage(sample)
 
+    def test_money_without_currency_is_compared_per_source(self):
+        for table, field in (("inventory_items", "cost_per_unit"), ("inventory_items", "price_per_unit"),
+                             ("orders", "total_amount"), ("orders", "shipping_cost"), ("order_items", "price_per_unit")):
+            bundle = example()
+            rows(bundle, table)[0][field] = "0.01"
+            update(bundle, table)
+            with self.assertRaises(ValueError):
+                stage(bundle)
+
     def test_lost_projection_and_nondeterministic_result_are_hard_failures(self):
         original = snapshot.catalog.stage_catalog
 
@@ -146,6 +155,40 @@ class SnapshotTests(unittest.TestCase):
             stage(example())
         with patch.object(snapshot, "stage", side_effect=[{"a": 1}, {"a": 2}]), self.assertRaises(ValueError):
             snapshot.rehearse(encode(example()).encode())
+
+    def test_definition_and_offset_validation_even_with_approved_probe(self):
+        bundle = example()
+        sources = bundle["sources"]
+        observed = [dict(source=k, key=v["key"], count=v["count"], definition_sha256=v["definition_sha256"])
+                    for k, v in sources.items() if k not in snapshot.CLIENTS]
+        approved = digest({r["source"]: r["definition_sha256"] for r in observed})
+        probe = [dict(server_version=180007, read_only=True, isolation="repeatable read"),
+                 *observed, dict(relations=len(observed))]
+        opts = dict(probe_data="\n".join(map(encode, probe)).encode(), approved_schema=approved)
+        self.assertEqual(snapshot.rehearse(encode(bundle).encode(), **opts)["identical_runs"], 2)
+        for client in snapshot.CLIENTS:
+            changed = deepcopy(bundle)
+            changed["sources"][client]["definition_sha256"] = digest("invalid")
+            changed["schema_sha256"] = digest({k: v["definition_sha256"] for k, v in changed["sources"].items()})
+            for mode in ({}, opts):
+                with self.assertRaises(ValueError):
+                    snapshot.rehearse(encode(changed).encode(), **mode)
+        for offset in ("+00:99", "-13:60", "+24:00", "-24:01"):
+            with self.assertRaises(ValueError):
+                stage(dict(bundle, captured_at="2026-01-01T05:20:00" + offset))
+
+    def test_require_exact_staged_rows_even_when_controls_unchanged(self):
+        original = snapshot.stock.stage_stock
+        for field, value in (("quantity", 100), ("price_paid", "7.33"), ("cost_per_unit", "1.0000"),
+                             ("price_per_unit", None), ("price_currency", "USD")):
+            def altered(*args):
+                result = original(*args)
+                lot = result["lots"][0]
+                (lot if field == "quantity" else lot["money"])[field] = value
+                return result
+
+            with patch.object(snapshot.stock, "stage_stock", altered), self.assertRaises(ValueError):
+                stage(example())
 
     def test_strict_json(self):
         for raw in (b'{"key":1,"key":2}', b'{"nested":{"a":2,"a":2}}', b'{"x":NaN}', b'{"x":2.50}'):
@@ -183,6 +226,24 @@ class CustodyTests(unittest.TestCase):
         self.assertEqual(result["custody"]["orders"][1]["disposition"], "shipment_history")
         self.assertEqual(result["controls"]["stock"]["recorded_units"], 5)
 
+    def test_contradictions_remain_visible_after_shipping(self):
+        for count, picked, packed, location, reason in (
+            (1, 2, 2, 31, "line_overallocated"),
+            (1, 7, 1, 31, "line_overallocated"),
+            (2, 1, 1, 31, "verify_historical_deduction"),
+            (1, 1, 1, 33, "verify_substitution"),
+        ):
+            bundle = example(interrupted=True)
+            rows(bundle, "orders")[1].update(order_status="shipped", shipped_at="2026-01-02T11:00:00")
+            rows(bundle, "order_items")[1].update(quantity=count, quantity_picked=picked, quantity_packed=packed)
+            rows(bundle, "order_item_allocations")[1].update(
+                quantity_picked=packed, quantity_packed=packed, quantity_reserved=packed, inventory_location_id=location)
+            bundle["controls"]["custody"].update(ordered=count + 1, picked=picked, packed=packed,
+                                                  consumed_at_packing=packed)
+            for name in ("orders", "order_items", "order_item_allocations"):
+                update(bundle, name)
+            self.assertIn(reason, reasons(bundle))
+
     def test_completed_figure_with_deleted_inventory_remains_history(self):
         bundle = example(interrupted=True)
         rows(bundle, "inventory_mutation_requests").append(
@@ -197,6 +258,10 @@ class CustodyTests(unittest.TestCase):
         self.assertEqual(result["custody"]["figures"][0]["disposition"], "completion_history")
         self.assertNotIn("figure_completion_mismatch", reasons(bundle))
         self.assertEqual(result["controls"]["stock"]["recorded_units"], 5)
+        figures = rows(bundle, "pending_minifigures")
+        figures.append(dict(figures[0], pending_id=uid(88), unit_index=2))
+        update(bundle, "pending_minifigures")
+        self.assertIn("duplicate_figure_completion", reasons(bundle))
 
     def test_orphans_wrong_bindings_and_cancellations_are_fenced(self):
         for stream, patch_values, reason in (
@@ -210,6 +275,7 @@ class CustodyTests(unittest.TestCase):
             ("order_item_allocations", dict(inventory_location_id=800), "orphan_allocation"),
             ("parts", dict(part_num="changed"), "unresolved_part_number"),
             ("sync_queue", dict(inventory_id=888), "missing_effect_target"),
+            ("sync_queue", dict(attempt_inventory_id=888), "verify_historical_binding"),
         ):
             sample = example()
             rows(sample, stream)[0].update(patch_values)

@@ -63,6 +63,11 @@ def example(*, interrupted=False):
             entry["rows"] = tables[name]
         sources[name] = entry
     controls = {
+        "money": {
+            "lot_cost_and_price": {"11": ["1.2320", "4.0000"], "12": [None, "9.0000"], "13": [None, "9.0000"]},
+            "line_price": {"61": "4.0000"},
+            "total_and_shipping": {"15": ["4.00", "0.00"]},
+        },
         "stock": dict(recorded_units=5, placed_units=5, active_build_units=1,
                       retained_zero_bindings=0, unknown_cost_units=2, legacy_cost_units=3,
                       paid_value_by_currency={"USD": "4.00", "CAD": "3.69"}),
@@ -70,6 +75,9 @@ def example(*, interrupted=False):
                         packed=int(interrupted), active_reservations=1,
                         consumed_at_packing=int(interrupted), shortages=0, awaiting_parts=int(interrupted)),
     }
+    if interrupted:
+        controls["money"]["line_price"]["62"] = "4.0000"
+        controls["money"]["total_and_shipping"]["16"] = ["4.00", "0.00"]
     return dict(format=FORMAT, installation=uid(100), snapshot=uid(102 if interrupted else 101),
                 captured_at="2026-01-02T10:00:00Z", database_sha256=digest("example database"),
                 migration_sha256=digest(["example migration history", interrupted]),
