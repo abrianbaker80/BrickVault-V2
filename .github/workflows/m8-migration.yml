@@ -32,3 +32,5 @@ jobs:
         run: python -B scripts/migration/verify_ledger.py
       - name: Reconcile fictional outage orders and handoff receipts across restarts
         run: python -B scripts/migration/verify_catchup.py
+      - name: Rehearse exclusive simulator writes and recovery after a lost reply
+        run: python -B scripts/migration/verify_fence.py

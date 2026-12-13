@@ -18,6 +18,33 @@ from values import require
 HERE = Path(__file__).resolve().parent
 
 
+class _DisposableSQL:
+    """One fresh loopback cluster. All tools use the same private connection."""
+
+    def __init__(self, call, port):
+        self._call = call
+        self._connection = ("-w", "-h", "127.0.0.1", "-p", str(port), "-d", "postgres", "-U", "fixture")
+
+    def __call__(self, sql):
+        return self._call("psql", "-XqAt", "-v", "ON_ERROR_STOP=1", *self._connection, data=sql.encode())
+
+    def dump_backout(self):
+        return self._call("pg_dump", "--schema=backout", "--format=custom", *self._connection)
+
+    def schema_definition(self):
+        # Only compare these bytes. They never run as SQL. Use the same random
+        # psql guard across this process so identical definitions hash alike.
+        return self._call("pg_dump", "--schema-only", "--restrict-key=" + _GUARD, *self._connection)
+
+    def restore_backout(self, data):
+        require(type(data) is bytes and data.startswith(b"PGDMP"))
+        self._call("pg_restore", "--format=custom", "--single-transaction", "--exit-on-error",
+                   "--no-owner", "--no-privileges", *self._connection, data=data)
+
+
+_GUARD = secrets.token_hex(32)
+
+
 @contextmanager
 def disposable(binaries):
     with TemporaryDirectory(prefix="bv-m8-probe-") as scratch:
@@ -31,12 +58,13 @@ def disposable(binaries):
             port = s.getsockname()[1]
         env = {k: v for k, v in os.environ.items() if not k.upper().startswith("PG")}
 
-        def call(program, *args, sql=None, background=False):
+        def call(program, *args, data=None, background=False):
+            client = program in ("psql", "pg_dump", "pg_restore")
             return subprocess.run(
                 [binaries / (program + (".exe" if os.name == "nt" else "")), *args],
-                cwd=root, env=env if sql is None else dict(env, PGPASSWORD=password, PGSSLMODE="disable"),
+                cwd=root, env=dict(env, PGPASSWORD=password, PGSSLMODE="disable") if client else env,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), check=True, timeout=80,
-                input=None if sql is None else sql.encode(), stdin=subprocess.DEVNULL if sql is None else None,
+                input=data, stdin=subprocess.DEVNULL if data is None else None,
                 stdout=subprocess.DEVNULL if background else subprocess.PIPE,
                 stderr=subprocess.DEVNULL if background else None,
             ).stdout
@@ -49,8 +77,7 @@ def disposable(binaries):
         log = root / "postgres.log"
         call("pg_ctl", "start", "-D", cluster, "-l", log, "-w", "-t", "40", background=True)
         try:
-            yield lambda sql: call("psql", "-XqAtw", "-v", "ON_ERROR_STOP=1", "-h", "127.0.0.1",
-                                   "-p", str(port), "-d", "postgres", "-U", "fixture", sql=sql)
+            yield _DisposableSQL(call, port)
         finally:
             if os.name == "nt":
                 subprocess.run(

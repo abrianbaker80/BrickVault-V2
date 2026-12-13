@@ -156,7 +156,6 @@ def verify_rows(before, after, market, proof, start, finish):
 
 def exercise_target(sql, market, proof, boundary):
     seed = seed_rows()
-    backout_target.initialize(sql, seed)
     before, empty = backout_target.read(sql)
     require(before == seed and empty is None)
     recovered = project(before, market, proof)

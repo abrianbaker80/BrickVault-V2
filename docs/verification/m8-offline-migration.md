@@ -82,7 +82,9 @@ Timings include the injected failures and verification work in this small fixtur
 
 ## Rehearse both rollback branches
 
-The same command runs [two return exercises](../../scripts/migration/verify_backout.py). Each stops the application, inspects the frozen V2 database, reads the simulator, rebuilds a separate disposable PostgreSQL target and repeats the checks. Neither branch releases a publisher.
+The same command runs [two return exercises](../../scripts/migration/verify_backout.py). Before the outage, [capture the seven fictional relations](../../scripts/migration/fixture_archive.py) with the pinned PostgreSQL tools. Keep the custom-format archive, its SHA-256 digest, the expected rows and schema fingerprints in memory for this run. Each branch stops the application, inspects the frozen V2 database, reads the simulator and restores that same archive into a separate fresh PostgreSQL cluster. Neither branch releases a publisher.
+
+Reject an altered archive, a changed starting balance, the source cluster or an occupied target. Restore in one transaction. Compare the complete schema definition, including functions, constraints and triggers, before running the restored comparison function. Verify every row, the original snapshot and the absence of any prior recovery receipt. Keep the archive digest with the new receipt. Report restore and verification time separately within each branch. The command accepts no existing dump or database address.
 
 | What happened after the baseline | Required result after recovery and replay |
 | --- | --- |
@@ -96,6 +98,26 @@ The shipment case covers only the recorded scans, order revisions, demand and fu
 The [fictional target](../../scripts/migration/backout_target.py) has seven projected relations for sets, bins, placement, orders and allocations. It preserves the original rows and a separate receipt with the observed orders, listing state and available V2 evidence. The [projection](../../scripts/migration/backout_projection.py) uses UTC wall time only for this fixture. It records a legacy packing deduction only after verifying handoff. Keep the exact USD 6.25 cost posting, USD 6.25 remaining and USD 4.875 postage separate from the buyer's zero shipping charge and the unknown legacy unit basis. A conflicting replay must fail without altering the receipt or rows.
 
 Re-import the stored rows through the opening and movement checks. Compare every allocation and placement, box and manual combination, price and available quantity. Match the original cost fields, packing and handoff times independently of the mapping. Read both order lists, coherent order details and items, the six-scope inventory index, available lots and stockroom again. Require identical observations, an unchanged frozen ledger and no additional simulator writes. Time this alternate branch separately from the original outage. This exercise uses a small synthetic projection. A restored V1 application, full historical coverage, physical verification, representative volume and a real writer transition remain open.
+
+## Test exclusive publishing in the simulator
+
+After building the foundation, run the [issuer handover](../../scripts/migration/verify_fence.py) with assertions enabled.
+
+```powershell
+python -B scripts/migration/verify_fence.py
+```
+
+One fictional store accepts requests only through six loopback listeners. A separate PostgreSQL [journal](../../scripts/migration/issuer.py) records the store, issuer, generation and digest of each permitted request. Each listener holds one permission for one exact write. The coordinator freezes each permission before the next grant. Reads remain available for reconciliation.
+
+| Test | Required evidence |
+| --- | --- |
+| Two connections race for a grant, then race to use it. | Exactly one succeeds each time. Leave a committed send without an outcome and confirm a new connection still refuses a grant. |
+| The installed V2 worker starts on a revoked listener while a legacy client holds the grant. | V2 records a refusal. The store receives no write. Reject a different store or a changed request. |
+| Delay the legacy quantity change and freeze its listener. | Block V2 while the change is in flight and after the reply until two complete reads agree. An unused old listener stays frozen even when the same issuer returns. |
+| Create a listing through V2, then drop the reply to a second V2 quantity change. | Keep the send unresolved across a V2 restart even when the marketplace reports zero pending writes. Inspect and close the V2 review without claiming who changed the listing. Require fresh order, inventory and request-count comparisons before the journal can release the next grant. |
+| Return to the legacy client. | Reject every old listener. Confirm one final change and refuse a duplicate. Verify exactly four writes at the store, with all six permissions frozen at the end. |
+
+The legacy client sends fictional HTTP requests. It does not run the V1 application or its scheduled publishers. A listener represents an issuer in this test. A port does not authenticate a real process. The exercise cannot prove network isolation, credential control, an exhaustive inventory of actual writers or a production handover. Keep those checks open and leave V1 as the sole live publisher.
 
 ## Register and fingerprints
 

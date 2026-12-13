@@ -4,8 +4,9 @@ from datetime import datetime, timezone
 from time import monotonic
 
 from backout_market import LATER_ORDER, observe, sale
-from backout_projection import exercise_target
+from backout_projection import exercise_target, seed_rows
 from effect_boundary import assess, capture, check_shipment
+from fixture_archive import restore_seed
 from instance import PG_BIN
 from order_simulator import READBACK_ORDER, SimulatedOrders
 from runtime import running
@@ -93,7 +94,7 @@ def check_unchanged(before, after, *, preserved):
     require(decision["reasons"] == expected and decision["before"] == decision["after"])
 
 
-def rehearse_return(instance, baseline, inventory, port, initial_lots, ordered_at, *, order_port=None,
+def rehearse_return(instance, baseline, inventory, port, initial_lots, ordered_at, archive, *, order_port=None,
                     proof=None, attested=None):
     started = monotonic()
     saved_writes = writes(inventory)
@@ -122,12 +123,17 @@ def rehearse_return(instance, baseline, inventory, port, initial_lots, ordered_a
             inventory.orders[True] = [SimulatedOrders.summary(inventory.shipping_orders[READBACK_ORDER])]
     observed = read()
     with disposable(PG_BIN) as sql:
-        evidence = dict(decision=decision, baseline=digest(baseline), frozen=digest(frozen),
+        restoring = monotonic()
+        restore_seed(sql, archive, seed_rows())
+        elapsed = monotonic() - restoring
+        evidence = dict(decision=decision, archive_sha256=archive.sha256,
+                        baseline=digest(baseline), frozen=digest(frozen),
                         baseline_us=baseline["captured_us"], frozen_us=frozen["captured_us"])
         exercise_target(sql, observed, proof, evidence)
         require(encode(read()) == encode(observed))
     check_unchanged(frozen, _frozen(instance), preserved=proof is not None)
     require(writes(inventory) == saved_writes and not running(instance))
     print(f"Fictional {decision['branch']} branch and replay in {monotonic() - started:.2f}s. "
+          f"Includes {elapsed:.2f}s restoring and verifying the pre-outage projection. "
           f"{12 if proof else 14} on hand, one reserved, {11 if proof else 13} sellable. "
           "Frozen ledger unchanged. No publisher released.", flush=True)

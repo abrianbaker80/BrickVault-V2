@@ -11,11 +11,13 @@ from uuid import uuid4
 from rehearsal import local_port
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "foundation"))
-from instance import probe_listener
+from instance import PG_BIN, probe_listener
 from inventory_simulator import READBACK_LOTS, running_simulator
 from order_simulator import ORDERS, READBACK_ORDER, SimulatedOrders
 from backout_market import sale
+from backout_projection import seed_rows
 from effect_boundary import assess, capture
+from fixture_archive import capture_seed
 from recovery import row_signatures
 from runtime import running, start, stop
 from verify import Browser
@@ -172,6 +174,7 @@ def exercise(instance, inventory, inventory_port, orders, order_port):
     assert all(before[name]["rows"] == 0 for name in OBLIGATION + ("sim_publication_intents", "fulfillment_movements"))
 
     initial_lots = deepcopy(inventory.lots)
+    archive = capture_seed(PG_BIN, seed_rows())
     baseline = capture(instance)
     frozen = monotonic()
     stop(instance)
@@ -181,7 +184,8 @@ def exercise(instance, inventory, inventory_port, orders, order_port):
     orders.set_documents(READBACK_ORDER, *sale(ordered_at))
     inventory.set_readback_state("sale")
     alternate = monotonic()
-    rehearse_return(instance, baseline, inventory, inventory_port, initial_lots, ordered_at, order_port=order_port)
+    rehearse_return(instance, baseline, inventory, inventory_port, initial_lots, ordered_at, archive,
+                    order_port=order_port)
     alternate_elapsed = monotonic() - alternate
     orders.set_available(filed=False, available=False)
     start(instance)
@@ -274,7 +278,7 @@ def exercise(instance, inventory, inventory_port, orders, order_port):
     proof = shipment_proof(client, bindings[SOLD], tracking)
     stop(instance)
     assert not running(instance)
-    rehearse_return(instance, baseline, inventory, inventory_port, initial_lots, ordered_at,
+    rehearse_return(instance, baseline, inventory, inventory_port, initial_lots, ordered_at, archive,
                     proof=proof, attested=attested)
 
 
