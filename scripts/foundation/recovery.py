@@ -113,6 +113,10 @@ SCHEMA_FACTS[36] = SCHEMA_FACTS[35] + ("catalog_visual_colors", "catalog_visual_
 SCHEMA_FACTS[37] = SCHEMA_FACTS[36] + ("bin_lock_policy_events", "bin_lock_policy_fence", "bin_lock_events")
 SCHEMA_FACTS[38] = SCHEMA_FACTS[37]
 SCHEMA_FACTS[39] = SCHEMA_FACTS[38] + ("figure_bags", "figure_repairs", "figure_inputs")
+SCHEMA_FACTS[40] = SCHEMA_FACTS[39] + (
+    "opening_runs", "opening_sources", "opening_lots", "opening_positions",
+    "opening_orders", "opening_lines", "opening_claims", "opening_seals",
+)
 
 
 # Only the stopped-copy upgrade uses these column introductions to reconstruct

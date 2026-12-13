@@ -24,32 +24,40 @@ def main(argv=None):
     sample = commands.add_parser("example")
     sample.add_argument("--interrupted", action="store_true")
     run = commands.add_parser("run")
-    run.add_argument("source", type=Path)
-    run.add_argument("--probe", type=Path)
-    run.add_argument("--approved-schema")
-    for command in (sample, run):
+    ledger = commands.add_parser("ledger", help="verify two fresh, disposable V2 ledgers and a retry")
+    for command in (run, ledger):
+        command.add_argument("source", type=Path)
+        command.add_argument("--probe", type=Path)
+        command.add_argument("--approved-schema")
+    for command in (sample, run, ledger):
         command.add_argument("output", type=Path)
     args = parser.parse_args(argv)
     try:
         target = external(args.output)
+        require(not target.exists())
         if args.command == "example":
             result = example(interrupted=args.interrupted)
         else:
             source = external(args.source)
             require(source.is_file())
             probe = external(args.probe).read_bytes() if args.probe else None
-            result = rehearse(source.read_bytes(), probe_data=probe, approved_schema=args.approved_schema)
+            execute = rehearse
+            if args.command == "ledger":
+                from ledger import rehearse_ledger
+                execute = rehearse_ledger
+            result = execute(source.read_bytes(), probe_data=probe, approved_schema=args.approved_schema)
         data = (encode(result) + "\n").encode("utf-8")
         with os.fdopen(os.open(target, os.O_CREAT | os.O_EXCL | os.O_WRONLY |
                                getattr(os, "O_BINARY", 0), 0o600), "wb") as output:
             output.write(data)
-        if args.command == "run":
-            if result["logical"]["exceptions"]:
+        if args.command != "example":
+            issues = result["logical"]["exceptions"] if args.command == "run" else result["exception_counts"]
+            if issues:
                 print("Two runs matched. Review required. Promotion disabled.")
                 return 2
             print("Two runs matched. Offline controls agree. Promotion disabled.")
         return 0
-    except (ValueError, TypeError, OSError, OverflowError, RecursionError):
+    except (ValueError, TypeError, OSError, OverflowError, RuntimeError):
         print("Rejected input or unavailable output. Use a new file outside Git.", file=sys.stderr)
         return 1
 

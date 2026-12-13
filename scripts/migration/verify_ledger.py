@@ -1,0 +1,104 @@
+"""Run opening ledger qualification in an empty, disposable foundation."""
+
+from concurrent.futures import ThreadPoolExecutor
+from copy import deepcopy
+from decimal import Decimal
+
+from examples import example
+from ledger import _apply, _transaction, rehearsal_cluster
+from opening import TABLES, opening_plan, receipt
+from snapshot import encode
+from values import require
+
+
+def rejected(action):
+    try:
+        action()
+    except RuntimeError as error:
+        # Instance.sql redacts statements, paths and diagnostics by design.
+        require("psql" in str(error) and "failed" in str(error))
+        return
+    raise AssertionError("database accepted a prohibited operation")
+
+
+def sql_check(lab, database, query):
+    return lab.sql(query, database, "bv_migrator")
+
+
+def check_empty(lab, database):
+    counts = [f"(SELECT count(*) FROM brickvault.opening_{table})" for table in TABLES]
+    require(sql_check(lab, database, "SELECT " + "+".join(counts)) == "0")
+
+
+def verify():
+    data = [encode(example(interrupted=value)).encode() for value in (False, True)]
+    ordinary, interrupted = [opening_plan(raw) for raw in data]
+    with rehearsal_cluster() as lab:
+        first = lab.database
+        # Check rollback on a late failure and on a missing seal independently.
+        for name in ("claim", "split", "cost", "seal", "publish"):
+            broken = deepcopy(ordinary)
+            if name == "claim":
+                broken["claims"][0]["quantity"] += 1
+            elif name == "split":
+                broken["positions"].pop()
+            elif name == "cost":
+                broken["positions"][0]["extended_cost"] = "0.0199"
+            elif name == "seal":
+                broken["seals"].clear()
+            else:
+                broken["runs"][0]["publish_allowed"] = True
+            rejected(lambda: sql_check(lab, first, _transaction(broken)))
+            check_empty(lab, first)
+        # Two independent clients race to import the same source.
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(lambda _: _apply(lab, first, ordinary), (1, 2)))
+        require(results[0] == results[1] == receipt(ordinary))
+        require(sql_check(lab, first, """
+            SELECT count(*),sum(quantity),sum(extended_cost),
+                   sum(quantity) FILTER (WHERE extended_cost IS NULL)
+            FROM brickvault.opening_positions
+        """) == "4|5|3.6960|2")
+        for role in ("bv_api", "bv_worker"):
+            for name in TABLES:
+                check = (f"SELECT has_table_privilege('{role}','brickvault.opening_{name}',"
+                         "'SELECT,INSERT,UPDATE,DELETE,TRUNCATE')")
+                require(sql_check(lab, first, check) == "f")
+        rejected(lambda: sql_check(lab, first, "DELETE FROM brickvault.opening_claims;"))
+        rejected(lambda: sql_check(lab, first, "UPDATE brickvault.opening_positions SET quantity=100;"))
+        rejected(lambda: sql_check(lab, first, """
+            INSERT INTO brickvault.opening_sources
+            SELECT run_id, id, 'parts', 'later', 'recorded', jsonb_build_object('source', id)
+            FROM brickvault.opening_runs CROSS JOIN (SELECT gen_random_uuid() AS id) extra;
+        """))
+        rejected(lambda: _apply(lab, first, interrupted))
+        changed = deepcopy(ordinary)
+        changed["orders"][0]["order_total"] = "0.01"
+        rejected(lambda: _apply(lab, first, changed))
+        require(_apply(lab, first, ordinary) == results[0])
+        for index, raw in enumerate(data):
+            case = opening_plan(raw)
+            for repeat in range(index + 1):
+                db = f"bv_m2_opening_{index}_{repeat}"
+                lab.create_db(db)
+                lab.migrate(db)
+                lab.grants(db)
+                result = _apply(lab, db, case)
+                require(result == _apply(lab, db, opening_plan(raw)))
+                require(result["custody"]["bridge"] == index)
+                require(result["custody"]["reserved"] == 1)
+                require(result["rows"]["sources"] == (30 if index else 22))
+                require(Decimal(sql_check(lab, db, "SELECT sum(extended_cost) FROM brickvault.opening_lots")) ==
+                        Decimal("3.6960"))
+                expected = "CAD=3.69,USD=4.00"
+                require(sql_check(lab, db, """
+                    SELECT string_agg(c || '=' || paid, ',' ORDER BY c) FROM
+                      (SELECT paid_currency c, sum(paid_value) paid
+                       FROM brickvault.opening_lots GROUP BY paid_currency) t;
+                """) == expected)
+    print("Opening ledgers passed. Two independent databases per case, simultaneous retries, "
+          "immutable seals, rollback, exact costs, isolated permissions and no operational postings.")
+
+
+if __name__ == "__main__":
+    verify()

@@ -2,6 +2,8 @@
 
 ## M8 migration rehearsals
 
+- V2 records opening balances in an isolated, immutable ledger. Rehearsals verify exact location and cost splits, open orders, holds and prior deductions across two temporary databases and a retry. Operational inventory and publishing remain unchanged.
+
 - [Offline rehearsal](docs/verification/m8-offline-migration.md) checks a source register and two fictional extracts. It keeps set contents separate, reconciles placements and reservations, flags prior packing deductions and records pending operations without dispatch. A read-only PostgreSQL probe checks keys, counts and schema changes.
 
 ## M7 workstation and Add Part

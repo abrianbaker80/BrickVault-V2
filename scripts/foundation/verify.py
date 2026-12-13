@@ -508,6 +508,13 @@ def migration_test(s):
             and s.sql("SELECT to_regclass('brickvault.figure_bags') IS NULL", db) == "t"
             and s.sql(inspect, db) == expected, "Interrupted figure repair upgrade changed the prior database.")
     s.sql("DROP TABLE brickvault.figure_inputs", db, "bv_migrator")
+    s.migrate(db, to=39)
+    s.sql("CREATE TABLE brickvault.opening_seals(test boolean)", db, "bv_migrator")
+    expected_failure(lambda: s.migrate(db))
+    require(s.sql("SELECT max(version) FROM brickvault.schema_version", db) == "39"
+            and s.sql("SELECT to_regclass('brickvault.opening_runs') IS NULL", db) == "t"
+            and s.sql(inspect, db) == expected, "Interrupted opening ledger upgrade changed the prior database.")
+    s.sql("DROP TABLE brickvault.opening_seals", db, "bv_migrator")
     s.migrate(db)
     s.grants(db)
     require(

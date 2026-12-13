@@ -1,6 +1,6 @@
 # M8 offline migration rehearsals
 
-[Issue 93](https://github.com/abrianbaker80/BrickVault-V2/issues/93) tracks [MIG01–05](../architecture/FEATURE_MATRIX.md#m8--rehearse-data-migration-shadow-comparison-and-backout). MIG01–03 have partial fictional evidence. V1 remains the only publisher. All reports explicitly disable promotion and publication. The tools make no changes to a V2 ledger or provider.
+[Issue 93](https://github.com/abrianbaker80/BrickVault-V2/issues/93) tracks [MIG01–05](../architecture/FEATURE_MATRIX.md#m8--rehearse-data-migration-shadow-comparison-and-backout). MIG01–03 have partial fictional evidence. V1 remains the only publisher. All reports explicitly disable promotion and publication. The ledger command writes only to newly created disposable V2 databases.
 
 ## Reproduce the fictional checks
 
@@ -24,6 +24,22 @@ Use a private temporary directory outside Git. Every output requires a new filen
 | Ordinary | 22 source identities. Three used pieces split between bins with one build hold and one order reservation. Two otherwise matching sets differ in box and manual. Five units recorded and placed, two with unknown cost. Paid values CAD 3.69 and USD 4.00. No exceptions. |
 | Interrupted | 30 source identities. Same stock balances. One additional unit already deducted at packing, one incomplete figure, one uncertain tracking step, two pending client requests and an acknowledgement. Six exceptions include separate order and allocation checks on the packed unit. |
 | Schema probe | 88 minimal PostgreSQL tables with fictional keys. Repeated capture matches. Row drift changes counts. Constraint drift changes the schema digest. Truncation, an unexpected table and a missing primary key stop the run. This tests catalog inspection independently from business data projection. |
+
+## Verify the V2 opening ledger
+
+Run the normal foundation setup and build first. Then run the following in the same session as the examples above.
+
+```powershell
+python -B scripts/migration/verify_ledger.py
+python -B scripts/migration/rehearse.py ledger "$base.source.json" "$base.opening.json"
+python -B scripts/migration/rehearse.py ledger "$base.interrupted.json" "$base.review-opening.json"
+```
+
+Schema 40 adds eight opening tables with immutable seals and no application or worker access. A single transaction records stable keys, every projected fact, one basis per lot, location splits, build and customer claims, order amounts once per order, and one obligation per line. The product migrator installs the schema in each fresh database. A failed import leaves no partial ledger. Replaying the identical source checks the typed rows in both directions. A different input requires a new target. The command repeats the translation in a second database and verifies persisted controls before disposing of both.
+
+The ordinary example keeps the three pieces at 1.2320 each as a possible weighted legacy cost, giving 3.6960 without assigning a currency. Both sets retain unknown costs. An unresolved placement remains unlocated. Excess placement totals quarantine the full lot. Picked amounts remain inside active claims. The interrupted example retains one previously deducted unit separately for a custody bridge. It retains the six source exceptions and references relevant issues on affected order lines. The bridge adds no inventory. Nothing creates a purchase, offer, job, publication, handoff or settlement. The verification script injects a missing seal, wrong quantities and costs, simultaneous retries and attempted changes to sealed rows.
+
+This is a reconciliation ledger only. Applying approved openings to operational inventory and financial workflows, establishing price and cost currency, resolving packed custody and authorizing any publisher require further evidence.
 
 ## Register and fingerprints
 

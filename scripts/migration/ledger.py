@@ -1,0 +1,138 @@
+"""Only open disposable V2 databases. No external connection or provider option."""
+
+from contextlib import contextmanager
+from pathlib import Path
+import secrets
+import sys
+from tempfile import TemporaryDirectory
+
+from opening import TABLES, opening_plan, receipt
+from snapshot import encode
+from values import require
+
+
+@contextmanager
+def rehearsal_cluster():
+    # Use the product's role separation, embedded SQL, checksum history and
+    # grants. A fresh random temporary directory cannot select an installed DB.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "foundation"))
+    try:
+        from instance import init, probe_listener
+    finally:
+        sys.path.pop(0)
+    with TemporaryDirectory(prefix="bv-m8-ledger-") as directory:
+        root = Path(directory)
+        for _ in range(50):
+            port = 20000 + secrets.randbelow(24000)
+            try:
+                for candidate in range(port, port + 3):
+                    probe_listener("127.0.0.1", candidate)
+                break
+            except OSError:
+                continue
+        else:
+            raise RuntimeError("no free local rehearsal port")
+        lab = init(root / "workspace", root / "keys", port)
+        lab.pg_start()
+        try:
+            yield lab
+        finally:
+            lab.pg_stop()
+
+
+def _transaction(tables):
+    """Use COPY for data, including arbitrary quotes, newlines and backslashes.
+
+    SQL identifiers come exclusively from the fixed table register. PostgreSQL
+    compares the full multisets of typed records in both directions before
+    committing. A retry may verify the same immutable run but cannot append.
+    """
+    require(tuple(tables) == TABLES)
+    rows = []
+    for name, records in tables.items():
+        for record in records:
+            line = encode(record)
+            require(not any(character in line for character in "\n\r\t\x01"))
+            rows.append(name + "\t" + line)
+    statements = [
+        "BEGIN;",
+        "SET LOCAL search_path=pg_catalog;",
+        "SELECT pg_advisory_xact_lock(471139, 80);",
+        "CREATE TEMP TABLE incoming (target text, doc jsonb) ON COMMIT DROP;",
+        r"COPY pg_temp.incoming FROM STDIN WITH (FORMAT csv, DELIMITER E'\t', QUOTE E'\x01');",
+        *rows, r"\.",
+        "CREATE INDEX ON pg_temp.incoming (target);",
+        "CREATE TEMP TABLE first_import ON COMMIT DROP AS "
+        "SELECT NOT EXISTS (SELECT FROM brickvault.opening_runs) AS allowed;",
+    ]
+    for name in TABLES:
+        table = "brickvault.opening_" + name
+        rows_sql = (f"SELECT p.* FROM pg_temp.incoming i CROSS JOIN LATERAL "
+                    f"jsonb_populate_record(NULL::{table}, i.doc) p WHERE i.target='{name}'")
+        statements.append(f"INSERT INTO {table} {rows_sql} AND (SELECT allowed FROM pg_temp.first_import);")
+        statements.append(f"""
+            DO $compare$ BEGIN
+                IF EXISTS (
+                    WITH expected AS ({rows_sql})
+                    (TABLE {table} EXCEPT ALL TABLE expected)
+                    UNION ALL
+                    (TABLE expected EXCEPT ALL TABLE {table})
+                ) THEN
+                    RAISE check_violation USING CONSTRAINT='opening_readback_{name}';
+                END IF;
+            END $compare$;
+        """)
+    statements.extend(["SET CONSTRAINTS ALL IMMEDIATE;", "COMMIT;"])
+    return "\n".join(statements)
+
+
+def _readback(lab, database, plan):
+    # Read again after commit, in a fresh read-only transaction. A claim
+    # counts against availability once, even if it has already been picked.
+    row = lab.sql("""
+        BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
+        SELECT r.plan_sha256, s.source_count,
+          (SELECT coalesce(sum(quantity),0) FROM brickvault.opening_positions),
+          (SELECT coalesce(sum(quantity),0) FROM brickvault.opening_claims WHERE line_id IS NULL),
+          (SELECT coalesce(sum(quantity),0) FROM brickvault.opening_claims WHERE line_id IS NOT NULL),
+          (SELECT coalesce(sum(picked),0) FROM brickvault.opening_claims),
+          (SELECT coalesce(sum(bridge),0) FROM brickvault.opening_lines),
+          (SELECT coalesce(sum(historical),0) FROM brickvault.opening_lines),
+          (SELECT coalesce(sum(quantity),0) FROM brickvault.opening_lots WHERE unit_cost IS NULL),
+          (SELECT count(*) FROM brickvault.purchases),
+          (SELECT count(*) FROM brickvault.offers),
+          (SELECT count(*) FROM brickvault.jobs),
+          (SELECT count(*) FROM brickvault.sim_publication_intents),
+          (SELECT count(*) FROM brickvault.fulfillment_events),
+          (SELECT count(*) FROM brickvault.financial_settlement_entries)
+        FROM brickvault.opening_runs r JOIN brickvault.opening_seals s USING (run_id)
+        WHERE NOT r.publish_allowed;
+        COMMIT;
+    """, database, "bv_migrator")
+    summary = receipt(plan)
+    totals, orders = summary["controls"], summary["custody"]
+    expected = [summary["plan_sha256"], summary["rows"]["sources"], totals["recorded_units"],
+                totals["active_build_units"], orders["reserved"], orders["picked"], orders["bridge"],
+                orders["historical"], totals["unknown_cost_units"], 0, 0, 0, 0, 0, 0]
+    require(row == "|".join(map(str, expected)))
+    return summary
+
+
+def _apply(lab, database, plan):
+    lab.sql(_transaction(plan), database, "bv_migrator")
+    return _readback(lab, database, plan)
+
+
+def rehearse_ledger(data, **options):
+    first = opening_plan(data, **options)
+    second = opening_plan(data, **options)
+    require(first == second)
+    with rehearsal_cluster() as lab:
+        result = _apply(lab, lab.database, first)
+        require(result == _apply(lab, lab.database, first))
+        other = "bv_m2_opening_repeat"
+        lab.create_db(other)
+        lab.migrate(other)
+        lab.grants(other)
+        require(result == _apply(lab, other, second))
+    return dict(result, independent_databases=2, verified_retry=True)

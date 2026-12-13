@@ -583,6 +583,11 @@ class Instance:
                 IF (SELECT max(version) FROM brickvault.schema_version) >= 39 THEN
                     GRANT INSERT ON brickvault.figure_bags,brickvault.figure_repairs,brickvault.figure_inputs TO bv_api;
                 END IF;
+                IF (SELECT max(version) FROM brickvault.schema_version) >= 40 THEN
+                    REVOKE ALL ON brickvault.opening_runs, brickvault.opening_sources, brickvault.opening_lots,
+                        brickvault.opening_positions, brickvault.opening_orders, brickvault.opening_lines,
+                        brickvault.opening_claims, brickvault.opening_seals FROM bv_api, bv_worker;
+                END IF;
             END $grants$;
             COMMIT;
         """,

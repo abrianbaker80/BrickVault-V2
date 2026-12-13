@@ -5,12 +5,13 @@ on:
       - 'scripts/migration/**'
       - '.github/workflows/m8-migration.yml'
       - 'scripts/foundation/Stop-Postgres.ps1'
+      - 'src/BrickVault.Api/Migrations/040_opening_ledgers.sql'
 permissions:
   contents: read
 jobs:
   offline:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -22,3 +23,10 @@ jobs:
         run: python -B -m unittest discover -s scripts/migration -v
       - name: Verify the read-only probe in an isolated disposable cluster
         run: python -B scripts/migration/verify_postgres.py --bin "$(pg_config --bindir)"
+      - name: Install pinned foundation tools and build the embedded database migrations
+        run: |
+          python -B scripts/foundation/setup.py
+          .tools/dotnet/dotnet restore src/BrickVault.Api --locked-mode
+          .tools/dotnet/dotnet publish src/BrickVault.Api -c Release --no-restore -o .tools/foundation/release
+      - name: Apply and verify V2 opening ledgers in disposable isolated databases
+        run: python -B scripts/migration/verify_ledger.py
