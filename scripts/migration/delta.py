@@ -44,6 +44,7 @@ def _rebindings(before, after):
                             "has_box", "has_instructions", "bl_inventory_id"),
         "inventory_locations": ("lot", "location"),
         "locations": ("code", "parent"),
+        "reserved_inventory": ("project", "lot", "placement", "part", "color"),
         "orders": ("remote", "direction"),
         "order_items": ("order", "lot", "remote", "remote_lot", "item_type", "item_no", "condition", "color"),
         "order_item_allocations": ("line", "placement"),
@@ -62,26 +63,62 @@ def _same_lot(line, place, after):
     return all(line[key] == lot[key] for key in ("item_type", "item_no", "color", "condition"))
 
 
+def _packing_evidence(order, row):
+    # The normal V1 packing transaction timestamps the allocation and order
+    # together. A late reconciliation can preserve earlier dates. That case
+    # needs review. These are local timestamps without a known UTC offset.
+    if not order or not order["packed_at"]:
+        return False
+    packed = datetime.fromisoformat(order["packed_at"])
+    if datetime.fromisoformat(order["ordered"]) > packed or datetime.fromisoformat(row["consumed"]) != packed:
+        return False
+    if order["disposition"] == "shipment_history":
+        return order["shipped_at"] is not None and datetime.fromisoformat(order["shipped_at"]) >= packed
+    return order["disposition"] == "packed_bridge" and order["shipped_at"] is None
+
+
+def _dispute(facts, row):
+    line = facts["order_items"].get(row["line"])
+    order = facts["orders"].get(line["order"]) if line else None
+    place = facts["inventory_locations"].get(row["placement"])
+    if not _packing_evidence(order, row):
+        return "unverified_packing_time"
+    if (order["direction"] != "in" or row["released"] is not None or row["substitution"]
+            or not row["packed"] == row["picked"] == row["reserved"] or not _same_lot(line, place, facts)):
+        return "unresolved_consumption"
+
+
 def _consumption(before, after, changed, issues):
     prior = before["order_item_allocations"]
     by_lot, by_place = Counter(), Counter()
+    for old in prior.values():
+        if old["consumed"] is not None:
+            reason = _dispute(before, old)
+            if reason:
+                issues["earlier_" + reason] += 1
     for key, row in after["order_item_allocations"].items():
         old = prior.get(key)
-        # A parcel already deducted at packing contributes zero when it ships.
-        if old and old["consumed"] is not None:
-            if old != row:
-                issues["changed_consumption"] += 1
-            continue
+        prior_pack = old and old["consumed"] is not None
+        if prior_pack and old != row:
+            issues["changed_consumption"] += 1
         if row["consumed"] is None:
             continue
-        place = after["inventory_locations"].get(row["placement"])
-        line = after["order_items"].get(row["line"])
-        order = after["orders"].get(line["order"]) if line else None
-        if (not place or not line or not order or order["direction"] != "in"
-                or order["disposition"] not in ("packed_bridge", "shipment_history")
-                or row["released"] is not None or (old and old["released"] is not None)
-                or row["substitution"] or not 0 < row["packed"] <= row["picked"] <= row["reserved"]
-                or not _same_lot(line, place, after)
+        reason = _dispute(after, row)
+        if reason:
+            issues[reason] += 1
+            continue
+        # A parcel already deducted at packing contributes zero when it ships.
+        if prior_pack:
+            continue
+        line = after["order_items"][row["line"]]
+        place = after["inventory_locations"][row["placement"]]
+        previous = before["orders"].get(line["order"])
+        if previous and previous["disposition"] != "open":
+            # Later allocations on a previously packed or closed order may
+            # merely fill gaps in the history of an earlier deduction.
+            issues["prior_order_not_open"] += 1
+            continue
+        if ((old and old["released"] is not None)
                 or key in changed["order_item_allocations"] or row["line"] in changed["order_items"]
                 or row["placement"] in changed["inventory_locations"] or place["location"] in changed["locations"]
                 or line["order"] in changed["orders"] or line["lot"] in changed["inventory_items"]):

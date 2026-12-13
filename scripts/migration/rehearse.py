@@ -46,7 +46,9 @@ def main(argv=None):
                       else example(interrupted=args.interrupted))
         elif args.command == "compare":
             from delta import compare_snapshots
-            result = compare_snapshots(external(args.earlier).read_bytes(), external(args.later).read_bytes())
+            earlier, later = external(args.earlier), external(args.later)
+            require(earlier.is_file() and later.is_file())
+            result = compare_snapshots(earlier.read_bytes(), later.read_bytes())
         else:
             source = external(args.source)
             require(source.is_file())

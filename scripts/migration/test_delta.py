@@ -5,6 +5,7 @@ from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
+from unittest.mock import patch
 
 from controls import source_controls
 from delta import compare_snapshots
@@ -83,6 +84,62 @@ class DeltaTests(TestCase):
         for key in ("changed_consumption", "removed_sources", "rebound_inventory_items"):
             self.assertEqual(result["review"][key], 1)
         self.assertEqual(result["lots"]["new_packed_units"], 0)
+
+    def test_retained_history_must_still_match_its_lot_in_both_snapshots(self):
+        earlier, later = delta_example(), delta_example()
+        later.update(snapshot=uid(109), captured_at="2026-01-06T11:45:00Z")
+        for bundle in (earlier, later):
+            bundle["sources"]["order_items"]["rows"][1]["bl_inventory_id"] = 1012
+            updated(bundle, "order_items")
+        result = compare_snapshots(raw(earlier), raw(later))
+        self.assertEqual(result["review"], {"earlier_unresolved_consumption": 1, "unresolved_consumption": 1})
+        self.assertEqual(result["lots"]["new_packed_units"], 0)
+
+    def test_backfilled_consumption_on_a_prior_shipment_cannot_clear_a_loss(self):
+        earlier, later = delta_example(), delta_example()
+        later.update(snapshot=uid(109), captured_at="2026-01-06T11:45:00Z")
+        for bundle, count in ((earlier, 4), (later, 3)):
+            bundle["sources"]["inventory_items"]["rows"][0]["quantity"] = count
+            bundle["sources"]["inventory_locations"]["rows"][1]["quantity"] = count - 2
+            updated(bundle, "inventory_items", "inventory_locations")
+        later["sources"]["order_items"]["rows"][1].update(quantity=2, quantity_picked=2, quantity_packed=2)
+        allocations = later["sources"]["order_item_allocations"]["rows"]
+        allocations.append(dict(allocations[-1], allocation_id=74))
+        updated(later, "order_items", "order_item_allocations")
+        result = compare_snapshots(raw(earlier), raw(later))
+        self.assertEqual(result["review"]["prior_order_not_open"], 1)
+        self.assertEqual(result["lots"]["short"], 1)
+        self.assertEqual(result["placements"]["new_packed_units"], 0)
+
+    def test_contradictory_local_packing_times_never_credit_a_deduction(self):
+        for name, changes in [
+            ("order_item_allocations", dict(consumed_at="2026-02-01T00:00:00")),
+            ("orders", dict(shipped_at="2026-01-03T10:30:00")),
+            ("orders", dict(date_ordered="2026-01-04T09:00:00")),
+            ("orders", dict(packed_at=None)),
+            ("orders", dict(shipped_at=None)),
+        ]:
+            later = delta_example()
+            later["sources"][name]["rows"][-1].update(changes)
+            result = compare_snapshots(raw(example()), raw(updated(later, name)))
+            self.assertEqual(result["review"]["unverified_packing_time"], 1)
+            self.assertEqual(result["lots"]["short"], 1)
+            self.assertEqual(result["placements"]["new_packed_units"], 0)
+
+    def test_existing_hold_reassigned_to_another_placement(self):
+        later = example()
+        later.update(snapshot=uid(108), captured_at="2026-01-03T11:45:00Z")
+        later["sources"]["reserved_inventory"]["rows"][0]["inventory_location_id"] = 32
+        result = compare_snapshots(raw(example()), raw(updated(later, "reserved_inventory")))
+        self.assertEqual(result["review"], {"rebound_reserved_inventory": 1})
+
+    def test_command_validates_both_files_before_reading_either(self):
+        with TemporaryDirectory() as tmp, redirect_stderr(StringIO()):
+            existing = Path(tmp) / "earlier"
+            existing.write_bytes(raw(example()))
+            with patch.object(Path, "read_bytes", side_effect=AssertionError("unexpected read")):
+                for paths in [(tmp, str(existing)), (str(existing), tmp)]:
+                    self.assertEqual(rehearse.main(["compare", *paths, str(Path(tmp) / "report")]), 1)
 
     def test_incompatible_or_chronologically_ambiguous_pair_rejected(self):
         for fields in [dict(installation=uid(300)), dict(snapshot=uid(101)),
