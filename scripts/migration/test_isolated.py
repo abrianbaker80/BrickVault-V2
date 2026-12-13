@@ -32,6 +32,7 @@ class RestoreTests(TestCase):
         sources["schema_migrations"].update(count=1, checksum=history.checksum)
         bundle.update(format=RESTORED, migration_sha256=history.checksum)
         for name in CLIENTS:
+            sources[name]["observed_at"] = "2026-01-04T09:00:00Z"
             sources[name]["definition_sha256"] = digest(["client-v1", name, FIELDS[name]])
         bundle["schema_sha256"] = digest({k: v["definition_sha256"] for k, v in sources.items()})
         records = [dict(source=k, key=r["key"], definition_sha256=r["definition_sha256"], count=r["count"])
@@ -45,6 +46,14 @@ class RestoreTests(TestCase):
         args = dict(history=history, probe_data=probe, approved_schema=read_probe(probe, history=history)["schema_sha256"])
         ok = rehearse(encode(bundle).encode(), **args)
         self.assertIn("schema_baselines", ok["evidence"]["absent"])
+        for bad in (None, "2026-01-02T12:00:00"):
+            sources["client_inventory"]["observed_at"] = bad
+            with self.assertRaises(ValueError):
+                rehearse(encode(bundle).encode(), **args)
+        sources["client_inventory"]["observed_at"] = "2026-01-05T09:00:00Z"
+        later = rehearse(encode(bundle).encode(), **args)
+        self.assertNotEqual(later["input_sha256"], ok["input_sha256"])
+        self.assertEqual(later["logical_sha256"], ok["logical_sha256"])
         for change in (dict(probe_data=None), dict(history=None), dict(approved_schema=sha)):
             with self.assertRaises(ValueError):
                 rehearse(encode(bundle).encode(), **(args | change))

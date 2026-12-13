@@ -66,12 +66,15 @@ register("exclude", "regenerate derived data only after qualification", """
     build_availability_revisions/part_id,color_id
 """)
 register("decision", "reconcile financial history and open external effects", """
-    accounting_external_events/accounting_event_id bricklink_notification_events/notification_event_row_id
+    accounting_external_events/accounting_event_id
     paypal_webhook_events/webhook_event_row_id stripe_webhook_events/webhook_event_row_id
-    bricklink_store_inventory_cache/bl_inventory_id inventory_repricing_jobs/job_id
-    inventory_workbench_operation_rows/row_id order_reservation_overrides/override_id
+    order_reservation_overrides/override_id
     ingest_jobs/job_id ingest_job_items/job_item_id
+""")
+register("stage", "prior price and operation evidence only, never dispatch", """
     price_history/price_history_id smart_pricing_history/smart_pricing_history_id
+    bricklink_store_inventory_cache/bl_inventory_id inventory_repricing_jobs/job_id
+    inventory_workbench_operation_rows/row_id bricklink_notification_events/notification_event_row_id
 """)
 register("decision", "validate reference coverage, build and storage policies", """
     categories/category_id category_height_rules/category_id category_packing_ratios/category_id

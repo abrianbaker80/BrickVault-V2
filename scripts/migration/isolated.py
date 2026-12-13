@@ -11,10 +11,13 @@ from snapshot import FIELDS, RESTORED, decode, digest, encode, fingerprint, iden
 from source_map import CLIENTS
 from values import require
 
-DECIMALS = {"cost_per_unit", "price_per_unit", "price_paid", "total_amount", "shipping_cost"}
+DECIMALS = {"cost_per_unit", "price_per_unit", "price_paid", "total_amount", "shipping_cost",
+            "old_price", "new_price", "recommended_price", "previous_recommended_price"}
 EVIDENCE = {
     "has_dispatch_attempt": "dispatch_attempt", "has_processed_at": "processed_at",
     "has_completed_at": "completed_at", "has_local_snapshot": "local_snapshot",
+    "has_before_state": "before_state", "has_after_state": "after_state",
+    "has_sync_result": "sync_result", "has_terminal_result": "terminal_result",
     "has_remote_snapshot": "remote_snapshot", "has_request_payload": "request_payload",
     "has_response_payload": "response_payload", "has_remote_result": "remote_result",
 }
@@ -111,10 +114,12 @@ def capture(read, *, installation, archive_sha256, manifest, reviewed, journals,
         else:
             # Reference the verified archive member. Never copy archived row content.
             entry["checksum"] = digest([manifest["sha256"], name, entry["count"], entry["definition_sha256"]])
-    for name, rows in journals.items():
+    for name, observation in journals.items():
+        require(observation.keys() == {"rows", "observed_at"})
+        rows = observation["rows"]
         key = FIELDS[name][0]
         ordered = sorted(rows, key=lambda row: row[key])
-        sources[name] = dict(key=[key], rows=ordered, checksum=digest(ordered), count=len(rows),
+        sources[name] = dict(key=[key], observed_at=observation["observed_at"], rows=ordered, checksum=digest(ordered), count=len(rows),
                              definition_sha256=digest(["client-v1", name, FIELDS[name]]))
     controls = _controls(read)
     require(read(script).encode() == probe_data)

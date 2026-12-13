@@ -96,7 +96,7 @@ def _check_rows(tables, stock, custody, crosswalk):
                 same(row["released"], raw["released_at"])
 
 
-def check_controls(tables, stock, custody, effects, catalog, crosswalk):
+def check_controls(tables, stock, custody, effects, catalog, crosswalk, pricing, prior_work):
     ids = {r["source"]: str(r["key"]) for r in crosswalk}
     actual = {
         "money": {
@@ -120,6 +120,8 @@ def check_controls(tables, stock, custody, effects, catalog, crosswalk):
     require(actual == source_controls(tables))
     expected = Counter((r["stream"], r["source"]) for r in crosswalk)
     observed = Counter((r["stream"], r["source"]) for r in effects["rows"] + catalog["rows"])
+    for projected in (pricing, prior_work):
+        observed.update((r["stream"], r["source"]) for r in projected["rows"])
     for group, pairs in (
         (stock, {"lots": "inventory_items", "placements": "inventory_locations",
                  "locations": "locations", "build_holds": "reserved_inventory"}),

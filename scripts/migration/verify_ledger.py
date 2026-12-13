@@ -7,7 +7,7 @@ from decimal import Decimal
 from examples import example
 from ledger import _apply, _transaction, rehearsal_cluster
 from opening import TABLES, opening_plan, receipt
-from snapshot import encode
+from snapshot import digest, encode
 from values import require
 
 
@@ -84,6 +84,23 @@ def verify():
         changed["orders"][0]["order_total"] = "0.01"
         rejected(lambda: _apply(lab, first, changed))
         require(_apply(lab, first, ordinary) == results[0])
+        released = example()
+        streams = released["sources"]
+        streams["orders"]["rows"][0]["order_status"] = "cancelled"
+        streams["order_items"]["rows"][0]["quantity_reserved"] = 0
+        streams["order_item_allocations"]["rows"][0].update(
+            released_at="2026-01-02T10:00:00", is_substitution=True, inventory_location_id=33)
+        for name in ("orders", "order_items", "order_item_allocations"):
+            streams[name]["checksum"] = digest(streams[name]["rows"])
+        released["controls"]["custody"]["active_reservations"] = 0
+        plan = opening_plan(encode(released).encode())
+        require(plan["lines"][0]["reasons"] == ["cancelled"])
+        require(plan["runs"][0]["exceptions"] == [] and plan["runs"][0]["fenced_lines"] == 1)
+        db = "bv_m2_opening_cancelled"
+        lab.create_db(db)
+        lab.migrate(db)
+        lab.grants(db)
+        require(_apply(lab, db, plan)["fenced_lines"] == 1)
         for index, raw in enumerate(data):
             case = opening_plan(raw)
             for repeat in range(index + 1):

@@ -10,6 +10,7 @@ CREATE TABLE brickvault.opening_runs (
     evidence jsonb NOT NULL CHECK (jsonb_typeof(evidence) = 'object'),
     controls jsonb NOT NULL CHECK (jsonb_typeof(controls) = 'object'),
     exceptions jsonb NOT NULL CHECK (jsonb_typeof(exceptions) = 'array'),
+    fenced_lines bigint NOT NULL CHECK (fenced_lines >= 0),
     publish_allowed boolean NOT NULL DEFAULT false CHECK (NOT publish_allowed)
 );
 
@@ -140,7 +141,9 @@ DECLARE
     issues jsonb;
 BEGIN
     SELECT controls, exceptions INTO STRICT totals, issues FROM brickvault.opening_runs WHERE run_id=NEW.run_id;
-    IF NEW.source_count <> (SELECT count(*) FROM brickvault.opening_sources WHERE run_id=NEW.run_id)
+    IF (SELECT fenced_lines FROM brickvault.opening_runs WHERE run_id=NEW.run_id) IS DISTINCT FROM
+          (SELECT count(*) FROM brickvault.opening_lines WHERE run_id=NEW.run_id AND reasons <> '[]'::jsonb)
+       OR NEW.source_count <> (SELECT count(*) FROM brickvault.opening_sources WHERE run_id=NEW.run_id)
        OR (totals #>> '{stock,recorded_units}')::bigint IS DISTINCT FROM
             (SELECT coalesce(sum(quantity),0) FROM brickvault.opening_lots WHERE run_id=NEW.run_id)
        OR (totals #>> '{stock,active_build_units}')::bigint IS DISTINCT FROM
@@ -227,8 +230,7 @@ BEGIN
         RAISE check_violation USING CONSTRAINT = 'opening_evidence';
     END IF;
     IF issues = '[]'::jsonb AND (
-        EXISTS (SELECT FROM brickvault.opening_lines WHERE run_id=NEW.run_id AND reasons <> '[]'::jsonb)
-        OR EXISTS (SELECT FROM brickvault.opening_sources WHERE run_id=NEW.run_id AND disposition='fenced')
+        EXISTS (SELECT FROM brickvault.opening_sources WHERE run_id=NEW.run_id AND disposition='fenced')
         OR EXISTS (SELECT FROM brickvault.opening_lots WHERE run_id=NEW.run_id AND placement_state <> 'balanced')
         OR EXISTS (
             SELECT FROM brickvault.opening_claims c

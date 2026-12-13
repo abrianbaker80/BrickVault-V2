@@ -7,6 +7,8 @@ from uuid import UUID, uuid5
 
 import catalog
 import effects
+import history as price_history
+import pending
 import orders
 import stock
 from controls import check_controls
@@ -16,9 +18,10 @@ from values import integer, require, stamp, uuid_string
 FORMAT = "brickvault-fictional-v1"
 IMPORTER = "m8-offline-2"
 RESTORED = "brickvault-isolated-individual-history-v1"
-FIELDS = {**catalog.FIELDS, **stock.FIELDS, **orders.FIELDS, **effects.FIELDS}
+FIELDS = {**catalog.FIELDS, **stock.FIELDS, **orders.FIELDS, **effects.FIELDS,
+          **price_history.FIELDS, **pending.FIELDS}
 UUID_KEYS = {
-    "pending_minifigures", "inventory_mutation_requests", "inventory_workbench_operations",
+    "inventory_repricing_jobs", "pending_minifigures", "inventory_mutation_requests", "inventory_workbench_operations",
     "inventory_sync_acknowledgements", "client_inventory", "client_workbench",
 }
 
@@ -109,6 +112,9 @@ def stage(bundle, *, history=None):
     for name in sorted(sources):
         spec, entry = SOURCES[name], sources[name]
         required = ["key", "definition_sha256", "count", "checksum"]
+        if name in CLIENTS and history is not None:
+            required.append("observed_at")
+            stamp(entry.get("observed_at"), aware=True)
         _keys(entry, required + (["rows"] if name in FIELDS else []))
         require(entry["key"] == list(spec.key))
         integer(entry["count"], 0)
@@ -128,7 +134,10 @@ def stage(bundle, *, history=None):
     balances = stock.stage_stock(tables, identify)
     custody = orders.stage_orders(tables, identify, balances)
     operations = effects.stage_effects(tables, identify)
-    controls = check_controls(tables, balances, custody, operations, catalog_rows, crosswalk)
+    pricing = price_history.stage_history(tables, identify)
+    prior_work = pending.stage_pending(tables, identify)
+    controls = check_controls(tables, balances, custody, operations, catalog_rows, crosswalk,
+                              pricing, prior_work)
     require(encode(controls) == encode(bundle["controls"]))
     targets = {r["source"] for r in crosswalk if r["stream"] in ("inventory_items", "orders")}
     bindings = {r["source"]: r["bl_inventory_id"] for r in balances["lots"]}
@@ -137,10 +146,10 @@ def stage(bundle, *, history=None):
             exceptions.append(dict(source=row["source"], reason="missing_effect_target"))
         elif "attempt_remote_lot" in row and bindings.get(row.get("target")) != row["attempt_remote_lot"]:
             exceptions.append(dict(source=row["source"], reason="verify_historical_binding"))
-    for group in (catalog_rows, balances, custody, operations):
+    for group in (catalog_rows, balances, custody, operations, pricing, prior_work):
         exceptions.extend(group.pop("exceptions"))
     logical = dict(crosswalk=crosswalk, catalog=catalog_rows["rows"], stock=balances,
-                   custody=custody, effects=operations, controls=controls,
+                   custody=custody, effects=operations, controls=controls, pricing=pricing, prior_work=prior_work,
                    exceptions=sorted(exceptions, key=encode))
     evidence = {k: v for k, v in bundle.items() if k not in ("sources", "controls")}
     evidence.update(importer=IMPORTER, manifest=manifest, absent=sorted(optional - sources.keys()))

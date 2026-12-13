@@ -118,5 +118,7 @@ def verify(sql):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bin", type=Path, required=True)
+    from verify_projection import verify_projection
     with disposable(parser.parse_args().bin.resolve(strict=True)) as sql:
         verify(sql)
+        verify_projection(sql)

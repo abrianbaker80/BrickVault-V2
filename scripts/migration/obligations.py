@@ -22,7 +22,7 @@ def _allocation(row, disposition, reasons):
     packed = integer(row["packed"], 0)
     if not packed <= picked <= reserved:
         reasons.add("allocation_quantity_conflict")
-    if row["substitution"]:
+    if row["substitution"] and (not released or consumed or picked or packed):
         reasons.add("verify_substitution")
     if consumed and released:
         state = "conflict"
@@ -115,7 +115,7 @@ def opening_obligations(logical):
                 reasons.add("orphan_allocation")
             else:
                 reasons.update(flags[place["location"]], flags[place["lot"]])
-                if place["lot"] != lot:
+                if place["lot"] != lot and (not row["released"] or row["consumed"] or row["picked"] or row["packed"]):
                     reasons.add("verify_substitution")
             details.append(_allocation(row, disposition, reasons))
 

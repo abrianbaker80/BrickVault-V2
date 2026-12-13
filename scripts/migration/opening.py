@@ -13,7 +13,8 @@ TABLES = ("runs", "sources", "lots", "positions", "orders", "lines", "claims", "
 
 def _source_rows(logical):
     records = {}
-    groups = [logical["catalog"], logical["effects"]["rows"]]
+    groups = [logical["catalog"], logical["effects"]["rows"], logical["pricing"]["rows"],
+              logical["prior_work"]["rows"]]
     groups.extend(logical["stock"][name] for name in ("locations", "lots", "placements", "build_holds"))
     groups.extend(logical["custody"][name] for name in ("orders", "lines", "allocations", "shortages", "figures"))
     for group in groups:
@@ -138,6 +139,7 @@ def _translate(report):
     header = dict(installation=evidence["installation"], snapshot=evidence["snapshot"],
                   input_sha256=report["input_sha256"], logical_sha256=report["logical_sha256"],
                   evidence=dict(evidence, probe=report.get("probe")), publish_allowed=False,
+                  fenced_lines=sum(bool(row["reasons"]) for row in tables["lines"]),
                   controls=logical["controls"], exceptions=sorted(issues, key=encode))
     tables["runs"].append(header)
     tables["seals"].append(dict(source_count=len(tables["sources"])))
