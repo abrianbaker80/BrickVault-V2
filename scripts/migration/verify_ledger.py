@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from decimal import Decimal
 
-from examples import example
+from examples import example, history_and_pending
 from ledger import _apply, _transaction, rehearsal_cluster
 from opening import TABLES, opening_plan, receipt
 from snapshot import digest, encode
@@ -101,6 +101,22 @@ def verify():
         lab.migrate(db)
         lab.grants(db)
         require(_apply(lab, db, plan)["fenced_lines"] == 1)
+        history = example()
+        for name, rows in history_and_pending().items():
+            history["sources"][name].update(rows=rows, count=len(rows), checksum=digest(rows))
+        db = "bv_m2_opening_history"
+        lab.create_db(db)
+        lab.migrate(db)
+        lab.grants(db)
+        result = _apply(lab, db, opening_plan(encode(history).encode()))
+        require(result["exception_counts"] == dict(pending_price_review=1, cached_quantity_difference=1,
+                                                    unsettled_notification=1))
+        require(sql_check(lab, db, """
+            SELECT string_agg(original_key || '=' || disposition || '/' ||
+                   coalesce(fact->>'new_price', fact->>'processing_status'), ',' ORDER BY original_key)
+            FROM brickvault.opening_sources
+            WHERE stream IN ('price_history', 'bricklink_notification_events')
+        """) == "81=historical/4.0000,84=fenced/received,85=historical/processed")
         for index, raw in enumerate(data):
             case = opening_plan(raw)
             for repeat in range(index + 1):

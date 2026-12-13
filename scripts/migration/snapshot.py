@@ -137,7 +137,10 @@ def stage(bundle, *, history=None):
     pricing = price_history.stage_history(tables, identify)
     prior_work = pending.stage_pending(tables, identify)
     controls = check_controls(tables, balances, custody, operations, catalog_rows, crosswalk,
-                              pricing, prior_work)
+                              pricing, prior_work, identify)
+    # A projection must not alter the source used for independent checks.
+    for name, rows in tables.items():
+        require(digest(rows) == manifest[name]["checksum"])
     require(encode(controls) == encode(bundle["controls"]))
     targets = {r["source"] for r in crosswalk if r["stream"] in ("inventory_items", "orders")}
     bindings = {r["source"]: r["bl_inventory_id"] for r in balances["lots"]}

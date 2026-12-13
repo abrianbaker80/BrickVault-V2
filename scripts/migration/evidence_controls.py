@@ -1,0 +1,164 @@
+"""Independently reconcile each historical observation and local processing decision."""
+
+from collections import Counter, defaultdict
+from datetime import datetime
+from operator import itemgetter
+
+from history import CACHE, CHANGES, RECOMMENDATIONS
+from pending import DETAILS, EVENTS, EVENT_STATES, JOBS, JOB_PHASES, JOB_STATES, WORKBENCH
+from source_map import SOURCES
+from values import require
+
+
+def _same(actual, expected):
+    # In Python, True == 1. Evidence flags and counters must never interchange.
+    require(actual.keys() == expected.keys())
+    for key, value in expected.items():
+        require(type(actual[key]) is type(value) and actual[key] == value)
+
+
+class _Evidence:
+    def __init__(self, projected, identify):
+        self.rows = {r["source"]: r for r in projected["rows"]}
+        require(len(self.rows) == len(projected["rows"]))
+        self.identify = identify
+        self.issues = Counter((r["source"], r["reason"]) for r in projected["exceptions"])
+        self.fenced = 0
+
+    def check(self, name, raw, reasons, *, recorded=None, **changes):
+        fields = raw.copy()
+        source = self.identify(name, fields.pop(SOURCES[name].key[0]))
+        for key, value in changes.items():
+            if value is ...:
+                fields.pop(key)
+            else:
+                fields[key] = value
+        if recorded:
+            fields["reason"] = reasons[0] if reasons else recorded
+        fields.update(stream=name, source=source, disposition="fenced" if reasons else "historical")
+        require(source in self.rows)
+        _same(self.rows.pop(source), fields)
+        self.fenced += int(bool(reasons))
+        for reason in reasons:
+            self.issues[source, reason] -= 1
+
+    def finish(self, totals, **expected):
+        require(not self.rows and not any(self.issues.values()))
+        _same(totals, expected)
+
+
+def check_history(tables, projected, identify):
+    evidence = _Evidence(projected, identify)
+    scope = itemgetter("item_type", "item_no", "color_id", "condition")
+    lots = {r["inventory_id"]: r for r in tables["inventory_items"]}
+    counts = Counter(scope(r) for r in lots.values())
+    bound = defaultdict(list)
+    for row in lots.values():
+        if row["bl_inventory_id"] is not None:
+            bound[row["bl_inventory_id"]].append(row)
+
+    for row in tables[CHANGES]:
+        local = row["inventory_id"]
+        reasons = [] if local in lots else ["unmatched_price_change"]
+        evidence.check(CHANGES, row, reasons, inventory_id=..., lot=identify("inventory_items", local), currency=None)
+    for row in tables[RECOMMENDATIONS]:
+        matches = counts[scope(row)]
+        reasons = [] if matches else ["unmatched_price_recommendation"]
+        pending = row["review_status"] == "pending"
+        if pending and row["review_required"]:
+            reasons.append("pending_price_review")
+        reviewed = row["reviewed_at"]
+        if (pending != (reviewed is None) or
+                reviewed and datetime.fromisoformat(reviewed) < datetime.fromisoformat(row["recorded_at"])):
+            reasons.append("inconsistent_price_review")
+        evidence.check(RECOMMENDATIONS, row, reasons, matching_lots=matches)
+
+    matched = 0
+    for row in tables[CACHE]:
+        remote = row["bl_inventory_id"]
+        candidates = bound.pop(remote, [])
+        lot = recorded = None
+        if len(candidates) == 1:
+            matched += 1
+            lot = identify("inventory_items", candidates[0]["inventory_id"])
+            recorded = candidates[0]["quantity"]
+            reasons = [] if recorded == row["quantity"] else ["cached_quantity_difference"]
+        else:
+            reasons = ["ambiguous_cached_binding" if candidates else "unmatched_cached_binding"]
+        evidence.check(CACHE, row, reasons, bl_inventory_id=str(remote), lot=lot, recorded_quantity=recorded)
+
+    missing = Counter()
+    for candidates in bound.values():
+        for row in candidates:
+            kind = "positive" if row["quantity"] else "zero"
+            missing[kind] += 1
+            if tables[CACHE]:
+                source = identify("inventory_items", row["inventory_id"])
+                evidence.issues[source, "missing_cached_binding_" + kind] -= 1
+    evidence.finish(projected["controls"], price_changes=len(tables[CHANGES]),
+                    recommendations=len(tables[RECOMMENDATIONS]), cache_observations=len(tables[CACHE]),
+                    matched_cache_rows=matched, bound_lots=sum(r["bl_inventory_id"] is not None for r in lots.values()),
+                    missing_cache_positive=missing["positive"], missing_cache_zero=missing["zero"],
+                    fenced_rows=evidence.fenced)
+
+
+def _operation_failure(parent, group):
+    if parent is None:
+        return "missing_workbench_parent"
+    total = len(group)
+    ok = sum(r["success"] for r in group)
+    if (parent["selection_count"], parent["processed"], parent["succeeded"], parent["failed"]) != (
+            total, total, ok, total - ok):
+        return "workbench_row_totals_disagree"
+    if parent["status"] != "completed" or total != ok:
+        return "unsettled_workbench_parent"
+    targets = [r["inventory_id"] for r in group if r["inventory_id"] is not None]
+    if len(targets) != len(set(targets)):
+        return "repeated_workbench_target"
+
+
+def _job_failures(row):
+    if row["status"] != "completed" or row["phase"] != "completed":
+        return ["unsettled_repricing_job"]
+    if not (row["has_completed_at"] and row["has_terminal_result"] and row["attempt_count"] > 0):
+        return ["incomplete_repricing_evidence"]
+    if (row["failed_items"] or row["processed_items"] != row["total_items"]
+            or row["processed_items"] - row["skipped_items"] != row["succeeded_items"]):
+        return ["repricing_totals_disagree"]
+    return []
+
+
+def check_pending(tables, projected, identify):
+    evidence = _Evidence(projected, identify)
+    lots = {r["inventory_id"] for r in tables["inventory_items"]}
+    parents = {r["operation_id"]: r for r in tables[WORKBENCH]}
+    groups = defaultdict(list)
+    for row in tables[DETAILS]:
+        groups[row["operation_id"]].append(row)
+    for key, children in groups.items():
+        failure = _operation_failure(parents.get(key), children)
+        for row in children:
+            target = row["inventory_id"]
+            reasons = [failure] if failure else []
+            if not reasons and target not in lots:
+                reasons.append("unresolved_workbench_target")
+            if not reasons and not (row["success"] and row["has_before_state"] and row["has_after_state"]):
+                reasons.append("incomplete_workbench_row")
+            link = {} if target is None else {"target": identify("inventory_items", target)}
+            evidence.check(DETAILS, row, reasons, recorded="workbench_row_recorded", operation_id=...,
+                           inventory_id=..., operation=identify(WORKBENCH, key), **link)
+
+    for row in tables[JOBS]:
+        evidence.check(JOBS, row, _job_failures(row), recorded="repricing_completion_recorded",
+                       status=row["status"] if row["status"] in JOB_STATES else "unknown",
+                       phase=row["phase"] if row["phase"] in JOB_PHASES else "unknown")
+    for row in tables[EVENTS]:
+        state = row["processing_status"]
+        reasons = [] if state in ("ignored", "processed") else ["unsettled_notification"]
+        evidence.check(EVENTS, row, reasons, recorded="notification_disposition_recorded",
+                       processing_status=state if state in EVENT_STATES else "unknown")
+    total = sum(len(tables[name]) for name in (DETAILS, JOBS, EVENTS))
+    evidence.finish(projected["controls"], total=total, historical=total - evidence.fenced, fenced=evidence.fenced,
+                    workbench_rows=len(tables[DETAILS]), workbench_successes=sum(r["success"] for r in tables[DETAILS]),
+                    repricing_jobs=len(tables[JOBS]), repricing_processed=sum(r["processed_items"] for r in tables[JOBS]),
+                    notifications=len(tables[EVENTS]))

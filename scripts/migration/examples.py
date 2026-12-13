@@ -84,3 +84,35 @@ def example(*, interrupted=False):
                 archive_sha256=digest(["example archive", interrupted]),
                 schema_sha256=digest({k: v["definition_sha256"] for k, v in sources.items()}),
                 sources=sources, controls=controls)
+
+
+def history_and_pending():
+    when = "2026-01-01T10:00:00"
+    return {
+        "price_history": [
+            dict(price_history_id=81, inventory_id=11, old_price="3.7500", new_price="4.0000", changed_at=when),
+        ],
+        "smart_pricing_history": [
+            dict(smart_pricing_history_id=82, item_type="PART", item_no="Fiction-1", color_id=2, condition="U",
+                 currency_code="CAD", classification="ANCHOR", recommended_price="4.2500",
+                 previous_recommended_price="4.1250", recorded_at=when, review_required=True,
+                 review_status="pending", reviewed_at=None),
+        ],
+        "bricklink_store_inventory_cache": [
+            dict(bl_inventory_id=key, quantity=quantity, last_refreshed_at=when + "+00:00")
+            for key, quantity in ((999, 2), (1012, 1), (1013, 1))
+        ],
+        "inventory_workbench_operation_rows": [
+            dict(row_id=83, operation_id=uid(4), inventory_id=11, success=True, has_before_state=True,
+                 has_after_state=True, has_sync_result=False),
+        ],
+        "inventory_repricing_jobs": [
+            dict(job_id=uid(8), status="completed", phase="completed", total_items=3, processed_items=3,
+                 succeeded_items=2, failed_items=0, skipped_items=1, attempt_count=1,
+                 has_terminal_result=True, has_completed_at=True),
+        ],
+        "bricklink_notification_events": [
+            dict(notification_event_row_id=84, processing_status="received"),
+            dict(notification_event_row_id=85, processing_status="processed"),
+        ],
+    }

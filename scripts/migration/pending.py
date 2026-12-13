@@ -9,6 +9,9 @@ DETAILS = "inventory_workbench_operation_rows"
 JOBS = "inventory_repricing_jobs"
 EVENTS = "bricklink_notification_events"
 COUNTERS = ("total_items", "processed_items", "succeeded_items", "failed_items", "skipped_items", "attempt_count")
+JOB_STATES = ("queued", "running", "completed", "completed_with_errors", "failed", "cancelled")
+JOB_PHASES = ("queued", "claiming", "previewing", "applying", "finalizing", "completed", "failed", "cancelled")
+EVENT_STATES = ("received", "processed", "ignored", "error")
 FIELDS = {
     DETAILS: ("row_id", "operation_id", "inventory_id", "success", "has_before_state",
               "has_after_state", "has_sync_result"),
@@ -89,10 +92,8 @@ def _workbench(row, problems, inventory, identify):
 
 
 def _job(row):
-    statuses = ("queued", "running", "completed", "completed_with_errors", "failed", "cancelled")
-    phases = ("queued", "claiming", "previewing", "applying", "finalizing", "completed", "failed", "cancelled")
-    status = row["status"] if row["status"] in statuses else "unknown"
-    phase = row["phase"] if row["phase"] in phases else "unknown"
+    status = row["status"] if row["status"] in JOB_STATES else "unknown"
+    phase = row["phase"] if row["phase"] in JOB_PHASES else "unknown"
     counts = {k: integer(row[k], 0) for k in COUNTERS}
     detail = dict(status=status, phase=phase, has_terminal_result=row["has_terminal_result"],
                   has_completed_at=row["has_completed_at"], **counts)
@@ -108,7 +109,7 @@ def _job(row):
 
 def _notification(row):
     state = row["processing_status"]
-    if state not in ("received", "processed", "ignored", "error"):
+    if state not in EVENT_STATES:
         state = "unknown"
     if state in ("processed", "ignored"):
         return "historical", "notification_disposition_recorded", {"processing_status": state}
