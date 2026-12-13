@@ -1,5 +1,9 @@
 # Changelog
 
+## M8 migration rehearsals
+
+- [Offline rehearsal](docs/verification/m8-offline-migration.md) checks a source register and two fictional extracts. It keeps set contents separate, reconciles placements and reservations, flags prior packing deductions and records pending operations without dispatch. A read-only PostgreSQL probe checks keys, counts and schema changes.
+
 ## M7 workstation and Add Part
 
 - Bag labels use the printer’s resolution to keep text at six points or larger even when margins reduce the printable area. The connector rejects text that cannot fit before submitting a print job.

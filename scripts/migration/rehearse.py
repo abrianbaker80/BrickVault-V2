@@ -1,0 +1,58 @@
+"""Create a fictional extract or rehearse it in an isolated output file."""
+
+import argparse
+import os
+from pathlib import Path
+import sys
+
+from examples import example
+from snapshot import encode, rehearse
+from values import require
+
+
+def external(path):
+    # No outputs inside a checkout, even when invoked from elsewhere.
+    parent = path.parent.resolve(strict=True)
+    require(parent.is_dir() and all(not (d / ".git").exists() for d in (parent, *parent.parents)))
+    require(path.name and ":" not in path.name and not path.is_symlink())
+    return parent / path.name
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    sample = commands.add_parser("example")
+    sample.add_argument("--interrupted", action="store_true")
+    run = commands.add_parser("run")
+    run.add_argument("source", type=Path)
+    run.add_argument("--probe", type=Path)
+    run.add_argument("--approved-schema")
+    for command in (sample, run):
+        command.add_argument("output", type=Path)
+    args = parser.parse_args(argv)
+    try:
+        target = external(args.output)
+        if args.command == "example":
+            result = example(interrupted=args.interrupted)
+        else:
+            source = external(args.source)
+            require(source.is_file())
+            probe = external(args.probe).read_bytes() if args.probe else None
+            result = rehearse(source.read_bytes(), probe_data=probe, approved_schema=args.approved_schema)
+        data = (encode(result) + "\n").encode("utf-8")
+        with os.fdopen(os.open(target, os.O_CREAT | os.O_EXCL | os.O_WRONLY |
+                               getattr(os, "O_BINARY", 0), 0o600), "wb") as output:
+            output.write(data)
+        if args.command == "run":
+            if result["logical"]["exceptions"]:
+                print("Two runs matched. Review required. Promotion disabled.")
+                return 2
+            print("Two runs matched. Offline controls agree. Promotion disabled.")
+        return 0
+    except (ValueError, TypeError, OSError, OverflowError, RecursionError):
+        print("Rejected input or unavailable output. Use a new file outside Git.", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

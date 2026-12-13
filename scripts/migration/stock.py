@@ -234,7 +234,9 @@ def stage_stock(tables, identify):
         exceptions.add((reason, source))
 
     def ref(table, key, *, optional=False):
-        return None if optional and key is None else identify(table, _integer(key))
+        if optional and key is None:
+            return None
+        return identify(table, _integer(key, minimum=0 if table == "colors" else 1))
 
     locations = {}
     for row in _rows(tables, "locations"):

@@ -23,7 +23,8 @@ CLIENTS = {"client_workbench": WORKBENCH, "client_inventory": RECEIPTS}
 FIELDS = {
     QUEUE: (
         "queue_id", "inventory_id", "operation", "status", "retry_count",
-        "has_dispatch_attempt", "has_remote_result", "has_processed_at",
+        "has_dispatch_attempt", "attempt_operation", "attempt_inventory_id",
+        "has_remote_result", "has_processed_at",
     ),
     RECEIPTS: ("request_id", "has_request_payload", "has_response_payload"),
     STEPS: (
@@ -64,12 +65,20 @@ def _validate(name, row):
         raise ValueError("Invalid operation evidence flag")
 
 
+def _action(name, row):
+    if name == STEPS:
+        return row["action"]
+    # A second queued CREATE can turn into a signed UPDATE after the first
+    # binds the lot. The durable attempt is the actual outbound intent.
+    return row["attempt_operation"] if row["has_dispatch_attempt"] else row["operation"]
+
+
 def _dispatch(name, row, identify, same_target_actions, repeated=False):
     """A V1 completion is legacy history only, never a fresh provider observation."""
     queue = name == QUEUE
     if queue:
         actions = ("CREATE", "UPDATE", "DELETE")
-        action, state, attempts = row["operation"], row["status"], row["retry_count"]
+        action, state, attempts = _action(name, row), row["status"], row["retry_count"]
         target, key = "inventory_items", row["inventory_id"]
         finished = row["has_processed_at"]
     else:
@@ -86,7 +95,21 @@ def _dispatch(name, row, identify, same_target_actions, repeated=False):
         "has_completion_time": finished,
     }
     if queue:
-        detail["has_dispatch_attempt"] = row["has_dispatch_attempt"]
+        attempted = row["has_dispatch_attempt"]
+        planned, remote = row["operation"], row["attempt_inventory_id"]
+        detail["has_dispatch_attempt"] = attempted
+        detail["queued_action"] = planned if planned in actions else "unknown"
+        if _positive(remote):
+            detail["attempt_remote_lot"] = str(remote)
+        if (planned not in actions
+                or (not attempted and (row["attempt_operation"] is not None or remote is not None))
+                or (attempted and (action not in actions
+                                   or (action != planned and (planned, action) != ("CREATE", "UPDATE"))
+                                   or (action == "CREATE" and remote is not None)
+                                   or (action != "CREATE" and not _positive(remote))))):
+            return "fenced", "invalid_wire_intent", detail
+        if not attempted and state == "COMPLETED":
+            return "fenced", "missing_wire_intent", detail
     else:
         detail["operation"] = identify("fulfillment_operation", row["operation_id"])
     if _positive(key):
@@ -184,9 +207,9 @@ def stage_effects(tables, identify):
         if _positive(row["inventory_id"])
     }
     same_target_actions = Counter(
-        (name, row[key], row[action])
-        for name, key, action in ((QUEUE, "inventory_id", "operation"), (STEPS, "order_id", "action"))
-        for row in tables.get(name, []) if _positive(row[key]) and isinstance(row[action], str)
+        (name, row[key], _action(name, row))
+        for name, key in ((QUEUE, "inventory_id"), (STEPS, "order_id"))
+        for row in tables.get(name, []) if _positive(row[key]) and isinstance(_action(name, row), str)
     )
     actions = Counter()
     order_for_operation = {}

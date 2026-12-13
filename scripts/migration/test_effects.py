@@ -20,7 +20,7 @@ def uid(number):
     return str(UUID(int=number))
 
 
-QUEUE = projection("sync_queue", 1, 12, "UPDATE", "COMPLETED", 1, True, True, True)
+QUEUE = projection("sync_queue", 1, 12, "UPDATE", "COMPLETED", 1, True, "UPDATE", 987, True, True)
 ACK = projection("inventory_sync_acknowledgements", uid(1), 1, 12, "reconciliation", True, True)
 STEP = projection("order_fulfillment_steps", 2, uid(2), 16, "TRACKING", "COMPLETED", 1, True, True)
 RECEIPT = projection("inventory_mutation_requests", uid(3), True, True)
@@ -98,11 +98,12 @@ class EffectTests(unittest.TestCase):
 
     def test_attempts_absent_evidence_and_unknown_states_never_authorize_a_send(self):
         pending = dict(QUEUE, status="PENDING", retry_count=0, has_dispatch_attempt=False,
+                       attempt_operation=None, attempt_inventory_id=None,
                        has_processed_at=False, has_remote_result=False)
         unclaimed, = self.stage(sync_queue=[pending])
         self.assertEqual(unclaimed["reason"], "pending_without_send_evidence")
         self.assertEqual(unclaimed["disposition"], "fenced")
-        for change in ({"retry_count": 1}, {"has_remote_result": True}, {"has_dispatch_attempt": True},
+        for change in ({"retry_count": 1}, {"has_remote_result": True}, {"has_dispatch_attempt": True, "attempt_operation": "UPDATE", "attempt_inventory_id": 987},
                        {"status": "IN_PROGRESS"}, {"status": "FAILED"}, {"status": "REVIEW_REQUIRED"}):
             row, = self.stage(sync_queue=[dict(pending, **change)])
             self.assertEqual(row["disposition"], "fenced")
@@ -128,6 +129,7 @@ class EffectTests(unittest.TestCase):
 
     def test_possible_repeat_of_a_completed_lot_update_does_not_inherit_its_result(self):
         pending = dict(QUEUE, queue_id=2, status="PENDING", retry_count=0, has_dispatch_attempt=False,
+                       attempt_operation=None, attempt_inventory_id=None,
                        has_processed_at=False, has_remote_result=False)
         first, second = self.stage(sync_queue=[pending, QUEUE])
         self.assertEqual(first["disposition"], "historical")
@@ -137,6 +139,20 @@ class EffectTests(unittest.TestCase):
         self.assertFalse(second["has_remote_result"])
         self.assertEqual(second["target"], first["target"])
         self.assertNotEqual(second["source"], first["source"])
+
+    def test_wire_intent_preserves_converted_create_and_flags_update_retry(self):
+        converted = dict(QUEUE, operation="CREATE")
+        retry = dict(QUEUE, queue_id=2, status="IN_PROGRESS", has_processed_at=False, has_remote_result=False)
+        first, second = self.stage(sync_queue=[converted, retry])
+        self.assertEqual(first["queued_action"], "CREATE")
+        self.assertEqual(first["action"], "UPDATE")
+        self.assertEqual(first["attempt_remote_lot"], "987")
+        self.assertEqual(second["reason"], "possible_repeat_dispatch")
+        for change in (dict(attempt_operation=None), dict(attempt_operation="DELETE"),
+                       dict(attempt_inventory_id=None), dict(attempt_inventory_id=True),
+                       dict(has_dispatch_attempt=False, attempt_operation=None, attempt_inventory_id=None)):
+            row, = self.stage(sync_queue=[dict(converted, **change)])
+            self.assertEqual(row["disposition"], "fenced")
 
     def test_conflicting_or_partial_receipts(self):
         for diff in ({"status": "queued"}, {"status": "running"}, {"status": "failed", "failed": 1},
