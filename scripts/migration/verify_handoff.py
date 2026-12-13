@@ -30,6 +30,7 @@ def check_receipt_layer(reader, delivery, *, handed_off):
     custody = layer["fulfillment"]
     assert (layer["currentOnHandQuantity"], layer["remainingItemCostMinor"], custody["buyerCustodyQuantity"],
             custody["netShippedQuantity"]) == ((2, 625, 0, 2) if handed_off else (4, 1250, 2, 0))
+    return layer
 
 
 def handoff(instance, client, inventory, inventory_port, bindings, reserved_backing):

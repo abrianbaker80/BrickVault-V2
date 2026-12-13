@@ -1,0 +1,136 @@
+"""Offline branch evidence. The catch-up rehearsal also exercises real SQL."""
+
+from unittest import TestCase
+from unittest.mock import Mock, patch
+
+from effect_boundary import GATES, SHIPMENT_DELTAS, TABLES, assess, capture, check_shipment
+from snapshot import encode
+
+
+def sample(timestamp):
+    counts = {"schema_version": 40, "fulfillment_bin_revisions": 0, "purchases": 2}
+    return {"captured_us": timestamp, "schema_ok": True, "lineage": "a" * 64,
+            "purchases": {"sold": [4, "d" * 64], "other": [4, "e" * 64]}, "bin_revisions": [],
+            "facts": {name: [counts.get(name, 1), "b" * 64] for name in TABLES},
+            "gates": dict.fromkeys([*GATES, "publisher"], 0)}
+
+
+class EffectBoundaryTests(TestCase):
+    def check_preserved(self, before, after):
+        result = assess(before, after)
+        self.assertEqual(result["branch"], "preserve")
+        self.assertFalse(result["publish_allowed"])
+        self.assertTrue(result["reasons"])
+        return result
+
+    def test_clean_ordered_evidence_is_only_a_catch_up_rehearsal(self):
+        before, after = sample(1), sample(2)
+        result = assess(before, after)
+        self.assertEqual(result["branch"], "catch_up")
+        self.assertFalse(result["publish_allowed"])
+        self.assertEqual(result["changed"], [])
+        self.assertEqual(result["reasons"], [])
+        self.check_preserved(before, before)
+        self.check_preserved(after, before)
+        after["lineage"] = "d" * 64
+        self.check_preserved(before, after)
+
+    def test_same_count_changes_include_reads_financial_decisions_and_custody(self):
+        before, after = sample(1), sample(2)
+        changed = ["sim_order_scans", "financial_settlement_entries", "fulfillment_movements",
+                   "opening_claims", "deliveries", "sim_publication_events", "sim_marketplace_calls"]
+        for name in changed:
+            after["facts"][name][1] = "c" * 64
+        self.assertEqual(self.check_preserved(before, after)["changed"], sorted(changed))
+
+    def test_only_the_reconciled_shipment_fits_the_fictional_projection(self):
+        before, after = sample(1), sample(2)
+        after["gates"].update(dispatches=3, write_calls=3)
+        proof = dict(source=dict(purchaseId="sold"), basis=dict(purchaseRevision=7),
+                     custody=dict(events=[dict(id=key) for key in ("handoff", "pack", "pick")]))
+        after["bin_revisions"] = [["sold", "pick", 5], ["sold", "pack", 6], ["sold", "handoff", 7]]
+        after["purchases"]["sold"][0] = 7
+        for name, count in dict(SHIPMENT_DELTAS, fulfillment_dispatch_events=12).items():
+            after["facts"][name][0] += count
+            after["facts"][name][1] = "f" * 64
+
+        def verify():
+            return check_shipment(before, after, proof)
+
+        self.assertEqual(verify()["branch"], "preserve")
+        for key, row in (("sold", [7, "a" * 64]), ("sold", [6, "d" * 64]), ("other", [5, "e" * 64])):
+            with self.subTest(key=key), patch.dict(after["purchases"], {key: row}):
+                with self.assertRaises(ValueError):
+                    verify()
+        with patch.dict(after, bin_revisions=list(reversed(after["bin_revisions"]))):
+            with self.assertRaises(ValueError):
+                verify()
+        for name in ("financial_settlement_entries", "stock_loss_postings", "fulfillment_refund_reviews",
+                     "sim_publication_intents", "deliveries", "placement_transfers"):
+            with self.subTest(name=name), patch.dict(after["facts"], {name: [1, "f" * 64]}):
+                with self.assertRaises(ValueError):
+                    verify()
+        for key in ("pending_dispatches", "pending_writes", "publisher"):
+            with self.subTest(key=key), patch.dict(after["gates"], {key: 1}):
+                with self.assertRaises(ValueError):
+                    verify()
+        for name in SHIPMENT_DELTAS:
+            with self.subTest(name=name), patch.dict(after["facts"], {name: [99, "a" * 64]}):
+                with self.assertRaises(ValueError):
+                    verify()
+
+    def test_no_in_flight_work_or_send_history_at_either_end(self):
+        for gate in ("pending_writes", "write_calls", "pending_calls", "pending_dispatches",
+                     "dispatches", "publications", "pricing_sends", "publisher", "active_jobs",
+                     "station_jobs", "pending_orders", "pending_inventory"):
+            with self.subTest(gate=gate):
+                before, after = sample(1), sample(2)
+                before["gates"][gate] = after["gates"][gate] = 1
+                result = self.check_preserved(before, after)
+                self.assertEqual(result["changed"], [])
+                self.assertEqual(result["before"][gate], 1)
+                self.check_preserved(before, sample(2))
+                self.check_preserved(sample(1), after)
+
+    def test_matching_incomplete_samples_do_not_count_as_agreement(self):
+        for mutate in (
+                lambda data: data.update(schema_ok=False),
+                lambda data: data["facts"].pop("fulfillment_events"),
+                lambda data: data["facts"].update(new_table=[0, "d" * 64]),
+                lambda data: data["facts"].update(schema_version=[39, "e" * 64]),
+                lambda data: data["facts"].update(offers=[1, "bad"]),
+                lambda data: data["gates"].pop("pending_writes"),
+                lambda data: data["gates"].update(write_calls=False)):
+            before, after = sample(1), sample(2)
+            mutate(before)
+            mutate(after)
+            self.check_preserved(before, after)
+        self.check_preserved(None, sample(2))
+
+    @patch("effect_boundary.publication_status", return_value={"status": "disabled"})
+    @patch("effect_boundary.Instance")
+    def test_capture_binds_workspace_and_database_without_disclosing_identifiers(self, reload_instance, status):
+        lab = Mock(gateway_bind="127.0.0.1", port=20480, database="fictional", config={"id": "a" * 32})
+        reload_instance.return_value = lab
+        data = sample(1)
+        del data["lineage"], data["gates"]["publisher"]
+        data.update(database=lab.database, database_oid=42, relation_oids=list(range(1, len(TABLES) + 3)))
+        lab.sql.return_value = encode(data)
+        baseline = capture(lab)
+        lab.sql.assert_called_once()
+        self.assertEqual(lab.sql.call_args.kwargs, {"role": "bv_migrator"})
+        self.assertIn("REPEATABLE READ READ ONLY", lab.sql.call_args.args[0])
+        self.assertNotIn(lab.database, encode(baseline))
+        self.assertNotIn(lab.config["id"], encode(baseline))
+        lab.config["workspaceId"] = "c" * 32
+        data.update(captured_us=2)
+        lab.sql.return_value = encode(data)
+        self.check_preserved(baseline, capture(lab))
+        del lab.config["workspaceId"]
+        data.update(database_oid=43)
+        lab.sql.return_value = encode(data)
+        self.check_preserved(baseline, capture(lab))
+        lab.gateway_bind = "0.0.0.0"
+        with self.assertRaises(ValueError):
+            capture(lab)
+        self.assertEqual(lab.sql.call_count, 3)

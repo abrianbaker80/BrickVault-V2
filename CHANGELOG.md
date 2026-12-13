@@ -2,6 +2,8 @@
 
 ## M8 migration rehearsals
 
+- [Rollback exercises](docs/verification/m8-offline-migration.md#rehearse-both-rollback-branches) recover a fictional missed sale and a later order after shipment in separate disposable targets. Replaying a recovery must preserve the original parcel, cost and reservation without another deduction or marketplace write.
+
 - The [outage rehearsal](docs/verification/m8-offline-migration.md#rehearse-order-catch-up-and-shipment-recovery) follows a fictional order through a missed sale, an amendment, a parcel handoff and a lost shipment response. It checks that repeated reads preserve the reservation and that the simulator receives each shipping update once.
 
 - Comparing two captures flags deductions in the wrong bin even when the overall stock count balances. Shipping a parcel that was already deducted at packing adds no second deduction.

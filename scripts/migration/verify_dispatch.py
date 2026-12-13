@@ -4,6 +4,7 @@ from copy import deepcopy
 import json
 from time import monotonic, sleep
 
+from effect_boundary import assess, capture
 from order_simulator import ORDERS, READBACK_ORDER
 from publication_worker import publication_status
 from recovery import row_signatures
@@ -31,7 +32,7 @@ def wait_dispatch(client, ready):
         sleep(0.2)
 
 
-def reconcile_dispatch(instance, client, store, port, bindings, tracking, reserved_backing):
+def reconcile_dispatch(instance, client, store, port, bindings, tracking, reserved_backing, baseline):
     """Only the disposable store is reachable. No external publisher credentials are used."""
     endpoint = f"{ORDERS}/{READBACK_ORDER}"
     expected = [
@@ -78,6 +79,9 @@ def reconcile_dispatch(instance, client, store, port, bindings, tracking, reserv
     assert publication_status(instance)["status"] == "disabled"
     assert client.call(ROOT + "dispatch") == pending and client.call(CUSTODY) == custody
     assert writes(store) == expected[:2]
+    decision = assess(baseline, capture(instance))
+    assert decision["branch"] == "preserve" and decision["after"]["pending_dispatches"] == 2
+    assert decision["after"]["write_calls"] == 2 and not decision["publish_allowed"], decision["after"]
     store.release_shipping_confirmation(READBACK_ORDER)
     operator(instance, "configure-publication", "--simulator-port", str(port))
     final = wait_dispatch(client, lambda rows: all(r["state"] == "confirmed" for r in rows.values()))
@@ -121,3 +125,4 @@ def reconcile_dispatch(instance, client, store, port, bindings, tracking, reserv
     assert writes(store) == expected and store.received_writes == 3 and store.pending_writes == 0
     print(f"Simulator publisher restart through reconciliation took {monotonic() - frozen:.2f}s. "
           "One tracking update, one shipped update despite a lost reply, one drive-through.", flush=True)
+    return client

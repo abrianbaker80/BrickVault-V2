@@ -76,9 +76,26 @@ The command creates its own temporary PostgreSQL cluster, API, worker, HTTPS gat
 
 Both the first sale and the amendment require two distinct matching passes. Each checks the latest filed and unfiled receipts, sighting times, order contents, lot bindings, available and stockroom observations, [six-scope reconciliation](../../scripts/migration/verify_market.py) and persisted stock and demand. Verify the simulator received each expected read. The historical sighting list can retain older rows after a failed read. A previous complete result alone cannot qualify a new pass. Compare the stock backing every offer after picking, packing, handoff and dispatch to the same rows recorded immediately after the amended reservation.
 
-Catch-up and [local handoff recovery](../../scripts/migration/verify_handoff.py) allow only simulator GET requests. The separate [shipment exercise](../../scripts/migration/verify_dispatch.py) commissions the temporary simulator after checking the same filed order on that connection. A shared database lease coordinates the two V2 workers. This leaves cross-system V1 fencing, network isolation in production, transfer of authority and both rollback paths unverified.
+Catch-up and [local handoff recovery](../../scripts/migration/verify_handoff.py) allow only simulator GET requests. The separate [shipment exercise](../../scripts/migration/verify_dispatch.py) commissions the temporary simulator after checking the same filed order on that connection. A shared database lease coordinates the two V2 workers. Cross-system V1 fencing, network isolation in production and transfer of authority remain unverified.
 
 Timings include the injected failures and verification work in this small fixture. Record them separately from representative-volume downtime, recovery objectives and restore tests. A restart reuses the current database. An older copy would omit the new reservation, shipment and external effects.
+
+## Rehearse both rollback branches
+
+The same command runs [two return exercises](../../scripts/migration/verify_backout.py). Each stops the application, inspects the frozen V2 database, reads the simulator, rebuilds a separate disposable PostgreSQL target and repeats the checks. Neither branch releases a publisher.
+
+| What happened after the baseline | Required result after recovery and replay |
+| --- | --- |
+| A buyer ordered one set while V2 was offline. The V2 ledger remained unchanged. | Catch up the missing order in the target. Keep 14 on hand, one reserved and 13 sellable. |
+| V2 reserved two sets after an amendment, shipped the parcel and lost the status reply. A new buyer ordered another set after V2 stopped. | Preserve V2 as soon as the first reservation exists. Keep the uncertain send blocked until confirmed. Reject stale filed status. Preserve the original two-unit shipment and reserve the new buyer's unit in the same bin. Keep 12 on hand, one reserved and 11 sellable. |
+
+The [boundary check](../../scripts/migration/effect_boundary.py) compares schema 40 recovery tables in read-only transactions. Only sessions and worker health are transient. An unexpected table, incomplete evidence, a different database lineage, changed rows, possible sends or outstanding work rules out the clean path. Even a new recorded read conservatively selects preservation. Matching samples cannot exclude intervening activity or physical work outside the ledger.
+
+The shipment case covers only the recorded scans, order revisions, demand and fulfillment of this one parcel. Stop if another business stream changes, a required count differs or a send is unresolved. Check each custody command against its receipt and recheck the frozen database against the evidence collected before stopping. Keep the full V2 ledger intact even after a successful comparison.
+
+The [fictional target](../../scripts/migration/backout_target.py) has seven projected relations for sets, bins, placement, orders and allocations. It preserves the original rows and a separate receipt with the observed orders, listing state and available V2 evidence. The [projection](../../scripts/migration/backout_projection.py) uses UTC wall time only for this fixture. It records a legacy packing deduction only after verifying handoff. Keep the exact USD 6.25 cost posting, USD 6.25 remaining and USD 4.875 postage separate from the buyer's zero shipping charge and the unknown legacy unit basis. A conflicting replay must fail without altering the receipt or rows.
+
+Re-import the stored rows through the opening and movement checks. Compare every allocation and placement, box and manual combination, price and available quantity. Match the original cost fields, packing and handoff times independently of the mapping. Read both order lists, coherent order details and items, the six-scope inventory index, available lots and stockroom again. Require identical observations, an unchanged frozen ledger and no additional simulator writes. Time this alternate branch separately from the original outage. This exercise uses a small synthetic projection. A restored V1 application, full historical coverage, physical verification, representative volume and a real writer transition remain open.
 
 ## Register and fingerprints
 
@@ -120,4 +137,4 @@ For the two Flutter preference streams, inventory every workstation, user profil
 
 1. Verify all required workstation and archive coverage, including related configuration, dictionaries, retrieval by key and consistency across database and files. Keep each private rehearsal and its authorization separate from public test evidence.
 2. Complete purchase and price history, offer visibility, operational openings, monetary controls, individual effect evidence and exception ownership. Compare two full snapshot translations against independent source and V2 controls. Neither fictional example qualifies as a restored V1 snapshot.
-3. Repeat timed catch-up at representative volume with translated openings, prove V1 and V2 writer exclusion, and rehearse both rollback branches against fresh orders, physical evidence and uncertain sends under MIG04. Reconcile exposures and prepare the operator runbook under MIG05. Shadow reads, hardware tests, a production window and any live write each retain their own approval boundaries.
+3. Repeat timed catch-up at representative volume with translated openings, prove V1 and V2 writer exclusion, and repeat both branches on an isolated V1 restore with fresh orders, physical evidence and uncertain sends under MIG04. Reconcile exposures and prepare the operator runbook under MIG05. Shadow reads, hardware tests, a production window and any live write each retain their own approval boundaries.

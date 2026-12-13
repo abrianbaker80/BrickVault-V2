@@ -1,7 +1,7 @@
 """Exercise outage catch-up, handoff recovery and fictional shipment dispatch in a disposable V2 instance."""
 
+from copy import deepcopy
 from datetime import datetime, timezone
-from decimal import Decimal
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
@@ -13,10 +13,13 @@ from rehearsal import local_port
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "foundation"))
 from instance import probe_listener
 from inventory_simulator import READBACK_LOTS, running_simulator
-from order_simulator import ORDERS, READBACK_ORDER, SimulatedOrders, set_lot_sale
+from order_simulator import ORDERS, READBACK_ORDER, SimulatedOrders
+from backout_market import sale
+from effect_boundary import assess, capture
 from recovery import row_signatures
 from runtime import running, start, stop
 from verify import Browser
+from verify_backout import rehearse_return, shipment_proof
 from verify_dispatch import reconcile_dispatch
 from verify_focused import isolated_instance
 from verify_handoff import handoff
@@ -126,11 +129,8 @@ def amend(instance, client, inventory, orders, order_port, bindings, ordered_at,
     """A changed open order needs new contents. An older or torn pair cannot replace them."""
     revisions = f"marketplace/orders/{ORDER}/revisions"
     first = client.call(revisions)["selected"]
-    original = set_lot_sale(ordered_at)
-    header, items = set_lot_sale(ordered_at)
-    header["meta"]["simulator_revision"] = items["meta"]["simulator_revision"] = 2
-    header["data"]["total_count"] = items["data"][0][0]["quantity"] = 2
-    header["data"]["cost"]["subtotal"] = str(Decimal(items["data"][0][0]["unit_price"]) * 2)
+    original = sale(ordered_at)
+    header, items = sale(ordered_at, amended=True)
     with inventory.lock:
         inventory.lots[int(SOLD)]["quantity"] -= 1
     orders.set_documents(READBACK_ORDER, header, original[1])
@@ -171,13 +171,18 @@ def exercise(instance, inventory, inventory_port, orders, order_port):
     before = row_signatures(instance, instance.database, STABLE)
     assert all(before[name]["rows"] == 0 for name in OBLIGATION + ("sim_publication_intents", "fulfillment_movements"))
 
+    initial_lots = deepcopy(inventory.lots)
+    baseline = capture(instance)
     frozen = monotonic()
     stop(instance)
     assert not running(instance)
     ordered_at = datetime.now(timezone.utc)
     orders.record(READBACK_ORDER, filed=False)
-    orders.set_documents(READBACK_ORDER, *set_lot_sale(ordered_at))
+    orders.set_documents(READBACK_ORDER, *sale(ordered_at))
     inventory.set_readback_state("sale")
+    alternate = monotonic()
+    rehearse_return(instance, baseline, inventory, inventory_port, initial_lots, ordered_at, order_port=order_port)
+    alternate_elapsed = monotonic() - alternate
     orders.set_available(filed=False, available=False)
     start(instance)
     restarted = monotonic()
@@ -207,7 +212,10 @@ def exercise(instance, inventory, inventory_port, orders, order_port):
     stable = row_signatures(instance, instance.database, STABLE)
     assert all(stable[name] == before[name] for name in IMMUTABLE)
     assert all(stable[name]["rows"] == 1 for name in OBLIGATION)
-    print(f"Fictional sale during outage. Stop through restart {restarted - frozen:.2f}s. "
+    decision = assess(baseline, capture(instance))
+    assert decision["branch"] == "preserve" and "sim_customer_demand_allocations" in decision["changed"]
+    print(f"Fictional sale during outage. Stop through restart excluding alternate branch "
+          f"{restarted - frozen - alternate_elapsed:.2f}s. "
           f"Restart through verified reservation including failed scan {reserved - restarted:.2f}s.", flush=True)
 
     prior = client.call(DISCOVERY)
@@ -261,7 +269,13 @@ def exercise(instance, inventory, inventory_port, orders, order_port):
     attempt = collect(instance, inventory_port, order_id=READBACK_ORDER)
     assert attempt["status"] == "unchanged"
     check_revision(client, attempt, amended, revision=2, quantity=2)
-    reconcile_dispatch(instance, client, inventory, inventory_port, bindings, tracking, backing)
+    client = reconcile_dispatch(instance, client, inventory, inventory_port, bindings, tracking, backing, baseline)
+    attested = capture(instance)
+    proof = shipment_proof(client, bindings[SOLD], tracking)
+    stop(instance)
+    assert not running(instance)
+    rehearse_return(instance, baseline, inventory, inventory_port, initial_lots, ordered_at,
+                    proof=proof, attested=attested)
 
 
 def verify():
