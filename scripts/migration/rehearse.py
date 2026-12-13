@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 import sys
 
-from examples import example
+from examples import delta_example, example
 from snapshot import encode, rehearse
 from values import require
 
@@ -22,21 +22,31 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     sample = commands.add_parser("example")
-    sample.add_argument("--interrupted", action="store_true")
+    cases = sample.add_mutually_exclusive_group()
+    cases.add_argument("--interrupted", action="store_true")
+    cases.add_argument("--shipped", action="store_true")
+    cases.add_argument("--wrong-bin", action="store_true")
+    compare = commands.add_parser("compare", help="reconcile two fictional snapshots by lot and placement")
+    compare.add_argument("earlier", type=Path)
+    compare.add_argument("later", type=Path)
     run = commands.add_parser("run")
     ledger = commands.add_parser("ledger", help="verify two fresh, disposable V2 ledgers and a retry")
     for command in (run, ledger):
         command.add_argument("source", type=Path)
         command.add_argument("--probe", type=Path)
         command.add_argument("--approved-schema")
-    for command in (sample, run, ledger):
+    for command in (sample, run, ledger, compare):
         command.add_argument("output", type=Path)
     args = parser.parse_args(argv)
     try:
         target = external(args.output)
         require(not target.exists())
         if args.command == "example":
-            result = example(interrupted=args.interrupted)
+            result = (delta_example(wrong_bin=args.wrong_bin) if args.shipped or args.wrong_bin
+                      else example(interrupted=args.interrupted))
+        elif args.command == "compare":
+            from delta import compare_snapshots
+            result = compare_snapshots(external(args.earlier).read_bytes(), external(args.later).read_bytes())
         else:
             source = external(args.source)
             require(source.is_file())
@@ -50,7 +60,12 @@ def main(argv=None):
         with os.fdopen(os.open(target, os.O_CREAT | os.O_EXCL | os.O_WRONLY |
                                getattr(os, "O_BINARY", 0), 0o600), "wb") as output:
             output.write(data)
-        if args.command != "example":
+        if args.command == "compare":
+            if result["review"]:
+                print("Snapshot comparison needs review. Promotion disabled.")
+                return 2
+            print("Net stock movements reconcile. Promotion disabled.")
+        elif args.command != "example":
             issues = result["logical"]["exceptions"] if args.command == "run" else result["exception_counts"]
             if issues or result.get("fenced_lines"):
                 print("Two runs matched. Review required. Promotion disabled.")

@@ -25,6 +25,21 @@ Use a private temporary directory outside Git. Every output requires a new filen
 | Interrupted | 30 source identities. Same stock balances. One additional unit already deducted at packing, one incomplete figure, one uncertain tracking step, two pending client requests and an acknowledgement. Six exceptions include separate order and allocation checks on the packed unit. |
 | Schema probe | 88 minimal PostgreSQL tables with fictional keys. Repeated capture matches. Row drift changes counts. Constraint drift changes the schema digest. Truncation, an unexpected table and a missing primary key stop the run. This tests catalog inspection independently from business data projection. |
 
+## Compare movement between captures
+
+Use the ordinary example above as the first snapshot.
+
+```powershell
+python -B scripts/migration/rehearse.py example --shipped "$base.shipped.json"
+python -B scripts/migration/rehearse.py example --wrong-bin "$base.wrong-bin.json"
+python -B scripts/migration/rehearse.py compare "$base.source.json" "$base.shipped.json" "$base.delta.json"
+python -B scripts/migration/rehearse.py compare "$base.source.json" "$base.wrong-bin.json" "$base.review-delta.json"
+```
+
+[The comparison](../../scripts/migration/delta.py) verifies both source inputs again. They must be distinct snapshots of the same installation, format, schema and migration history in chronological order. Only the separate restricted library path can supply verified archive options. Use the individual opening reports for row-level investigation. The comparison returns input digests and aggregate changes per stream. It flags dropped identities, changed bindings, disputed consumption and outstanding exceptions on either side.
+
+Both examples show one new shipment and a decrease from five units to four. A newly observed packing deduction must reconcile at both the lot and the placement. The first comparison exits 0. The second exits 2 with one unit short in one bin and one extra in another. A later handoff of a previously deducted unit has no further stock effect here. Net agreement cannot establish the event sequence, physical handoff or the cause of offsetting activity within one bin. Review other movements against their original evidence. Neither case authorizes a correction or a transition.
+
 ## Verify the V2 opening ledger
 
 Run the normal foundation setup and build first. Then run the following in the same session as the examples above.

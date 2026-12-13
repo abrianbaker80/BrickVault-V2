@@ -2,6 +2,8 @@
 
 ## M8 migration rehearsals
 
+- Comparing two captures flags deductions in the wrong bin even when the overall stock count balances. Shipping a parcel that was already deducted at packing adds no second deduction.
+
 - Migration review separates historical pricing recommendations from applied changes. It flags missing cached listings, unresolved notifications and disputed job evidence without replaying any requests.
 - V2 records opening balances in an isolated, immutable ledger. Rehearsals verify exact location and cost splits, open orders, holds and prior deductions across two temporary databases and a retry. Operational inventory and publishing remain unchanged.
 

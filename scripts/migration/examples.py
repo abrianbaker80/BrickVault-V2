@@ -1,4 +1,4 @@
-"""Two invented extracts with independently specified balances and custody."""
+"""Invented extracts with independently specified balances and custody."""
 
 from uuid import UUID
 
@@ -84,6 +84,44 @@ def example(*, interrupted=False):
                 archive_sha256=digest(["example archive", interrupted]),
                 schema_sha256=digest({k: v["definition_sha256"] for k, v in sources.items()}),
                 sources=sources, controls=controls)
+
+
+def delta_example(*, wrong_bin=False):
+    """A later capture after one shipment, optionally debited from the wrong bin."""
+    bundle = example()
+    bundle.update(snapshot=uid(104 if wrong_bin else 103), captured_at="2026-01-04T10:00:00Z",
+                  database_sha256=digest(["later example database", wrong_bin]),
+                  archive_sha256=digest(["later example archive", wrong_bin]))
+    sources = bundle["sources"]
+    lots = {row["inventory_id"]: row for row in sources["inventory_items"]["rows"]}
+    bins = {row["inventory_location_id"]: row for row in sources["inventory_locations"]["rows"]}
+    lots[11]["quantity"] = 2
+    if wrong_bin:
+        # Both active claims stay on placement 31. Consumption always references 32.
+        bins[31]["quantity"] = 1
+    else:
+        bins[32]["quantity"] = 0
+
+    packed = "2026-01-03T11:00:00"
+    shipment = {
+        "orders": (17, 503, "in", "shipped", "2026-01-03T10:00:00", packed, "2026-01-03T12:00:00",
+                   "4.00", "0.00", True),
+        "order_items": (63, 17, 11, None, 999, "PART", "Fiction-1", 2, "U", 1, "4.0000", 0, 1, 1),
+        "order_item_allocations": (73, 63, 32, 1, 1, 1, False, None, packed),
+    }
+    for name, values in shipment.items():
+        sources[name]["rows"].append(dict(zip(FIELDS[name], values, strict=True)))
+    for name in ("inventory_items", "inventory_locations", *shipment):
+        rows = sources[name]["rows"]
+        sources[name].update(count=len(rows), checksum=digest(rows))
+
+    controls = bundle["controls"]
+    controls["stock"].update(recorded_units=4, placed_units=4, legacy_cost_units=2,
+                             paid_value_by_currency={"USD": "4.00", "CAD": "2.46"})
+    controls["custody"].update(ordered=2, picked=1, packed=1, consumed_at_packing=1)
+    controls["money"]["line_price"]["63"] = "4.0000"
+    controls["money"]["total_and_shipping"]["17"] = ["4.00", "0.00"]
+    return bundle
 
 
 def history_and_pending():
