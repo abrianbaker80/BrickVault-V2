@@ -262,13 +262,14 @@ def stage_stock(tables, identify):
         location = ref("locations", row["location_id"])
         if lot not in by_lot:
             flag("orphan_placement", source)
-        if not usable.get(location):
+        quantity = _integer(row["quantity"], minimum=0)
+        if location not in locations or (quantity and not usable.get(location)):
             flag("unavailable_location", source)
-        elif locations[location]["code"] is None:
+        elif quantity and locations[location]["code"] is None:
             flag("missing_location_code", source)
         placements[source] = {
             "source": source, "lot": lot, "location": location,
-            "quantity": _integer(row["quantity"], minimum=0),
+            "quantity": quantity,
             "is_primary": _boolean(row["is_primary"]),
         }
         distribution[lot].append(placements[source])

@@ -1,11 +1,34 @@
 """Validate and reconcile the output of the isolated read-only SQL probe."""
 
+from dataclasses import dataclass
+
 from snapshot import decode, digest, fingerprint
 from source_map import CLIENTS, OPTIONAL, SOURCES
 from values import integer, require
 
 
-def read_probe(data):
+@dataclass(frozen=True, init=False)
+class IndividualHistory:
+    """Proof for installations predating the fresh-install baseline table."""
+
+    checksum: str
+    count: int
+
+    def __init__(self, records, reviewed):
+        # reviewed is an independent, complete filename -> accepted digest list.
+        # Never normalize unrecognized migration files or skip failed attempts.
+        require(records and len(records) == len(reviewed))
+        seen = set()
+        for filename, success, checksum in records:
+            require(success is True and filename not in seen and filename in reviewed)
+            fingerprint(checksum)
+            require(checksum in reviewed[filename])
+            seen.add(filename)
+        object.__setattr__(self, "count", len(records))
+        object.__setattr__(self, "checksum", digest(sorted(records)))
+
+
+def read_probe(data, *, history=None):
     records = [decode(line) for line in data.splitlines() if line.strip()]
     require(len(records) >= 2 and all(isinstance(row, dict) for row in records))
     header, *rows, trailer = records
@@ -22,7 +45,12 @@ def read_probe(data):
         integer(row["count"], 0)
         fingerprint(row["definition_sha256"])
         sources[name] = {k: v for k, v in row.items() if k != "source"}
-    require(SOURCES.keys() - CLIENTS - OPTIONAL <= sources.keys())
+    optional = set(OPTIONAL)
+    if history is not None:
+        require(isinstance(history, IndividualHistory) and "schema_baselines" not in sources)
+        require(sources.get("schema_migrations", {}).get("count") == history.count)
+        optional.add("schema_baselines")
+    require(SOURCES.keys() - CLIENTS - optional <= sources.keys())
     return dict(server_version=header["server_version"], sources=sources,
                 schema_sha256=digest({k: v["definition_sha256"] for k, v in sources.items()}))
 

@@ -23,6 +23,9 @@ class OpeningTests(TestCase):
                              for p in (ordinary, interrupted)]
             self.assertCountEqual(before, after)
         summary = receipt(interrupted)
+        self.assertEqual(sum(summary["exception_counts"].values()), 6)
+        self.assertEqual(summary["exception_counts"]["unresolved_dispatch"], 1)
+        self.assertEqual(summary["fenced_lines"], 1)
         self.assertEqual(summary["custody"], dict(ordered=2, reserved=1, picked=0, bridge=1,
                                                    historical=0, uncovered=0))
         self.assertFalse(summary["publish_allowed"] or summary["promotion_allowed"])
@@ -55,6 +58,29 @@ class OpeningTests(TestCase):
         self.assertEqual(len(result["lines"]), 2)
         self.assertEqual([r["order_total"] for r in result["orders"]], ["4.00"])
         self.assertTrue(all("order_total" not in r and "shipping" not in r for r in result["lines"]))
+
+    def test_independent_facts_reject_wrong_currency_price_and_allocation(self):
+        from basis import opening_basis
+        from obligations import opening_obligations
+
+        def wrong_currency(logical):
+            layers = opening_basis(logical)
+            next(r for r in layers if r["paid_currency"] == "CAD")["paid_currency"] = "USD"
+            return layers
+
+        with patch("opening.opening_basis", wrong_currency), self.assertRaises(ValueError):
+            plan(example())
+        for price in (True, False):
+            def wrong_line(logical):
+                lines = opening_obligations(logical)
+                if price:
+                    lines[0].update(unit_price="7.0000", line_total="7.0000")
+                else:
+                    lines[0]["allocations"][0]["placement"] = logical["stock"]["placements"][1]["source"]
+                return lines
+
+            with patch("opening.opening_obligations", wrong_line), self.assertRaises(ValueError):
+                plan(example())
 
     def test_independent_splits_reject_corrupt_position_amounts(self):
         from basis import opening_basis

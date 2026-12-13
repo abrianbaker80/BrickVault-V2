@@ -52,7 +52,7 @@ def main(argv=None):
             output.write(data)
         if args.command != "example":
             issues = result["logical"]["exceptions"] if args.command == "run" else result["exception_counts"]
-            if issues:
+            if issues or result.get("fenced_lines"):
                 print("Two runs matched. Review required. Promotion disabled.")
                 return 2
             print("Two runs matched. Offline controls agree. Promotion disabled.")

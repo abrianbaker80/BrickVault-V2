@@ -36,7 +36,7 @@ def verify():
     with rehearsal_cluster() as lab:
         first = lab.database
         # Check rollback on a late failure and on a missing seal independently.
-        for name in ("claim", "split", "cost", "seal", "publish"):
+        for name in ("claim", "split", "cost", "seal", "publish", "currency", "price", "binding"):
             broken = deepcopy(ordinary)
             if name == "claim":
                 broken["claims"][0]["quantity"] += 1
@@ -44,6 +44,14 @@ def verify():
                 broken["positions"].pop()
             elif name == "cost":
                 broken["positions"][0]["extended_cost"] = "0.0199"
+            elif name == "currency":
+                next(r for r in broken["lots"] if r["paid_currency"] == "CAD")["paid_currency"] = "USD"
+            elif name == "price":
+                broken["lines"][0].update(unit_price="7.0000", line_total="7.0000")
+            elif name == "binding":
+                claim = broken["claims"][0]
+                claim["placement"] = next(p["placement"] for p in broken["positions"]
+                                          if p["placement"] != claim["placement"])
             elif name == "seal":
                 broken["seals"].clear()
             else:

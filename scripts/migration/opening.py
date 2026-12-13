@@ -61,6 +61,43 @@ def _verify_splits(logical, tables):
     require(all(balances[key] == row["quantity"] for key, row in lots.items()))
 
 
+def _check_postings(logical, tables):
+    # Re-derive the typed fields from staged evidence, independently of the
+    # translators. Correct totals alone cannot detect a claim moved to another bin.
+    stock, custody = logical["stock"], logical["custody"]
+
+    def compare(group, original, identity_key, expected):
+        actual = {r[identity_key]: r for r in tables[group]}
+        require(len(actual) == len(tables[group]) == len(original))
+        for source in original:
+            row = actual[source["source"]]
+            for key, value in expected(source).items():
+                require(type(row[key]) is type(value) and row[key] == value)
+
+    compare("lots", stock["lots"], "lot", lambda lot: dict(
+        quantity=lot["quantity"], unit_cost=lot["money"]["cost_per_unit"],
+        cost_basis=lot["money"]["cost_basis"], paid_unit=lot["money"]["price_paid"],
+        paid_currency=lot["money"]["price_currency"]))
+    compare("orders", custody["orders"], "order_id", lambda r: dict(
+        order_total=r["total"], shipping=r["shipping"], disposition=r["disposition"]))
+    with localcontext() as context:
+        context.prec = 64
+        compare("lines", custody["lines"], "line_id", lambda line: dict(
+            order_id=line["order"], lot=line["lot"], ordered=line["quantity"], unit_price=line["unit_price"],
+            line_total=format(Decimal(line["unit_price"]) * line["quantity"], ".4f")))
+        for lot in tables["lots"]:
+            for field, total, scale in (("unit_cost", "extended_cost", 4), ("paid_unit", "paid_value", 2)):
+                expected = None if lot[field] is None else format(
+                    Decimal(lot[field]) * lot["quantity"], f".{scale}f")
+                require(lot[total] == expected)
+
+    claims = [h for h in stock["build_holds"] if h["active"]]
+    claims.extend(a for a in custody["allocations"] if a["released"] is None and a["consumed"] is None)
+    compare("claims", claims, "claim_id", lambda r: dict(
+        placement=r["placement"], line_id=r.get("line"), picked=r.get("picked", 0),
+        quantity=r["reserved"] if "line" in r else r["quantity"]))
+
+
 def _translate(report):
     logical, evidence = report["logical"], report["evidence"]
     identify = identity(evidence["installation"])
@@ -87,20 +124,17 @@ def _translate(report):
         tables["orders"].append(dict(order_id=order["source"], disposition=order["disposition"],
                                      order_total=order["total"], shipping=order["shipping"]))
     issues = list(logical["exceptions"])
-    existing = {(item["source"], item["reason"]) for item in issues}
     for line in opening_obligations(logical):
         require(line["currency"] is None)
         for item in line["allocations"]:
             if item["reserved"]:
                 tables["claims"].append(dict(claim_id=item["allocation_id"], placement=item["placement"],
                                              line_id=line["line_id"], quantity=item["reserved"], picked=item["picked"]))
-        for reason in line["reasons"]:
-            if (line["line_id"], reason) not in existing:
-                issues.append(dict(source=line["line_id"], reason=reason))
         tables["lines"].append({key: line[key] for key in (
             "line_id", "order_id", "lot", "ordered", "reserved", "picked", "uncovered", "bridge",
             "historical", "unit_price", "line_total", "reasons",
         )})
+    _check_postings(logical, tables)
     header = dict(installation=evidence["installation"], snapshot=evidence["snapshot"],
                   input_sha256=report["input_sha256"], logical_sha256=report["logical_sha256"],
                   evidence=dict(evidence, probe=report.get("probe")), publish_allowed=False,
@@ -130,6 +164,7 @@ def receipt(tables):
                 logical_sha256=header["logical_sha256"], controls=header["controls"]["stock"],
                 rows={name: len(rows) for name, rows in tables.items()},
                 exception_counts=dict(Counter(item["reason"] for item in header["exceptions"])),
+                fenced_lines=sum(bool(r["reasons"]) for r in tables["lines"]),
                 custody={key: sum(row[key] for row in tables["lines"]) for key in
                          ("ordered", "reserved", "picked", "uncovered", "bridge", "historical")},
                 publish_allowed=False, promotion_allowed=False)

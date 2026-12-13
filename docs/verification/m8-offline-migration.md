@@ -1,6 +1,6 @@
 # M8 offline migration rehearsals
 
-[Issue 93](https://github.com/abrianbaker80/BrickVault-V2/issues/93) tracks [MIG01–05](../architecture/FEATURE_MATRIX.md#m8--rehearse-data-migration-shadow-comparison-and-backout). MIG01–03 have partial fictional evidence. V1 remains the only publisher. All reports explicitly disable promotion and publication. The ledger command writes only to newly created disposable V2 databases.
+[Issue 93](https://github.com/abrianbaker80/BrickVault-V2/issues/93) tracks [MIG01–05](../architecture/FEATURE_MATRIX.md#m8--rehearse-data-migration-shadow-comparison-and-backout). MIG01–03 have partial evidence. Public fixtures and results are fictional. Keep all source-specific findings private. V1 remains the only publisher. All reports explicitly disable promotion and publication. The ledger command writes only to newly created disposable V2 databases.
 
 ## Reproduce the fictional checks
 
@@ -49,11 +49,19 @@ This is a reconciliation ledger only. Applying approved openings to operational 
 - **Archive** retains access to audit, reference and research history by source, archive digest and original primary key. **Exclude** applies to regenerable projections. Preserve both in the source capture. These rows do not become business transactions.
 - **Decision** marks incomplete mappings or sensitive settings. Every nonempty decision stream generates a review exception. Preserve the original tables privately. Validate per-row coverage before promoting any mapping.
 
-The fictional JSON envelope uses the exact fields in [examples.py](../../scripts/migration/examples.py) and the four projection modules below. It carries the installation UUID, snapshot UUID and offset-aware capture time, hashes for the database, migration history, archive and schema, a manifest per stream, and independent control totals. Example hashes stand in for captures. An asserted hash alone cannot verify archive contents. Real inputs remain out of scope.
+The fictional JSON envelope uses the exact fields in [examples.py](../../scripts/migration/examples.py) and the four projection modules below. It carries the installation UUID, snapshot UUID and offset-aware capture time, hashes for the database, migration history, archive and schema, a manifest per stream, and independent control totals. Example hashes stand in for captures. An asserted hash alone cannot verify archive contents. This command-line envelope accepts fictional data only.
 
 For projected rows, sort by typed primary key and SHA-256 hash the UTF-8 compact JSON array with sorted object keys. Decimal values are strings. Business identity is UUIDv5 under a stable installation UUID over compact JSON containing the source name and typed key. The input file hash, snapshot, capture time and importer version are evidence. They never determine the business key. Two fresh parses must produce identical canonical reports before writing. A new snapshot needs a separate file and explicit supersession before use.
 
 [`probe.sql`](../../scripts/migration/probe.sql) runs in one read-only repeatable-read transaction. It emits the server version, exact table counts, ordered primary keys and definition hashes covering columns, defaults, constraints, indexes and triggers. It omits values and raw definitions. The reader rejects unsupported relations and incomplete coverage. The hash excludes application code, function bodies, configuration and private files. Capture those separately. Use only on a trusted isolated rehearsal source. The automated test uses minimal fictional tables and no V1 SQL. When attaching a probe with `run --probe FILE --approved-schema SHA256`, the schema digest must match a separately retained reference. The envelope must also agree on each key, count and definition. Without a probe only the example definition hashes are accepted.
+
+## Restricted snapshot boundary
+
+[Isolated projection](../../scripts/migration/isolated.py) is a separate library for specifically authorized, already restored archives. It has no client connection or decryption mechanism. Use a new restricted local directory, an isolated loopback cluster, a distinct non-superuser restore owner, and a separate read-only observer. Keep application services and providers disconnected. Verify the encrypted file against its receipt, the database member against the inner manifest, and every restored count before projection. Keep the source immutable until verification completes. Supply both journal streams from the authorized client scope with their own observation time. A current empty slot does not establish what was pending at the snapshot time.
+
+For databases built with individually applied migrations, supply a complete independently reviewed filename and checksum register. Reject missing, additional, duplicate, failed or changed migrations. Accept a historical digest only where the precise file and digest pair has independent provenance. The fresh-install baseline relation can be absent only with that proof. A separate schema reference, counts, source keys and computed controls must agree. The restricted format cannot be submitted to the example CLI. Its unprojected checksums identify a table in a verified immutable archive by archive digest, name, count and definition. They do not hash individual archived rows.
+
+The offline reader omits customer details, addresses, notes, configuration values and raw payloads. An empty archived placement remains evidence without creating unavailable units. Open the temporary V2 ledger only after the coverage checks. Compare each typed receipt and line to original evidence and the independent control query. Count root exceptions once and record line impacts separately. Remove the restricted source and destination copies after verification. Record only fictional data in public checks.
 
 ## Projection and unresolved decisions
 
@@ -69,6 +77,6 @@ For the two Flutter preference streams, inventory every workstation, user profil
 
 ## Remaining evidence
 
-1. Obtain separate authorization for an isolated source capture and client coverage. Verify the encrypted archive, configuration, dictionaries, schema history, retrieval by key and consistency across database and files. Bind fingerprints to independently restored inputs. No live data was used for these tests.
-2. Complete typed extraction, target ledger openings, purchase and price history, offer visibility, monetary controls, individual effect evidence and exception ownership. Compare two full snapshot translations against independent source and V2 controls. Neither fictional example qualifies as a restored V1 snapshot.
+1. Verify all required workstation and archive coverage, including related configuration, dictionaries, retrieval by key and consistency across database and files. Keep each private rehearsal and its authorization separate from public test evidence.
+2. Complete purchase and price history, offer visibility, operational openings, monetary controls, individual effect evidence and exception ownership. Compare two full snapshot translations against independent source and V2 controls. Neither fictional example qualifies as a restored V1 snapshot.
 3. Exercise timed outage catch-up, both rollback branches, no second writer and post-switch handoff recovery under MIG04. Reconcile exposures and prepare the operator runbook under MIG05. Shadow reads, hardware tests, a production window and any live write each retain their own approval boundaries.
