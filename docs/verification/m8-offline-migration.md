@@ -53,6 +53,26 @@ If a cancelled pick loses its local link, check the original line and every cand
 
 The PostgreSQL exercise checks each fictional lot against [independent SQL](../../scripts/migration/verify_exposure.py), including a packed deduction and separate boxed and loose sets. The comparison reads the verified capture twice and leaves the opening ledger unchanged.
 
+## Review purchase history
+
+The [purchase report](../../scripts/migration/purchases.py) groups historical orders marked `out` after validating the original snapshot and its opening plan. V1 assigned that direction to pre-existing orders during a migration. Check the original evidence before accepting any purchase. The local order line can refer to a lot through a listing match. That reference alone cannot identify a receipt, its cost or the units that remain.
+
+```powershell
+python -B scripts/migration/rehearse.py example --purchases "$base.purchase-source.json"
+python -B scripts/migration/rehearse.py purchases "$base.purchase-source.json" "$base.purchase-review.json"
+```
+
+The example exits 2. Check the two orders separately. The customer order stays outside the purchase report.
+
+| Fictional status | Line extensions | Recorded total | Shipping | Difference |
+| --- | --- | ---: | ---: | ---: |
+| Received | 3 × 1.2345 plus 1 × 5.1250 | 11.33 | 2.50 | +0.0015 |
+| Cancelled | 2 × 0.7500 | 1.50 | 0.00 | 0.0000 |
+
+Count the order total and shipping once per order. Compare their difference with the sum of the extended lines at four decimal places. A second calculation uses integer ten-thousandths from the original rows. Missing shipping or missing lines leave the difference unknown. Verify any recorded zero against the original documents. Never assign a difference to tax, fees, freight or discounts automatically.
+
+Keep missing and duplicate identifiers, unclassified lines and cancelled records visible. Check cancelled orders for packing and shipping dates even when no lines remain. Inspect disputed allocations alongside line quantities, including a reported zero that disagrees with an active bin claim. A missing line identifier stays empty. The report gives no currency to an order based on a lot's paid price, combines no monetary amounts across orders and creates no accounting entries. Verify independent purchase documents, payments, actual receipt quantities and currency before applying any cost.
+
 ## Compare movement between captures
 
 Use the ordinary example above as the first snapshot.

@@ -3,10 +3,12 @@
 from pathlib import Path
 
 from database_audit import audit
-from examples import example, history_and_pending, uid
+from examples import history_and_pending, uid
 from exposure import exposure_report
 from isolated import DECIMALS, EVIDENCE, capture
 from probe import IndividualHistory, read_probe
+from purchase_example import purchase_example
+from purchases import purchase_report
 from snapshot import FIELDS, decode, digest, encode, rehearse
 from source_map import CLIENTS, SOURCES
 from values import require
@@ -68,6 +70,35 @@ def _verify_history_and_pending(logical):
     require(work["controls"]["fenced"] == 1 and work["controls"]["historical"] == 3)
 
 
+def _verify_purchases(logical, report):
+    ids = {(r["stream"], r["key"]): r["source"] for r in logical["crosswalk"]}
+    require(encode(report["controls"]) == encode(dict(orders=2, lines=3, ordered_units=6,
+                                                      lot_references=1, without_remote_line=1,
+                                                      unclassified_lines=0)))
+    require(report["review"] and not report["unclassified_lines"])
+    require(not any(report[k] for k in ("promotion_allowed", "publish_allowed", "posting_allowed", "opening_allowed")))
+    orders = {r["order"]: r for r in report["orders"]}
+    require(len(orders) == len(report["orders"]) == 2)
+    received, cancelled = (orders[ids["orders", key]] for key in (18, 19))
+    fields = ("remote_order", "status", "recorded_total", "shipping", "merchandise", "difference", "currency")
+    require(tuple(received[k] for k in fields) == ("504", "received", "11.33", "2.50", "8.8285", "0.0015", None))
+    require(tuple(cancelled[k] for k in fields) == ("505", "cancelled", "1.50", "0.00", "1.5000", "0.0000", None))
+    require("unexplained_amount" in received["reasons"] and "unexplained_amount" not in cancelled["reasons"])
+
+    def check_lines(order, expected):
+        fields = ("remote_line", "remote_lot", "lot_reference", "quantity", "unit_price", "extended", "receipt")
+        observed = {line["line"]: [line[k] for k in fields] for line in order["lines"]}
+        require(len(observed) == len(order["lines"]))
+        require(encode(observed) == encode({ids["order_items", k]: v for k, v in expected.items()}))
+
+    check_lines(received, {
+        64: ("601", "999", ids["inventory_items", 11], 3, "1.2345", "3.7035", None),
+        65: (None, "1021", None, 1, "5.1250", "5.1250", None),
+    })
+    check_lines(cancelled, {66: ("602", "1022", None, 2, "0.7500", "1.5000", None)})
+    print("Fictional purchase projection preserved line references, exact differences and cancelled history.")
+
+
 def _verify_audit(sql, db, read, manifest, reviewed, captured, schema):
     report = audit(read, manifest=manifest, reviewed=reviewed)
     require(report["schema_sha256"] == schema)
@@ -123,7 +154,7 @@ def _verify_audit(sql, db, read, manifest, reviewed, captured, schema):
 
 
 def verify_projection(sql):
-    fixture = example(interrupted=True)
+    fixture = purchase_example(interrupted=True)
     extra = history_and_pending()
     for name, rows in extra.items():
         fixture["sources"][name].update(rows=rows, count=len(rows), checksum=digest(rows))
@@ -184,4 +215,5 @@ def verify_projection(sql):
     _verify_history_and_pending(logical)
     print("Restricted SQL projection matched the independent fictional extract.")
     verify_exposure(read, exposure_report(data, **options))
+    _verify_purchases(logical, purchase_report(data, **options))
     _verify_audit(sql, db, read, manifest, reviewed, captured, schema)

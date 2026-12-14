@@ -2,6 +2,8 @@
 
 ## M8 migration rehearsals
 
+- The [purchase history review](docs/verification/m8-offline-migration.md#review-purchase-history) keeps each order amount once, shows differences at the original line precision and flags missing or conflicting references. Historical orders cannot create receipts or change inventory costs.
+
 - [Listing comparisons](docs/verification/m8-offline-migration.md#compare-listings-with-bin-claims) flag cached quantities above the stock left after order reservations and build holds, even when the cache matches V1's order calculation. Sets keep their individual box and manual details.
 
 - The [offline recovery checks](docs/verification/m8-offline-migration.md#check-database-and-application-coverage) now detect an outdated application directory, missing migration files and changes to restored rows even when counts stay the same. Database checks can proceed while workstation history is still missing.
