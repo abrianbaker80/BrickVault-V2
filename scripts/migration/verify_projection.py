@@ -4,11 +4,13 @@ from pathlib import Path
 
 from database_audit import audit
 from examples import example, history_and_pending, uid
+from exposure import exposure_report
 from isolated import DECIMALS, EVIDENCE, capture
 from probe import IndividualHistory, read_probe
 from snapshot import FIELDS, decode, digest, encode, rehearse
 from source_map import CLIENTS, SOURCES
 from values import require
+from verify_exposure import verify_exposure
 
 
 def _source(rows):
@@ -181,4 +183,5 @@ def verify_projection(sql):
     require(logical == reference)
     _verify_history_and_pending(logical)
     print("Restricted SQL projection matched the independent fictional extract.")
+    verify_exposure(read, exposure_report(data, **options))
     _verify_audit(sql, db, read, manifest, reviewed, captured, schema)

@@ -25,6 +25,34 @@ Use a private temporary directory outside Git. Every output requires a new filen
 | Interrupted | 30 source identities. Same stock balances. One additional unit already deducted at packing, one incomplete figure, one uncertain tracking step, two pending client requests and an acknowledgement. Six exceptions include separate order and allocation checks on the packed unit. |
 | Schema probe | 88 minimal PostgreSQL tables with fictional keys. Repeated capture matches. Row drift changes counts. Constraint drift changes the schema digest. Truncation, an unexpected table and a missing primary key stop the run. This tests catalog inspection independently from business data projection. |
 
+## Compare listings with bin claims
+
+Run the [listing comparison](../../scripts/migration/exposure.py) on a fictional snapshot using the private temporary directory above. The example exits 2 because it needs review. The restricted library accepts original capture bytes with the same independent evidence as a full rehearsal.
+
+```powershell
+python -B scripts/migration/rehearse.py example --listings "$base.listings.json"
+python -B scripts/migration/rehearse.py exposure "$base.listings.json" "$base.exposure.json"
+```
+
+The example has three used pieces, two in one bin and one in another. A customer and an internal build each have a claim on one piece in the first bin.
+
+| Evidence for this lot | Units | How to interpret it |
+| --- | ---: | --- |
+| Recorded | 3 | Total quantity on the lot. Resolve differences with its bin records before relying on a balance. |
+| V1 expected | 2 | The V1 comparison subtracts the unfilled customer commitment by remote listing ID. It does not subtract the build hold. |
+| Cached | 2 | An earlier observation agrees with V1's calculation. The cache contains no stockroom, retention or buyer-visible contents evidence. |
+| Unclaimed | 1 | The first bin has no unclaimed units. The second has one. A cache excess of one needs review. |
+
+Check `cached_minus_expected` and `cached_minus_unclaimed` separately. A positive difference means the cache was higher. A null difference means the comparison lacks reliable inputs. Always inspect uncovered orders, uncertain writes, unassigned claims and missing observations. The report cannot establish current visibility, physical quantity or how many pieces to list. It never changes a hold or submits a correction.
+
+- Reproduce the V1 order calculation for customer lines linked to the remote listing, with no packing or shipping timestamp and status pending, updated, processing, ready, paid or packed. Subtract the quantity already packed on each line and clamp each commitment and the resulting expected quantity at zero. Purchases do not create customer demand.
+- [Bin claims](../../scripts/migration/placement_claims.py) count each active hold or allocation once at its actual placement. Picked units remain part of the reservation. V1 can already have deducted packed units. Report disputed custody, missing bins and overloaded placements even when another bin has enough pieces. Keep uncovered demand separate from the arithmetic balance.
+- Preserve one row per local lot, including zero quantities and distinct sets with the same number. Box, manual, condition and completeness stay attached to the individual lot. A duplicate remote ID leaves its observation and commitments in one unmatched record. A missing cache entry stays unknown. Even a matching quantity requires fresh independent evidence before a publishing decision.
+
+If a cancelled pick loses its local link, check the original line and every candidate lot for the recorded remote listing. A disputed pick or pack keeps those lot balances unknown until custody is verified. Reported line quantities remain separate from placement claims.
+
+The PostgreSQL exercise checks each fictional lot against [independent SQL](../../scripts/migration/verify_exposure.py), including a packed deduction and separate boxed and loose sets. The comparison reads the verified capture twice and leaves the opening ledger unchanged.
+
 ## Compare movement between captures
 
 Use the ordinary example above as the first snapshot.

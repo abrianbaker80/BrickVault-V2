@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 import sys
 
-from examples import delta_example, example
+from examples import delta_example, example, listing_example
 from snapshot import encode, rehearse
 from values import require
 
@@ -26,24 +26,30 @@ def main(argv=None):
     cases.add_argument("--interrupted", action="store_true")
     cases.add_argument("--shipped", action="store_true")
     cases.add_argument("--wrong-bin", action="store_true")
+    cases.add_argument("--listings", action="store_true")
     compare = commands.add_parser("compare", help="reconcile two fictional snapshots by lot and placement")
     compare.add_argument("earlier", type=Path)
     compare.add_argument("later", type=Path)
     run = commands.add_parser("run")
     ledger = commands.add_parser("ledger", help="verify two fresh, disposable V2 ledgers and a retry")
-    for command in (run, ledger):
+    exposure = commands.add_parser("exposure", help="compare historical listings to orders and bin claims")
+    for command in (run, ledger, exposure):
         command.add_argument("source", type=Path)
         command.add_argument("--probe", type=Path)
         command.add_argument("--approved-schema")
-    for command in (sample, run, ledger, compare):
+    for command in (sample, run, ledger, compare, exposure):
         command.add_argument("output", type=Path)
     args = parser.parse_args(argv)
     try:
         target = external(args.output)
         require(not target.exists())
         if args.command == "example":
-            result = (delta_example(wrong_bin=args.wrong_bin) if args.shipped or args.wrong_bin
-                      else example(interrupted=args.interrupted))
+            if args.listings:
+                result = listing_example()
+            elif args.shipped or args.wrong_bin:
+                result = delta_example(wrong_bin=args.wrong_bin)
+            else:
+                result = example(interrupted=args.interrupted)
         elif args.command == "compare":
             from delta import compare_snapshots
             earlier, later = external(args.earlier), external(args.later)
@@ -57,12 +63,20 @@ def main(argv=None):
             if args.command == "ledger":
                 from ledger import rehearse_ledger
                 execute = rehearse_ledger
+            elif args.command == "exposure":
+                from exposure import exposure_report
+                execute = exposure_report
             result = execute(source.read_bytes(), probe_data=probe, approved_schema=args.approved_schema)
         data = (encode(result) + "\n").encode("utf-8")
         with os.fdopen(os.open(target, os.O_CREAT | os.O_EXCL | os.O_WRONLY |
                                getattr(os, "O_BINARY", 0), 0o600), "wb") as output:
             output.write(data)
-        if args.command == "compare":
+        if args.command == "exposure":
+            if result["review"]:
+                print("Review historical listing exposure. Live visibility unverified. Publication disabled.")
+                return 2
+            print("No listing evidence to compare. Publication disabled.")
+        elif args.command == "compare":
             if result["review"]:
                 print("Snapshot comparison needs review. Promotion disabled.")
                 return 2

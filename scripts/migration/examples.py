@@ -86,6 +86,15 @@ def example(*, interrupted=False):
                 sources=sources, controls=controls)
 
 
+def listing_example():
+    """A cached quantity matches V1's order arithmetic despite a build hold."""
+    bundle = example()
+    key = "bricklink_store_inventory_cache"
+    rows = history_and_pending()[key]
+    bundle["sources"][key].update(count=len(rows), checksum=digest(rows), rows=rows)
+    return bundle
+
+
 def delta_example(*, wrong_bin=False):
     """A later capture after one shipment, optionally debited from the wrong bin."""
     bundle = example()

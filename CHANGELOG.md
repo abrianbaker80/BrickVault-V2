@@ -2,6 +2,8 @@
 
 ## M8 migration rehearsals
 
+- [Listing comparisons](docs/verification/m8-offline-migration.md#compare-listings-with-bin-claims) flag cached quantities above the stock left after order reservations and build holds, even when the cache matches V1's order calculation. Sets keep their individual box and manual details.
+
 - The [offline recovery checks](docs/verification/m8-offline-migration.md#check-database-and-application-coverage) now detect an outdated application directory, missing migration files and changes to restored rows even when counts stay the same. Database checks can proceed while workstation history is still missing.
 
 - Both rollback exercises restore the same pre-outage PostgreSQL snapshot of fictional inventory. A separate [publisher handover](docs/verification/m8-offline-migration.md#test-exclusive-publishing-in-the-simulator) tests competing claims, stale connections and a lost reply across a V2 restart.
