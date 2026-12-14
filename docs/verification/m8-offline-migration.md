@@ -141,6 +141,17 @@ For databases built with individually applied migrations, supply a complete inde
 
 The offline reader omits customer details, addresses, notes, configuration values and raw payloads. An empty archived placement remains evidence without creating unavailable units. Open the temporary V2 ledger only after the coverage checks. Compare each typed receipt and line to original evidence and the independent control query. Count root exceptions once and record line impacts separately. Remove the restricted source and destination copies after verification. Record only fictional data in public checks.
 
+## Check database and application coverage
+
+Use these checks on a verified, isolated copy during an authorized migration rehearsal. Keep paths, hashes, counts and exceptions private. The fictional tests above exercise both checks without opening a real archive.
+
+1. Compare the application manifest, exporter configuration and effective service working directory with [assess_package](../../scripts/migration/package_audit.py). For the supported layout, both roots must be identical and the service must run in the root's `backend` directory. Resolve overrides and verify paths independently before calling the check. Leave coverage open if either is ambiguous.
+2. Supply every verified migration member as a filename and UTF-8/LF SHA-256 pair before deduplication. Compare against the independently reviewed release files. Report missing, additional and changed files separately. Historical ledger allowances apply only to the database history. A package mismatch blocks recovery qualification. Correct the exporter or release discrepancy at its source, preserve existing archives and verify a fresh encrypted package before clearing it. Check runtime dependencies and application files separately.
+3. If historical workstation journals or an independent schema reference are unavailable, use [audit](../../scripts/migration/database_audit.py) for database evidence alone. The caller verifies provenance and excludes writers throughout. Supply a fresh private `psql -XqAtw` session for each call. Use a dedicated observer with read-only transactions in UTC. The [session checks](../../scripts/migration/observer.py) run before each query and reject changed restore identity, elevated roles and public table or column write access.
+4. Compare all manifest counts and migration records. Check money by source key and compare stock and order custody with independent SQL calculations. Repeat each projected stream, migration history and schema probe to detect changes. Examine missing and excess placements per lot even when total units agree. These checks cannot establish physical quantities or explain activity between archives.
+
+The database report contains aggregate controls and fingerprints. It records both missing journals and grants no schema approval, opening or publishing authority. Matching schemas across two copies do not establish an approved reference or a common installation. The full reader still requires both observed journals and the independent schema reference, and uses the same session and consistency checks.
+
 ## Projection and unresolved decisions
 
 | Module | Projected fields and meaning | Safety checks and remaining work |

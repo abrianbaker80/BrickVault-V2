@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+from database_audit import audit
 from examples import example, history_and_pending, uid
 from isolated import DECIMALS, EVIDENCE, capture
 from probe import IndividualHistory, read_probe
@@ -65,6 +66,60 @@ def _verify_history_and_pending(logical):
     require(work["controls"]["fenced"] == 1 and work["controls"]["historical"] == 3)
 
 
+def _verify_audit(sql, db, read, manifest, reviewed, captured, schema):
+    report = audit(read, manifest=manifest, reviewed=reviewed)
+    require(report["schema_sha256"] == schema)
+    require(report["migration_sha256"] == captured["migration_sha256"])
+    require(report["counts"] == {k: v["count"] for k, v in captured["sources"].items() if k not in CLIENTS})
+    require(report["projected_sha256"] == {k: v["checksum"] for k, v in captured["sources"].items()
+                                          if k in FIELDS and k not in CLIENTS})
+    require(report["money_sha256"] == digest(captured["controls"]["money"]))
+    for group in ("stock", "custody"):
+        require(report[group] == captured["controls"][group])
+    require(report["missing_journals"] == sorted(CLIENTS))
+    require(not any(report[key] for key in ("schema_approved", "opening_allowed", "promotion_allowed", "publish_allowed")))
+
+    def rejected(reader):
+        try:
+            audit(reader, manifest=manifest, reviewed=reviewed)
+        except ValueError:
+            return
+        raise AssertionError("unexpected database audit acceptance")
+
+    # The old price already passed the independent SQL control. A row count
+    # and a second schema probe alone would miss this edit.
+    changed = False
+
+    def drifting(query):
+        nonlocal changed
+        answer = read(query)
+        if "lot_cost_and_price" in query and not changed:
+            updated = sql(f"\\connect {db}\nUPDATE inventory_items SET price_per_unit=9.5 "
+                          "WHERE inventory_id=11 AND price_per_unit<>9.5 RETURNING 1;")
+            if updated.strip() != b"1":
+                raise AssertionError("expected a single fictional price change")
+            changed = True
+        return answer
+
+    rejected(drifting)
+    require(changed)
+
+    def denied(query):
+        answer = read(query)
+        if answer:
+            raise AssertionError("query executed under an elevated reader")
+        return answer
+
+    sql("GRANT pg_read_server_files TO exercise_reader;")
+    rejected(denied)
+    sql("REVOKE pg_read_server_files FROM exercise_reader;")
+    # A role available via SET ROLE is dangerous even without inheritance.
+    sql(f"\\connect {db}\nCREATE ROLE price_editor; GRANT UPDATE(price_per_unit) ON inventory_items TO price_editor;"
+        "GRANT price_editor TO exercise_reader WITH INHERIT FALSE;")
+    rejected(denied)
+    print("Database-only audit matched the fictional capture and rejected drift, server roles and column writes.")
+
+
 def verify_projection(sql):
     fixture = example(interrupted=True)
     extra = history_and_pending()
@@ -105,7 +160,7 @@ def verify_projection(sql):
     sql("\n".join(statements))
 
     def read(query):
-        return sql(f"\\connect {db}\nSET ROLE exercise_reader; SET TIME ZONE 'UTC'; "
+        return sql(f"\\connect {db}\nSET SESSION AUTHORIZATION exercise_reader; SET TIME ZONE 'UTC'; "
                    "SET default_transaction_read_only=on;\n" + query).decode("utf-8").strip()
 
     observed = read(Path(__file__).with_name("probe.sql").read_text(encoding="utf-8"))
@@ -126,3 +181,4 @@ def verify_projection(sql):
     require(logical == reference)
     _verify_history_and_pending(logical)
     print("Restricted SQL projection matched the independent fictional extract.")
+    _verify_audit(sql, db, read, manifest, reviewed, captured, schema)

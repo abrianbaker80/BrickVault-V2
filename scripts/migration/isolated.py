@@ -4,12 +4,16 @@ No database selection, backup or credential handling. The coordinator supplies
 a read-only query function scoped to a private disposable PostgreSQL database.
 """
 
+from dataclasses import dataclass
 from pathlib import Path
+import re
 
+from controls import source_controls
+from observer import guarded
 from probe import IndividualHistory, read_probe
 from snapshot import FIELDS, RESTORED, decode, digest, encode, fingerprint, identity
 from source_map import CLIENTS
-from values import require
+from values import require, stamp
 
 DECIMALS = {"cost_per_unit", "price_per_unit", "price_paid", "total_amount", "shipping_cost",
             "old_price", "new_price", "recommended_price", "previous_recommended_price"}
@@ -86,34 +90,82 @@ def _controls(read):
     """))
 
 
-def capture(read, *, installation, archive_sha256, manifest, reviewed, journals, schema_sha256):
-    """Reconcile an isolated restore to its archive, migration and client evidence."""
-    fingerprint(archive_sha256)
+_HISTORY = ("SELECT json_agg(json_build_array(migration_id,success,checksum_sha256) ORDER BY migration_id) "
+            "FROM public.schema_migrations;")
+
+
+def _projection(read, name, count):
+    rows = _project(read, name)
+    require(len(rows) == count)
+    fields = FIELDS[name]
+    require(all(isinstance(row, dict) and row.keys() == set(fields) for row in rows))
+    keys = [row[fields[0]] for row in rows]
+    require(all(type(key) in (int, str) for key in keys) and len(set(keys)) == count)
+    return rows
+
+
+@dataclass(frozen=True)
+class Observation:
+    probe_data: bytes
+    history: IndividualHistory
+    schema_sha256: str
+    sources: dict
+    controls: dict
+
+
+def observe(read, *, manifest, reviewed, expected_schema=None):
+    """Read private rows only after validating the ledger, schema and counts."""
     fingerprint(manifest["sha256"])
-    require(manifest["archive_verified"] is True and manifest["format_version"] == 1)
-    require(journals.keys() == CLIENTS)
-    require(read("SELECT current_setting('transaction_read_only')='on' "
-                 "AND current_database() LIKE 'brickvault\\_restore\\_%' "
-                 "AND current_setting('TimeZone')='UTC' "
-                 "AND NOT has_database_privilege(current_database(),'CREATE');") == "t")
-    history = IndividualHistory(decode(read(
-        "SELECT json_agg(json_build_array(migration_id,success,checksum_sha256) ORDER BY migration_id) "
-        "FROM public.schema_migrations;")), reviewed)
+    require(manifest["archive_verified"] is True and type(manifest["format_version"]) is int
+            and manifest["format_version"] == 1)
+    stamp(manifest["snapshot_started_at"], aware=True)
+    for choices in reviewed.values():
+        require(isinstance(choices, (list, tuple, set, frozenset)) and choices)
+        for checksum in choices:
+            fingerprint(checksum)
+
+    query = guarded(read)
+    history = IndividualHistory(decode(query(_HISTORY)), reviewed)
     script = Path(__file__).with_name("probe.sql").read_text(encoding="utf-8")
-    probe_data = read(script).encode()
+    probe_data = query(script).encode()
     probe = read_probe(probe_data, history=history)
-    require(probe["schema_sha256"] == schema_sha256)
+    if expected_schema is not None:
+        require(probe["schema_sha256"] == expected_schema)
+    counts = {name: source["count"] for name, source in probe["sources"].items()}
+    require(encode({"public." + name: n for name, n in counts.items()}) == encode(manifest["row_counts"]))
+
+    tables = {name: _projection(query, name, counts[name]) for name in FIELDS if name in counts}
+    projected = {name: digest(rows) for name, rows in tables.items()}
+    controls = _controls(query)
+    require(encode(controls) == encode(source_controls(tables)))
+    require(all(re.fullmatch("[A-Z]{3}", code) for code in controls["stock"]["paid_value_by_currency"]))
+
+    # Counts alone cannot detect a same-size edit between projection and controls.
+    for name, checksum in projected.items():
+        require(digest(_projection(query, name, counts[name])) == checksum)
+    require(IndividualHistory(decode(query(_HISTORY)), reviewed) == history)
+    require(query(script).encode() == probe_data)
+
     sources = probe["sources"]
-    require({"public." + k: v["count"] for k, v in sources.items()} == manifest["row_counts"])
     for name, entry in sources.items():
         if name in FIELDS:
-            entry["rows"] = _project(read, name)
-            entry["checksum"] = digest(entry["rows"])
+            entry["rows"] = tables[name]
+            entry["checksum"] = projected[name]
         elif name == "schema_migrations":
             entry["checksum"] = history.checksum
         else:
             # Reference the verified archive member. Never copy archived row content.
             entry["checksum"] = digest([manifest["sha256"], name, entry["count"], entry["definition_sha256"]])
+    return Observation(probe_data, history, probe["schema_sha256"], sources, controls)
+
+
+def capture(read, *, installation, archive_sha256, manifest, reviewed, journals, schema_sha256):
+    """Reconcile an isolated restore to its archive, migration and client evidence."""
+    fingerprint(archive_sha256)
+    fingerprint(schema_sha256)
+    require(journals.keys() == CLIENTS)
+    db = observe(read, manifest=manifest, reviewed=reviewed, expected_schema=schema_sha256)
+    sources = db.sources
     for name, observation in journals.items():
         require(observation.keys() == {"rows", "observed_at"})
         rows = observation["rows"]
@@ -121,12 +173,10 @@ def capture(read, *, installation, archive_sha256, manifest, reviewed, journals,
         ordered = sorted(rows, key=lambda row: row[key])
         sources[name] = dict(key=[key], observed_at=observation["observed_at"], rows=ordered, checksum=digest(ordered), count=len(rows),
                              definition_sha256=digest(["client-v1", name, FIELDS[name]]))
-    controls = _controls(read)
-    require(read(script).encode() == probe_data)
     bundle = dict(format=RESTORED, installation=installation,
                   snapshot=identity(installation)("snapshot", manifest["backup_id"]),
                   captured_at=manifest["snapshot_started_at"], database_sha256=manifest["sha256"],
-                  archive_sha256=archive_sha256, migration_sha256=history.checksum,
+                  archive_sha256=archive_sha256, migration_sha256=db.history.checksum,
                   schema_sha256=digest({k: v["definition_sha256"] for k, v in sources.items()}),
-                  sources=sources, controls=controls)
-    return encode(bundle).encode(), dict(probe_data=probe_data, approved_schema=schema_sha256, history=history)
+                  sources=sources, controls=db.controls)
+    return encode(bundle).encode(), dict(probe_data=db.probe_data, approved_schema=schema_sha256, history=db.history)
