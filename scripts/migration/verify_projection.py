@@ -16,6 +16,11 @@ from source_map import CLIENTS, SOURCES
 from values import require
 from verify_exposure import verify_exposure
 
+EXPECTED_JOURNALS = {
+    "client_inventory": "058666af-bacd-5e8e-85e1-8df27012c807",
+    "client_workbench": "ebf8897e-d8bc-5aef-8e77-567962bcfd17",
+}
+
 
 def _source(rows):
     result = []
@@ -155,21 +160,25 @@ def _verify_audit(sql, db, read, manifest, reviewed, captured, schema):
     print("Database-only audit matched the fictional capture and rejected drift, server roles and column writes.")
 
 
-def verify_projection(sql):
+def observer(sql, db):
+    def read(query):
+        return sql(f"\\connect {db}\nSET SESSION AUTHORIZATION exercise_reader; SET TIME ZONE 'UTC'; "
+                   "SET default_transaction_read_only=on;\n" + query).decode("utf-8").strip()
+
+    return read
+
+
+def restored_example(sql):
+    """Create a fictional source in a fresh disposable cluster with its own reader."""
     fixture = purchase_example(interrupted=True)
     # Fixed expected keys for the two persisted commands. All other facts
     # including request IDs and protocol are specified by the original example.
-    for stream, journal_id in (
-        ("client_inventory", "058666af-bacd-5e8e-85e1-8df27012c807"),
-        ("client_workbench", "ebf8897e-d8bc-5aef-8e77-567962bcfd17"),
-    ):
+    for stream, journal_id in EXPECTED_JOURNALS.items():
         source = fixture["sources"][stream]
         source["rows"][0]["journal_id"] = journal_id
         source["checksum"] = digest(source["rows"])
-    extra = history_and_pending()
-    for name, rows in extra.items():
+    for name, rows in history_and_pending().items():
         fixture["sources"][name].update(rows=rows, count=len(rows), checksum=digest(rows))
-    reference = rehearse(encode(fixture).encode())["logical"]
     checksum = digest("fictional SQL statement")
     applied = [["setup.sql", True, checksum]]
     reviewed = {"setup.sql": [checksum]}
@@ -203,14 +212,18 @@ def verify_projection(sql):
                       "GRANT SELECT ON ALL TABLES IN SCHEMA public TO exercise_reader;")
     sql("\n".join(statements))
 
-    def read(query):
-        return sql(f"\\connect {db}\nSET SESSION AUTHORIZATION exercise_reader; SET TIME ZONE 'UTC'; "
-                   "SET default_transaction_read_only=on;\n" + query).decode("utf-8").strip()
-
+    read = observer(sql, db)
     observed = read(Path(__file__).with_name("probe.sql").read_text(encoding="utf-8"))
     schema = read_probe(observed.encode(), history=IndividualHistory(applied, reviewed))["schema_sha256"]
     manifest = dict(format_version=1, backup_id="example", archive_verified=True, sha256=digest("database"),
                     row_counts=counts, snapshot_started_at=fixture["captured_at"])
+    return fixture, db, manifest, reviewed, schema
+
+
+def verify_projection(sql):
+    fixture, db, manifest, reviewed, schema = restored_example(sql)
+    read = observer(sql, db)
+    reference = rehearse(encode(fixture).encode())["logical"]
     installation = fixture["installation"]
     header = dict(installation=installation, snapshot=identity(installation)("snapshot", manifest["backup_id"]),
                   captured_at=manifest["snapshot_started_at"], database_sha256=manifest["sha256"],
@@ -220,7 +233,7 @@ def verify_projection(sql):
                             archive_sha256=header["archive_sha256"], schema_sha256=schema, clients=clients)
     captured = decode(data)
     require(captured["controls"] == fixture["controls"])
-    for name, rows in extra.items():
+    for name, rows in history_and_pending().items():
         require(encode(captured["sources"][name]["rows"]) == encode(rows))
     report = rehearse(data, **options)
     logical = report["logical"]

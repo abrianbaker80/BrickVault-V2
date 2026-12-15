@@ -9,6 +9,7 @@ from ledger import _apply, _transaction, rehearsal_cluster
 from opening import TABLES, opening_plan, receipt
 from snapshot import digest, encode
 from values import require
+from verify_pair import verify_pair
 
 
 def rejected(action):
@@ -137,6 +138,7 @@ def verify():
                       (SELECT paid_currency c, sum(paid_value) paid
                        FROM brickvault.opening_lots GROUP BY paid_currency) t;
                 """) == expected)
+        verify_pair(lab, rejected)
     print("Opening ledgers passed. Two independent databases per case, simultaneous retries, "
           "immutable seals, rollback, exact costs, isolated permissions and no operational postings.")
 

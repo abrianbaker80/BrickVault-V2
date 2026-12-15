@@ -28,6 +28,37 @@ class EvidenceControlsTests(TestCase):
         with patch.object(module, name, altered), self.assertRaises(ValueError):
             snapshot.stage(sample())
 
+    def test_equal_totals_cannot_hide_an_incorrect_bin_or_claim(self):
+        identify = snapshot.identity(sample()["installation"])
+        other_bin = identify("inventory_locations", 32)
+        for group, change in (
+            ("build_holds", dict(placement=other_bin)),
+            ("build_holds", dict(project=identify("build_projects", 52))),
+            ("build_holds", dict(lot=identify("inventory_items", 12))),
+            ("placements", dict(location=identify("locations", 22))),
+            ("placements", dict(lot=identify("inventory_items", 13))),
+            ("locations", dict(code="A-03")),
+            ("lots", dict(primary_location=identify("locations", 22))),
+            ("allocations", dict(placement=other_bin)),
+            ("allocations", dict(line=identify("order_items", 62))),
+            ("allocations", dict(substitution=True)),
+            ("lines", dict(order=identify("orders", 18))),
+            ("lines", dict(lot=identify("inventory_items", 12))),
+        ):
+            with self.subTest(group=group, change=change):
+                def corrupt(result):
+                    result[group][0].update(change)
+                if group in ("allocations", "lines"):
+                    self.reject(snapshot.orders, "stage_orders", corrupt)
+                else:
+                    self.reject(snapshot.stock, "stage_stock", corrupt)
+
+        def swap_build_counts(result):
+            first, second = result["placements"][:2]
+            first["active_build_units"], second["active_build_units"] = 0, 1
+
+        self.reject(snapshot.stock, "stage_stock", swap_build_counts)
+
     def test_values_and_bindings_by_source(self):
         snapshot.stage(sample())
         for stream, changes in (

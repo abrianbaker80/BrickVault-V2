@@ -1,0 +1,181 @@
+"""Follow two fictional SQL captures through the restricted reader into separate V2 ledgers."""
+
+from pathlib import Path
+
+from client_evidence import ClientEvidence
+from client_example import client_example
+from delta import compare_snapshots
+from examples import uid
+from isolated import capture
+from ledger import _apply
+from opening import opening_plan
+from snapshot import decode, digest, identity
+from values import require
+from verify_postgres import disposable, expect_rejection
+from verify_projection import EXPECTED_JOURNALS, observer, restored_example
+
+
+def _pair():
+    # Only the fictional database template and generated command files are
+    # copied. Neither source is changed once the observer starts reading it.
+    binaries = Path(__file__).resolve().parents[2] / ".tools/foundation/pgsql/bin"
+    with disposable(binaries.resolve(strict=True)) as sql:
+        fixture, template, base, reviewed, schema = restored_example(sql)
+        installation = fixture["installation"]
+        sql(f"CREATE DATABASE brickvault_restore_earlier TEMPLATE {template}; "
+            f"CREATE DATABASE brickvault_restore_later TEMPLATE {template};")
+        require(sql(f"\\connect brickvault_restore_earlier\nDELETE FROM inventory_mutation_requests "
+                    f"WHERE request_id='{uid(1)}' RETURNING 1;").strip() == b"1")
+        require(sql("\\connect brickvault_restore_later\nUPDATE orders SET order_status='shipped', shipped_at='2026-01-03T09:00:00' "
+                    "WHERE order_id=16 AND order_status='packed' RETURNING 1;").strip() == b"1")
+        captures = []
+        for index, db in enumerate(("earlier", "later")):
+            when = ("2026-01-02T10:00:00Z", "2026-01-03T10:00:00Z")[index]
+            counts = base["row_counts"] | {"public.inventory_mutation_requests": index}
+            # These are fixture identifiers, not verified archive files.
+            manifest = dict(base, backup_id=db, sha256=digest(["fictional database", db]),
+                            row_counts=counts, snapshot_started_at=when)
+            header = dict(installation=installation, snapshot=identity(installation)("snapshot", db),
+                          captured_at=when, database_sha256=manifest["sha256"],
+                          archive_sha256=digest(["fictional archive", db]))
+            clients = ClientEvidence(**client_example(header, interrupted=True))
+            read = observer(sql, "brickvault_restore_" + db)
+            captures.append(capture(read, installation=installation, manifest=manifest,
+                                    archive_sha256=header["archive_sha256"], reviewed=reviewed,
+                                    schema_sha256=schema, clients=clients))
+    return captures
+
+
+def _compare(earlier, later):
+    before, first = earlier
+    after, second = later
+    expect_rejection(lambda: opening_plan(before, **(first | dict(clients=second["clients"]))))
+    expect_rejection(lambda: opening_plan(after, **(second | dict(clients=first["clients"]))))
+    report = compare_snapshots(before, after, earlier_options=first, later_options=second)
+    require(report["inputs"] == [first["capture_sha256"], second["capture_sha256"]])
+    require(not report["promotion_allowed"] and not report["publish_allowed"])
+    require(report["lots"] == report["placements"] == dict(before=5, after=5, new_packed_units=0,
+                                                            excess=0, short=0, unresolved_keys=0))
+    changes = {k: v for k, v in report["streams"].items() if v["added"] or v["removed"] or v["changed"]}
+    require(changes == {
+        "client_inventory": dict(added=0, removed=0, changed=1, retained=1),
+        "inventory_mutation_requests": dict(added=1, removed=0, changed=0, retained=0),
+        "orders": dict(added=0, removed=0, changed=1, retained=4),
+    })
+    require(report["streams"]["client_workbench"]["retained"] == 1)
+    require(set(report["review"]) == {"earlier_exceptions", "later_exceptions",
+                                      "earlier_fenced_lines", "later_fenced_lines"})
+
+
+def _check_persisted(lab, db, index, options):
+    def query(statement):
+        return lab.sql(statement, db, "bv_migrator")
+
+    # Match each candidate to the right historical source and each command
+    # to the slot on the retained workstation receipt, using persisted keys.
+    rows = decode(query("""
+        SELECT json_agg(json_build_array(c.stream, c.original_key, c.source, c.disposition, c.fact->>'reason',
+                          s.stream, s.original_key, c.fact->>'request', c.fact->>'candidate_receipt',
+                          s.disposition) ORDER BY c.stream)
+        FROM brickvault.opening_sources c
+        LEFT JOIN brickvault.opening_sources s ON s.run_id=c.run_id AND s.source::text=c.fact->>'candidate_receipt'
+        WHERE c.stream IN ('client_inventory','client_workbench')
+    """))
+    require(len(rows) == 2)
+    identify = identity(uid(100))
+    for row, name, request, server in (
+        (rows[0], "client_inventory", uid(1), "inventory_mutation_requests"),
+        (rows[1], "client_workbench", uid(4), "inventory_workbench_operations"),
+    ):
+        journal = EXPECTED_JOURNALS[name]
+        linked = index == 1 or name == "client_workbench"
+        require(row == [name, journal, identify(name, journal), "fenced", "pending_client_request",
+                        server if linked else None, request if linked else None, identify("client_request", request),
+                        identify(server, request) if linked else None, "historical" if linked else None])
+    header = decode(query("""
+        SELECT json_build_object('fingerprint',input_sha256,'coverage',evidence->'workstations',
+                                 'digest',evidence->>'client_sha256','snapshot',snapshot)
+        FROM brickvault.opening_runs WHERE NOT publish_allowed
+    """))
+    coverage = header["coverage"]
+    require(header["fingerprint"] == options["capture_sha256"] and header["digest"] == digest(coverage))
+    require(header["snapshot"] == coverage["snapshot"] == identify("snapshot", ("earlier", "later")[index]))
+    require(coverage["replay_allowed"] is False)
+    slots = [s for p in coverage["profiles"] for s in p["slots"].values()]
+    require(len(slots) == 3 and EXPECTED_JOURNALS in slots)
+    require(slots.count(dict.fromkeys(EXPECTED_JOURNALS)) == 2)
+    require(query("""
+        SELECT f.fact->>'disposition', coalesce(r.fact->>'reason','missing')
+        FROM brickvault.opening_sources f
+        LEFT JOIN brickvault.opening_sources r ON r.run_id=f.run_id AND r.source::text=f.fact->>'intake'
+        WHERE f.stream='pending_minifigures'
+    """) == "held_for_repair|" + ("missing", "local_mutation_receipt")[index])
+    require(query("""
+        SELECT l.bridge,l.historical,o.disposition,tracking.disposition,tracking.fact->>'reason',
+               l.reasons ? 'unresolved_dispatch'
+        FROM brickvault.opening_lines l
+        JOIN brickvault.opening_orders o USING (run_id,order_id)
+        JOIN brickvault.opening_sources line ON line.run_id=l.run_id AND line.source=l.line_id
+        JOIN brickvault.opening_sources tracking ON tracking.run_id=l.run_id
+            AND tracking.fact->>'target'=o.order_id::text
+        WHERE line.stream='order_items' AND line.original_key='62'
+          AND tracking.stream='order_fulfillment_steps' AND tracking.fact->>'action'='TRACKING'
+          AND tracking.fact->>'state'='IN_PROGRESS' AND tracking.fact->>'has_remote_result'='false'
+          AND tracking.fact->>'has_completion_time'='false'
+    """) == ("1|0|packed_bridge", "0|1|shipment_history")[index] + "|fenced|unresolved_dispatch|t")
+    # Read every typed position and claim back through its original source
+    # keys. Equal totals can hide a hold moved between two bins on both dates.
+    require(decode(query("""
+        SELECT json_agg(json_build_array(s.original_key, lot.original_key, bin.original_key, bin.fact->>'code',
+                         p.quantity, p.extended_cost::text, p.paid_value::text) ORDER BY s.original_key)
+        FROM brickvault.opening_positions p
+        LEFT JOIN brickvault.opening_sources s
+          ON s.run_id=p.run_id AND s.source=p.placement AND s.stream='inventory_locations'
+        LEFT JOIN brickvault.opening_sources lot
+          ON lot.run_id=p.run_id AND lot.source=p.lot AND lot.stream='inventory_items'
+        LEFT JOIN brickvault.opening_sources bin
+          ON bin.run_id=p.run_id AND bin.source=p.location_id AND bin.stream='locations'
+    """)) == [
+        ["31", "11", "21", "A-01", 2, "2.4640", "2.46"],
+        ["32", "11", "22", "A-02", 1, "1.2320", "1.23"],
+        ["33", "12", "22", "A-02", 1, None, "2.00"],
+        ["34", "13", "22", "A-02", 1, None, "2.00"],
+    ])
+    require(decode(query("""
+        SELECT json_agg(json_build_array(s.stream, s.original_key, line.original_key, place.original_key,
+                         c.quantity, c.picked) ORDER BY s.original_key)
+        FROM brickvault.opening_claims c
+        LEFT JOIN brickvault.opening_sources s ON s.run_id=c.run_id AND s.source=c.claim_id
+        LEFT JOIN brickvault.opening_sources line
+          ON line.run_id=c.run_id AND line.source=c.line_id AND line.stream='order_items'
+        LEFT JOIN brickvault.opening_sources place
+          ON place.run_id=c.run_id AND place.source=c.placement AND place.stream='inventory_locations'
+    """)) == [
+        ["reserved_inventory", "41", None, "31", 1, 0],
+        ["order_item_allocations", "71", "61", "31", 1, 0],
+    ])
+
+
+def verify_pair(lab, reject_write):
+    pair = _pair()
+    _compare(*pair)
+    for index, (data, options) in enumerate(pair):
+        db = ("bv_m2_opening_earlier", "bv_m2_opening_later")[index]
+        lab.create_db(db)
+        lab.migrate(db)
+        lab.grants(db)
+        result = _apply(lab, db, opening_plan(data, **options))
+        require(result == _apply(lab, db, opening_plan(data, **options)))
+        require(result["rows"]["sources"] == 43 + index)
+        require(result["exception_counts"].get("missing_figure_receipt", 0) == 1 - index)
+        require(result["exception_counts"]["verify_awaiting_parts_custody"] == 1)
+        require(result["exception_counts"]["pending_client_request"] == 2)
+        require(result["controls"]["active_build_units"] == result["custody"]["reserved"] == 1)
+        if index == 0:
+            later, evidence = pair[1]
+            replacement = opening_plan(later, **evidence)
+            reject_write(lambda: _apply(lab, db, replacement))
+            require(result == _apply(lab, db, opening_plan(data, **options)))
+        _check_persisted(lab, db, index, options)
+    print("Paired SQL captures verified in separate V2 ledgers. Both commands and uncertain tracking remained "
+          "fenced. The later receipt and shipment caused no second debit.")

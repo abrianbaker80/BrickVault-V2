@@ -104,6 +104,21 @@ The ordinary example keeps the three pieces at 1.2320 each as a possible weighte
 
 This is a reconciliation ledger only. Applying approved openings to operational inventory and financial workflows, establishing price and cost currency, resolving packed custody and authorizing any publisher require further evidence.
 
+## Follow two snapshots into V2
+
+The ledger check above also runs the [paired rehearsal](../../scripts/migration/verify_pair.py). Two fictional PostgreSQL databases share a schema and an installation. Capture both through isolated read-only sessions with independent manifests, matching workstation evidence and the same two pending commands. Reject swapped workstation evidence. Compare the inputs, then open each in a separate V2 database. Check the sealed rows after commit and retry both imports. Attempting to replace the first ledger with the second must fail and leave the first intact.
+
+| Evidence | Earlier snapshot | Later snapshot |
+| --- | --- | --- |
+| Projected sources | 43 | 44 after the inventory receipt appears |
+| Inventory request | No matching server receipt | Candidate receipt on the original request ID |
+| Workbench request | Candidate receipt | Same receipt and command |
+| Incomplete minifigure | Missing intake receipt and held for repair | Intake receipt present and still held for repair |
+| Order line 62 | One unit already deducted at packing | Same unit in shipment history |
+| Tracking | In progress with no result | Still unresolved on the shipped order |
+
+Both ledgers must keep the two requests blocked, flag tracking on the affected line, and retain one customer reservation and one build hold. Compare each placement, bin, lot, line and claim with its original key. Both hold 41 and allocation 71 belong to placement 31. Moving either one to placement 32 must fail even if the totals stay the same. Check each position's cost and paid amount, five recorded pieces, 3.6960 in legacy cost with no assumed currency and two pieces of unknown cost. The shipment must produce zero new deductions. Verify zero operational postings. These small databases come from a common fictional template. Their generated fingerprints do not establish archive provenance, production scale, physical custody or provider outcomes.
+
 ## Rehearse order catch-up and shipment recovery
 
 After building the foundation, run the [installed rehearsal](../../scripts/migration/verify_catchup.py) with Python assertions enabled.

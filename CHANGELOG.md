@@ -2,6 +2,10 @@
 
 ## M8 migration rehearsals
 
+- The migration reader now checks each customer reservation and build hold against its original placement. A change to the wrong bin fails even when the lot totals still agree.
+
+- The [paired ledger rehearsal](docs/verification/m8-offline-migration.md#follow-two-snapshots-into-v2) follows a late receipt and a shipment through two isolated V2 ledgers. Saved requests and uncertain tracking stay blocked. The shipment cannot deduct previously packed stock again.
+
 - [Workstation journal checks](docs/verification/m8-offline-migration.md#verify-workstation-journals) now require both copies of each registered profile around the database snapshot. A pending request stays blocked even when the server has a matching receipt.
 
 - The [purchase history review](docs/verification/m8-offline-migration.md#review-purchase-history) keeps each order amount once, shows differences at the original line precision and flags missing or conflicting references. Historical orders cannot create receipts or change inventory costs.

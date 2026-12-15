@@ -51,7 +51,7 @@ def source_controls(tables):
     }
 
 
-def _check_rows(tables, stock, custody, crosswalk):
+def _check_rows(tables, stock, custody, crosswalk, identify):
     # Verify individual amounts and quantities, even if a mapper reports a
     # correct summary with the wrong lot split, currency, or reservation.
     keys = {r["source"]: r["key"] for r in crosswalk}
@@ -66,7 +66,24 @@ def _check_rows(tables, stock, custody, crosswalk):
     def same(actual, expected):
         require(type(actual) is type(expected) and actual == expected)
 
+    def link(actual, stream, key):
+        # Preserve an unresolved reference even when no matching source row exists.
+        same(actual, None if key is None else identify(stream, key))
+
+    held_lots, held_places = Counter(), Counter()
+    for raw in tables["reserved_inventory"]:
+        if raw["resolved_at"] is None:
+            held_lots[raw["inventory_id"]] += raw["quantity_reserved"]
+            held_places[raw["inventory_location_id"]] += raw["quantity_reserved"]
+    for location, raw in pairs(stock["locations"], "locations"):
+        link(location["parent"], "locations", raw["parent_location_id"])
+        same(location["code"], raw["location_code"])
+        same(location["archived"], raw["is_archived"])
     for lot, raw in pairs(stock["lots"], "inventory_items"):
+        link(lot["primary_location"], "locations", raw["location_id"])
+        link(lot["part"], "parts", raw["part_id"])
+        link(lot["color"], "colors", raw["color_id"])
+        same(lot["active_build_units"], held_lots[raw["inventory_id"]])
         for field in ("quantity", "item_type", "item_no", "condition", "set_subcondition"):
             same(lot[field], raw[field])
         if raw["item_type"] == "SET":
@@ -77,9 +94,17 @@ def _check_rows(tables, stock, custody, crosswalk):
         remote = raw["bl_inventory_id"]
         same(lot["bl_inventory_id"], None if remote is None else str(remote))
     for place, raw in pairs(stock["placements"], "inventory_locations"):
+        link(place["lot"], "inventory_items", raw["inventory_id"])
+        link(place["location"], "locations", raw["location_id"])
+        same(place["active_build_units"], held_places[raw["inventory_location_id"]])
         same(place["quantity"], raw["quantity"])
         same(place["is_primary"], raw["is_primary"])
     for hold, raw in pairs(stock["build_holds"], "reserved_inventory"):
+        link(hold["project"], "build_projects", raw["build_project_id"])
+        link(hold["lot"], "inventory_items", raw["inventory_id"])
+        link(hold["placement"], "inventory_locations", raw["inventory_location_id"])
+        link(hold["part"], "parts", raw["part_id"])
+        link(hold["color"], "colors", raw["color_id"])
         same(hold["quantity"], raw["quantity_reserved"])
         same(hold["active"], raw["resolved_at"] is None)
     for order, raw in pairs(custody["orders"], "orders"):
@@ -90,9 +115,15 @@ def _check_rows(tables, stock, custody, crosswalk):
             for field in ("reserved", "picked", "packed"):
                 same(row[field], raw["quantity_" + field])
             if group == "lines":
+                link(row["order"], "orders", raw["order_id"])
+                link(row["lot"], "inventory_items", raw["inventory_id"])
+                link(row["color"], "colors", raw["color_id"])
                 same(row["quantity"], raw["quantity"])
                 same(row["unit_price"], raw["price_per_unit"])
             else:
+                link(row["line"], "order_items", raw["order_item_id"])
+                link(row["placement"], "inventory_locations", raw["inventory_location_id"])
+                same(row["substitution"], raw["is_substitution"])
                 same(row["consumed"], raw["consumed_at"])
                 same(row["released"], raw["released_at"])
 
@@ -132,7 +163,7 @@ def check_controls(tables, stock, custody, effects, catalog, crosswalk, pricing,
         for collection, stream in pairs.items():
             observed.update((stream, row["source"]) for row in group[collection])
     require(expected == observed and all(n == 1 for n in expected.values()))
-    _check_rows(tables, stock, custody, crosswalk)
+    _check_rows(tables, stock, custody, crosswalk, identify)
     check_journals(tables, effects, identify)
     check_history(tables, pricing, identify)
     check_pending(tables, prior_work, identify)
