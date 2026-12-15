@@ -12,7 +12,8 @@ import re
 from client_evidence import ClientEvidence
 from controls import source_controls
 from observer import guarded
-from probe import IndividualHistory, read_probe
+from probe import IndividualHistory, read_probe, reviewed_digest
+from schema_reference import SchemaReference
 from snapshot import FIELDS, RESTORED, decode, digest, encode, fingerprint, identity
 from source_map import CLIENTS
 from values import require, stamp
@@ -115,24 +116,23 @@ class Observation:
     controls: dict
 
 
-def observe(read, *, manifest, reviewed, expected_schema=None):
+def observe(read, *, manifest, reviewed, reference=None):
     """Read private rows only after validating the ledger, schema and counts."""
     fingerprint(manifest["sha256"])
     require(manifest["archive_verified"] is True and type(manifest["format_version"]) is int
             and manifest["format_version"] == 1)
     stamp(manifest["snapshot_started_at"], aware=True)
-    for choices in reviewed.values():
-        require(isinstance(choices, (list, tuple, set, frozenset)) and choices)
-        for checksum in choices:
-            fingerprint(checksum)
+    policy = reviewed_digest(reviewed)
+    if reference is not None:
+        require(isinstance(reference, SchemaReference) and policy == reference.reviewed_sha256)
 
     query = guarded(read)
     history = IndividualHistory(decode(query(_HISTORY)), reviewed)
     script = Path(__file__).with_name("probe.sql").read_text(encoding="utf-8")
     probe_data = query(script).encode()
     probe = read_probe(probe_data, history=history)
-    if expected_schema is not None:
-        require(probe["schema_sha256"] == expected_schema)
+    if reference is not None:
+        reference.check(probe, history)
     counts = {name: source["count"] for name, source in probe["sources"].items()}
     require(encode({"public." + name: n for name, n in counts.items()}) == encode(manifest["row_counts"]))
 
@@ -161,20 +161,20 @@ def observe(read, *, manifest, reviewed, expected_schema=None):
     return Observation(probe_data, history, probe["schema_sha256"], sources, controls)
 
 
-def capture(read, *, installation, archive_sha256, manifest, reviewed, clients, schema_sha256):
+def capture(read, *, installation, archive_sha256, manifest, reviewed, clients, reference):
     """Reconcile an isolated restore to its archive, migration and client evidence."""
     fingerprint(archive_sha256)
-    fingerprint(schema_sha256)
-    require(isinstance(clients, ClientEvidence))
+    require(isinstance(clients, ClientEvidence) and isinstance(reference, SchemaReference))
     header = dict(installation=installation, snapshot=identity(installation)("snapshot", manifest["backup_id"]),
                   captured_at=manifest["snapshot_started_at"], database_sha256=manifest["sha256"],
                   archive_sha256=archive_sha256)
     coverage, journals = clients.projection(header)
-    db = observe(read, manifest=manifest, reviewed=reviewed, expected_schema=schema_sha256)
+    db = observe(read, manifest=manifest, reviewed=reviewed, reference=reference)
     sources = db.sources | journals
     bundle = dict(format=RESTORED, **header, client_sha256=digest(coverage), migration_sha256=db.history.checksum,
+                  reference_sha256=reference.checksum, probe_sha256=sha256(db.probe_data).hexdigest(),
                   schema_sha256=digest({k: v["definition_sha256"] for k, v in sources.items()}),
                   sources=sources, controls=db.controls)
     data = encode(bundle).encode()
-    return data, dict(probe_data=db.probe_data, approved_schema=schema_sha256, history=db.history,
+    return data, dict(probe_data=db.probe_data, reference=reference, history=db.history,
                       clients=clients, capture_sha256=sha256(data).hexdigest())

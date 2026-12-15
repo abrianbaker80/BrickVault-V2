@@ -26,7 +26,7 @@ SELECT current_user = session_user
     AND current_setting('default_transaction_read_only') = 'on'
     AND current_setting('transaction_read_only') = 'on'
     AND current_setting('TimeZone') = 'UTC'
-    AND current_database() ~ '^brickvault_restore_.+'
+    AND current_database() ~ '^brickvault_{purpose}_.+'
     AND (inet_server_addr() IS NULL OR inet_server_addr() IN ('127.0.0.1'::inet, '::1'::inet))
     AND NOT EXISTS (
         SELECT FROM reachable r
@@ -56,12 +56,14 @@ FROM target d
 _END = "\n\\echo bv_audit_complete\n\\endif\n"
 
 
-def guarded(read):
+def guarded(read, *, reference=False):
+    require(type(reference) is bool)
+    guard = _GUARD.format(purpose="reference" if reference else "restore")
     lineage = ""
 
     def query(statement):
         nonlocal lineage
-        sql = f"\\set bv_expected '{lineage}'\n" + _GUARD + statement + _END
+        sql = f"\\set bv_expected '{lineage}'\n" + guard + statement + _END
         observed, _, body = read(sql).replace("\r\n", "\n").rstrip("\n").partition("\n")
         fingerprint(observed)
         require(not lineage or lineage == observed)

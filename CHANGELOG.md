@@ -2,6 +2,8 @@
 
 ## M8 migration rehearsals
 
+- The [independent schema check](docs/verification/m8-offline-migration.md#verify-an-independent-schema-reference) catches changes shared by two database copies before importing business records. Each opening ledger retains the reference and release fingerprints.
+
 - The migration reader now checks each customer reservation and build hold against its original placement. A change to the wrong bin fails even when the lot totals still agree.
 
 - The [paired ledger rehearsal](docs/verification/m8-offline-migration.md#follow-two-snapshots-into-v2) follows a late receipt and a shipment through two isolated V2 ledgers. Saved requests and uncertain tracking stay blocked. The shipment cannot deduct previously packed stock again.

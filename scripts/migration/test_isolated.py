@@ -1,5 +1,6 @@
 """Check the restricted restore boundary without external data or credentials."""
 
+from hashlib import sha256
 from unittest import TestCase
 
 from client_evidence import ClientEvidence
@@ -9,6 +10,7 @@ from isolated import _project
 from probe import IndividualHistory, read_probe
 from snapshot import RESTORED, FIELDS, digest, encode, rehearse
 from source_map import CLIENTS
+from test_schema_reference import reference_example
 from test_snapshot import rows, update
 
 
@@ -30,7 +32,8 @@ class RestoreTests(TestCase):
         sources = bundle["sources"]
         del sources["schema_baselines"]
         sha = digest("example")
-        history = IndividualHistory([["one.sql", True, sha]], {"one.sql": [sha]})
+        reviewed = {"one.sql": [sha]}
+        history = IndividualHistory([["one.sql", True, sha]], reviewed)
         sources["schema_migrations"].update(count=1, checksum=history.checksum)
         bundle.update(format=RESTORED, migration_sha256=history.checksum)
         inputs = client_example(bundle)
@@ -52,8 +55,11 @@ class RestoreTests(TestCase):
         ])).encode()
         with self.assertRaises(ValueError):
             read_probe(probe)
+        reference = reference_example(sources, reviewed)
+        bundle["reference_sha256"] = reference.checksum
+        bundle["probe_sha256"] = sha256(probe).hexdigest()
         args = dict(history=history, probe_data=probe, clients=clients, capture_sha256=digest(bundle),
-                    approved_schema=read_probe(probe, history=history)["schema_sha256"])
+                    reference=reference)
         ok = rehearse(encode(bundle).encode(), **args)
         self.assertIn("schema_baselines", ok["evidence"]["absent"])
         for bad in (None, "2026-01-02T12:00:00", "2026-01-05T09:00:00Z"):
@@ -67,7 +73,8 @@ class RestoreTests(TestCase):
         self.assertNotEqual(later["input_sha256"], ok["input_sha256"])
         self.assertEqual(later["logical_sha256"], ok["logical_sha256"])
         for change in (dict(probe_data=None), dict(history=None), dict(approved_schema=sha),
-                       dict(clients=None), dict(clients=clients)):
+                       dict(clients=None), dict(clients=clients), dict(reference=None),
+                       dict(reference=reference.schema_sha256)):
             with self.assertRaises(ValueError):
                 rehearse(encode(bundle).encode(), **(args | change))
         sources["schema_migrations"]["checksum"] = sha

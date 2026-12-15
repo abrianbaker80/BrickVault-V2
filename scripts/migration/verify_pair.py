@@ -42,7 +42,7 @@ def _pair():
             read = observer(sql, "brickvault_restore_" + db)
             captures.append(capture(read, installation=installation, manifest=manifest,
                                     archive_sha256=header["archive_sha256"], reviewed=reviewed,
-                                    schema_sha256=schema, clients=clients))
+                                    reference=schema, clients=clients))
     return captures
 
 
@@ -94,11 +94,20 @@ def _check_persisted(lab, db, index, options):
                         identify(server, request) if linked else None, "historical" if linked else None])
     header = decode(query("""
         SELECT json_build_object('fingerprint',input_sha256,'coverage',evidence->'workstations',
+                                 'reference',evidence->>'reference_sha256','schema',evidence->'schema_reference',
                                  'digest',evidence->>'client_sha256','snapshot',snapshot)
         FROM brickvault.opening_runs WHERE NOT publish_allowed
     """))
     coverage = header["coverage"]
+    reference = options["reference"]
+    require(header["reference"] == reference.checksum)
+    require(header["schema"] == dict(server_major=reference.server_major, release_sha256=reference.release_sha256,
+                                     reviewed_sha256=reference.reviewed_sha256))
     require(header["fingerprint"] == options["capture_sha256"] and header["digest"] == digest(coverage))
+    require(query("""
+        SELECT (evidence->>'probe_sha256') = (evidence->'probe'->>'sha256')
+        FROM brickvault.opening_runs
+    """) == "t")
     require(header["snapshot"] == coverage["snapshot"] == identify("snapshot", ("earlier", "later")[index]))
     require(coverage["replay_allowed"] is False)
     slots = [s for p in coverage["profiles"] for s in p["slots"].values()]

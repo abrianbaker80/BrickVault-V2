@@ -10,6 +10,7 @@ from examples import example
 from isolated import capture
 from snapshot import FIELDS, digest, encode, identity
 from source_map import CLIENTS
+from test_schema_reference import reference_example
 
 
 class FictionalRestore(unittest.TestCase):
@@ -84,9 +85,11 @@ class DatabaseAuditTests(FictionalRestore):
         fixture = example(interrupted=True)
         fixture["snapshot"] = identity(fixture["installation"])("snapshot", self.manifest["backup_id"])
         clients = ClientEvidence(**client_example(fixture, interrupted=True))
+        reference = reference_example(self.sources, self.reviewed)
+        self.sources["inventory_items"]["definition_sha256"] = digest("changed column")
         with self.assertRaises(ValueError):
             capture(self.read, installation=fixture["installation"], archive_sha256=fixture["archive_sha256"],
-                    manifest=self.manifest, reviewed=self.reviewed, clients=clients, schema_sha256=digest("different schema"))
+                    manifest=self.manifest, reviewed=self.reviewed, clients=clients, reference=reference)
         self.assertEqual(self.calls, {"probe": 1, "history": 1})
 
     def test_denied_or_truncated_session(self):

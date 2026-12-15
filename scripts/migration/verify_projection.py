@@ -1,5 +1,6 @@
 """Exercise the restricted reader against a fictional SQL projection."""
 
+from hashlib import sha256
 from pathlib import Path
 
 from client_evidence import ClientEvidence
@@ -8,7 +9,7 @@ from database_audit import audit
 from examples import history_and_pending, uid
 from exposure import exposure_report
 from isolated import DECIMALS, EVIDENCE, capture
-from probe import IndividualHistory, read_probe
+from schema_reference import SchemaReference, build_reference
 from purchase_example import purchase_example
 from purchases import purchase_report
 from snapshot import FIELDS, decode, digest, encode, identity, rehearse
@@ -168,6 +169,19 @@ def observer(sql, db):
     return read
 
 
+def _reference(sql, release, reviewed):
+    # A separate, fixed schema. Do not derive these columns from the fixture
+    # rows, the observation, or another copy of the database being verified.
+    ddl = Path(__file__).with_name("reference_example.sql").read_text(encoding="utf-8")
+    require(sha256(ddl.encode()).hexdigest() == release["setup.sql"])
+    sql("CREATE DATABASE brickvault_reference_example;")
+    sql("\\connect brickvault_reference_example\n" + ddl +
+        "\nGRANT USAGE ON SCHEMA public TO exercise_reader;"
+        "GRANT SELECT ON ALL TABLES IN SCHEMA public TO exercise_reader;")
+    data = build_reference(observer(sql, "brickvault_reference_example"), release=release, reviewed=reviewed)
+    return SchemaReference(data, expected_sha256=sha256(data).hexdigest(), release=release, reviewed=reviewed)
+
+
 def restored_example(sql):
     """Create a fictional source in a fresh disposable cluster with its own reader."""
     fixture = purchase_example(interrupted=True)
@@ -179,11 +193,11 @@ def restored_example(sql):
         source["checksum"] = digest(source["rows"])
     for name, rows in history_and_pending().items():
         fixture["sources"][name].update(rows=rows, count=len(rows), checksum=digest(rows))
-    checksum = digest("fictional SQL statement")
-    applied = [["setup.sql", True, checksum]]
+    checksum = "4f52ad88ff0d2c1d0f60b62455daabcfc6ab2ec05bee148465319406f5ebeade"
     reviewed = {"setup.sql": [checksum]}
     db = "brickvault_restore_example"
     sql(f"CREATE DATABASE {db}; CREATE ROLE exercise_reader;")
+    reference = _reference(sql, {"setup.sql": checksum}, reviewed)
     statements = [f"\\connect {db}"]
     counts = {}
     for name, spec in SOURCES.items():
@@ -212,12 +226,37 @@ def restored_example(sql):
                       "GRANT SELECT ON ALL TABLES IN SCHEMA public TO exercise_reader;")
     sql("\n".join(statements))
 
-    read = observer(sql, db)
-    observed = read(Path(__file__).with_name("probe.sql").read_text(encoding="utf-8"))
-    schema = read_probe(observed.encode(), history=IndividualHistory(applied, reviewed))["schema_sha256"]
     manifest = dict(format_version=1, backup_id="example", archive_verified=True, sha256=digest("database"),
                     row_counts=counts, snapshot_started_at=fixture["captured_at"])
-    return fixture, db, manifest, reviewed, schema
+    return fixture, db, manifest, reviewed, reference
+
+
+def _reject_shared_drift(sql, db, options):
+    # Give both copies the same extra column. Identical snapshots and intact
+    # source counts must not be allowed to validate each other's definitions.
+    from verify_postgres import expect_rejection
+
+    observed = []
+    for name in ("brickvault_restore_drift_a", "brickvault_restore_drift_b"):
+        sql(f"CREATE DATABASE {name} TEMPLATE {db};")
+        sql(f"\\connect {name}\nALTER TABLE orders ADD COLUMN unwanted text;")
+        read = observer(sql, name)
+
+        def checked(query):
+            if "row_to_json(item)" in query or "lot_cost_and_price" in query:
+                raise AssertionError("projected business data before verifying schema")
+            result = read(query)
+            if "REPEATABLE READ" in query:
+                # The first line identifies the session's database, which
+                # must differ even when the probe bodies are identical.
+                observed.append(result.partition("\n")[::2])
+            return result
+
+        expect_rejection(lambda: capture(checked, **options))
+    require(len(observed) == 2)
+    (left, body), (right, other) = observed
+    require(left != right and "definition_sha256" in body and body == other)
+    print("Independent schema reference rejected identical drift on both copies before row projection.")
 
 
 def verify_projection(sql):
@@ -229,8 +268,10 @@ def verify_projection(sql):
                   captured_at=manifest["snapshot_started_at"], database_sha256=manifest["sha256"],
                   archive_sha256=digest("example archive"))
     clients = ClientEvidence(**client_example(header, interrupted=True))
-    data, options = capture(read, installation=installation, manifest=manifest, reviewed=reviewed,
-                            archive_sha256=header["archive_sha256"], schema_sha256=schema, clients=clients)
+    inputs = dict(installation=installation, manifest=manifest, reviewed=reviewed,
+                  archive_sha256=header["archive_sha256"], reference=schema, clients=clients)
+    data, options = capture(read, **inputs)
+    _reject_shared_drift(sql, db, inputs)
     captured = decode(data)
     require(captured["controls"] == fixture["controls"])
     for name, rows in history_and_pending().items():
@@ -253,4 +294,4 @@ def verify_projection(sql):
     print("Restricted SQL projection matched the independent fictional extract.")
     verify_exposure(read, exposure_report(data, **options))
     _verify_purchases(logical, purchase_report(data, **options))
-    _verify_audit(sql, db, read, manifest, reviewed, captured, schema)
+    _verify_audit(sql, db, read, manifest, reviewed, captured, schema.schema_sha256)

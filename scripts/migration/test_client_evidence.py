@@ -14,6 +14,7 @@ from isolated import capture
 from snapshot import decode, digest, encode, identity, rehearse
 from source_map import CLIENTS
 from test_database_audit import FictionalRestore
+from test_schema_reference import reference_example
 
 
 def replace_file(inputs, index, preferences):
@@ -28,11 +29,11 @@ class ClientTests(FictionalRestore):
         self.header = example(interrupted=True)
         self.header["snapshot"] = identity(self.header["installation"])("snapshot", self.manifest["backup_id"])
         self.inputs = client_example(self.header, interrupted=True)
-        self.schema = digest({name: row["definition_sha256"] for name, row in self.sources.items()})
+        self.reference = reference_example(self.sources, self.reviewed)
 
     def capture(self, clients):
         return capture(self.read, installation=self.header["installation"], archive_sha256=self.header["archive_sha256"],
-                       manifest=self.manifest, reviewed=self.reviewed, schema_sha256=self.schema, clients=clients)
+                       manifest=self.manifest, reviewed=self.reviewed, reference=self.reference, clients=clients)
 
     def reject(self, inputs):
         with self.assertRaises(ValueError) as caught:
@@ -85,6 +86,64 @@ class ClientTests(FictionalRestore):
             with self.assertRaises(ValueError):
                 self.capture(ClientEvidence(**client_example(self.header | change)))
         self.assertFalse(self.calls)
+
+    def test_full_reader_requires_the_pinned_policy_and_correct_postgresql_major(self):
+        clients = ClientEvidence(**self.inputs)
+        original = self.reference
+        for invalid in (None, original.schema_sha256, original.checksum):
+            self.reference = invalid
+            with self.assertRaises(ValueError):
+                self.capture(clients)
+        self.reference = original
+        self.reviewed["setup.sql"].append(digest("additional variant"))
+        with self.assertRaises(ValueError):
+            self.capture(clients)
+        self.assertFalse(self.calls)
+        self.reviewed["setup.sql"].pop()
+        self.reference = reference_example(self.sources, self.reviewed, version=170012)
+        with self.assertRaises(ValueError):
+            self.capture(clients)
+        self.assertEqual(self.calls, {"probe": 1, "history": 1})
+
+    def test_repeat_translation_pins_reference_even_when_schema_and_ledger_are_unchanged(self):
+        clients = ClientEvidence(**self.inputs)
+        data, options = self.capture(clients)
+        self.assertEqual(decode(data)["reference_sha256"], self.reference.checksum)
+        self.reviewed["setup.sql"].append(digest("alternate historical digest"))
+        self.reference = reference_example(self.sources, self.reviewed)
+        replacement, other = self.capture(clients)
+        self.assertEqual(options["history"].checksum, other["history"].checksum)
+        self.assertEqual(options["reference"].schema_sha256, other["reference"].schema_sha256)
+        self.assertNotEqual(data, replacement)
+        with self.assertRaises(ValueError):
+            rehearse(data, **(options | {"reference": other["reference"], "history": other["history"]}))
+        with self.assertRaises(ValueError):
+            rehearse(data, **(options | {"history": other["history"]}))
+        self.manifest.update(backup_id="later", snapshot_started_at="2026-01-04T10:00:00Z")
+        later = self.header | dict(snapshot=identity(self.header["installation"])("snapshot", "later"),
+                                   captured_at=self.manifest["snapshot_started_at"])
+        after, second = self.capture(ClientEvidence(**client_example(later, interrupted=True)))
+        with self.assertRaises(ValueError):
+            compare_snapshots(data, after, earlier_options=options, later_options=second)
+        compare_snapshots(replacement, after, earlier_options=other, later_options=second)
+
+    def test_observed_probe_cannot_change_under_the_same_capture_fingerprint(self):
+        clients = ClientEvidence(**self.inputs)
+        data, options = self.capture(clients)
+        original = options["probe_data"]
+        self.assertEqual(decode(data)["probe_sha256"], sha256(original).hexdigest())
+        changed = original.replace(b"180000", b"180007")
+        self.assertNotEqual(original, changed)
+        for swapped in (changed, original + b"\n", bytearray(original)):
+            with self.assertRaises(ValueError):
+                rehearse(data, **(options | dict(probe_data=swapped)))
+        # A different patch release is allowed on its own genuine capture.
+        with patch.object(self, "probe", lambda: changed.decode()):
+            later, second = self.capture(clients)
+        self.assertNotEqual(data, later)
+        self.assertEqual(rehearse(later, **second)["probe"]["server_version"], 180007)
+        with self.assertRaises(ValueError):
+            rehearse(later, **(second | dict(probe_data=original)))
 
     def test_immutable_proof_covers_empty_slots_and_is_independent_of_enumeration_order(self):
         clients = ClientEvidence(**self.inputs)

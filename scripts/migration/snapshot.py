@@ -17,7 +17,7 @@ from values import integer, require, stamp, uuid_string
 
 FORMAT = "brickvault-fictional-v1"
 IMPORTER = "m8-offline-2"
-RESTORED = "brickvault-isolated-individual-history-v2"
+RESTORED = "brickvault-isolated-individual-history-v3"
 FIELDS = {**catalog.FIELDS, **stock.FIELDS, **orders.FIELDS, **effects.FIELDS,
           **price_history.FIELDS, **pending.FIELDS}
 UUID_KEYS = {
@@ -86,11 +86,17 @@ def _project(name, entry, identify, crosswalk):
     return ordered
 
 
-def stage(bundle, *, history=None, clients=None):
+def _probe_evidence(probe_data, probe):
+    return dict(schema_sha256=probe["schema_sha256"], server_version=probe["server_version"],
+                sha256=sha256(probe_data).hexdigest())
+
+
+def stage(bundle, *, history=None, clients=None, reference=None, probe_data=None):
     keys = {"format", "installation", "snapshot", "captured_at", "database_sha256",
             "migration_sha256", "archive_sha256", "schema_sha256", "sources", "controls"}
     require((history is None) == (clients is None))
-    _keys(bundle, keys if history is None else keys | {"client_sha256"})
+    require((history is None) == (reference is None) == (probe_data is None))
+    _keys(bundle, keys if history is None else keys | {"client_sha256", "reference_sha256", "probe_sha256"})
     require(bundle["format"] == (FORMAT if history is None else RESTORED))
     identify = identity(bundle["installation"])
     uuid_string(bundle["snapshot"])
@@ -102,7 +108,13 @@ def stage(bundle, *, history=None, clients=None):
     require(isinstance(sources, dict))
     if history is not None:
         from client_evidence import ClientEvidence
-        from probe import IndividualHistory
+        from probe import IndividualHistory, read_probe, verify_probe
+        from schema_reference import SchemaReference
+        require(isinstance(reference, SchemaReference) and reference.checksum == bundle["reference_sha256"])
+        require(type(probe_data) is bytes and sha256(probe_data).hexdigest() == bundle["probe_sha256"])
+        probe = read_probe(probe_data, history=history)
+        reference.check(probe, history)
+        verify_probe(bundle, probe, reference.schema_sha256)
         require(isinstance(clients, ClientEvidence))
         coverage = clients.verify(bundle)
         require(isinstance(history, IndividualHistory) and "schema_baselines" not in sources)
@@ -163,34 +175,43 @@ def stage(bundle, *, history=None, clients=None):
     evidence.update(importer=IMPORTER, manifest=manifest, absent=sorted(optional - sources.keys()))
     if history is not None:
         evidence["workstations"] = coverage
-    return dict(mode="offline_only", publish_allowed=False, promotion_allowed=False,
-                evidence=evidence, logical=logical, logical_sha256=digest(logical))
+        evidence["schema_reference"] = dict(release_sha256=reference.release_sha256,
+                                            reviewed_sha256=reference.reviewed_sha256,
+                                            server_major=reference.server_major)
+    report = dict(mode="offline_only", publish_allowed=False, promotion_allowed=False,
+                  evidence=evidence, logical=logical, logical_sha256=digest(logical))
+    if history is not None:
+        report["probe"] = _probe_evidence(probe_data, probe)
+    return report
 
 
-def rehearse(data, *, probe_data=None, approved_schema=None, history=None, clients=None, capture_sha256=None):
+def rehearse(data, *, probe_data=None, approved_schema=None, history=None, clients=None, capture_sha256=None,
+             reference=None):
     """Run two fresh parses and translations, including evidence and every exception."""
     require(type(data) is bytes)
     input_sha256 = sha256(data).hexdigest()
+    options = dict(history=history, clients=clients, reference=reference)
     if history is not None:
+        require(approved_schema is None)
         fingerprint(capture_sha256)
         require(input_sha256 == capture_sha256 and probe_data is not None)
+        options["probe_data"] = probe_data
     else:
         require(capture_sha256 is None)
     bundle = decode(data)
-    first = stage(bundle, history=history, clients=clients)
+    first = stage(bundle, **options)
     if probe_data is None:
         require(approved_schema is None)
         for name, entry in bundle["sources"].items():
             require(entry["definition_sha256"] == digest(["fiction", name, FIELDS.get(name)]))
-    else:
+    elif history is None:
         from probe import read_probe, verify_probe
         probe = read_probe(probe_data, history=history)
         verify_probe(bundle, probe, approved_schema)
-    second = stage(decode(data), history=history, clients=clients)
+    second = stage(decode(data), **options)
     require(encode(first) == encode(second))
-    if probe_data is not None:
-        first["probe"] = dict(schema_sha256=approved_schema, server_version=probe["server_version"],
-                              sha256=sha256(probe_data).hexdigest())
+    if history is None and probe_data is not None:
+        first["probe"] = _probe_evidence(probe_data, probe)
     first["input_sha256"] = input_sha256
     first["identical_runs"] = 2
     return first
