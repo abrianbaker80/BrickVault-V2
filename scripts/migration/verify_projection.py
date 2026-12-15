@@ -2,6 +2,8 @@
 
 from pathlib import Path
 
+from client_evidence import ClientEvidence
+from client_example import client_example
 from database_audit import audit
 from examples import history_and_pending, uid
 from exposure import exposure_report
@@ -9,7 +11,7 @@ from isolated import DECIMALS, EVIDENCE, capture
 from probe import IndividualHistory, read_probe
 from purchase_example import purchase_example
 from purchases import purchase_report
-from snapshot import FIELDS, decode, digest, encode, rehearse
+from snapshot import FIELDS, decode, digest, encode, identity, rehearse
 from source_map import CLIENTS, SOURCES
 from values import require
 from verify_exposure import verify_exposure
@@ -155,6 +157,15 @@ def _verify_audit(sql, db, read, manifest, reviewed, captured, schema):
 
 def verify_projection(sql):
     fixture = purchase_example(interrupted=True)
+    # Fixed expected keys for the two persisted commands. All other facts
+    # including request IDs and protocol are specified by the original example.
+    for stream, journal_id in (
+        ("client_inventory", "058666af-bacd-5e8e-85e1-8df27012c807"),
+        ("client_workbench", "ebf8897e-d8bc-5aef-8e77-567962bcfd17"),
+    ):
+        source = fixture["sources"][stream]
+        source["rows"][0]["journal_id"] = journal_id
+        source["checksum"] = digest(source["rows"])
     extra = history_and_pending()
     for name, rows in extra.items():
         fixture["sources"][name].update(rows=rows, count=len(rows), checksum=digest(rows))
@@ -200,18 +211,31 @@ def verify_projection(sql):
     schema = read_probe(observed.encode(), history=IndividualHistory(applied, reviewed))["schema_sha256"]
     manifest = dict(format_version=1, backup_id="example", archive_verified=True, sha256=digest("database"),
                     row_counts=counts, snapshot_started_at=fixture["captured_at"])
-    data, options = capture(
-        read, installation=fixture["installation"], manifest=manifest, reviewed=reviewed,
-        archive_sha256=digest("example archive"), schema_sha256=schema,
-        journals={k: dict(rows=fixture["sources"][k]["rows"], observed_at="2026-02-02T12:00:00Z")
-                  for k in CLIENTS},
-    )
+    installation = fixture["installation"]
+    header = dict(installation=installation, snapshot=identity(installation)("snapshot", manifest["backup_id"]),
+                  captured_at=manifest["snapshot_started_at"], database_sha256=manifest["sha256"],
+                  archive_sha256=digest("example archive"))
+    clients = ClientEvidence(**client_example(header, interrupted=True))
+    data, options = capture(read, installation=installation, manifest=manifest, reviewed=reviewed,
+                            archive_sha256=header["archive_sha256"], schema_sha256=schema, clients=clients)
     captured = decode(data)
     require(captured["controls"] == fixture["controls"])
     for name, rows in extra.items():
         require(encode(captured["sources"][name]["rows"]) == encode(rows))
-    logical = rehearse(data, **options)["logical"]
+    report = rehearse(data, **options)
+    logical = report["logical"]
     require(logical == reference)
+    coverage = report["evidence"]["workstations"]
+    require(len(coverage["profiles"]) == 2 and sum(len(r["slots"]) for r in coverage["profiles"]) == 3)
+    require(coverage["counts"] == {k: 1 for k in CLIENTS} and coverage["replay_allowed"] is False)
+    pending = [r for r in logical["effects"]["rows"] if r["stream"] in CLIENTS]
+    require(len(pending) == 2 and all(r["disposition"] == "fenced" for r in pending))
+    require({r["candidate_receipt"] for r in pending} ==
+            {identity(installation)("inventory_mutation_requests", uid(1)),
+             identity(installation)("inventory_workbench_operations", uid(4))})
+    require(not any(value in data or value in encode(report).encode()
+                    for value in (b"private-example", b"example.invalid", b"fictional-operator", b".pending.v1.")))
+    print("Workstation journals matched both candidate receipts and kept both commands fenced.")
     _verify_history_and_pending(logical)
     print("Restricted SQL projection matched the independent fictional extract.")
     verify_exposure(read, exposure_report(data, **options))

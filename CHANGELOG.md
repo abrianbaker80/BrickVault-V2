@@ -2,6 +2,8 @@
 
 ## M8 migration rehearsals
 
+- [Workstation journal checks](docs/verification/m8-offline-migration.md#verify-workstation-journals) now require both copies of each registered profile around the database snapshot. A pending request stays blocked even when the server has a matching receipt.
+
 - The [purchase history review](docs/verification/m8-offline-migration.md#review-purchase-history) keeps each order amount once, shows differences at the original line precision and flags missing or conflicting references. Historical orders cannot create receipts or change inventory costs.
 
 - [Listing comparisons](docs/verification/m8-offline-migration.md#compare-listings-with-bin-claims) flag cached quantities above the stock left after order reservations and build holds, even when the cache matches V1's order calculation. Sets keep their individual box and manual details.

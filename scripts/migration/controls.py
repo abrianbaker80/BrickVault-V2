@@ -3,7 +3,7 @@
 from collections import Counter, defaultdict
 from decimal import Decimal, localcontext
 
-from evidence_controls import check_history, check_pending
+from evidence_controls import check_history, check_journals, check_pending
 from source_map import SOURCES
 from values import require
 
@@ -133,6 +133,7 @@ def check_controls(tables, stock, custody, effects, catalog, crosswalk, pricing,
             observed.update((stream, row["source"]) for row in group[collection])
     require(expected == observed and all(n == 1 for n in expected.values()))
     _check_rows(tables, stock, custody, crosswalk)
+    check_journals(tables, effects, identify)
     check_history(tables, pricing, identify)
     check_pending(tables, prior_work, identify)
     return actual

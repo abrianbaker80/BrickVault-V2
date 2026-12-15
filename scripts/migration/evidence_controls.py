@@ -7,7 +7,7 @@ from operator import itemgetter
 from history import CACHE, CHANGES, RECOMMENDATIONS
 from pending import DETAILS, EVENTS, EVENT_STATES, JOBS, JOB_PHASES, JOB_STATES, WORKBENCH
 from source_map import SOURCES
-from values import require
+from values import require, uuid_string
 
 
 def _same(actual, expected):
@@ -45,6 +45,41 @@ class _Evidence:
     def finish(self, totals, **expected):
         require(not self.rows and not any(self.issues.values()))
         _same(totals, expected)
+
+
+def check_journals(tables, projected, identify):
+    """Check each pending command against original server keys, even on a matching receipt."""
+    servers = {
+        "client_inventory": ("inventory_mutation_requests", "request_id"),
+        "client_workbench": ("inventory_workbench_operations", "operation_id"),
+    }
+    requests = Counter(uuid_string(row["request_id"]) for name in servers for row in tables[name]
+                       if row["request_id"] is not None)
+    rows = {r["source"]: r for r in projected["rows"] if r["stream"] in servers}
+    for name, (server, key) in servers.items():
+        receipts = {r[key] for r in tables[server]}
+        for raw in tables[name]:
+            source = identify(name, raw["journal_id"])
+            request = raw["request_id"]
+            expected = dict(source=source, stream=name, disposition="fenced", reason="unidentified_client_request")
+            if request is not None:
+                expected.update(request=identify("client_request", request), reason="pending_client_request")
+                if request in receipts:
+                    expected["candidate_receipt"] = identify(server, request)
+                if name == "client_inventory":
+                    version = raw["receipt_protocol_version"]
+                    expected["receipt_protocol_v1"] = type(version) is int and version == 1
+                    if not expected["receipt_protocol_v1"]:
+                        expected["reason"] = "unverified_receipt_protocol"
+                if requests[request] > 1:
+                    expected["reason"] = "duplicate_client_request"
+            require(source in rows)
+            _same(rows.pop(source), expected)
+    require(not rows)
+    fenced = Counter((r["source"], r["reason"]) for r in projected["rows"] if r["disposition"] == "fenced")
+    require(fenced == Counter((r["source"], r["reason"]) for r in projected["exceptions"]))
+    total = len(projected["rows"])
+    _same(projected["counts"], dict(total=total, fenced=fenced.total(), historical=total - fenced.total()))
 
 
 def check_history(tables, projected, identify):

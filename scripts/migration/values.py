@@ -16,7 +16,9 @@ def integer(value, minimum=1):
 
 
 def uuid_string(value):
-    require(isinstance(value, str) and str(UUID(value)) == value and UUID(value).int)
+    # UUID() can echo a malformed identifier in its integer conversion error.
+    require(isinstance(value, str) and re.fullmatch(
+        r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", value) and UUID(value).int)
     return value
 
 

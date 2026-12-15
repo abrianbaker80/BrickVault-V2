@@ -3,21 +3,23 @@
 from collections import Counter
 import unittest
 
+from client_evidence import ClientEvidence
+from client_example import client_example
 from database_audit import audit
 from examples import example
 from isolated import capture
-from snapshot import FIELDS, digest, encode
+from snapshot import FIELDS, digest, encode, identity
 from source_map import CLIENTS
 
 
-class DatabaseAuditTests(unittest.TestCase):
+class FictionalRestore(unittest.TestCase):
     def setUp(self):
         fixture = example(interrupted=True)
         self.controls = fixture["controls"]
         self.sources = {k: v for k, v in fixture["sources"].items()
                         if k not in CLIENTS and k != "schema_baselines"}
         self.sources["schema_migrations"]["count"] = 1
-        self.manifest = dict(format_version=1, archive_verified=True, sha256=fixture["database_sha256"],
+        self.manifest = dict(format_version=1, backup_id="fixture", archive_verified=True, sha256=fixture["database_sha256"],
                              snapshot_started_at=fixture["captured_at"],
                              row_counts={"public." + k: v["count"] for k, v in self.sources.items()})
         self.ledger = [["setup.sql", True, digest("setup")]]
@@ -45,6 +47,8 @@ class DatabaseAuditTests(unittest.TestCase):
         self.calls[kind] += 1
         return digest("observer") + "\n" + data + "\nbv_audit_complete"
 
+
+class DatabaseAuditTests(FictionalRestore):
     def evidence(self, read=None):
         return audit(read or self.read, manifest=self.manifest, reviewed=self.reviewed)
 
@@ -77,10 +81,12 @@ class DatabaseAuditTests(unittest.TestCase):
         self.assertEqual(self.evidence()["placements"], dict(unplaced_units=1, excess_units=0, orphan_lots=1))
 
     def test_full_capture_rejects_unknown_schema_before_reading_rows(self):
+        fixture = example(interrupted=True)
+        fixture["snapshot"] = identity(fixture["installation"])("snapshot", self.manifest["backup_id"])
+        clients = ClientEvidence(**client_example(fixture, interrupted=True))
         with self.assertRaises(ValueError):
-            capture(self.read, installation="00000000-0000-0000-0000-000000000001",
-                    archive_sha256=digest("archive"), manifest=self.manifest, reviewed=self.reviewed,
-                    journals={k: {} for k in CLIENTS}, schema_sha256=digest("different schema"))
+            capture(self.read, installation=fixture["installation"], archive_sha256=fixture["archive_sha256"],
+                    manifest=self.manifest, reviewed=self.reviewed, clients=clients, schema_sha256=digest("different schema"))
         self.assertEqual(self.calls, {"probe": 1, "history": 1})
 
     def test_denied_or_truncated_session(self):

@@ -144,6 +144,8 @@ def compare_snapshots(earlier, later, *, earlier_options=None, later_options=Non
     streams = _changes(before, after)
     changed = _rebindings(before, after)
     issues = Counter()
+    if left.get("workstations", {}).get("roster_sha256") != right.get("workstations", {}).get("roster_sha256"):
+        issues["client_scope_changed"] = 1
     for name, rows in changed.items():
         if rows:
             issues["rebound_" + name] = len(rows)

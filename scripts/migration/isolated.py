@@ -5,9 +5,11 @@ a read-only query function scoped to a private disposable PostgreSQL database.
 """
 
 from dataclasses import dataclass
+from hashlib import sha256
 from pathlib import Path
 import re
 
+from client_evidence import ClientEvidence
 from controls import source_controls
 from observer import guarded
 from probe import IndividualHistory, read_probe
@@ -159,24 +161,20 @@ def observe(read, *, manifest, reviewed, expected_schema=None):
     return Observation(probe_data, history, probe["schema_sha256"], sources, controls)
 
 
-def capture(read, *, installation, archive_sha256, manifest, reviewed, journals, schema_sha256):
+def capture(read, *, installation, archive_sha256, manifest, reviewed, clients, schema_sha256):
     """Reconcile an isolated restore to its archive, migration and client evidence."""
     fingerprint(archive_sha256)
     fingerprint(schema_sha256)
-    require(journals.keys() == CLIENTS)
-    db = observe(read, manifest=manifest, reviewed=reviewed, expected_schema=schema_sha256)
-    sources = db.sources
-    for name, observation in journals.items():
-        require(observation.keys() == {"rows", "observed_at"})
-        rows = observation["rows"]
-        key = FIELDS[name][0]
-        ordered = sorted(rows, key=lambda row: row[key])
-        sources[name] = dict(key=[key], observed_at=observation["observed_at"], rows=ordered, checksum=digest(ordered), count=len(rows),
-                             definition_sha256=digest(["client-v1", name, FIELDS[name]]))
-    bundle = dict(format=RESTORED, installation=installation,
-                  snapshot=identity(installation)("snapshot", manifest["backup_id"]),
+    require(isinstance(clients, ClientEvidence))
+    header = dict(installation=installation, snapshot=identity(installation)("snapshot", manifest["backup_id"]),
                   captured_at=manifest["snapshot_started_at"], database_sha256=manifest["sha256"],
-                  archive_sha256=archive_sha256, migration_sha256=db.history.checksum,
+                  archive_sha256=archive_sha256)
+    coverage, journals = clients.projection(header)
+    db = observe(read, manifest=manifest, reviewed=reviewed, expected_schema=schema_sha256)
+    sources = db.sources | journals
+    bundle = dict(format=RESTORED, **header, client_sha256=digest(coverage), migration_sha256=db.history.checksum,
                   schema_sha256=digest({k: v["definition_sha256"] for k, v in sources.items()}),
                   sources=sources, controls=db.controls)
-    return encode(bundle).encode(), dict(probe_data=db.probe_data, approved_schema=schema_sha256, history=db.history)
+    data = encode(bundle).encode()
+    return data, dict(probe_data=db.probe_data, approved_schema=schema_sha256, history=db.history,
+                      clients=clients, capture_sha256=sha256(data).hexdigest())

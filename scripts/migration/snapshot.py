@@ -17,7 +17,7 @@ from values import integer, require, stamp, uuid_string
 
 FORMAT = "brickvault-fictional-v1"
 IMPORTER = "m8-offline-2"
-RESTORED = "brickvault-isolated-individual-history-v1"
+RESTORED = "brickvault-isolated-individual-history-v2"
 FIELDS = {**catalog.FIELDS, **stock.FIELDS, **orders.FIELDS, **effects.FIELDS,
           **price_history.FIELDS, **pending.FIELDS}
 UUID_KEYS = {
@@ -86,9 +86,11 @@ def _project(name, entry, identify, crosswalk):
     return ordered
 
 
-def stage(bundle, *, history=None):
-    _keys(bundle, ("format", "installation", "snapshot", "captured_at", "database_sha256",
-                   "migration_sha256", "archive_sha256", "schema_sha256", "sources", "controls"))
+def stage(bundle, *, history=None, clients=None):
+    keys = {"format", "installation", "snapshot", "captured_at", "database_sha256",
+            "migration_sha256", "archive_sha256", "schema_sha256", "sources", "controls"}
+    require((history is None) == (clients is None))
+    _keys(bundle, keys if history is None else keys | {"client_sha256"})
     require(bundle["format"] == (FORMAT if history is None else RESTORED))
     identify = identity(bundle["installation"])
     uuid_string(bundle["snapshot"])
@@ -99,7 +101,10 @@ def stage(bundle, *, history=None):
     optional = set(OPTIONAL)
     require(isinstance(sources, dict))
     if history is not None:
+        from client_evidence import ClientEvidence
         from probe import IndividualHistory
+        require(isinstance(clients, ClientEvidence))
+        coverage = clients.verify(bundle)
         require(isinstance(history, IndividualHistory) and "schema_baselines" not in sources)
         ledger = sources.get("schema_migrations", {})
         require(history.count == ledger.get("count"))
@@ -156,15 +161,23 @@ def stage(bundle, *, history=None):
                    exceptions=sorted(exceptions, key=encode))
     evidence = {k: v for k, v in bundle.items() if k not in ("sources", "controls")}
     evidence.update(importer=IMPORTER, manifest=manifest, absent=sorted(optional - sources.keys()))
+    if history is not None:
+        evidence["workstations"] = coverage
     return dict(mode="offline_only", publish_allowed=False, promotion_allowed=False,
                 evidence=evidence, logical=logical, logical_sha256=digest(logical))
 
 
-def rehearse(data, *, probe_data=None, approved_schema=None, history=None):
+def rehearse(data, *, probe_data=None, approved_schema=None, history=None, clients=None, capture_sha256=None):
     """Run two fresh parses and translations, including evidence and every exception."""
+    require(type(data) is bytes)
+    input_sha256 = sha256(data).hexdigest()
+    if history is not None:
+        fingerprint(capture_sha256)
+        require(input_sha256 == capture_sha256 and probe_data is not None)
+    else:
+        require(capture_sha256 is None)
     bundle = decode(data)
-    require(history is None or probe_data is not None)
-    first = stage(bundle, history=history)
+    first = stage(bundle, history=history, clients=clients)
     if probe_data is None:
         require(approved_schema is None)
         for name, entry in bundle["sources"].items():
@@ -173,11 +186,11 @@ def rehearse(data, *, probe_data=None, approved_schema=None, history=None):
         from probe import read_probe, verify_probe
         probe = read_probe(probe_data, history=history)
         verify_probe(bundle, probe, approved_schema)
-    second = stage(decode(data), history=history)
+    second = stage(decode(data), history=history, clients=clients)
     require(encode(first) == encode(second))
     if probe_data is not None:
         first["probe"] = dict(schema_sha256=approved_schema, server_version=probe["server_version"],
                               sha256=sha256(probe_data).hexdigest())
-    first["input_sha256"] = sha256(data).hexdigest()
+    first["input_sha256"] = input_sha256
     first["identical_runs"] = 2
     return first
