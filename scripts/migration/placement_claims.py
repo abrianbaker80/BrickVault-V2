@@ -82,10 +82,20 @@ def claim_evidence(logical):
         if row["bl_inventory_id"] is not None:
             bindings[row["bl_inventory_id"]].add(row["source"])
     disputed = defaultdict(set)
+    shortages = {r["line"] for r in logical["custody"]["shortages"]}
     for line in lines:
         lot, reasons = line["lot"], set(line["reasons"])
         detail = details[line["line_id"]]
         remote = detail["remote_lot"]
+        if "shipment_link" in detail:
+            # A reviewed reference explains a past sale. Its missing historical
+            # allocation stays fenced on the line and claims neither current bin.
+            require(line["disposition"] == "shipment_history" and line["line_id"] not in shortages)
+            require(not line["allocations"] and not any(
+                line[k] for k in ("reserved", "picked", "uncovered", "bridge", "historical")))
+            require(detail["reserved"] == 0 and detail["picked"] == detail["packed"] == line["ordered"])
+            require(remote and bindings[remote] == (set() if lot is None else {lot}))
+            continue
         # A cancelled pick can lose its local link without resolving custody.
         # Keep the line evidence separate from actual allocation quantities.
         custody = bool(reasons & _UNCERTAIN) and any((

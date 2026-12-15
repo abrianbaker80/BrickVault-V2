@@ -91,7 +91,7 @@ def _probe_evidence(probe_data, probe):
                 sha256=sha256(probe_data).hexdigest())
 
 
-def stage(bundle, *, history=None, clients=None, reference=None, probe_data=None):
+def stage(bundle, *, history=None, clients=None, reference=None, probe_data=None, shipment_review=None):
     keys = {"format", "installation", "snapshot", "captured_at", "database_sha256",
             "migration_sha256", "archive_sha256", "schema_sha256", "sources", "controls"}
     require((history is None) == (clients is None))
@@ -159,6 +159,9 @@ def stage(bundle, *, history=None, clients=None, reference=None, probe_data=None
     for name, rows in tables.items():
         require(digest(rows) == manifest[name]["checksum"])
     require(encode(controls) == encode(bundle["controls"]))
+    if shipment_review is not None:
+        from shipment_links import resolve
+        resolve(shipment_review, bundle["installation"], tables, custody, catalog_rows, identify)
     targets = {r["source"] for r in crosswalk if r["stream"] in ("inventory_items", "orders")}
     bindings = {r["source"]: r["bl_inventory_id"] for r in balances["lots"]}
     for row in operations["rows"]:
@@ -173,6 +176,8 @@ def stage(bundle, *, history=None, clients=None, reference=None, probe_data=None
                    exceptions=sorted(exceptions, key=encode))
     evidence = {k: v for k, v in bundle.items() if k not in ("sources", "controls")}
     evidence.update(importer=IMPORTER, manifest=manifest, absent=sorted(optional - sources.keys()))
+    if shipment_review is not None:
+        evidence["shipment_review_sha256"] = shipment_review.expected_sha256
     if history is not None:
         evidence["workstations"] = coverage
         evidence["schema_reference"] = dict(release_sha256=reference.release_sha256,
@@ -186,11 +191,11 @@ def stage(bundle, *, history=None, clients=None, reference=None, probe_data=None
 
 
 def rehearse(data, *, probe_data=None, approved_schema=None, history=None, clients=None, capture_sha256=None,
-             reference=None):
+             reference=None, shipment_review=None):
     """Run two fresh parses and translations, including evidence and every exception."""
     require(type(data) is bytes)
     input_sha256 = sha256(data).hexdigest()
-    options = dict(history=history, clients=clients, reference=reference)
+    options = dict(history=history, clients=clients, reference=reference, shipment_review=shipment_review)
     if history is not None:
         require(approved_schema is None)
         fingerprint(capture_sha256)

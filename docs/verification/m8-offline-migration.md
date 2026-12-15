@@ -53,6 +53,22 @@ If a cancelled pick loses its local link, check the original line and every cand
 
 The PostgreSQL exercise checks each fictional lot against [independent SQL](../../scripts/migration/verify_exposure.py), including a packed deduction and separate boxed and loose sets. The comparison reads the verified capture twice and leaves the opening ledger unchanged.
 
+## Check historical shipment links
+
+An inventory reload can reuse a local number that an older shipment still carries. Start with the unchanged capture. Keep a disputed line blocked unless an independent comparison establishes all of the following.
+
+1. An earlier inventory archive from the same installation associates the old local number with the shipped listing, part, color and condition. The shipment itself must have an unambiguous order and line, a packing time, a handoff time and complete quantities. An archive may predate the sale. It cannot establish handoff.
+2. The inventory event history shows that a later reload put a different item and listing at that number. Verify the insertion time and both sides of the reuse against the current capture. Account for all competing bindings and inspect any missing allocation evidence separately.
+3. The original listing either survives at one exact, catalog-resolved lot from that reload or is absent. A similar part alone cannot identify a listing. An absent listing has no current lot reference and gives no evidence of a sellout.
+
+Record only reviewed lines in a restricted [shipment register](../../scripts/migration/shipment_links.py). The [fictional example](../../scripts/migration/examples.py) shows the canonical fields. Retain the prior archive, the independent audit and the register separately. Check their SHA-256 values and retain the approved register digest outside the candidate input. The register records conclusions from those checks. The reader cannot authenticate an earlier archive from a digest alone.
+
+Pass `ShipmentReview(data=register_bytes, expected_sha256=approved_digest)` as `shipment_review` alongside the existing capture evidence. Use the same register on both sides of a comparison. Every entry must still match the full source order and line digests, both identities, the reload time and the expected destination or absence. A changed binding, duplicate, allocation, shortage, partial pick or missing handoff rejects the reviewed run. Unreviewed rows retain normal custody checks.
+
+The reader checks original source controls first. Each reviewed line keeps the reported local reference, remote ID, evidence fingerprints and missing-deduction warnings. Its historical link claims no current stock. No reservation, cost layer or additional deduction follows from the link. Rehearse in fresh disposable databases and preserve earlier seals.
+
+In the fictional ledger exercise, line 62 retains reported key 12 and references lot 11. Line 63 retains reported key 13 and has no current listing. Both historical deductions need review. Lot 11 still has three pieces, one customer reservation, one build hold and one unclaimed piece. The two sets at keys 12 and 13 each retain one piece. Check the original and resolved keys after commit and reject a retry that omits the review.
+
 ## Review purchase history
 
 The [purchase report](../../scripts/migration/purchases.py) groups historical orders marked `out` after validating the original snapshot and its opening plan. V1 assigned that direction to pre-existing orders during a migration. Check the original evidence before accepting any purchase. The local order line can refer to a lot through a listing match. That reference alone cannot identify a receipt, its cost or the units that remain.

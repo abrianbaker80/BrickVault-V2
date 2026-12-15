@@ -4,9 +4,10 @@ from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from decimal import Decimal
 
-from examples import example, history_and_pending
+from examples import example, history_and_pending, reloaded_shipments
 from ledger import _apply, _transaction, rehearsal_cluster
 from opening import TABLES, opening_plan, receipt
+from shipment_links import ShipmentReview
 from snapshot import digest, encode
 from values import require
 from verify_pair import verify_pair
@@ -118,6 +119,28 @@ def verify():
             FROM brickvault.opening_sources
             WHERE stream IN ('price_history', 'bricklink_notification_events')
         """) == "81=historical/4.0000,84=fenced/received,85=historical/processed")
+        bundle, proof = reloaded_shipments()
+        reviewed = ShipmentReview(data=encode(proof).encode(), expected_sha256=digest(proof))
+        raw = encode(bundle).encode()
+        plan = opening_plan(raw, shipment_review=reviewed)
+        db = "bv_m2_opening_reload"
+        lab.create_db(db)
+        lab.migrate(db)
+        lab.grants(db)
+        require(_apply(lab, db, plan)["fenced_lines"] == 2)
+        rejected(lambda: _apply(lab, db, opening_plan(raw)))
+        require(_apply(lab, db, plan) == receipt(plan))
+        require(sql_check(lab, db, """
+            SELECT string_agg(s.original_key || '=' || old.original_key || '/' ||
+                   coalesce(dest.original_key, 'absent') || '/' || (s.fact#>>'{shipment_link,resolution}'),
+                   ',' ORDER BY s.original_key)
+            FROM brickvault.opening_sources s
+            JOIN brickvault.opening_lines l ON l.line_id=s.source
+            JOIN brickvault.opening_sources old ON old.source=(s.fact#>>'{shipment_link,reported_lot}')::uuid
+            LEFT JOIN brickvault.opening_sources dest ON dest.source=l.lot
+            WHERE l.reasons ? 'verify_historical_deduction'
+              AND l.reserved+l.picked+l.bridge+l.historical+l.uncovered=0
+        """) == "62=12/11/matched,63=13/absent/history_only")
         for index, raw in enumerate(data):
             case = opening_plan(raw)
             for repeat in range(index + 1):

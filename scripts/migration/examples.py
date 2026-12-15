@@ -86,6 +86,39 @@ def example(*, interrupted=False):
                 sources=sources, controls=controls)
 
 
+def reloaded_shipments():
+    """A later reload reused two local keys. Only one old listing survives."""
+    bundle = example()
+    sources = bundle["sources"]
+    order = dict(sources["orders"]["rows"][0], order_id=16, bl_order_id=502,
+                 date_ordered="2025-12-10T10:00:00", packed_at="2025-12-10T12:00:00",
+                 shipped_at="2025-12-11T09:00:00", order_status="completed", total_amount="8.00")
+    sources["orders"]["rows"].append(order)
+    entries = []
+    for key, local, remote, destination in ((62, 12, 999, 11), (63, 13, 888, None)):
+        line = dict(sources["order_items"]["rows"][0], order_item_id=key, order_id=16,
+                    inventory_id=local, bl_inventory_id=remote, quantity_packed=1,
+                    quantity_picked=1, quantity_reserved=0)
+        sources["order_items"]["rows"].append(line)
+        original = dict(inventory_id=local, bl_inventory_id=remote, item_type="PART",
+                        item_no="Fiction-1", condition="U", color_id=2)
+        replacement = dict(inventory_id=local, bl_inventory_id=1000 + local, item_type="SET",
+                           item_no="Sample-2", condition="U", color_id=None)
+        entries.append(dict(order_item_id=key, line_sha256=digest(line), order_sha256=digest(order),
+                            original=original, replacement=replacement, destination_id=destination))
+    for name in ("orders", "order_items"):
+        stream = sources[name]
+        stream.update(count=len(stream["rows"]), checksum=digest(stream["rows"]))
+    controls = bundle["controls"]
+    controls["custody"].update(ordered=3, picked=2, packed=2)
+    controls["money"]["line_price"].update({"62": "4.0000", "63": "4.0000"})
+    controls["money"]["total_and_shipping"]["16"] = ["8.00", "0.00"]
+    review = dict(format="shipment-links-1", installation=uid(100), entries=entries,
+                  archive_sha256=digest("fictional prior inventory"), audit_sha256=digest("fictional audit"),
+                  reloaded_at="2026-01-01T10:00:00")
+    return bundle, review
+
+
 def listing_example():
     """A cached quantity matches V1's order arithmetic despite a build hold."""
     bundle = example()

@@ -2,6 +2,8 @@
 
 ## M8 migration rehearsals
 
+- [Reviewed shipment links](docs/verification/m8-offline-migration.md#check-historical-shipment-links) keep completed sales separate from current stock when a later reload reused an inventory number. The opening ledger preserves the original reference and any missing allocation evidence.
+
 - The [independent schema check](docs/verification/m8-offline-migration.md#verify-an-independent-schema-reference) catches changes shared by two database copies before importing business records. Each opening ledger retains the reference and release fingerprints.
 
 - The migration reader now checks each customer reservation and build hold against its original placement. A change to the wrong bin fails even when the lot totals still agree.

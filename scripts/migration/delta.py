@@ -138,6 +138,7 @@ def compare_snapshots(earlier, later, *, earlier_options=None, later_options=Non
     for key in ("format", "installation", "schema_sha256", "migration_sha256", "importer"):
         require(left[key] == right[key])
     require(left.get("reference_sha256") == right.get("reference_sha256"))
+    require(left.get("shipment_review_sha256") == right.get("shipment_review_sha256"))
     require(left["snapshot"] != right["snapshot"])
     require(datetime.fromisoformat(left["captured_at"]) < datetime.fromisoformat(right["captured_at"]))
 
