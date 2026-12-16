@@ -36,7 +36,10 @@ def _captures():
                     "UPDATE inventory_items SET cost_per_unit=NULL WHERE inventory_id=11 RETURNING 11;"
                     "UPDATE inventory_items SET inventory_id=14, price_paid=NULL WHERE inventory_id=12 RETURNING 14;"
                     "UPDATE inventory_locations SET inventory_id=14 WHERE inventory_id=12 RETURNING 33;"
-                    ).split() == [b"11", b"14", b"33"])
+                    "UPDATE sync_queue SET operation='DELETE', "
+                    "dispatch_attempt=dispatch_attempt || '{\"operation\":\"DELETE\"}'::jsonb "
+                    "WHERE queue_id=10 RETURNING 10;"
+                    ).split() == [b"11", b"14", b"33", b"10"])
         captures = []
         for index, db in enumerate(("earlier", "later", "reloaded")):
             when = ("2026-01-02T10:00:00Z", "2026-01-03T10:00:00Z", "2026-01-04T10:00:00Z")[index]
@@ -66,6 +69,7 @@ def _compare(earlier, later):
     require(report["lots"] == report["placements"] == dict(before=5, after=5, new_packed_units=0,
                                                             excess=0, short=0, unresolved_keys=0))
     require(not report["lot_evidence_changes"] and not report["listing_binding_changes"])
+    require(not report["operation_evidence_changes"])
     changes = {k: v for k, v in report["streams"].items() if v["added"] or v["removed"] or v["changed"]}
     require(changes == {
         "client_inventory": dict(added=0, removed=0, changed=1, retained=1),
@@ -85,6 +89,10 @@ def _check_reload(later, reloaded):
     require(report["lots"]["before"] == report["lots"]["after"] == 5)
     require(report["lots"]["new_packed_units"] == report["placements"]["new_packed_units"] == 0)
     require(report["review"]["changed_cost_per_unit"] == report["review"]["changed_listing_bindings"] == 1)
+    operation, = report["operation_evidence_changes"]
+    require(report["review"]["changed_sync_queue"] == 1 and operation["source"] == identify("sync_queue", 10))
+    require(operation["changed_fields"] == ["queued_action", "action"])
+    require(operation["before"]["action"] == "UPDATE" and operation["after"]["action"] == "DELETE")
     change, = report["lot_evidence_changes"]
     require(change["lot"] == identify("inventory_items", 11) and not change["identity_changed"])
     require(change["before"]["cost_per_unit"] == "1.2320" and change["after"]["cost_per_unit"] is None)
@@ -140,6 +148,14 @@ def _check_persisted(lab, db, index, options):
     """) == "t")
     require(header["snapshot"] == coverage["snapshot"] == identify("snapshot", ("earlier", "later")[index]))
     require(coverage["replay_allowed"] is False)
+    require(decode(query("""
+        SELECT json_build_array(q.fact->'action', q.fact->'queued_action', q.fact->'target',
+                                q.fact->'attempt_remote_lot', q.fact->'attempts', q.fact->'has_remote_result',
+                                a.fact->'has_local_snapshot', a.fact->'has_remote_snapshot')
+        FROM brickvault.opening_sources q
+        JOIN brickvault.opening_sources a ON a.run_id=q.run_id AND a.fact->>'queue'=q.source::text
+        WHERE q.stream='sync_queue' AND a.stream='inventory_sync_acknowledgements'
+    """)) == ["UPDATE", "UPDATE", identify("inventory_items", 11), "999", 1, True, True, True])
     slots = [s for p in coverage["profiles"] for s in p["slots"].values()]
     require(len(slots) == 3 and EXPECTED_JOURNALS in slots)
     require(slots.count(dict.fromkeys(EXPECTED_JOURNALS)) == 2)

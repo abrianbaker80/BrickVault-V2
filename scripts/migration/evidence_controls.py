@@ -47,8 +47,102 @@ class _Evidence:
         _same(totals, expected)
 
 
+def _queue_reason(raw, fact):
+    # Check the permitted transitions independently of the dispatch mapper.
+    # Only a queued CREATE can turn into a different outbound operation.
+    if raw["has_dispatch_attempt"]:
+        pair = fact["queued_action"], fact["action"]
+        if pair == ("CREATE", "CREATE"):
+            valid = raw["attempt_inventory_id"] is None
+        else:
+            valid = ("attempt_remote_lot" in fact
+                     and pair in (("CREATE", "UPDATE"), ("UPDATE", "UPDATE"), ("DELETE", "DELETE")))
+        if not valid:
+            return "invalid_wire_intent"
+    else:
+        if (fact["queued_action"] == "unknown" or raw["attempt_operation"] is not None
+                or raw["attempt_inventory_id"] is not None):
+            return "invalid_wire_intent"
+        if raw["status"] == "COMPLETED":
+            return "missing_wire_intent"
+    if "target" not in fact or "attempts" not in fact:
+        return "invalid_dispatch_evidence"
+    if raw["status"] == "COMPLETED":
+        if raw["has_remote_result"] and raw["has_processed_at"] and raw["retry_count"] > 0:
+            return "legacy_completion_recorded"
+        return "incomplete_completion_evidence"
+    if fact["same_target_actions"] > 1:
+        return "possible_repeat_dispatch"
+    if raw["status"] == "PENDING" and not any(raw[k] for k in (
+            "retry_count", "has_dispatch_attempt", "has_remote_result", "has_processed_at")):
+        return "pending_without_send_evidence"
+    return "unresolved_dispatch"
+
+
+def _check_queue(queue, projected, identify):
+    actions = ("CREATE", "UPDATE", "DELETE")
+    states = ("PENDING", "IN_PROGRESS", "REVIEW_REQUIRED", "FAILED", "COMPLETED")
+    rows = {r["source"]: r for r in projected["rows"] if r["stream"] == "sync_queue"}
+    repeats = Counter()
+    for raw in queue:
+        action = raw["attempt_operation"] if raw["has_dispatch_attempt"] else raw["operation"]
+        local = raw["inventory_id"]
+        if type(local) is int and local > 0 and action in actions:
+            repeats[local, action] += 1
+    for raw in queue:
+        source = identify("sync_queue", raw["queue_id"])
+        queued, state = raw["operation"], raw["status"]
+        action = raw["attempt_operation"] if raw["has_dispatch_attempt"] else queued
+        local, remote, retries = raw["inventory_id"], raw["attempt_inventory_id"], raw["retry_count"]
+        expected = dict(source=source, stream="sync_queue", state=state if state in states else "unknown",
+                        queued_action=queued if queued in actions else "unknown",
+                        action=action if action in actions else "unknown",
+                        has_dispatch_attempt=raw["has_dispatch_attempt"], has_remote_result=raw["has_remote_result"],
+                        has_completion_time=raw["has_processed_at"])
+        if type(local) is int and local > 0:
+            expected["target"] = identify("inventory_items", local)
+            if action in actions:
+                expected["same_target_actions"] = repeats[local, action]
+        if type(remote) is int and remote > 0:
+            expected["attempt_remote_lot"] = str(remote)
+        if type(retries) is int and retries >= 0:
+            expected["attempts"] = retries
+        reason = _queue_reason(raw, expected)
+        expected.update(reason=reason, disposition="historical" if reason == "legacy_completion_recorded" else "fenced")
+        require(source in rows)
+        _same(rows.pop(source), expected)
+    require(not rows)
+
+
+def _check_acknowledgements(tables, projected, identify):
+    name = "inventory_sync_acknowledgements"
+    rows = {r["source"]: r for r in projected["rows"] if r["stream"] == name}
+    bindings = {r["queue_id"]: r["inventory_id"] for r in tables["sync_queue"]
+                if type(r["inventory_id"]) is int and r["inventory_id"] > 0}
+    for raw in tables.get(name, []):
+        source = identify(name, raw["acknowledgement_id"])
+        origin, queue, local = raw["source"], raw["queue_id"], raw["inventory_id"]
+        expected = dict(source=source, stream=name,
+                        origin=origin if origin in ("dispatch", "reconciliation") else "unknown",
+                        has_local_snapshot=raw["has_local_snapshot"], has_remote_snapshot=raw["has_remote_snapshot"])
+        if type(queue) is int and queue > 0:
+            expected["queue"] = identify("sync_queue", queue)
+        if type(local) is int and local > 0:
+            expected["target"] = identify("inventory_items", local)
+        if ("queue" in expected and "target" in expected and bindings.get(queue) == local
+                and expected["origin"] != "unknown" and raw["has_local_snapshot"] and raw["has_remote_snapshot"]):
+            expected.update(disposition="historical", reason="revision_observation_only")
+        else:
+            expected.update(disposition="fenced", reason="unmatched_acknowledgement")
+        require(source in rows)
+        _same(rows.pop(source), expected)
+    require(not rows)
+
+
 def check_journals(tables, projected, identify):
-    """Check each pending command against original server keys, even on a matching receipt."""
+    """Verify the dispatch queue and pending client commands against the original evidence."""
+    _check_queue(tables["sync_queue"], projected, identify)
+    _check_acknowledgements(tables, projected, identify)
     servers = {
         "client_inventory": ("inventory_mutation_requests", "request_id"),
         "client_workbench": ("inventory_workbench_operations", "operation_id"),

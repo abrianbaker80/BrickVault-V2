@@ -5,7 +5,7 @@ from datetime import datetime
 
 from history import CACHE
 from placement_claims import claim_evidence
-from snapshot import decode, encode, identity, rehearse
+from snapshot import encode, rehearse
 from values import require
 
 
@@ -39,11 +39,8 @@ def _commitments(custody, owners, flags, remote_flags):
     return committed, unlinked
 
 
-def _effect_flags(logical, bundle, flags, remote_flags):
-    # Some malformed wire attempts fail classification before their local
-    # target is assigned. Preserve both identifiable endpoints from the input.
-    identify = identity(bundle["installation"])
-    queue = {identify("sync_queue", r["queue_id"]): r for r in bundle["sources"]["sync_queue"]["rows"]}
+def _effect_flags(logical, flags, remote_flags):
+    # Use the independently checked endpoints, including fenced attempts.
     for group in ("effects", "prior_work"):
         for effect in logical[group]["rows"]:
             reasons = flags[effect["source"]]
@@ -51,14 +48,8 @@ def _effect_flags(logical, bundle, flags, remote_flags):
                 continue
             if effect.get("target"):
                 flags[effect["target"]].update(reasons)
-            if effect["stream"] == "sync_queue":
-                source = queue[effect["source"]]
-                local = source["inventory_id"]
-                if type(local) is int and local > 0:
-                    flags[identify("inventory_items", local)].update(reasons)
-                remote = source["attempt_inventory_id"]
-                if type(remote) is int and remote > 0:
-                    remote_flags[str(remote)].update(reasons)
+            if effect["stream"] == "sync_queue" and "attempt_remote_lot" in effect:
+                remote_flags[effect["attempt_remote_lot"]].update(reasons)
 
 
 def _observation(row, captured, reasons):
@@ -76,7 +67,7 @@ def _difference(actual, baseline):
     return actual - baseline
 
 
-def _compare(report, bundle):
+def _compare(report):
     logical = report["logical"]
     captured = datetime.fromisoformat(report["evidence"]["captured_at"])
     claims = claim_evidence(logical)
@@ -88,7 +79,7 @@ def _compare(report, bundle):
     for claim in claims["unmatched"]:
         if claim.get("remote_lot") and "custody_binding_conflict" in claim["reasons"]:
             remote_flags[claim["remote_lot"]].update(claim["reasons"])
-    _effect_flags(logical, bundle, flags, remote_flags)
+    _effect_flags(logical, flags, remote_flags)
     owners = defaultdict(list)
     for lot in lots:
         if lot["bl_inventory_id"] is not None:
@@ -172,6 +163,6 @@ def _compare(report, bundle):
 def exposure_report(data, **options):
     """Accept original snapshot bytes only. No cache supplies live listing evidence."""
     report = rehearse(data, **options)
-    result = _compare(report, decode(data))
-    require(encode(result) == encode(_compare(report, decode(data))))
+    result = _compare(report)
+    require(encode(result) == encode(_compare(report)))
     return result

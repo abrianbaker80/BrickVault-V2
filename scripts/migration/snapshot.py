@@ -16,7 +16,7 @@ from source_map import CLIENTS, OPTIONAL, SOURCES
 from values import integer, require, stamp, uuid_string
 
 FORMAT = "brickvault-fictional-v1"
-IMPORTER = "m8-offline-2"
+IMPORTER = "m8-offline-3"
 RESTORED = "brickvault-isolated-individual-history-v3"
 FIELDS = {**catalog.FIELDS, **stock.FIELDS, **orders.FIELDS, **effects.FIELDS,
           **price_history.FIELDS, **pending.FIELDS}

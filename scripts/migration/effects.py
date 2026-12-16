@@ -94,6 +94,14 @@ def _dispatch(name, row, identify, same_target_actions, repeated=False):
         "has_remote_result": row["has_remote_result"],
         "has_completion_time": finished,
     }
+    # A missing or contradictory wire record must not hide a known target
+    # from binding checks, or erase the source counter and repeat evidence.
+    if type(attempts) is int and attempts >= 0:
+        detail["attempts"] = attempts
+    if _positive(key):
+        detail["target"] = identify(target, key)
+        if action in actions:
+            detail["same_target_actions"] = same_target_actions[name, key, action]
     if queue:
         attempted = row["has_dispatch_attempt"]
         planned, remote = row["operation"], row["attempt_inventory_id"]
@@ -111,15 +119,12 @@ def _dispatch(name, row, identify, same_target_actions, repeated=False):
         if not attempted and state == "COMPLETED":
             return "fenced", "missing_wire_intent", detail
     else:
-        detail["operation"] = identify("fulfillment_operation", row["operation_id"])
-    if _positive(key):
-        detail["target"] = identify(target, key)
-    if action not in actions or type(attempts) is not int or attempts < 0 or not _positive(key):
+        if _uuid(row["operation_id"]):
+            detail["operation"] = identify("fulfillment_operation", row["operation_id"])
+        if "operation" not in detail or not isinstance(action, str):
+            return "fenced", "invalid_fulfillment_operation", detail
+    if "attempts" not in detail or "same_target_actions" not in detail:
         return "fenced", "invalid_dispatch_evidence", detail
-    detail["attempts"] = attempts
-    # Repeated updates of the same lot can be legitimate. Preserve the count
-    # without coalescing them or treating the earlier completion as a receipt.
-    detail["same_target_actions"] = same_target_actions[name, key, action]
     if repeated:
         return "fenced", "duplicate_fulfillment_action", detail
     if state == "COMPLETED":
@@ -153,7 +158,11 @@ def _workbench(row):
 
 def _acknowledgement(row, queues, identify):
     origin = row["source"]
-    detail = {"origin": origin if origin in ("dispatch", "reconciliation") else "unknown"}
+    detail = {
+        "origin": origin if origin in ("dispatch", "reconciliation") else "unknown",
+        "has_local_snapshot": row["has_local_snapshot"],
+        "has_remote_snapshot": row["has_remote_snapshot"],
+    }
     if _positive(row["queue_id"]):
         detail["queue"] = identify(QUEUE, row["queue_id"])
     if _positive(row["inventory_id"]):
@@ -236,13 +245,11 @@ def stage_effects(tables, identify):
             if name == QUEUE:
                 result = _dispatch(name, row, identify, same_target_actions)
             elif name == STEPS:
-                if not _uuid(row["operation_id"]) or not isinstance(row["action"], str):
-                    result = "fenced", "invalid_fulfillment_operation", {}
-                else:
-                    repeated = actions[row["operation_id"], row["action"]] > 1
-                    result = _dispatch(name, row, identify, same_target_actions, repeated)
-                    if row["operation_id"] in conflicting_orders:
-                        result = "fenced", "inconsistent_fulfillment_order", result[2]
+                valid = _uuid(row["operation_id"]) and isinstance(row["action"], str)
+                repeated = valid and actions[row["operation_id"], row["action"]] > 1
+                result = _dispatch(name, row, identify, same_target_actions, repeated)
+                if valid and row["operation_id"] in conflicting_orders:
+                    result = "fenced", "inconsistent_fulfillment_order", result[2]
             elif name == RECEIPTS:
                 if row["has_request_payload"] and row["has_response_payload"]:
                     result = "historical", "local_mutation_receipt", {}

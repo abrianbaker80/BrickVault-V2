@@ -2,6 +2,8 @@
 
 ## M8 migration rehearsals
 
+- The [operation comparison](docs/verification/m8-offline-migration.md#review-operation-history) flags changes to historical requests, targets and completion evidence. The opening ledger retains known targets and counters when a dispatch record is missing or invalid. No operation is replayed.
+
 - The [snapshot comparison](docs/verification/m8-offline-migration.md#review-costs-across-an-inventory-reload) now flags a lost unit cost, changes to paid amounts and a listing that moves to a different local lot. It keeps both observations separate and checks when a lot was created before accepting a packing deduction.
 
 - [Add Part](docs/verification/m7-workstation.md#check-exact-item-costs) carries per-piece costs to the thousandth through stock movements, shipments, returns, profit and exports. Schema 41 keeps previous receipt allocations intact. A blank cost stays unknown.

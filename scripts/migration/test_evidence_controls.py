@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 from examples import example, history_and_pending, uid
 from history import CACHE, CHANGES, RECOMMENDATIONS
+from opening import opening_plan
 from pending import DETAILS, EVENTS, JOBS
 import snapshot
 
@@ -58,6 +59,102 @@ class EvidenceControlsTests(TestCase):
             first["active_build_units"], second["active_build_units"] = 0, 1
 
         self.reject(snapshot.stock, "stage_stock", swap_build_counts)
+
+    def test_fenced_queue_facts_survive_into_the_opening_plan(self):
+        bundle = example()
+        entry = bundle["sources"]["sync_queue"]
+        update = entry["rows"][0]
+        # A second CREATE sent as an UPDATE belongs with other updates.
+        converted = dict(update, operation="CREATE")
+        missing = dict(update, queue_id=11, inventory_id=82, retry_count=0, has_dispatch_attempt=False,
+                       attempt_operation=None, attempt_inventory_id=None, has_remote_result=False,
+                       has_processed_at=False)
+        invalid = dict(update, queue_id=12, operation="DELETE", retry_count=2, attempt_inventory_id=777)
+        orphan = dict(missing, queue_id=13, inventory_id=None)
+        malformed = dict(update, queue_id=14, retry_count=True, attempt_operation="private value")
+        repeated = dict(missing, queue_id=15, inventory_id=11, status="PENDING")
+        rows = [converted, missing, invalid, orphan, malformed, repeated]
+        entry.update(rows=rows, count=len(rows), checksum=snapshot.digest(rows))
+        plan = opening_plan(snapshot.encode(bundle).encode())
+        facts = {r["original_key"]: r["fact"] for r in plan["sources"] if r["stream"] == "sync_queue"}
+        identify = snapshot.identity(bundle["installation"])
+        self.assertEqual(facts["10"]["disposition"], "historical")
+        self.assertEqual(facts["10"]["queued_action"], "CREATE")
+        self.assertEqual(facts["11"]["target"], identify("inventory_items", 82))
+        self.assertEqual(facts["11"]["same_target_actions"], 1)
+        self.assertEqual(facts["11"]["attempts"], 0)
+        self.assertEqual(facts["12"]["attempt_remote_lot"], "777")
+        self.assertEqual(facts["12"]["attempts"], 2)
+        self.assertEqual(facts["13"]["attempts"], 0)
+        self.assertNotIn("target", facts["13"])
+        self.assertNotIn("same_target_actions", facts["13"])
+        self.assertNotIn("attempts", facts["14"])
+        self.assertNotIn("private value", snapshot.encode(facts))
+        for key in ("10", "12", "15"):
+            self.assertEqual(facts[key]["same_target_actions"], 3)
+        header, = plan["runs"]
+        self.assertFalse(header["publish_allowed"])
+        for key, reasons in (("11", {"missing_wire_intent", "missing_effect_target"}),
+                             ("12", {"invalid_wire_intent", "verify_historical_binding"}),
+                             ("13", {"missing_wire_intent"}), ("14", {"invalid_wire_intent"}),
+                             ("15", {"possible_repeat_dispatch"})):
+            self.assertEqual(facts[key]["disposition"], "fenced")
+            self.assertEqual({r["reason"] for r in header["exceptions"] if r["source"] == facts[key]["source"]},
+                             reasons)
+
+    def test_queue_facts_are_independent_of_the_mapper_and_totals(self):
+        for change in (
+            dict(action="DELETE", queued_action="DELETE"), dict(queued_action="CREATE"),
+            dict(attempts=123), dict(attempts=True), dict(same_target_actions=2),
+            dict(has_remote_result=False), dict(has_dispatch_attempt=1), dict(has_completion_time=False),
+            dict(state="FAILED"), dict(target=uid(500)), dict(attempt_remote_lot="1000"),
+            dict(attempt_remote_lot=999), dict(extra=True),
+        ):
+            with self.subTest(change=change):
+                def corrupt(result):
+                    next(r for r in result["rows"] if r["stream"] == "sync_queue").update(change)
+                self.reject(snapshot.effects, "stage_effects", corrupt)
+
+    def test_acknowledgements_preserve_independent_snapshot_flags(self):
+        name = "inventory_sync_acknowledgements"
+        for local, remote in ((True, True), (True, False), (False, True), (False, False)):
+            bundle = example(interrupted=True)
+            entry = bundle["sources"][name]
+            entry["rows"][0].update(has_local_snapshot=local, has_remote_snapshot=remote)
+            entry["checksum"] = snapshot.digest(entry["rows"])
+            plan = opening_plan(snapshot.encode(bundle).encode())
+            fact = next(r["fact"] for r in plan["sources"] if r["stream"] == name)
+            self.assertIs(fact["has_local_snapshot"], local)
+            self.assertIs(fact["has_remote_snapshot"], remote)
+            self.assertEqual(fact["disposition"], "historical" if local and remote else "fenced")
+            project = snapshot.effects.stage_effects
+
+            def corrupt(tables, identify):
+                result = project(tables, identify)
+                row = next(r for r in result["rows"] if r["stream"] == name)
+                row["has_remote_snapshot"] = int(remote)
+                return result
+
+            with patch.object(snapshot.effects, "stage_effects", corrupt), self.assertRaises(ValueError):
+                snapshot.stage(bundle)
+
+    def test_balanced_counts_cannot_clear_a_queue_fence(self):
+        bundle = example()
+        entry = bundle["sources"]["sync_queue"]
+        entry["rows"][0].update(status="REVIEW_REQUIRED")
+        entry["checksum"] = snapshot.digest(entry["rows"])
+        project = snapshot.effects.stage_effects
+
+        def settle(tables, identify):
+            result = project(tables, identify)
+            row = next(r for r in result["rows"] if r["stream"] == "sync_queue")
+            row.update(disposition="historical", reason="legacy_completion_recorded")
+            result["exceptions"].clear()
+            result["counts"].update(fenced=0, historical=len(result["rows"]))
+            return result
+
+        with patch.object(snapshot.effects, "stage_effects", settle), self.assertRaises(ValueError):
+            snapshot.stage(bundle)
 
     def test_values_and_bindings_by_source(self):
         snapshot.stage(sample())

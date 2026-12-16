@@ -4,6 +4,7 @@ from collections import Counter, defaultdict
 from datetime import datetime
 from decimal import Decimal
 
+from effects import ACKS, QUEUE, STEPS
 from history import CACHE
 from opening import opening_plan
 from snapshot import encode, identity
@@ -37,6 +38,32 @@ def _changes(before, after):
                             removed=len(old.keys() - new.keys()),
                             changed=sum(encode(old[k]) != encode(new[k]) for k in shared))
     return result
+
+
+def _operation_evidence_changes(before, after, identify):
+    # Compare only evidence on the retained record. Adding another request can
+    # change same_target_actions and the disposition of an unchanged sibling.
+    dispatch = ("action", "target", "state", "attempts", "has_remote_result", "has_completion_time")
+    fields = {
+        QUEUE: ("queued_action", "has_dispatch_attempt", "attempt_remote_lot", *dispatch),
+        STEPS: ("operation", *dispatch),
+        ACKS: ("queue", "target", "origin", "has_local_snapshot", "has_remote_snapshot"),
+    }
+
+    def observation(fact, names):
+        result = {name: fact.get(name) for name in names}
+        if result.get("attempt_remote_lot") is not None:
+            result["attempt_remote_lot"] = identify(CACHE, int(result["attempt_remote_lot"]))
+        return result
+
+    changes = []
+    for stream, names in fields.items():
+        for key in sorted(before[stream].keys() & after[stream].keys()):
+            old, new = (observation(side[stream][key], names) for side in (before, after))
+            changed = [name for name in names if old[name] != new[name]]
+            if changed:
+                changes.append(dict(stream=stream, source=key, changed_fields=changed, before=old, after=new))
+    return changes
 
 
 def _lot_evidence(lot):
@@ -204,7 +231,11 @@ def compare_snapshots(earlier, later, *, earlier_options=None, later_options=Non
     changed = _rebindings(before, after)
     issues = Counter()
     old_lots, new_lots = before["inventory_items"], after["inventory_items"]
-    bindings, uncertain = _listing_bindings(old_lots, new_lots, identity(left["installation"]))
+    identify = identity(left["installation"])
+    operations = _operation_evidence_changes(before, after, identify)
+    for row in operations:
+        issues["changed_" + row["stream"]] += 1
+    bindings, uncertain = _listing_bindings(old_lots, new_lots, identify)
     if bindings:
         issues["changed_listing_bindings"] = len(bindings)
     evidence = _lot_evidence_changes(old_lots, new_lots, changed["inventory_items"])
@@ -236,4 +267,4 @@ def compare_snapshots(earlier, later, *, earlier_options=None, later_options=Non
     return dict(mode="net_stock_comparison", publish_allowed=False, promotion_allowed=False,
                 inputs=[h["input_sha256"] for h in headers], streams=streams,
                 lots=stock, placements=bins, lot_evidence_changes=evidence,
-                listing_binding_changes=bindings, review=dict(issues))
+                listing_binding_changes=bindings, operation_evidence_changes=operations, review=dict(issues))

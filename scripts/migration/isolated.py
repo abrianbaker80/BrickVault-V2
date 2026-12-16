@@ -30,7 +30,7 @@ EVIDENCE = {
 }
 
 
-def _column(field):
+def _column(name, field):
     if field in DECIMALS:
         return field + "::text"
     if field == "attempt_operation":
@@ -40,6 +40,13 @@ def _column(field):
                 "THEN (dispatch_attempt->>'inventory_id')::numeric END")
     if field in EVIDENCE:
         column = EVIDENCE[field]
+        # A scalar false, JSON string or array cannot support a recorded
+        # completion. V1 also used the literal true for inventory deletions.
+        if field in ("has_remote_result", "has_local_snapshot", "has_remote_snapshot"):
+            valid = f"jsonb_typeof({column}) = 'object' AND {column} <> '{{}}'::jsonb"
+            if name == "sync_queue" and field == "has_remote_result":
+                valid += " OR (operation = 'DELETE' AND remote_result = 'true'::jsonb)"
+            return f"({valid}) IS TRUE"
         present = column + " IS NOT NULL"
         if not column.endswith("_at") and column != "dispatch_attempt":
             present += " AND " + column + " NOT IN ('null'::jsonb,'{}'::jsonb,'[]'::jsonb)"
@@ -50,7 +57,7 @@ def _column(field):
 def _project(read, name):
     require(name in FIELDS and name not in CLIENTS)
     fields = FIELDS[name]
-    columns = ",".join(_column(key) + " AS " + key for key in fields)
+    columns = ",".join(_column(name, key) + " AS " + key for key in fields)
     query = f"SELECT row_to_json(item) FROM (SELECT {columns} FROM public.{name} ORDER BY {fields[0]}) item;"
     return [decode(line) for line in read(query).split("\n") if line]
 

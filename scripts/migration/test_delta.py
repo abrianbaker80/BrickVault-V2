@@ -46,6 +46,85 @@ class DeltaTests(TestCase):
         self.assertNotIn("Fiction-1", encode(result))
         self.assertNotIn(uid(100), encode(result))
 
+    def test_changed_completed_action_needs_review_even_with_the_same_local_and_remote_lot(self):
+        earlier, later = example(), delta_example()
+        identify = identity(earlier["installation"])
+        later["sources"]["sync_queue"]["rows"][0].update(operation="DELETE", attempt_operation="DELETE")
+        result = compare_snapshots(raw(earlier), raw(updated(later, "sync_queue")))
+        self.assertEqual(result["review"], {"changed_sync_queue": 1})
+        change, = result["operation_evidence_changes"]
+        self.assertEqual(change["source"], identify("sync_queue", 10))
+        self.assertEqual(change["changed_fields"], ["queued_action", "action"])
+        self.assertEqual((change["before"]["action"], change["after"]["action"]), ("UPDATE", "DELETE"))
+        for side in ("before", "after"):
+            self.assertEqual(change[side]["attempt_remote_lot"], identify(CACHE, 999))
+            self.assertEqual(change[side]["target"], identify("inventory_items", 11))
+        self.assertFalse(result["publish_allowed"] or result["promotion_allowed"])
+
+    def test_operation_review_preserves_retargeting_and_lost_completion_evidence(self):
+        later = delta_example()
+        later["sources"]["sync_queue"]["rows"][0].update(
+            inventory_id=12, attempt_inventory_id=1012, status="PENDING", retry_count=0,
+            has_remote_result=False, has_processed_at=False)
+        result = compare_snapshots(raw(example()), raw(updated(later, "sync_queue")))
+        self.assertEqual(result["review"]["changed_sync_queue"], 1)
+        change, = result["operation_evidence_changes"]
+        self.assertCountEqual(change["changed_fields"], [
+            "target", "attempt_remote_lot", "state", "attempts", "has_remote_result", "has_completion_time"])
+        self.assertEqual(change["before"]["state"], "COMPLETED")
+        self.assertIs(change["after"]["has_remote_result"], False)
+        self.assertEqual(change["after"]["attempts"], 0)
+
+    def test_unchanged_queue_entry_does_not_inherit_a_siblings_change(self):
+        later = delta_example()
+        rows = later["sources"]["sync_queue"]["rows"]
+        rows.append(dict(rows[0], queue_id=12))
+        result = compare_snapshots(raw(example()), raw(updated(later, "sync_queue")))
+        self.assertEqual(result["streams"]["sync_queue"], dict(retained=1, changed=1, added=1, removed=0))
+        self.assertEqual(result["operation_evidence_changes"], [])
+        self.assertEqual(result["review"], {})
+
+    def test_malformed_fulfillment_reference_keeps_the_other_step_evidence(self):
+        steps = "order_fulfillment_steps"
+        for invalid in (dict(operation_id=None), dict(action=None)):
+            with self.subTest(invalid=invalid):
+                earlier, later = example(interrupted=True), example(interrupted=True)
+                later.update(snapshot=uid(104), captured_at="2026-01-04T10:00:00Z", database_sha256=digest("later"))
+                earlier["sources"][steps]["rows"][0].update(invalid)
+                step = later["sources"][steps]["rows"][0]
+                step.update(order_id=15, action="SHIP_STATUS", attempts=2, state="COMPLETED",
+                            has_completed_at=True, has_remote_result=True)
+                step.update(invalid)
+                report = compare_snapshots(raw(updated(earlier, steps)), raw(updated(later, steps)))
+                change, = report["operation_evidence_changes"]
+                self.assertEqual(report["review"]["changed_" + steps], 1)
+                self.assertEqual(report["streams"][steps]["changed"], 1)
+                fields = ["target", "state", "attempts", "has_remote_result", "has_completion_time"]
+                if "operation_id" in invalid:
+                    fields.append("action")
+                    self.assertIsNone(change["after"]["operation"])
+                else:
+                    self.assertEqual(change["after"]["action"], "unknown")
+                    self.assertIsNotNone(change["after"]["operation"])
+                self.assertCountEqual(change["changed_fields"], fields)
+                self.assertFalse(report["publish_allowed"] or report["promotion_allowed"])
+
+    def test_step_and_acknowledgement_review_keeps_distinct_identities_and_absent_evidence(self):
+        earlier, later = example(interrupted=True), example(interrupted=True)
+        later.update(snapshot=uid(104), captured_at="2026-01-04T10:00:00Z", database_sha256=digest("later"))
+        steps, acks = "order_fulfillment_steps", "inventory_sync_acknowledgements"
+        later["sources"][steps]["rows"][0].update(operation_id=uid(9), action="SHIP_STATUS")
+        later["sources"][acks]["rows"][0].update(source="reconciliation", has_remote_snapshot=False)
+        result = compare_snapshots(raw(earlier), raw(updated(later, steps, acks)))
+        for stream in (steps, acks):
+            self.assertEqual(result["review"]["changed_" + stream], 1)
+        step, ack = result["operation_evidence_changes"]
+        self.assertEqual(step["changed_fields"], ["operation", "action"])
+        self.assertEqual(ack["changed_fields"], ["origin", "has_remote_snapshot"])
+        self.assertTrue(ack["before"]["has_remote_snapshot"])
+        self.assertFalse(ack["after"]["has_remote_snapshot"])
+        self.assertNotIn(uid(9), encode(result))
+
     def test_unit_cost_and_paid_evidence_are_compared_separately_from_stock(self):
         original = example()
         key = identity(original["installation"])("inventory_items", 11)

@@ -8,7 +8,7 @@ from client_example import client_example
 from database_audit import audit
 from examples import history_and_pending, uid
 from exposure import exposure_report
-from isolated import DECIMALS, EVIDENCE, capture
+from isolated import DECIMALS, EVIDENCE, _column, capture
 from schema_reference import SchemaReference, build_reference
 from purchase_example import purchase_example
 from purchases import purchase_report
@@ -259,9 +259,26 @@ def _reject_shared_drift(sql, db, options):
     print("Independent schema reference rejected identical drift on both copies before row projection.")
 
 
+def _verify_result_shapes(read):
+    # Test the projection against PostgreSQL JSON semantics, including SQL
+    # NULL and a JSON string containing the word true.
+    for name, field in (("sync_queue", "has_remote_result"), ("order_fulfillment_steps", "has_remote_result"),
+                        ("inventory_sync_acknowledgements", "has_local_snapshot"),
+                        ("inventory_sync_acknowledgements", "has_remote_snapshot")):
+        flags = read(f"""
+            SELECT json_agg({_column(name, field)} ORDER BY idx)
+            FROM (VALUES (1,'DELETE',NULL::jsonb), (2,'DELETE','null'), (3,'DELETE','false'),
+                         (4,'DELETE','"true"'), (5,'DELETE','[true]'), (6,'DELETE','{{}}'),
+                         (7,'UPDATE','true'), (8,'DELETE','true'), (9,'DELETE','{{"already_missing":true}}'))
+              AS samples(idx, operation, {EVIDENCE[field]});
+        """)
+        require(encode(decode(flags.encode())) == encode([False] * 7 + [name == "sync_queue", True]))
+
+
 def verify_projection(sql):
     fixture, db, manifest, reviewed, schema = restored_example(sql)
     read = observer(sql, db)
+    _verify_result_shapes(read)
     reference = rehearse(encode(fixture).encode())["logical"]
     installation = fixture["installation"]
     header = dict(installation=installation, snapshot=identity(installation)("snapshot", manifest["backup_id"]),
