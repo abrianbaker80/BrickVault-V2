@@ -2,6 +2,8 @@
 
 ## M8 migration rehearsals
 
+- The [larger opening rehearsal](docs/verification/m8-offline-migration.md#check-larger-fictional-openings) checks 2,000 fictional lots and 100 orders. It detects a misplaced piece even when the overall count, bin balance and recorded cost still agree.
+
 - [Shipment recovery](docs/verification/m8-offline-migration.md#check-custody-and-cost-before-a-recovery-deduction) checks the shipped balance against the parcel and receipt, keeps thousandth costs through rollback and rejects orders outside the recovery window.
 
 - The [archived rate review](docs/verification/m8-offline-migration.md#compare-archived-listing-rates) compares earlier part costs with saved listing rates. It highlights empty listings, conflicting values and missing evidence while keeping unresolved costs unknown.

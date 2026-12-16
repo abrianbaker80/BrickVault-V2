@@ -159,6 +159,16 @@ The ordinary example keeps the three pieces at 1.2320 each as a possible weighte
 
 This is a reconciliation ledger only. Applying approved openings to operational inventory and financial workflows, establishing price and cost currency, resolving packed custody and authorizing any publisher require further evidence.
 
+### Check larger fictional openings
+
+The [volume exercise](../../scripts/migration/verify_volume.py) runs inside `verify_ledger.py`. It creates 2,000 fictional part lots spread across 200 bins, one historical update per lot and a starting balance of 32,000 pieces. Every fifth lot has unknown cost. The other lots have a recorded unit cost of 0.0010 with no confirmed cost currency.
+
+1. Compare the opening with a later capture containing 100 two-piece orders. Forty shipments account for 80 units already deducted at packing. The other 60 orders reserve 120 pieces that remain on hand. Both the lot and placement totals must be 31,920. Of these, 6,384 pieces have unknown cost.
+2. Seal the earlier opening. Reject an attempt to replace it with the later observation. Translate the later capture twice and require identical plans. Apply each to an independent database, retry each import and compare the stored rows to the [independent SQL expectations](../../scripts/migration/volume_controls.py). Check each source key, lot, placement, listing, purchase amount, order line, allocation and claim. A missing purchase price stays null.
+3. In a separate example, take one piece from lot 1401 and add one to lot 1601 in the same bin. Update both placement records as well. The quantity, cost and bin totals still balance. Require a shortage and an excess on distinct lot and placement keys. The opening faithfully preserves the disputed records. The independent database check must reject them against the expected per-lot counts.
+
+Use the recorded timings to compare the same fictional workload. Translation and comparison exclude database setup. The database timings include application, replay and checks. The exercise measures offline ledger work only. It cannot establish the duration of a production freeze or qualify a live cutover.
+
 ## Follow two snapshots into V2
 
 The ledger check above also runs the [paired rehearsal](../../scripts/migration/verify_pair.py). Two fictional PostgreSQL databases share a schema and an installation. Capture both through isolated read-only sessions with independent manifests, matching workstation evidence and the same two pending commands. Reject swapped workstation evidence. Compare the inputs, then open each in a separate V2 database. Check the sealed rows after commit and retry both imports. Attempting to replace the first ledger with the second must fail and leave the first intact.
