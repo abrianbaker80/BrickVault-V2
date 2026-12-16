@@ -166,7 +166,9 @@ def amend(instance, client, inventory, orders, order_port, bindings, ordered_at,
 def exercise(instance, inventory, inventory_port, orders, order_port):
     client = signed_in(Browser, instance)
     initial = sweep(instance, client, inventory, inventory_port)
-    bindings = seed_bindings(client, initial)
+    # JSON number 0.4 minor units is USD 0.004 for four sets. A cent-rounded
+    # receipt would lose the entire cost before the outage even starts.
+    bindings = seed_bindings(client, initial, sold_cost_minor=0.4)
     check_observed(comparison(client, initial, bindings, current=True))
     full_read(instance, inventory, inventory_port, client, bindings)
     empty = discover(instance, client, order_port)

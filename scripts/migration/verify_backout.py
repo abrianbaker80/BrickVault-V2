@@ -1,10 +1,12 @@
 """Exercise both return paths against the stopped, installed fictional lab only."""
 
 from datetime import datetime, timezone
+from decimal import Decimal
 from time import monotonic
 
 from backout_market import LATER_ORDER, observe, sale
 from backout_projection import exercise_target, seed_rows
+from backout_shipment import decimal_text, verify_shipment
 from effect_boundary import assess, capture, check_shipment
 from fixture_archive import restore_seed
 from instance import PG_BIN
@@ -20,12 +22,10 @@ from verify_set_lot_readback import SOLD
 
 def shipment_proof(client, binding, tracking):
     """Retain confirmed custody, command receipts and the entire dispatch history."""
-    state = client.call(CUSTODY)
+    state = client.call(CUSTODY, parse_float=Decimal)
     require((state["orderId"], state["orderRevision"], state["providerStatus"]) ==
             (str(READBACK_ORDER), 3, "SHIPPED"))
-    require(state["current"] and not state["sources"] and not state["amendments"] and not state["restockReviews"])
-    handoff, pack, pick = state["events"]
-    require([event["action"] for event in state["events"]] == ["handoff", "pack", "pick"])
+    handoff, _, _ = state["events"]
     receipts = []
     for event in state["events"]:
         receipt = client.call("fulfillment/commands/" + event["commandId"])
@@ -36,38 +36,36 @@ def shipment_proof(client, binding, tracking):
     parcel, = state["parcels"]
     source, = binding["offer"]["backing"]
     cost, = state["costs"]
-    require(pick["inventoryId"] == pack["inventoryId"] == SOLD)
-    require(cost["eventId"] == handoff["id"] == parcel["handoffEventId"] and cost["pickId"] == pick["id"])
-    require(cost["parcelId"] == parcel["id"] == pack["parcelId"] == handoff["parcelId"])
-    require(cost["positionId"] == pick["positionId"] == pack["positionId"])
-    require(all(cost[key] == source[key] for key in ("positionId", "deliveryId", "purchaseId")))
-    require(source["locationCode"] == "READBACK-" + SOLD and source["quantity"] == 4)
-    require(cost["quantity"] == parcel["packedQuantity"] == 2)
-    require(cost["currency"] == "USD" and cost["itemCostMinor"] == 625)
     layer = check_receipt_layer(client, source["deliveryId"], handed_off=True)
     require(layer["complete"] and layer["receivedQuantity"] == source["quantity"])
     require(layer["currency"] == cost["currency"] and layer["deliveryId"] == cost["deliveryId"])
     require(layer["purchaseId"] == cost["purchaseId"])
-    require(cost["itemCostMinor"] + layer["remainingItemCostMinor"] == layer["itemCostMinor"] == 1250)
+    require(cost["itemCostMinor"] + layer["remainingItemCostMinor"] == layer["itemCostMinor"] == Decimal("0.4"))
     position, = layer["positions"]
     require(position["layer"]["placementId"] == source["positionId"])
     require(position["location"]["id"] == source["locationId"] and position["location"]["code"] == source["locationCode"])
-    basis = {key: layer[key] for key in ("receiptCommandId", "receiptCorrelationId", "purchaseRevision",
+    basis = {key: layer[key] for key in ("receiptCommandId", "receiptCorrelationId", "purchaseRevision", "purchaseId", "deliveryId",
                                          "itemCostMinor", "currency",
                                          "remainingItemCostMinor", "receivedQuantity", "currentOnHandQuantity")}
-    documents = client.call(ROOT + "shipping")["documents"]
+    # The archive uses exact decimal strings. No other numeric field is
+    # implicitly converted or allowed through the strict snapshot decoder.
+    for record, field in ((cost, "itemCostMinor"), (basis, "itemCostMinor"), (basis, "remainingItemCostMinor")):
+        record[field] = decimal_text(record[field])
+    documents = client.call(ROOT + "shipping", parse_float=Decimal)["documents"]
     require(sorted(doc["format"] for doc in documents if not doc["postageId"]) == ["A4", "Letter"])
     label, = [doc for doc in documents if doc["postageId"]]
     require(label["parcelId"] == parcel["id"] and label["trackingNumber"] == tracking)
-    require(label["currency"] == "USD" and label["actualCost"] == 4.875)
-    label["actualCost"] = str(label["actualCost"])
+    require(label["currency"] == "USD" and label["actualCost"] == Decimal("4.875"))
+    label["actualCost"] = decimal_text(label["actualCost"])
     dispatch = client.call(ROOT + "dispatch")
     require(sorted(step["kind"] for step in dispatch["steps"]) == ["drive-thru", "status", "tracking"])
     require(all(step["state"] == "confirmed" and step["handoffId"] == handoff["id"]
                 and step["parcelId"] == parcel["id"] and step["trackingNumber"] == tracking
                 for step in dispatch["steps"]))
-    return dict(custody=state, receipts=receipts, source=source, basis=basis,
-                postage=label, slips=[doc for doc in documents if not doc["postageId"]], dispatch=dispatch)
+    proof = dict(custody=state, receipts=receipts, source=source, basis=basis, set_contents=binding["setContents"],
+                 postage=label, slips=[doc for doc in documents if not doc["postageId"]], dispatch=dispatch)
+    verify_shipment(proof)
+    return proof
 
 
 def _later_sale(inventory):

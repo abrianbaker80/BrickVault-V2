@@ -23,7 +23,7 @@ SOLD = str(READBACK_SOLD_LOT)
 MISSING = str(READBACK_MISSING_LOT)
 
 
-def seed_bindings(client, sweep):
+def seed_bindings(client, sweep, *, sold_cost_minor=None):
     catalog = write(client, "catalog", 0, itemType="set", itemNumber=READBACK_SET, variant=None,
                     name=READBACK_NAME, colorState="not-applicable", colorId=None, condition="used",
                     completeness="complete", source="Readback qualification", license="operator-owned",
@@ -36,9 +36,12 @@ def seed_bindings(client, sweep):
         location = write(client, "locations", 0, code=code, name="Fictional set shelf")["entityId"]
         purchase = write(client, "receiving/purchases", 0, reference="RECEIPT-" + code, source="Fictional supplier",
                          currency="USD", orderedQuantity=lot.quantity, pendingChargeMinor=None)["entityId"]
+        cost = dict(itemCostMinor=1250)
+        if inventory_id == SOLD and sold_cost_minor is not None:
+            cost = dict(itemCostMinor=sold_cost_minor, amountScaleVersion=2)
         delivery = write(client, "receiving/deliveries", 1, purchaseId=purchase, catalogId=catalog,
-                         quantity=lot.quantity, reference="Inspected sets " + inventory_id, itemCostMinor=1250,
-                         setContents=contents)["entityId"]
+                         quantity=lot.quantity, reference="Inspected sets " + inventory_id,
+                         setContents=contents, **cost)["entityId"]
         position = write(client, "receiving/putaway", 2, purchaseId=purchase, deliveryId=delivery, catalogId=catalog,
                          locationId=location, confirmedLocationCode=code, quantity=lot.quantity,
                          setContents=contents)["entityId"]

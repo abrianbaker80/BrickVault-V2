@@ -126,7 +126,8 @@ class Browser:
             verification_transport(s),
         )
 
-    def call(self, path, method="GET", data=None, headers=None, expected=200, *, price_scale=True, receipt_precision=True):
+    def call(self, path, method="GET", data=None, headers=None, expected=200, *,
+             price_scale=True, receipt_precision=True, parse_float=None):
         h = {"Accept": "application/json"}
         if method != "GET":
             h["Origin"] = self.s.origin
@@ -157,7 +158,7 @@ class Browser:
             )
             body = reply.read()
             return (
-                json.loads(body)
+                json.loads(body, parse_float=parse_float)
                 if body and reply.headers.get_content_type() == "application/json"
                 else None
             )

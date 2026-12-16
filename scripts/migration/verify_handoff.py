@@ -1,5 +1,6 @@
 """Reconcile a local handoff after the workstation loses its command receipt."""
 
+from decimal import Decimal
 from time import monotonic
 from uuid import uuid4
 
@@ -26,10 +27,11 @@ EVIDENCE = (
 
 def check_receipt_layer(reader, delivery, *, handed_off):
     layer = reader.call(f"inventory/receipt-lots/{delivery}?buyerDemand=true&quarantine=true&partOuts=true&recoveries=true",
-                        headers={**CAPABILITIES, "X-BrickVault-Fulfillment-Stock": "1"})
+                        headers={**CAPABILITIES, "X-BrickVault-Fulfillment-Stock": "1"}, parse_float=Decimal)
     custody = layer["fulfillment"]
+    assert layer["itemCostMinor"] == Decimal("0.4") and layer["currency"] == "USD"
     assert (layer["currentOnHandQuantity"], layer["remainingItemCostMinor"], custody["buyerCustodyQuantity"],
-            custody["netShippedQuantity"]) == ((2, 625, 0, 2) if handed_off else (4, 1250, 2, 0))
+            custody["netShippedQuantity"]) == ((2, Decimal("0.2"), 0, 2) if handed_off else (4, Decimal("0.4"), 2, 0))
     return layer
 
 
@@ -73,7 +75,7 @@ def handoff(instance, client, inventory, inventory_port, bindings, reserved_back
     start(instance)
     reader = signed_in(Browser, instance)
     receipt = reader.call("fulfillment/commands/" + request["commandId"])
-    saved = reader.call(CUSTODY)
+    saved = reader.call(CUSTODY, parse_float=Decimal)
     assert [event["action"] for event in saved["events"]] == ["handoff", "pack", "pick"]
     event = saved["events"][0]
     shipped, = saved["parcels"]
@@ -82,7 +84,7 @@ def handoff(instance, client, inventory, inventory_port, bindings, reserved_back
     assert not saved["sources"] and not saved["amendments"]
     cost, = saved["costs"]
     assert (cost["eventId"], cost["pickId"], cost["deliveryId"], cost["currency"], cost["quantity"],
-            cost["itemCostMinor"]) == (event["id"], pick["entityId"], backing["deliveryId"], "USD", 2, 625)
+            cost["itemCostMinor"]) == (event["id"], pick["entityId"], backing["deliveryId"], "USD", 2, Decimal("0.2"))
     check_receipt_layer(reader, backing["deliveryId"], handed_off=True)
     dispatch = reader.call(ROOT + "dispatch")
     assert not dispatch["events"]
@@ -100,5 +102,5 @@ def handoff(instance, client, inventory, inventory_port, bindings, reserved_back
     full_read(instance, inventory, inventory_port, reader, bindings, sold=2)
     assert row_signatures(instance, instance.database, EVIDENCE) == reconciled
     print(f"Local handoff reconciled after restart in {monotonic() - started:.2f}s. "
-          "Two shipped, two on hand, one cost posting. Three unsent steps retained.", flush=True)
+          "Two shipped at USD 0.002 total, USD 0.002 remains. Three unsent steps retained.", flush=True)
     return reader, tracking

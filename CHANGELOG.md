@@ -2,6 +2,8 @@
 
 ## M8 migration rehearsals
 
+- [Shipment recovery](docs/verification/m8-offline-migration.md#check-custody-and-cost-before-a-recovery-deduction) checks the shipped balance against the parcel and receipt, keeps thousandth costs through rollback and rejects orders outside the recovery window.
+
 - The [archived rate review](docs/verification/m8-offline-migration.md#compare-archived-listing-rates) compares earlier part costs with saved listing rates. It highlights empty listings, conflicting values and missing evidence while keeping unresolved costs unknown.
 
 - The [operation comparison](docs/verification/m8-offline-migration.md#review-operation-history) flags changes to historical requests, targets and completion evidence. The opening ledger retains known targets and counters when a dispatch record is missing or invalid. No operation is replayed.

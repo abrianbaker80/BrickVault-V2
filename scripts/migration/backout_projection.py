@@ -5,6 +5,8 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 import backout_target
+from backout_market import LATER_ORDER
+from backout_shipment import verify_shipment
 from controls import source_controls
 from delta import compare_snapshots
 from examples import example, uid
@@ -12,7 +14,7 @@ from inventory_simulator import READBACK_LOTS, READBACK_SET, READBACK_SOLD_LOT
 from opening import opening_plan, receipt
 from order_simulator import READBACK_ORDER
 from snapshot import FIELDS, digest, encode
-from values import require
+from values import integer, require, stamp
 from verify_postgres import expect_rejection
 
 
@@ -34,11 +36,39 @@ def seed_rows():
     return tables
 
 
+def _instant(value):
+    return datetime.fromisoformat(stamp(value, aware=True))
+
+
 def _wall(value):
     # Only the invented legacy fixture uses UTC wall time.
-    instant = datetime.fromisoformat(value)
-    require(instant.utcoffset() is not None)
-    return instant.astimezone(timezone.utc).replace(tzinfo=None).isoformat()
+    return _instant(value).astimezone(timezone.utc).replace(tzinfo=None).isoformat()
+
+
+def _custody_times(proof, ordered):
+    handoff, pack, pick = (_instant(event["recordedAt"]) for event in proof["custody"]["events"])
+    require(ordered <= pick <= pack <= handoff)
+    return handoff
+
+
+def _verify_window(market, proof, start, finish, frozen_at):
+    # The first buyer predates the frozen capture. Only the preserve branch
+    # has a later buyer. The order list need not be chronological.
+    orders = {sale["order"]["order_id"]: sale["order"] for sale in market["orders"]}
+    expected = {READBACK_ORDER} if proof is None else {READBACK_ORDER, LATER_ORDER}
+    require(orders.keys() == expected and len(orders) == len(market["orders"]))
+    baseline, end = _instant(start), _instant(finish)
+    first = _instant(orders[READBACK_ORDER]["date_ordered"])
+    require(baseline < end and baseline <= first <= end)
+    frozen = _instant(frozen_at) if frozen_at is not None else None
+    if frozen is not None:
+        require(first < frozen <= end)
+    if proof is not None:
+        handoff = _custody_times(proof, first)
+        later = _instant(orders[LATER_ORDER]["date_ordered"])
+        require(handoff < later <= end)
+        if frozen is not None:
+            require(handoff <= frozen < later)
 
 
 def _money(value):
@@ -47,7 +77,22 @@ def _money(value):
     return format(number, ".2f")
 
 
+def _match_shipment(market, proof):
+    verify_shipment(proof)
+    sale, = [entry for entry in market["orders"] if entry["order"]["status"] == "SHIPPED"]
+    order, line = sale["order"], sale["line"]
+    balance, = proof["custody"]["balances"]
+    require(order["order_id"] == READBACK_ORDER and order["sent_drive_thru"] is True)
+    require(order["shipping"]["tracking_no"] == proof["postage"]["trackingNumber"])
+    require(str(line["inventory_id"]) == balance["inventoryId"])
+    require(line["item"]["type"] == "SET" and line["item"]["no"] == balance["itemNumber"])
+    require(integer(line["color_id"], 0) == balance["colorId"] and line["new_or_used"] == balance["condition"])
+    require(integer(line["quantity"]) == balance["quantity"] == integer(order["total_count"]))
+
+
 def project(seed, market, proof):
+    if proof is not None:
+        _match_shipment(market, proof)
     tables = deepcopy(seed)
     history = 0
     lots = {row["bl_inventory_id"]: row for row in tables["inventory_items"]}
@@ -62,15 +107,12 @@ def project(seed, market, proof):
         consumed = 0
         require(remote == READBACK_SOLD_LOT and order["total_count"] == count)
         if order["status"] == "SHIPPED":
-            require(proof is not None and order["order_id"] == READBACK_ORDER and order["sent_drive_thru"] is True)
-            require(order["shipping"]["tracking_no"] == proof["postage"]["trackingNumber"])
-            handoff, pack, pick = proof["custody"]["events"]
-            require(proof["custody"]["orderId"] == str(order["order_id"]))
-            require(count == proof["custody"]["costs"][0]["quantity"])
+            require(proof is not None)
+            handoff, pack, _ = proof["custody"]["events"]
             require(proof["source"]["locationCode"] == next(row["location_code"] for row in tables["locations"]
                     if row["location_id"] == place["location_id"]))
             packed, shipped = _wall(pack["recordedAt"]), _wall(handoff["recordedAt"])
-            require(_wall(order["date_ordered"]) <= _wall(pick["recordedAt"]) <= packed <= shipped)
+            _custody_times(proof, _instant(order["date_ordered"]))
             consumed = count
             lot["quantity"] -= consumed
             place["quantity"] -= consumed
@@ -100,7 +142,10 @@ def _snapshot(tables, when, number):
     return encode(bundle).encode()
 
 
-def verify_rows(before, after, market, proof, start, finish):
+def verify_rows(before, after, market, proof, start, finish, *, frozen_at=None):
+    if proof is not None:
+        _match_shipment(market, proof)
+    _verify_window(market, proof, start, finish, frozen_at)
     shipped = 2 if proof else 0
     # Only quantity can change on the original stock records. In particular,
     # never turn the V2 posting into a made-up legacy purchase or unit cost.
@@ -134,7 +179,7 @@ def verify_rows(before, after, market, proof, start, finish):
         if order["status"] == "SHIPPED":
             handoff, pack, _ = proof["custody"]["events"]
             require(saved["packed_at"] == allocation["consumed_at"] == _wall(pack["recordedAt"]))
-            require(saved["shipped_at"] == _wall(handoff["recordedAt"]) <= _wall(finish))
+            require(saved["shipped_at"] == _wall(handoff["recordedAt"]))
         else:
             require(saved["packed_at"] is saved["shipped_at"] is allocation["consumed_at"] is None)
         require(saved["order_status"] == order["status"].lower() and saved["order_direction"] == "in")
@@ -159,17 +204,22 @@ def exercise_target(sql, market, proof, boundary):
     before, empty = backout_target.read(sql)
     require(before == seed and empty is None)
     recovered = project(before, market, proof)
-    evidence = dict(market=market, shipment=proof, boundary=boundary)
     epoch = datetime(1970, 1, 1, tzinfo=timezone.utc)
-    baseline = epoch + timedelta(microseconds=boundary["baseline_us"])
-    require(baseline <= datetime.fromisoformat(market["orders"][0]["order"]["date_ordered"]))
-    start = baseline.isoformat()
-    verify_rows(before, recovered, market, proof, start, datetime.now(timezone.utc).isoformat())
+    start = (epoch + timedelta(microseconds=integer(boundary["baseline_us"]))).isoformat()
+    frozen = (epoch + timedelta(microseconds=integer(boundary["frozen_us"]))).isoformat()
+    # A delayed replay must never make a future-dated order appear admissible.
+    finish = datetime.now(timezone.utc).isoformat()
+    evidence = dict(market=market, shipment=proof, boundary=boundary, recovered_at=finish)
+    verify_rows(before, recovered, market, proof, start, finish, frozen_at=frozen)
     for _ in range(2):
         backout_target.apply(sql, seed, recovered, evidence)
         rows, saved = backout_target.read(sql)
         require(encode(saved) == encode(evidence) and encode(rows) == encode(recovered))
-        verify_rows(before, rows, market, proof, start, datetime.now(timezone.utc).isoformat())
+        verify_rows(before, rows, saved["market"], saved["shipment"], start, saved["recovered_at"], frozen_at=frozen)
+    if proof is not None:
+        altered = deepcopy(evidence)
+        altered["shipment"]["basis"]["remainingItemCostMinor"] = "0"
+        expect_rejection(lambda: backout_target.apply(sql, seed, recovered, altered))
     expect_rejection(lambda: backout_target.apply(sql, seed, recovered, dict(evidence, market={})))
     expect_rejection(lambda: backout_target.apply(sql, seed, seed, evidence))
     require(backout_target.read(sql) == (rows, saved))
