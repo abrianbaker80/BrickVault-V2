@@ -1,0 +1,97 @@
+"""Aggregate two offline openings for operator review. Never authorize cutover."""
+
+from collections import Counter
+from hashlib import sha256
+
+import effects
+import pending
+from delta import compare_snapshots
+from exposure import exposure_report
+from opening import opening_plan, receipt
+from purchases import purchase_report
+from values import require
+
+
+def _effects(plan, manifest):
+    # Include processing history as well as the dispatch queue and client
+    # journals. An absent optional source gives no count, even of zero.
+    counts = {name: Counter() for name in (*effects.FIELDS, *pending.FIELDS)}
+    for row in plan["sources"]:
+        name = row["stream"]
+        if name in counts:
+            require(row["disposition"] in ("historical", "fenced"))
+            counts[name][row["disposition"]] += 1
+    result = {}
+    for name, by_status in counts.items():
+        if name not in manifest:
+            require(not by_status)
+            result[name] = None
+        else:
+            require(sum(by_status.values()) == manifest[name]["count"])
+            result[name] = dict(historical=by_status["historical"], fenced=by_status["fenced"])
+    return result
+
+
+def _opening(data, options, expected):
+    plan = opening_plan(data, **options)
+    header, = plan["runs"]
+    evidence = header["evidence"]
+    require(header["input_sha256"] == expected)
+    summary = receipt(plan)
+    # A placement surplus on one lot cannot cover a missing bin on another.
+    # Overplaced lots have no defensible split, so keep their whole balance
+    # separate from units that simply have no placement.
+    state = {lot["lot"]: lot["placement_state"] for lot in plan["lots"]}
+    unresolved = Counter()
+    for row in plan["positions"]:
+        if row["placement"] is None:
+            unresolved[state[row["lot"]]] += row["quantity"]
+    stock = dict(summary["controls"], unlocated_units=unresolved["unlocated"],
+                 overplaced_lot_units=unresolved["overplaced"])
+    return dict(input_sha256=expected, plan_sha256=summary["plan_sha256"],
+                captured_at=evidence["captured_at"], format=evidence["format"],
+                stock=stock, source_custody=header["controls"]["custody"], custody=summary["custody"],
+                order_dispositions=dict(Counter(r["disposition"] for r in plan["orders"])),
+                effects=_effects(plan, evidence["manifest"]), fenced_lines=summary["fenced_lines"],
+                exception_counts=summary["exception_counts"])
+
+
+def _listing(data, options, expected):
+    report = exposure_report(data, **options)
+    require(report["input_sha256"] == expected)
+    return dict(report["controls"], unmatched_listings=len(report["unmatched_listings"]),
+                unmatched_claims=len(report["unmatched_claims"]),
+                unresolved_lots=sum(r["remaining"] is None for r in report["lots"]),
+                visibility_verified=False, live_quantity_verified=False)
+
+
+def _side(data, options, expected):
+    # Reconcile the same original bytes through each independent path. Keep
+    # only the controls, never the per-listing, per-order or command evidence.
+    result = _opening(data, options, expected)
+    result["listing"] = _listing(data, options, expected)
+    purchases = purchase_report(data, **options)
+    require(purchases["input_sha256"] == expected and purchases["plan_sha256"] == result["plan_sha256"])
+    result["purchases"] = dict(purchases["controls"], review=purchases["review"],
+                               unexplained_amounts=sum("unexplained_amount" in r["reasons"]
+                                                       for r in purchases["orders"]))
+    return result
+
+
+def reconciliation_report(earlier, later, *, earlier_options=None, later_options=None):
+    """Compare original snapshots under the existing per-capture evidence rules."""
+    require(type(earlier) is bytes and type(later) is bytes)
+    require(all(o is None or isinstance(o, dict) for o in (earlier_options, later_options)))
+    delta = compare_snapshots(earlier, later, earlier_options=earlier_options, later_options=later_options)
+    inputs = [sha256(data).hexdigest() for data in (earlier, later)]
+    require(delta["inputs"] == inputs)
+    changes = {key: delta[key] for key in ("lots", "placements", "streams", "review")}
+    for key in ("lot_evidence_changes", "listing_binding_changes", "operation_evidence_changes"):
+        changes[key] = len(delta[key])
+    return dict(mode="offline_reconciliation", review=True, opening_allowed=False, posting_allowed=False,
+                publish_allowed=False, promotion_allowed=False,
+                outstanding_evidence=["physical_custody", "live_listings_and_orders", "operational_readback",
+                                      "workstation_qualification", "writer_exclusion", "rollback",
+                                      "exception_decisions", "cutover_authorization"],
+                earlier=_side(earlier, earlier_options or {}, inputs[0]),
+                later=_side(later, later_options or {}, inputs[1]), changes=changes)

@@ -2,6 +2,8 @@
 
 ## M8 migration rehearsals
 
+- The [operator reconciliation report](docs/verification/m8-operator-rehearsal.md) compares two fictional snapshots, separates unknown costs from paid amounts, and flags unresolved placements and work. Physical evidence and owner decisions remain separate.
+
 - The [installed order rehearsal](docs/verification/m8-offline-migration.md#resume-a-batch-of-paid-orders) starts from a sealed opening and checks all 60 active orders after a mid-batch restart. The four-set shipment rehearsal now checks the original bins, set contents and listing terms before receiving stock.
 
 - The [larger opening rehearsal](docs/verification/m8-offline-migration.md#check-larger-fictional-openings) checks 2,000 fictional lots and 100 orders. It detects a misplaced piece even when the overall count, bin balance and recorded cost still agree.

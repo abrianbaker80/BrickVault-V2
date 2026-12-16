@@ -1,6 +1,6 @@
 # M8 offline migration rehearsals
 
-[Issue 93](https://github.com/abrianbaker80/BrickVault-V2/issues/93) tracks [MIG01–05](../architecture/FEATURE_MATRIX.md#m8--rehearse-data-migration-shadow-comparison-and-backout). MIG01–04 have partial evidence. Public fixtures and results are fictional. Keep all source-specific findings private. V1 remains the only live publisher. All reports explicitly disable promotion and publication. The ledger command writes only to newly created disposable V2 databases.
+[Issue 93](https://github.com/abrianbaker80/BrickVault-V2/issues/93) tracks [MIG01–05](../architecture/FEATURE_MATRIX.md#m8--rehearse-data-migration-shadow-comparison-and-backout). MIG01–05 have partial evidence. The [operator procedure](m8-operator-rehearsal.md) combines two fictional snapshots in one reconciliation report. Public fixtures and results are fictional. Keep all source-specific findings private. V1 remains the only live publisher. All reports explicitly disable promotion and publication. The ledger command writes only to newly created disposable V2 databases.
 
 ## Reproduce the fictional checks
 
@@ -352,4 +352,4 @@ For the two Flutter preference streams, inventory every workstation, user profil
 
 1. Verify all required workstation and archive coverage, including related configuration, dictionaries, retrieval by key and consistency across database and files. Keep each private rehearsal and its authorization separate from public test evidence.
 2. Complete purchase and price history, offer visibility, operational openings, monetary controls, individual effect evidence and exception ownership. Compare two full snapshot translations against independent source and V2 controls. Neither fictional example qualifies as a restored V1 snapshot.
-3. Repeat timed catch-up at representative volume with translated openings, prove V1 and V2 writer exclusion, and repeat both branches on an isolated V1 restore with fresh orders, physical evidence and uncertain sends under MIG04. Reconcile exposures and prepare the operator runbook under MIG05. Shadow reads, hardware tests, a production window and any live write each retain their own approval boundaries.
+3. Repeat timed catch-up at representative volume with translated openings, prove V1 and V2 writer exclusion, and repeat both branches on an isolated V1 restore with fresh orders, physical evidence and uncertain sends under MIG04. Complete the [operator record](m8-operator-rehearsal.md#record-a-decision) with verified exposure, device results, independent review and owner decisions under MIG05. Shadow reads, hardware tests, a production window and any live write each retain their own approval boundaries.

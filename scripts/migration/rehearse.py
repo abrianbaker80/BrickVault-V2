@@ -18,8 +18,15 @@ def external(path):
     return parent / path.name
 
 
+class RehearsalParser(argparse.ArgumentParser):
+    def error(self, message):
+        # argparse normally uses exit 2 and may repeat a private path. Only
+        # a successfully written report awaiting review may return that code.
+        raise ValueError("invalid rehearsal arguments")
+
+
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = RehearsalParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     sample = commands.add_parser("example")
     cases = sample.add_mutually_exclusive_group()
@@ -29,8 +36,10 @@ def main(argv=None):
     cases.add_argument("--listings", action="store_true")
     cases.add_argument("--purchases", action="store_true")
     compare = commands.add_parser("compare", help="reconcile two fictional snapshots by lot and placement")
-    compare.add_argument("earlier", type=Path)
-    compare.add_argument("later", type=Path)
+    reconcile = commands.add_parser("reconcile", help="prepare an offline operator report from two fictional snapshots")
+    for pair in (compare, reconcile):
+        pair.add_argument("earlier", type=Path)
+        pair.add_argument("later", type=Path)
     run = commands.add_parser("run")
     ledger = commands.add_parser("ledger", help="verify two fresh, disposable V2 ledgers and a retry")
     exposure = commands.add_parser("exposure", help="compare historical listings to orders and bin claims")
@@ -39,9 +48,13 @@ def main(argv=None):
         command.add_argument("source", type=Path)
         command.add_argument("--probe", type=Path)
         command.add_argument("--approved-schema")
-    for command in (sample, run, ledger, compare, exposure, purchases):
+    for command in (sample, run, ledger, compare, reconcile, exposure, purchases):
         command.add_argument("output", type=Path)
-    args = parser.parse_args(argv)
+    try:
+        args = parser.parse_args(argv)
+    except ValueError:
+        print("Invalid rehearsal arguments. Use --help for usage.", file=sys.stderr)
+        return 1
     try:
         target = external(args.output)
         require(not target.exists())
@@ -55,11 +68,13 @@ def main(argv=None):
                 result = delta_example(wrong_bin=args.wrong_bin)
             else:
                 result = example(interrupted=args.interrupted)
-        elif args.command == "compare":
+        elif args.command in ("compare", "reconcile"):
             from delta import compare_snapshots
+            from reconciliation import reconciliation_report
             earlier, later = external(args.earlier), external(args.later)
             require(earlier.is_file() and later.is_file())
-            result = compare_snapshots(earlier.read_bytes(), later.read_bytes())
+            report = reconciliation_report if args.command == "reconcile" else compare_snapshots
+            result = report(earlier.read_bytes(), later.read_bytes())
         else:
             source = external(args.source)
             require(source.is_file())
@@ -79,6 +94,9 @@ def main(argv=None):
         with os.fdopen(os.open(target, os.O_CREAT | os.O_EXCL | os.O_WRONLY |
                                getattr(os, "O_BINARY", 0), 0o600), "wb") as output:
             output.write(data)
+        if args.command == "reconcile":
+            print("Offline report saved. Independent checks required. Opening and publication disabled.")
+            return 2
         if args.command == "purchases":
             if result["review"]:
                 print("Review purchase history and receipt evidence. Posting disabled.")
