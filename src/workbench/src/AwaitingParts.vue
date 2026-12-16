@@ -5,6 +5,7 @@ import type { FigureBoard, FigureRepairCommand } from './figures'
 import { combinedShortages, draftName, effective } from './figureRepair'
 import { summarizePieces, unchecked } from './figureInspection'
 import { money } from './receiving'
+import { minorDifference } from './minorAmounts'
 import { time } from './presentation'
 import { sourceLabel } from './catalogVisuals'
 import FigureThumbnail from './FigureThumbnail.vue'
@@ -110,7 +111,7 @@ watch([() => props.board.bags, () => props.draftKey], () => {
             <p>Output cost · {{ money(bag.completed.itemCostMinor, bag.currency) }}</p>
             <p v-if="bag.completed.deliveryId === bag.deliveryId">Verified at intake</p>
             <p v-else>Transferred from stock · {{ bag.itemCostMinor === null || bag.completed.itemCostMinor === null ? 'Unknown' :
-              money(bag.completed.itemCostMinor - bag.itemCostMinor, bag.currency) }}</p>
+              money(minorDifference(bag.completed.itemCostMinor, bag.itemCostMinor), bag.currency) }}</p>
           </div>
           <div v-for="(piece, index) in bag.inspection" :key="piece.part.id" class="history">
             <strong>{{ effective(piece).itemNumber }} · {{ effective(piece).name }}</strong>

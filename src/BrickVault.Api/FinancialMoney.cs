@@ -10,7 +10,7 @@ internal static class FinancialMoney
         0 => 1m, 3 => 1000m, 4 => 10000m, _ => 100m
     };
 
-    internal static decimal? Receipt(long? minor, string currency) => minor / Unit(currency);
+    internal static decimal? Receipt(decimal? minor, string currency) => minor / Unit(currency);
 
     internal static decimal? Parse(string? amount)
     {

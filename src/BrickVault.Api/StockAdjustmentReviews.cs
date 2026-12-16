@@ -42,7 +42,7 @@ internal sealed class StockAdjustmentReviews(NpgsqlDataSource db)
             WHERE p.id=$1 AND p.location_id=$2
             """, r => (AsOf: r.GetDateTime(0), Location: new LocationRow(r.GetGuid(1), r.GetInt32(2), r.GetString(3), r.GetString(4)),
                 Purchase: r.GetGuid(5), Revision: r.GetInt32(6), Ledger: r.GetInt32(7),
-                Receipt: new AdjustmentReceiptEvidence(r.GetGuid(8), r.GetString(9), r.GetInt32(10), Optional<int>(r, 11),
+                Receipt: new AdjustmentReceiptEvidence(r.GetGuid(8), r.GetString(9), r.GetInt32(10), Optional<decimal>(r, 11),
                     r.GetString(12), r.GetGuid(13), r.GetGuid(14), r.GetInt32(15)),
                 Case: Optional<Guid>(r, 16), Protected: r.GetInt32(17), Backed: r.GetInt32(18), OfferCount: r.GetInt32(19),
                 Quarantined: r.GetInt32(20), HasProtectedBacking: r.GetBoolean(21), Buyer: r.GetInt32(22)),

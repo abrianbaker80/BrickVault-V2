@@ -66,7 +66,9 @@ def run_project(lab, project, port, browser, run_tests, *, include_recovery=Fals
     if project == "add-part":
         from verify_add_part import qualify_add_part
         from verify_add_part_workbench import qualify_add_part_workbench
+        from verify_unit_costs import qualify_unit_costs
         qualify_add_part(lab, port, browser)
+        qualify_unit_costs(lab, port, browser)
         qualify_add_part_workbench(lab, port, browser, run_tests)
         return
     if project == "intake-station":

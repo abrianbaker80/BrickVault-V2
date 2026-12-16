@@ -119,6 +119,8 @@ F01–F06 passed the single-order workflow in an isolated simulator. Authenticat
 | P04 | Mandatory | Accepted | P03,B04 | Report realized order/batch/purchase results separately from estimates and inventory sale valuation. | Trace a shipped order to discount, fees, postage, refund and COGS, segregate seller-collected vs pass-through components, and reconcile totals by currency/date basis. Flag missing fees or cost coverage. |
 | P05 | Mandatory | Accepted | P04,I09 | Export dated CSV for sale offers, detailed batch/location/cost positions and order financials. | Distinct IDs, granularity, currency, missingness and control totals survive export. Recompute each export's totals. One pooled offer still expands into its contributing layers. |
 
+[Exact item costs](../verification/m7-workstation.md#check-exact-item-costs) extends P03–P05 and intake under D22 in M8. Verify that three pieces at 0.001 retain a total of 0.003, a shipment recognizes 0.001 per piece and a return restores that exact amount. Check the corresponding CSV and preserve previous receipt allocations. Release qualification remains open.
+
 P01–P05 passed the signed-in pricing, profitability and export workflows. The private schema-32 release retained historical receipt costs through migration. Independent downloads from Google Drive and OneDrive verified the signed recovery point for that release. [M6 checkpoint](https://github.com/abrianbaker80/BrickVault-V2/issues/88#issuecomment-7603489086)
 
 ## M7 · Qualify required workstation and physical devices

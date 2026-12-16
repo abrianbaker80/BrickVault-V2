@@ -3,6 +3,7 @@ import * as valid from './validators.cjs'
 import { sameLabel } from './binLabels'
 import { validOfferSources } from './pooledOffers'
 import { componentNames, validInvoice } from './purchaseInvoice'
+import { scaledMinor, sumMinor } from './minorAmounts'
 import { validSweep, validSweepLots } from './observationChecks'
 import type { AddPartBody, AddPartReceipt, AddPartSaved } from './addPart'
 
@@ -318,14 +319,15 @@ function verifyRecoveryTotals(row: {lostQuantity:number; allocatedLostItemCostMi
   if (!totals || totals.grossLostQuantity-totals.recoveredQuantity!==row.lostQuantity) throw new ContractFailure()
   const gross=totals.grossAllocatedItemCostMinor, restored=totals.restoredItemCostMinor
   if (row.allocatedLostItemCostMinor===null ? gross!==null || restored!==null :
-      gross===null || restored===null || BigInt(gross)-BigInt(restored)!==BigInt(row.allocatedLostItemCostMinor)) throw new ContractFailure()
+      gross===null || restored===null ||
+      scaledMinor(gross)!==sumMinor([restored, row.allocatedLostItemCostMinor])) throw new ContractFailure()
 }
 function recoveryPath(bin:string,position:string,posting:string) {
   return 'receiving/bins/'+encodeURIComponent(bin)+'/positions/'+encodeURIComponent(position)+'/posted-loss/'+encodeURIComponent(posting)
 }
 function costConserved(original:number|null, restored:number|null, remaining:number|null) {
   return original===null ? restored===null && remaining===null :
-    restored!==null && remaining!==null && original===restored+remaining
+    restored!==null && remaining!==null && scaledMinor(original)===sumMinor([restored, remaining])
 }
 const draftPath = (position: string) => 'inventory/positions/' + encodeURIComponent(position) + '/draft-backing'
 function verifyLimit(limit:number|null) {return limit===null || (Number.isSafeInteger(limit) && limit>0)}
@@ -723,7 +725,8 @@ export const api = {
         (lot.itemCostMinor === null
           ? lot.allocatedLostItemCostMinor !== null || lot.remainingItemCostMinor !== null
           : lot.allocatedLostItemCostMinor === null || lot.remainingItemCostMinor === null ||
-            lot.itemCostMinor !== lot.allocatedLostItemCostMinor + lot.remainingItemCostMinor + (lot.partOut?.consumedItemCostMinor ?? 0) + (lot.fulfillment?.netShippedItemCostMinor ?? 0))))
+            scaledMinor(lot.itemCostMinor) !== sumMinor([lot.allocatedLostItemCostMinor, lot.remainingItemCostMinor,
+              lot.partOut?.consumedItemCostMinor ?? 0, lot.fulfillment?.netShippedItemCostMinor ?? 0]))))
       throw new ContractFailure()
     for (const row of lot.events) {
       const event = row.event
@@ -906,7 +909,8 @@ export const api = {
           new Set(page.physicalResiduals.map(row=>row.lineId)).size!==page.physicalResiduals.length ||
           (page.sourceItemCostMinor===null ? page.residualItemCostMinor!==null || page.outputs.some(row=>row.itemCostMinor!==null) :
             page.residualItemCostMinor===null || (!outputAfter && !page.nextOutputAfter &&
-              page.sourceItemCostMinor!==page.residualItemCostMinor+page.outputs.reduce((total,row)=>total+(row.itemCostMinor ?? 0),0)))))) throw new ContractFailure()
+              scaledMinor(page.sourceItemCostMinor)!==scaledMinor(page.residualItemCostMinor)+
+                sumMinor(page.outputs.map(row=>row.itemCostMinor ?? 0))))))) throw new ContractFailure()
     return page
   },
   async recoveryReview(bin:string,position:string,posting:string,after='',historyAfter='') {
@@ -942,7 +946,8 @@ export const api = {
             (r.restoredItemCostMinor===null)!==(page.restoredItemCostMinor===null)) ||
           (!after && !page.nextAfter && (page.allocations.reduce((sum,r)=>sum+r.saleableQuantity,0)!==page.saleableQuantity ||
             page.allocations.reduce((sum,r)=>sum+r.quarantineQuantity,0)!==page.quarantineQuantity ||
-            (page.restoredItemCostMinor!==null && page.allocations.reduce((sum,r)=>sum+(r.restoredItemCostMinor??0),0)!==page.restoredItemCostMinor)))))) throw new ContractFailure()
+            (page.restoredItemCostMinor!==null &&
+              sumMinor(page.allocations.map(r=>r.restoredItemCostMinor ?? 0))!==scaledMinor(page.restoredItemCostMinor))))))) throw new ContractFailure()
     return page
   },
   async postedLoss(bin: string, position: string, exact: { postingId: string } | { observationId: string } | { commandId: string } | { caseId: string }, after = '', limit = 25, quarantineAfter = '', quarantineLimit = 25) {

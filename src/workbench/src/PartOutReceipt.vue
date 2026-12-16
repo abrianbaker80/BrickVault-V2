@@ -3,6 +3,7 @@ import { nextTick, ref, shallowRef, watch } from 'vue'
 import { api, ContractFailure, explain, type PartOutEvidence } from './api'
 import { partOutLink, quarantineLink } from './countLinks'
 import { itemLabel, receiptCost } from './receiving'
+import { minorDifference } from './minorAmounts'
 import { contentLabel } from './setContents'
 import { time } from './presentation'
 
@@ -44,7 +45,7 @@ watch(()=>[props.asOf,props.connected,requested.value,attempt.value] as const,as
       <template v-if="page">
         <p><strong>{{ itemLabel([page.recordedSourceCatalog],page.recordedSourceCatalog.id) }}</strong><small>{{ page.receipt.deliveryReference }} · {{ page.receipt.deliveryQuantity }} units originally recorded at {{ receiptCost(page.receipt.itemCostMinor,page.receipt.currency,page.sourceItemCostPrecision) }} · Confirmed input bin {{ page.confirmedSourceLocationCode }} · {{ time(page.recordedAt) }}</small></p>
         <dl class="details"><dt>Input units consumed</dt><dd>{{ page.quantity }}</dd><dt>Consumed input cost</dt><dd>{{ receiptCost(page.sourceItemCostMinor,page.receipt.currency,page.sourceItemCostPrecision) }}</dd>
-          <dt>Assigned to outputs</dt><dd>{{ receiptCost(page.sourceItemCostMinor===null || page.residualItemCostMinor===null ? null : page.sourceItemCostMinor-page.residualItemCostMinor,page.receipt.currency,page.sourceItemCostPrecision) }}</dd>
+          <dt>Assigned to outputs</dt><dd>{{ receiptCost(page.sourceItemCostMinor===null || page.residualItemCostMinor===null ? null : minorDifference(page.sourceItemCostMinor,page.residualItemCostMinor),page.receipt.currency,page.sourceItemCostPrecision) }}</dd>
           <dt>Unallocated cost</dt><dd>{{ receiptCost(page.residualItemCostMinor,page.receipt.currency,page.sourceItemCostPrecision) }}</dd></dl>
         <p>{{ page.reason }}</p>
         <section aria-label="Recorded outputs"><h3 ref="outputHeading" tabindex="-1">Recorded outputs</h3>

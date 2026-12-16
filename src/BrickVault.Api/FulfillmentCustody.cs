@@ -63,7 +63,7 @@ internal sealed partial class FulfillmentCustody(NpgsqlDataSource db)
             JOIN brickvault.current_placement_stock p ON p.id=m.position_id JOIN brickvault.purchases b ON b.id=p.purchase_id
             WHERE m.order_id=$1 AND m.basis_slots IS NOT NULL ORDER BY e.revision,m.id
             """,r=>new FulfillmentCost(r.GetGuid(0),r.GetGuid(1),r.GetGuid(2),r.GetGuid(3),r.GetGuid(4),r.GetGuid(5),
-                r.GetString(6),r.GetString(7),r.GetInt32(8),Optional<int>(r,9)),token,id);
+                r.GetString(6),r.GetString(7),r.GetInt32(8),Optional<decimal>(r,9)),token,id);
         var reviews=await Rows(c,tx,"""
             SELECT inventory_id,revision,cause,request_id,observation_id,state,finished_at,remote_scope,observed_quantity,backed_quantity
             FROM brickvault.fulfillment_restock_status WHERE order_id=$1 ORDER BY revision DESC,inventory_id,request_id

@@ -37,7 +37,7 @@ internal sealed record FulfillmentParcel(Guid Id,string Label,string ToteCode,in
 internal sealed record FulfillmentHistory(Guid Id,Guid? CommandId,int Version,int OrderRevision,string Action,string? InventoryId,
     Guid? PositionId,Guid? ParcelId,string? ToteCode,string? Reason,string? Evidence,DateTime RecordedAt,string? ObservedCondition);
 internal sealed record FulfillmentCost(Guid EventId,Guid PickId,Guid PositionId,Guid DeliveryId,Guid PurchaseId,Guid ParcelId,
-    string Action,string Currency,int Quantity,int? ItemCostMinor);
+    string Action,string Currency,int Quantity,decimal? ItemCostMinor);
 internal sealed record FulfillmentAmendment(string InventoryId,int ExcessQuantity);
 internal sealed record FulfillmentRestockReview(string InventoryId,int OrderRevision,string Cause,Guid RequestId,Guid ObservationId,
     string State,DateTime? ObservedAt,string? RemoteScope,int? ObservedQuantity,int BackedQuantity);

@@ -117,11 +117,13 @@ SCHEMA_FACTS[40] = SCHEMA_FACTS[39] + (
     "opening_runs", "opening_sources", "opening_lots", "opening_positions",
     "opening_orders", "opening_lines", "opening_claims", "opening_seals",
 )
+SCHEMA_FACTS[41] = SCHEMA_FACTS[40]
 
 
 # Only the stopped-copy upgrade uses these column introductions to reconstruct
 # the historical row shape. Backups and restores sign every current column.
 ADDED_COLUMNS = {
+    41: {"deliveries": ("item_cost_extra_digits",)},
     38: {
         "deliveries": ("figure_grade", "buyer_note", "private_note"),
         "offers": ("buyer_description",),

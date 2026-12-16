@@ -1,4 +1,4 @@
-"""Choose the conservative backout rehearsal branch for a disposable schema-40 lab.
+"""Choose the conservative backout rehearsal branch for a disposable schema-41 lab.
 
 The caller must quiesce the fixture and independently account for the simulator,
 physical custody and outstanding V1 work. Two snapshots cannot detect unrecorded
@@ -23,7 +23,7 @@ finally:
     sys.path.pop(0)
 
 
-TABLES = SCHEMA_FACTS[40]
+TABLES = SCHEMA_FACTS[41]
 TRANSIENT = ("sessions", "worker_health")
 
 # The post-handoff exercise covers exactly one order with two packing slips,
@@ -96,7 +96,7 @@ def _query():
             'relation_oids',(SELECT json_agg(oid::bigint ORDER BY name) FROM relations),
             'schema_ok',(SELECT array_agg(name ORDER BY name)=ARRAY[{names}]
                                 AND bool_and(relkind='r') FROM relations)
-                        AND (SELECT array_agg(version::int ORDER BY version)=ARRAY(SELECT generate_series(1,40))
+                        AND (SELECT array_agg(version::int ORDER BY version)=ARRAY(SELECT generate_series(1,41))
                              FROM brickvault.schema_version),
             'facts',(SELECT json_object_agg(name,json_build_array(n,signature)) FROM ({signatures}) facts),
             'purchases',coalesce((SELECT json_object_agg(p.id,json_build_array(p.revision,
@@ -152,7 +152,7 @@ def _valid(data):
             and isinstance(data["bin_revisions"], list)
             and len(data["bin_revisions"]) == facts["fulfillment_bin_revisions"][0]
             and type(data["captured_us"]) is int and data["captured_us"] > 0 and _hash(data["lineage"])
-            and data["schema_ok"] is True and facts["schema_version"][0] == 40
+            and data["schema_ok"] is True and facts["schema_version"][0] == 41
             and all(type(count) is int and count >= 0 for count in gates.values()))
 
 

@@ -8,7 +8,7 @@ from snapshot import encode
 
 
 def sample(timestamp):
-    counts = {"schema_version": 40, "fulfillment_bin_revisions": 0, "purchases": 2}
+    counts = {"schema_version": 41, "fulfillment_bin_revisions": 0, "purchases": 2}
     return {"captured_us": timestamp, "schema_ok": True, "lineage": "a" * 64,
             "purchases": {"sold": [4, "d" * 64], "other": [4, "e" * 64]}, "bin_revisions": [],
             "facts": {name: [counts.get(name, 1), "b" * 64] for name in TABLES},
@@ -97,7 +97,7 @@ class EffectBoundaryTests(TestCase):
                 lambda data: data.update(schema_ok=False),
                 lambda data: data["facts"].pop("fulfillment_events"),
                 lambda data: data["facts"].update(new_table=[0, "d" * 64]),
-                lambda data: data["facts"].update(schema_version=[39, "e" * 64]),
+                lambda data: data["facts"].update(schema_version=[40, "e" * 64]),
                 lambda data: data["facts"].update(offers=[1, "bad"]),
                 lambda data: data["gates"].pop("pending_writes"),
                 lambda data: data["gates"].update(write_calls=False)):

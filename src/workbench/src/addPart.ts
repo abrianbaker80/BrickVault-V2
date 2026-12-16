@@ -1,6 +1,7 @@
 import type { components } from './schema'
 import { read, addPartPath, checkedAddPart, type Catalog, type CatalogInput, type Location, type Purchase } from './api'
 import { fractionDigits, legacyPriceCompatible } from './receiving'
+import { receiptTotal } from './minorAmounts'
 import { contentKey, type Contents } from './setContents'
 import * as valid from './validators.cjs'
 
@@ -33,20 +34,9 @@ export function matchingOfferPrices(purchases: Purchase[], item: Catalog, curren
   return Array.from(prices, ([minor, units]) => ({ minor, units })).sort((a, b) => b.units - a.units || a.minor - b.minor)
 }
 
-export const unitCostSyntax = /^\d{1,10}(?:\.\d{1,10})?$/
+export { unitCostSyntax } from './minorAmounts'
 export function exactReceiptCost(text: string, quantity: number, currency: string): number | null {
-  const entered = text.trim()
-  if (!entered) return null
-  if (!unitCostSyntax.test(entered)) throw new Error('Enter a nonnegative cost per piece or leave it unknown.')
-  const [whole, fraction = ''] = entered.split('.')
-  const pieces = BigInt(quantity)
-  const denominator = 10n ** BigInt(fraction.length)
-  const numerator = BigInt(whole + fraction) * pieces * 10n ** BigInt(fractionDigits(currency))
-  if (numerator % denominator !== 0n)
-    throw new Error('The exact receipt total cannot be represented in ' + currency + ' minor units. Adjust the cost or quantity.')
-  const result = numerator / denominator
-  if (result > 100000000n) throw new Error('Total item cost exceeds the allowed range.')
-  return Number(result)
+  return receiptTotal(text, quantity, fractionDigits(currency))
 }
 
 const scope = (workspaceId: string) => ({ headers: { 'X-Workspace-Id': workspaceId } })

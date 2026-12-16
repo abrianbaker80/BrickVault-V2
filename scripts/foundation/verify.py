@@ -515,6 +515,15 @@ def migration_test(s):
             and s.sql("SELECT to_regclass('brickvault.opening_runs') IS NULL", db) == "t"
             and s.sql(inspect, db) == expected, "Interrupted opening ledger upgrade changed the prior database.")
     s.sql("DROP TABLE brickvault.opening_seals", db, "bv_migrator")
+    s.migrate(db, to=40)
+    s.sql("CREATE FUNCTION brickvault.item_cost_extra_digits(text) RETURNS integer LANGUAGE sql AS 'SELECT 0'", db, "bv_migrator")
+    expected_failure(lambda: s.migrate(db))
+    require(s.sql("SELECT max(version) FROM brickvault.schema_version", db) == "40"
+            and s.sql("""SELECT to_regclass('brickvault.financial_receipt_basis') IS NOT NULL
+                   AND atttypid='integer'::regtype FROM pg_attribute
+                   WHERE attrelid='brickvault.deliveries'::regclass AND attname='item_cost_minor'""", db) == "t"
+            and s.sql(inspect, db) == expected, "Interrupted unit cost upgrade changed the prior database.")
+    s.sql("DROP FUNCTION brickvault.item_cost_extra_digits(text)", db, "bv_migrator")
     s.migrate(db)
     s.grants(db)
     require(

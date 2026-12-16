@@ -4,7 +4,8 @@ import { useBinRegistry } from './useBinRegistry'
 import { computed, nextTick, ref, shallowRef, watch } from 'vue'
 import { api, ContractFailure, explain, type PartOutCommand, type PartOutReview, type TransferControls, type Workspace } from './api'
 import { partOutLink } from './countLinks'
-import { itemLabel, receiptCost, parseMoney } from './receiving'
+import { itemLabel, receiptCost, fractionDigits } from './receiving'
+import { minorText, parseAllocation, scaledMinor, sumMinor } from './minorAmounts'
 import { time } from './presentation'
 import PartOutReceipt from './PartOutReceipt.vue'
 import SetContentsFields from './SetContentsFields.vue'
@@ -45,11 +46,15 @@ function amount(text:string) {
     const raw=text.trim()
     return /^\d{1,9}$/.test(raw) && Number(raw)<=100_000_000 ? Number(raw) : undefined
   }
-  try { return parseMoney(text,page.value.currency) } catch { return undefined }
+  try { return parseAllocation(text,fractionDigits(page.value.currency)) } catch { return undefined }
 }
 function outputCost(o:Output) {return !known.value || o.basis==='unassigned' ? null : amount(o.amount)}
-const assigned=computed(()=>outputs.value.reduce((total,o)=>total+(outputCost(o) ?? 0),0))
-const balanced=computed(()=>!known.value || (amount(residualCost.value)!==undefined && page.value!.sourceItemCostMinor===assigned.value+amount(residualCost.value)!))
+const assigned=computed(()=>sumMinor(outputs.value.map(o=>outputCost(o) ?? 0)))
+const balanced=computed(()=>{
+  if (!known.value) return true
+  const residual=amount(residualCost.value)
+  return residual!==undefined && scaledMinor(page.value!.sourceItemCostMinor!)===assigned.value+scaledMinor(residual)
+})
 const repeatsInput=computed(()=>{
   const inputCatalogId=page.value?.position.layer.catalogId
   if (!inputCatalogId || !integer(input.value)) return false
@@ -216,7 +221,7 @@ async function save() {
           <button v-if="residualMode==='record'" type="button" @click="addResidual">Add another residual</button>
         </fieldset>
         <fieldset :disabled="!editable || !selected"><legend>Reconcile cost</legend>
-          <template v-if="selected"><dl class="details"><dt>Consumed input cost</dt><dd>{{ receiptCost(page.sourceItemCostMinor,page.currency,page.sourceItemCostPrecision) }}</dd><dt>Assigned to outputs</dt><dd>{{ receiptCost(known ? assigned : null,page.currency,page.sourceItemCostPrecision) }}</dd></dl>
+          <template v-if="selected"><dl class="details"><dt>Consumed input cost</dt><dd>{{ receiptCost(page.sourceItemCostMinor,page.currency,page.sourceItemCostPrecision) }}</dd><dt>Assigned to outputs</dt><dd>{{ receiptCost(known ? minorText(assigned) : null,page.currency,page.sourceItemCostPrecision) }}</dd></dl>
             <label v-if="known">Unallocated residual ({{ rawPrecision ? 'recorded units' : page.currency }})<input v-model="residualCost" :inputmode="rawPrecision ? 'numeric' : 'decimal'" required /><small>Enter zero when all input cost is assigned.</small></label>
             <small v-if="known && residualCost && !balanced" class="warning">Assigned output costs plus the unallocated residual must equal the consumed input cost.</small>
             <p v-if="!known">The input and unallocated residual have unknown cost.</p></template>

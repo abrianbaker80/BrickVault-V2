@@ -1,5 +1,6 @@
 import type { Purchase } from './api'
 import { knownReceiptCost } from './receiving'
+import { scaledMinor, sumMinor } from './minorAmounts'
 
 type Invoice = NonNullable<Purchase['invoice']>
 type Component = Invoice['components'][number]
@@ -40,11 +41,11 @@ export function validInvoice(purchase: Purchase, allocationSupported: boolean) {
         Math.sign(row.allocatedMinor) !== Math.sign(amount) || Math.abs(row.allocatedMinor) > Math.abs(amount)) return false
     remaining[index] = amount - row.allocatedMinor
   }
-  const known = (amounts: (number | null)[]) => {
+  const matches = (reported: string | null, amounts: (number | null)[]) => {
     const values = amounts.filter(value => value !== null)
-    return values.length ? values.reduce((sum, value) => sum + BigInt(value), 0n).toString() : null
+    return values.length ? reported !== null && scaledMinor(reported) === sumMinor(values) : reported === null
   }
   return invoice.unknownReceiptCount === receipts.filter(value => value === null).length &&
     invoice.unknownComponentCount === components.filter(value => value === null).length &&
-    invoice.knownNetMinor === known([...receipts, ...components]) && invoice.unappliedMinor === known(remaining)
+    matches(invoice.knownNetMinor, [...receipts, ...components]) && matches(invoice.unappliedMinor, remaining)
 }

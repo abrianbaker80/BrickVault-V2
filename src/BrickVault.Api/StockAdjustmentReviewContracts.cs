@@ -3,7 +3,7 @@ using System.Text.Json.Serialization;
 namespace BrickVault.Api;
 
 internal sealed record AdjustmentReceiptEvidence(Guid DeliveryId, string DeliveryReference, int DeliveryQuantity,
-    int? ItemCostMinor, string Currency, Guid OriginPlacementId, Guid CatalogId, int CatalogRevision);
+    decimal? ItemCostMinor, string Currency, Guid OriginPlacementId, Guid CatalogId, int CatalogRevision);
 
 internal sealed record AdjustmentOfferBacking(Guid Id, int BackedQuantity, int UnitPriceMinor, string Currency,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? DraftReductionEligible = null,

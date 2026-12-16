@@ -2,6 +2,8 @@
 
 ## M8 migration rehearsals
 
+- [Add Part](docs/verification/m7-workstation.md#check-exact-item-costs) carries per-piece costs to the thousandth through stock movements, shipments, returns, profit and exports. Schema 41 keeps previous receipt allocations intact. A blank cost stays unknown.
+
 - [Reviewed shipment links](docs/verification/m8-offline-migration.md#check-historical-shipment-links) keep completed sales separate from current stock when a later reload reused an inventory number. The opening ledger preserves the original reference and any missing allocation evidence.
 
 - The [independent schema check](docs/verification/m8-offline-migration.md#verify-an-independent-schema-reference) catches changes shared by two database copies before importing business records. Each opening ledger retains the reference and release fingerprints.

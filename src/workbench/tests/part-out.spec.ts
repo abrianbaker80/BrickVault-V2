@@ -58,9 +58,9 @@ test('part out a recovered input into usable stock and retained quarantine, pres
   await review(page,x.position,x.f.a.code)
   await expect(form(page).getByText('Consumed input cost',{exact:true}).locator('+ dd')).toHaveText('USD 0.33')
   await expect(line(page,1).getByRole('combobox',{name:'Output disposition'})).toHaveValue('')
-  await output(page,1,x.axle,x.f.b,'2','stock','0.18')
+  await output(page,1,x.axle,x.f.b,'2','stock','0.181')
   await form(page).getByRole('button',{name:'Add another output'}).press('Enter')
-  await output(page,2,x.figure,x.f.empty,'1','retained','0.11')
+  await output(page,2,x.figure,x.f.empty,'1','retained','0.112')
   await form(page).getByRole('combobox',{name:'Discarded or lost material'}).selectOption('record')
   await form(page).getByLabel('Material description').fill('Cracked packing insert')
   await form(page).getByLabel('Residual quantity').fill('1')
@@ -69,7 +69,7 @@ test('part out a recovered input into usable stock and retained quarantine, pres
   await form(page).getByLabel('Reason for part-out').fill('Disassembled recovered vehicle; driver needs inspection')
   await form(page).getByRole('checkbox').check()
   await expect(submit(page)).toBeDisabled()
-  await form(page).getByLabel('Unallocated residual').fill('0.04')
+  await form(page).getByLabel('Unallocated residual').fill('0.037')
   await line(page,2).getByLabel('Confirm output bin code').fill(x.f.b.code)
   await expect(submit(page)).toBeDisabled()
   await line(page,2).getByLabel('Confirm output bin code').fill(x.f.empty.code)
@@ -85,7 +85,8 @@ test('part out a recovered input into usable stock and retained quarantine, pres
   await page.route(post,async route=>{
     bytes=route.request().postData()!
     const c:PartOutCommand=JSON.parse(bytes)
-    expect(c.outputs.map(o=>[o.catalogId,o.quantity,o.itemCostMinor,o.disposition])).toEqual([[x.axle,2,18,'stock'],[x.figure,1,11,'retained']])
+    expect(c.outputs.map(o=>[o.catalogId,o.quantity,o.itemCostMinor,o.disposition])).toEqual([[x.axle,2,18.1,'stock'],[x.figure,1,11.2,'retained']])
+    expect(c.residualItemCostMinor).toBe(3.7)
     const result=await route.fetch();expect(result.status()).toBe(200);id=(await result.json()).entityId
     await result.dispose();await route.abort('connectionreset')
   },{times:1})
@@ -96,7 +97,7 @@ test('part out a recovered input into usable stock and retained quarantine, pres
   await retry.press('Enter');expect((await again).postData()).toBe(bytes)
   await page.getByRole('link',{name:'View part-out receipt',exact:true}).press('Enter')
   await page.reload()
-  await expect(receipt(page).locator('dd')).toHaveText(['1','USD 0.33','USD 0.29','USD 0.04'])
+  await expect(receipt(page).locator('dd')).toHaveText(['1','USD 0.33','USD 0.293','USD 0.037'])
   await expect(receipt(page)).toContainText('Cracked packing insert')
   await page.screenshot({path:info.outputPath('manual-part-out-receipt-narrow.png')})
   await page.setViewportSize({width:1440,height:900});await audit(page)
@@ -304,9 +305,9 @@ test('reconciliation on every output page keeps a pending command when its full 
   const x=await layer(page,1,103)
   const body:PartOutCommand={commandId:randomUUID(),expectedRevision:3,purchaseId:x.purchaseId,sourcePositionId:x.position,
     sourceLocationId:x.f.a.id,confirmedSourceLocationCode:x.f.a.code,sourceCatalogId:x.set,sourceCatalogRevision:1,
-    quantity:1,reason:'Record 101 inspected axle outputs',residualItemCostMinor:2,physicalResiduals:[],
+    quantity:1,reason:'Record 101 inspected axle outputs',residualItemCostMinor:92.9,physicalResiduals:[],
     outputs:Array.from({length:101},()=>({lineId:randomUUID(),catalogId:x.axle,catalogRevision:1,locationId:x.f.b.id,
-      confirmedLocationCode:x.f.b.code,quantity:1,itemCostMinor:1,disposition:'stock'}))}
+      confirmedLocationCode:x.f.b.code,quantity:1,itemCostMinor:0.1,disposition:'stock'}))}
   const saved=await page.request.post('/api/v1/receiving/part-outs',{headers:x.f.headers,data:body})
   expect(saved.status()).toBe(200)
   const {entityId}=await saved.json()
