@@ -6,6 +6,7 @@ from client_evidence import ClientEvidence
 from client_example import client_example
 from delta import compare_snapshots
 from examples import uid
+from history import CACHE
 from isolated import capture
 from ledger import _apply
 from opening import opening_plan
@@ -15,7 +16,7 @@ from verify_postgres import disposable, expect_rejection
 from verify_projection import EXPECTED_JOURNALS, observer, restored_example
 
 
-def _pair():
+def _captures():
     # Only the fictional database template and generated command files are
     # copied. Neither source is changed once the observer starts reading it.
     binaries = Path(__file__).resolve().parents[2] / ".tools/foundation/pgsql/bin"
@@ -28,10 +29,18 @@ def _pair():
                     f"WHERE request_id='{uid(1)}' RETURNING 1;").strip() == b"1")
         require(sql("\\connect brickvault_restore_later\nUPDATE orders SET order_status='shipped', shipped_at='2026-01-03T09:00:00' "
                     "WHERE order_id=16 AND order_status='packed' RETURNING 1;").strip() == b"1")
+        # Keep the original two databases intact. In a separate copy, lose a
+        # unit cost and move another listing to a new key without changing stock.
+        sql("CREATE DATABASE brickvault_restore_reloaded TEMPLATE brickvault_restore_later;")
+        require(sql("\\connect brickvault_restore_reloaded\n"
+                    "UPDATE inventory_items SET cost_per_unit=NULL WHERE inventory_id=11 RETURNING 11;"
+                    "UPDATE inventory_items SET inventory_id=14, price_paid=NULL WHERE inventory_id=12 RETURNING 14;"
+                    "UPDATE inventory_locations SET inventory_id=14 WHERE inventory_id=12 RETURNING 33;"
+                    ).split() == [b"11", b"14", b"33"])
         captures = []
-        for index, db in enumerate(("earlier", "later")):
-            when = ("2026-01-02T10:00:00Z", "2026-01-03T10:00:00Z")[index]
-            counts = base["row_counts"] | {"public.inventory_mutation_requests": index}
+        for index, db in enumerate(("earlier", "later", "reloaded")):
+            when = ("2026-01-02T10:00:00Z", "2026-01-03T10:00:00Z", "2026-01-04T10:00:00Z")[index]
+            counts = base["row_counts"] | {"public.inventory_mutation_requests": int(index != 0)}
             # These are fixture identifiers, not verified archive files.
             manifest = dict(base, backup_id=db, sha256=digest(["fictional database", db]),
                             row_counts=counts, snapshot_started_at=when)
@@ -56,6 +65,7 @@ def _compare(earlier, later):
     require(not report["promotion_allowed"] and not report["publish_allowed"])
     require(report["lots"] == report["placements"] == dict(before=5, after=5, new_packed_units=0,
                                                             excess=0, short=0, unresolved_keys=0))
+    require(not report["lot_evidence_changes"] and not report["listing_binding_changes"])
     changes = {k: v for k, v in report["streams"].items() if v["added"] or v["removed"] or v["changed"]}
     require(changes == {
         "client_inventory": dict(added=0, removed=0, changed=1, retained=1),
@@ -65,6 +75,26 @@ def _compare(earlier, later):
     require(report["streams"]["client_workbench"]["retained"] == 1)
     require(set(report["review"]) == {"earlier_exceptions", "later_exceptions",
                                       "earlier_fenced_lines", "later_fenced_lines"})
+
+
+def _check_reload(later, reloaded):
+    before, first = later
+    after, second = reloaded
+    report = compare_snapshots(before, after, earlier_options=first, later_options=second)
+    identify = identity(decode(before)["installation"])
+    require(report["lots"]["before"] == report["lots"]["after"] == 5)
+    require(report["lots"]["new_packed_units"] == report["placements"]["new_packed_units"] == 0)
+    require(report["review"]["changed_cost_per_unit"] == report["review"]["changed_listing_bindings"] == 1)
+    change, = report["lot_evidence_changes"]
+    require(change["lot"] == identify("inventory_items", 11) and not change["identity_changed"])
+    require(change["before"]["cost_per_unit"] == "1.2320" and change["after"]["cost_per_unit"] is None)
+    binding, = report["listing_binding_changes"]
+    require(binding["listing"] == identify(CACHE, 1012))
+    old, = binding["before"]
+    new, = binding["after"]
+    require(old["lot"] == identify("inventory_items", 12) and old["price_paid"] == "2.00")
+    require(new["lot"] == identify("inventory_items", 14) and new["price_paid"] is None)
+    require(not report["promotion_allowed"] and not report["publish_allowed"])
 
 
 def _check_persisted(lab, db, index, options):
@@ -166,8 +196,10 @@ def _check_persisted(lab, db, index, options):
 
 
 def verify_pair(lab, reject_write):
-    pair = _pair()
-    _compare(*pair)
+    earlier, later, reloaded = _captures()
+    _compare(earlier, later)
+    _check_reload(later, reloaded)
+    pair = (earlier, later)
     for index, (data, options) in enumerate(pair):
         db = ("bv_m2_opening_earlier", "bv_m2_opening_later")[index]
         lab.create_db(db)
@@ -187,4 +219,4 @@ def verify_pair(lab, reject_write):
             require(result == _apply(lab, db, opening_plan(data, **options)))
         _check_persisted(lab, db, index, options)
     print("Paired SQL captures verified in separate V2 ledgers. Both commands and uncertain tracking remained "
-          "fenced. The later receipt and shipment caused no second debit.")
+          "fenced. The later receipt and shipment caused no second debit. A separate reload exposed lost costs and changed listing keys.")

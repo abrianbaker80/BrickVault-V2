@@ -2,9 +2,11 @@
 
 from collections import Counter, defaultdict
 from datetime import datetime
+from decimal import Decimal
 
+from history import CACHE
 from opening import opening_plan
-from snapshot import encode
+from snapshot import encode, identity
 from values import require
 
 
@@ -35,6 +37,58 @@ def _changes(before, after):
                             removed=len(old.keys() - new.keys()),
                             changed=sum(encode(old[k]) != encode(new[k]) for k in shared))
     return result
+
+
+def _lot_evidence(lot):
+    money = lot["money"]
+    return dict(quantity=lot["quantity"], date_added=lot["date_added"],
+                cost_per_unit=money["cost_per_unit"], cost_currency=money["cost_currency"],
+                price_paid=money["price_paid"], price_currency=money["price_currency"],
+                price_source=money["price_source"])
+
+
+def _lot_evidence_changes(before, after, rebound):
+    # Compare the validated values, but keep the original decimal and timestamp
+    # spellings in the evidence. Only price_paid carries a currency in V1.
+    def comparable(value, parse):
+        return None if value is None else parse(value)
+
+    fields = dict(cost_per_unit=Decimal, price_paid=Decimal, price_currency=str,
+                  price_source=str, date_added=datetime.fromisoformat)
+    changes = []
+    for key in sorted(before.keys() & after.keys()):
+        old, new = _lot_evidence(before[key]), _lot_evidence(after[key])
+        changed = [name for name, parse in fields.items()
+                   if comparable(old[name], parse) != comparable(new[name], parse)]
+        if changed or key in rebound:
+            changes.append(dict(lot=key, changed_fields=changed, before=old, after=new,
+                                identity_changed=key in rebound or "date_added" in changed))
+    return changes
+
+
+def _listing_bindings(before, after, identify):
+    # A reload may replace every local key. Keep both sets, including duplicate
+    # bindings, without carrying a cost or a claim from one lot to another.
+    def groups(lots):
+        bindings = defaultdict(set)
+        for key, row in lots.items():
+            if row["bl_inventory_id"] is not None:
+                bindings[row["bl_inventory_id"]].add(key)
+        return bindings
+
+    def observations(lots, keys):
+        return [dict(lot=key, **_lot_evidence(lots[key])) for key in sorted(keys)]
+
+    old, new = groups(before), groups(after)
+    uncertain = {key for keys in new.values() if len(keys) > 1 for key in keys}
+    changes = []
+    for remote in old.keys() & new.keys():
+        if old[remote] != new[remote]:
+            uncertain.update(new[remote])
+            changes.append(dict(listing=identify(CACHE, int(remote)),
+                                before=observations(before, old[remote]),
+                                after=observations(after, new[remote])))
+    return sorted(changes, key=lambda row: row["listing"]), uncertain
 
 
 def _rebindings(before, after):
@@ -86,9 +140,12 @@ def _dispute(facts, row):
     if (order["direction"] != "in" or row["released"] is not None or row["substitution"]
             or not row["packed"] == row["picked"] == row["reserved"] or not _same_lot(line, place, facts)):
         return "unresolved_consumption"
+    added = facts["inventory_items"][line["lot"]]["date_added"]
+    if added is None or datetime.fromisoformat(added) > datetime.fromisoformat(order["packed_at"]):
+        return "unverified_packing_time"
 
 
-def _consumption(before, after, changed, issues):
+def _consumption(before, after, changed, uncertain, issues):
     prior = before["order_item_allocations"]
     by_lot, by_place = Counter(), Counter()
     for old in prior.values():
@@ -118,7 +175,7 @@ def _consumption(before, after, changed, issues):
             # merely fill gaps in the history of an earlier deduction.
             issues["prior_order_not_open"] += 1
             continue
-        if ((old and old["released"] is not None)
+        if ((old and old["released"] is not None) or line["lot"] in uncertain
                 or key in changed["order_item_allocations"] or row["line"] in changed["order_items"]
                 or row["placement"] in changed["inventory_locations"] or place["location"] in changed["locations"]
                 or line["order"] in changed["orders"] or line["lot"] in changed["inventory_items"]):
@@ -146,6 +203,17 @@ def compare_snapshots(earlier, later, *, earlier_options=None, later_options=Non
     streams = _changes(before, after)
     changed = _rebindings(before, after)
     issues = Counter()
+    old_lots, new_lots = before["inventory_items"], after["inventory_items"]
+    bindings, uncertain = _listing_bindings(old_lots, new_lots, identity(left["installation"]))
+    if bindings:
+        issues["changed_listing_bindings"] = len(bindings)
+    evidence = _lot_evidence_changes(old_lots, new_lots, changed["inventory_items"])
+    for row in evidence:
+        issues.update("changed_" + field for field in row["changed_fields"])
+        # A new creation timestamp can mean the local key was reused even
+        # when the catalog identity and listing still match.
+        if "date_added" in row["changed_fields"]:
+            changed["inventory_items"].add(row["lot"])
     if left.get("workstations", {}).get("roster_sha256") != right.get("workstations", {}).get("roster_sha256"):
         issues["client_scope_changed"] = 1
     for name, rows in changed.items():
@@ -159,12 +227,13 @@ def compare_snapshots(earlier, later, *, earlier_options=None, later_options=Non
             issues[side + "_exceptions"] = len(header["exceptions"])
         if header["fenced_lines"]:
             issues[side + "_fenced_lines"] = header["fenced_lines"]
-    lots, places = _consumption(before, after, changed, issues)
-    stock = _movement(before["inventory_items"], after["inventory_items"], lots)
+    lots, places = _consumption(before, after, changed, uncertain, issues)
+    stock = _movement(old_lots, new_lots, lots)
     bins = _movement(before["inventory_locations"], after["inventory_locations"], places)
     for name, totals in (("lots", stock), ("placements", bins)):
         if totals["unresolved_keys"]:
             issues["unexplained_" + name] = totals["unresolved_keys"]
     return dict(mode="net_stock_comparison", publish_allowed=False, promotion_allowed=False,
                 inputs=[h["input_sha256"] for h in headers], streams=streams,
-                lots=stock, placements=bins, review=dict(issues))
+                lots=stock, placements=bins, lot_evidence_changes=evidence,
+                listing_binding_changes=bindings, review=dict(issues))

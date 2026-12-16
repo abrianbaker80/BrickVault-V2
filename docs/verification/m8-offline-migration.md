@@ -104,6 +104,17 @@ python -B scripts/migration/rehearse.py compare "$base.source.json" "$base.wrong
 
 Both examples show one new shipment and a decrease from five units to four. A newly observed packing deduction must reconcile at both the lot and the placement. Compare the local packing and consumption timestamps to each other and to local order and shipment dates. A later reconciliation may preserve an earlier packing date and requires review. Do not assign a time zone to these fields. Check retained build holds for changed project, bin, lot, part and color. The first comparison exits 0. The second exits 2 with one unit short in one bin and one extra in another. A later handoff of a previously deducted unit has no further stock effect here. Keep new allocations against previously packed or closed orders under review as possible historical corrections. Net agreement cannot establish the event sequence, physical handoff or the cause of offsetting activity within one bin. Review other movements against their original evidence. Neither case authorizes a correction or a transition.
 
+### Review costs across an inventory reload
+
+A listing can survive a reload under a different local number. A local number can also be reused. Treat either change as a reason to inspect the underlying records. An unchanged store total can hide a lost cost or opposing adjustments on different lots.
+
+- `lot_evidence_changes` lists retained local keys with altered financial evidence, creation time or identity. Check `identity_changed` before comparing the two observations. Review counts are per field, so one lot can affect several counts. Decimal comparisons preserve a fourth digit from V1, distinguish zero from unknown and ignore trailing zeros. The paid price has its own currency. The legacy unit cost has no confirmed currency.
+- `listing_binding_changes` groups each shared listing whose local keys changed. The two lists retain every associated lot separately. Use the installation's store cache key to find the listing in the restricted crosswalk. Unbound rows and listings seen on only one side do not establish a match. Both reports use the same source keys as the opening plans.
+- Check the original inventory and bin events for insertions, deletions and changes in identity, cost or quantity. Match consumption to the correct order, placement, time and quantity. Count a matching bin movement and parent quantity change once. A new packing deduction needs a credible lot creation date, stable references and an unambiguous binding. Cost changes alone preserve an independently evidenced deduction and still require review.
+- Compare the original receipts, currency and intervening movements before attributing any cost to remaining stock. A new row with an empty cost proves what that insert recorded. A matching listing, quantity or earlier amount cannot identify the units that remain. Keep unresolved costs unknown.
+
+Run `python -B -m unittest discover -s scripts/migration -p test_delta.py` and the ledger check below. In a separate fictional database the [reload test](../../scripts/migration/verify_pair.py) removes a cost of 1.2320 from one lot and moves a second listing from key 12 to 14 without its former paid price. The quantity stays at five. Verify both warnings, zero new packing deductions and no approval to publish or promote either observation. The comparison command exits 2 when review is needed.
+
 ## Verify the V2 opening ledger
 
 Run the normal foundation setup and build first. Then run the following in the same session as the examples above.

@@ -10,8 +10,9 @@ from unittest.mock import patch
 from controls import source_controls
 from delta import compare_snapshots
 from examples import delta_example, example, uid
+from history import CACHE
 import rehearse
-from snapshot import decode, digest, encode
+from snapshot import decode, digest, encode, identity
 
 
 def raw(bundle):
@@ -32,6 +33,8 @@ class DeltaTests(TestCase):
     def test_debit_is_checked_per_lot_and_placement(self):
         result = compare_snapshots(raw(example()), raw(delta_example()))
         self.assertEqual(result["review"], {})
+        self.assertEqual(result["lot_evidence_changes"], [])
+        self.assertEqual(result["listing_binding_changes"], [])
         self.assertEqual(result["lots"], result["placements"])
         self.assertEqual(result["lots"], dict(before=5, after=4, new_packed_units=1,
                                              excess=0, short=0, unresolved_keys=0))
@@ -42,6 +45,180 @@ class DeltaTests(TestCase):
         self.assertIs(result["promotion_allowed"], False)
         self.assertNotIn("Fiction-1", encode(result))
         self.assertNotIn(uid(100), encode(result))
+
+    def test_unit_cost_and_paid_evidence_are_compared_separately_from_stock(self):
+        original = example()
+        key = identity(original["installation"])("inventory_items", 11)
+        for field, value in (("cost_per_unit", None), ("cost_per_unit", "0.0000"),
+                             ("cost_per_unit", "1.2321"), ("price_paid", None),
+                             ("price_paid", "0.00"), ("price_paid", "1.24"),
+                             ("price_currency", "USD"), ("price_source", "manual")):
+            with self.subTest(field=field, value=value):
+                later = delta_example()
+                later["sources"]["inventory_items"]["rows"][0][field] = value
+                result = compare_snapshots(raw(original), raw(updated(later, "inventory_items")))
+                self.assertEqual(result["review"], {"changed_" + field: 1})
+                change, = result["lot_evidence_changes"]
+                self.assertEqual(change["lot"], key)
+                self.assertFalse(change["identity_changed"])
+                self.assertEqual(change["changed_fields"], [field])
+                self.assertEqual(change["before"][field], original["sources"]["inventory_items"]["rows"][0][field])
+                self.assertEqual(change["after"][field], value)
+                self.assertIsNone(change["after"]["cost_currency"])
+                self.assertEqual((change["before"]["quantity"], change["after"]["quantity"]), (3, 2))
+                self.assertEqual(result["lots"]["new_packed_units"], 1)
+                self.assertNotIn("Fiction-1", encode(result))
+
+    def test_equal_amounts_and_local_timestamps_keep_original_stream_difference(self):
+        later = delta_example()
+        rows = later["sources"]["inventory_items"]["rows"]
+        rows[0].update(cost_per_unit="1.232", date_added="2026-01-01 10:00:00.000000")
+        rows[1].update(price_paid="2", price_per_unit="12.34")
+        result = compare_snapshots(raw(example()), raw(updated(later, "inventory_items")))
+        self.assertEqual(result["review"], {})
+        self.assertEqual(result["lot_evidence_changes"], [])
+        self.assertEqual(result["streams"]["inventory_items"]["changed"], 2)
+        self.assertEqual(result["lots"]["new_packed_units"], 1)
+
+    def test_opposing_changes_and_unknown_to_zero_survive_unchanged_store_totals(self):
+        earlier, later = example(), delta_example()
+        for bundle, costs, paid in ((earlier, (None, "0.0000"), ("2.00", "2.00")),
+                                    (later, ("0.0000", None), ("2.01", "1.99"))):
+            for lot, cost, amount in zip(bundle["sources"]["inventory_items"]["rows"][1:], costs, paid):
+                lot.update(cost_per_unit=cost, price_paid=amount)
+            updated(bundle, "inventory_items")
+        result = compare_snapshots(raw(earlier), raw(later))
+        self.assertEqual(result["review"], {"changed_cost_per_unit": 2, "changed_price_paid": 2})
+        changes = result["lot_evidence_changes"]
+        self.assertEqual([r["lot"] for r in changes], sorted(identity(earlier["installation"])("inventory_items", i)
+                                                           for i in (12, 13)))
+        self.assertEqual({(r["before"]["cost_per_unit"], r["after"]["cost_per_unit"]) for r in changes},
+                         {(None, "0.0000"), ("0.0000", None)})
+        self.assertTrue(all(r["changed_fields"] == ["cost_per_unit", "price_paid"] for r in changes))
+
+    def test_changed_creation_date_withholds_the_new_debit_even_when_before_packing(self):
+        for when in ("2026-01-01T10:00:00.000001", "2026-01-03T11:00:00.000001", None):
+            later = delta_example()
+            later["sources"]["inventory_items"]["rows"][0]["date_added"] = when
+            result = compare_snapshots(raw(example()), raw(updated(later, "inventory_items")))
+            self.assertEqual(result["review"]["changed_date_added"], 1)
+            self.assertEqual(result["review"]["rebound_inventory_items"], 1)
+            change, = result["lot_evidence_changes"]
+            self.assertEqual(change["changed_fields"], ["date_added"])
+            self.assertTrue(change["identity_changed"])
+            self.assertEqual(change["after"]["date_added"], when)
+            self.assertEqual(result["lots"]["new_packed_units"], 0)
+            self.assertEqual(result["placements"]["short"], 1)
+
+    def test_even_an_unchanged_key_cannot_prove_packing_before_creation(self):
+        for when in ("2026-01-03T11:00:00.000001", None):
+            earlier, later = example(), delta_example()
+            for bundle in (earlier, later):
+                bundle["sources"]["inventory_items"]["rows"][0]["date_added"] = when
+                updated(bundle, "inventory_items")
+            result = compare_snapshots(raw(earlier), raw(later))
+            self.assertEqual(result["lot_evidence_changes"], [])
+            self.assertEqual(result["review"]["unverified_packing_time"], 1)
+            self.assertEqual(result["lots"]["short"], 1)
+            self.assertEqual(result["placements"]["new_packed_units"], 0)
+
+    def test_command_flags_a_lost_cost_even_when_the_shipment_reconciles(self):
+        later = delta_example()
+        later["sources"]["inventory_items"]["rows"][0]["cost_per_unit"] = None
+        with TemporaryDirectory() as tmp, redirect_stdout(StringIO()):
+            first, second, report = (Path(tmp) / name for name in ("first", "second", "comparison"))
+            first.write_bytes(raw(example()))
+            second.write_bytes(raw(updated(later, "inventory_items")))
+            self.assertEqual(rehearse.main(["compare", str(first), str(second), str(report)]), 2)
+            result = decode(report.read_bytes())
+            self.assertEqual(result["review"], {"changed_cost_per_unit": 1})
+            self.assertIsNone(result["lot_evidence_changes"][0]["after"]["cost_per_unit"])
+            self.assertFalse(result["publish_allowed"] or result["promotion_allowed"])
+
+    def test_listing_reappearing_under_a_new_key_keeps_each_observation_separate(self):
+        earlier, later = example(), delta_example()
+        identify = identity(earlier["installation"])
+        earlier["sources"]["inventory_items"]["rows"][1]["cost_per_unit"] = "0.0042"
+        sources = later["sources"]
+        sources["inventory_items"]["rows"][1].update(inventory_id=14, price_paid=None, price_currency="EUR",
+                                                       price_source="import", date_added="2026-01-03T09:00:00")
+        sources["inventory_locations"]["rows"][2]["inventory_id"] = 14
+        result = compare_snapshots(raw(updated(earlier, "inventory_items")),
+                                   raw(updated(later, "inventory_items", "inventory_locations")))
+        self.assertEqual(result["review"]["changed_listing_bindings"], 1)
+        self.assertEqual(result["lot_evidence_changes"], [])
+        group, = result["listing_binding_changes"]
+        self.assertEqual(group["listing"], identify(CACHE, 1012))
+        self.assertEqual(group["before"], [dict(lot=identify("inventory_items", 12), quantity=1,
+            cost_per_unit="0.0042", cost_currency=None, price_paid="2.00", price_currency="USD",
+            price_source="manual", date_added="2026-01-01T10:00:00")])
+        self.assertEqual(group["after"], [dict(lot=identify("inventory_items", 14), quantity=1,
+            cost_per_unit=None, cost_currency=None, price_paid=None, price_currency="EUR",
+            price_source="import", date_added="2026-01-03T09:00:00")])
+        self.assertEqual(result["lots"]["new_packed_units"], 1)  # unaffected listing
+        self.assertNotIn("Sample-2", encode(group))
+
+    def test_swapped_listings_do_not_imply_cost_or_custody_continuity(self):
+        earlier = example()
+        identify = identity(earlier["installation"])
+        rows = earlier["sources"]["inventory_items"]["rows"]
+        rows[0].update(bl_inventory_id=1012, cost_per_unit=None)
+        rows[1].update(bl_inventory_id=999, cost_per_unit="0.0010")
+        result = compare_snapshots(raw(updated(earlier, "inventory_items")), raw(delta_example()))
+        self.assertEqual(result["review"]["changed_listing_bindings"], 2)
+        changes = result["listing_binding_changes"]
+        self.assertEqual([r["listing"] for r in changes], sorted(identify(CACHE, i) for i in (999, 1012)))
+        for remote, start, end in ((999, 12, 11), (1012, 11, 12)):
+            group = next(r for r in changes if r["listing"] == identify(CACHE, remote))
+            self.assertEqual([r["lot"] for r in group["before"]], [identify("inventory_items", start)])
+            self.assertEqual([r["lot"] for r in group["after"]], [identify("inventory_items", end)])
+        self.assertEqual(result["review"]["changed_cost_per_unit"], 2)
+        self.assertTrue(all(r["identity_changed"] for r in result["lot_evidence_changes"]))
+        self.assertEqual(result["placements"]["new_packed_units"], 0)
+
+    def test_duplicate_listing_changes_block_even_the_original_unchanged_key(self):
+        for left, right in (([11], [11, 12]), ([11, 12], [11]), ([11, 12], [11, 13]), ([11, 12], [11, 12])):
+            with self.subTest(left=left, right=right):
+                earlier, later = example(), delta_example()
+                identify = identity(earlier["installation"])
+                for bundle, owners in ((earlier, left), (later, right)):
+                    for lot in bundle["sources"]["inventory_items"]["rows"]:
+                        if lot["inventory_id"] in owners:
+                            lot["bl_inventory_id"] = 999
+                    updated(bundle, "inventory_items")
+                result = compare_snapshots(raw(earlier), raw(later))
+                self.assertEqual(result["placements"]["new_packed_units"], 0)
+                self.assertEqual(result["lots"]["short"], 1)
+                self.assertEqual(result["review"]["unresolved_consumption"], 1)
+                if left == right:
+                    self.assertEqual(result["listing_binding_changes"], [])
+                    self.assertNotIn("changed_listing_bindings", result["review"])
+                    continue
+                group, = result["listing_binding_changes"]
+                self.assertEqual(group["listing"], identify(CACHE, 999))
+                for side, owners in (("before", left), ("after", right)):
+                    self.assertEqual([r["lot"] for r in group[side]],
+                                     sorted(identify("inventory_items", i) for i in owners))
+
+    def test_unbound_and_unmatched_listings_are_never_paired(self):
+        earlier, later = example(), delta_example()
+        earlier["sources"]["inventory_items"]["rows"][1]["bl_inventory_id"] = None
+        later["sources"]["inventory_items"]["rows"][1]["bl_inventory_id"] = 123456789
+        later["sources"]["inventory_items"]["rows"][2]["bl_inventory_id"] = None
+        result = compare_snapshots(raw(updated(earlier, "inventory_items")), raw(updated(later, "inventory_items")))
+        self.assertEqual(result["listing_binding_changes"], [])
+        self.assertNotIn("changed_listing_bindings", result["review"])
+        self.assertEqual(result["lots"]["new_packed_units"], 1)
+        self.assertNotIn("123456789", encode(result))
+
+    def test_rebinding_does_not_repeat_a_previous_deduction(self):
+        earlier, later = delta_example(), delta_example()
+        later.update(snapshot=uid(110), captured_at="2026-01-06T11:45:00Z")
+        later["sources"]["inventory_items"]["rows"][1]["bl_inventory_id"] = 999
+        result = compare_snapshots(raw(earlier), raw(updated(later, "inventory_items")))
+        self.assertEqual(result["review"]["changed_listing_bindings"], 1)
+        self.assertEqual(result["placements"]["new_packed_units"], 0)
+        self.assertEqual(result["lots"]["unresolved_keys"], 0)
 
     def test_wrong_bin_hidden_by_correct_lot_and_store_totals(self):
         result = compare_snapshots(raw(example()), raw(delta_example(wrong_bin=True)))
