@@ -169,6 +169,23 @@ The [volume exercise](../../scripts/migration/verify_volume.py) runs inside `ver
 
 Use the recorded timings to compare the same fictional workload. Translation and comparison exclude database setup. The database timings include application, replay and checks. The exercise measures offline ledger work only. It cannot establish the duration of a production freeze or qualify a live cutover.
 
+### Resume a batch of paid orders
+
+After building the foundation, run the [batch exercise](../../scripts/migration/verify_batch.py) with assertions enabled.
+
+```powershell
+python -B scripts/migration/verify_batch.py
+```
+
+This command takes no arguments. It installs a fresh local V2 instance and starts two loopback simulators. The two [opening ledgers](../../scripts/migration/batch_opening.py) use separate disposable databases. The application uses a third database.
+
+1. Seal the earlier 2,000-lot example and verify the stored rows. Select lots 41 through 100 in advance. Check their item numbers, quantities and bins against the training list and compare all 60 offers against a fresh observation. Use signed-in Add Part to receive the 960 pieces from a fictional bulk purchase. Replay every save, then bind each offer to the exact simulated listing. The fictional seller supplies USD selling terms. Leave all purchase costs unknown because a legacy rate alone cannot establish a receipt cost.
+2. Stop V2. Record 60 paid two-piece orders in the simulator. Split them evenly between filed and unfiled orders. Use the simulated sale time after binding so the installed application can establish which offer owned each sale. Discover all orders across pages of 17 and collect the first 30 through the installed worker.
+3. Restart V2 and read both lists again. Retry the last completed request with its original ID. Require the same receipt without another provider request or any stock change. Read the 30 outstanding orders and confirm a fresh scan has no outstanding work.
+4. Compare the signed-in demand and listing results with every active claim from the independently sealed later snapshot. Require the correct order, part, listing, bin and reservation for each position. Account for 960 pieces still present, 120 reserved and 840 offered. No fulfillment movements or publication requests are allowed.
+
+The measured interval starts before V2 restarts after the simulated sales and ends after checking the operational balances. It includes the second restart. The independent later import is outside that interval. Only the 60 open orders enter the operational exercise. The other 40 orders remain shipment history in the later ledger. This does not establish production downtime, historical ownership at the real order dates or permission to promote a source snapshot.
+
 ## Follow two snapshots into V2
 
 The ledger check above also runs the [paired rehearsal](../../scripts/migration/verify_pair.py). Two fictional PostgreSQL databases share a schema and an installation. Capture both through isolated read-only sessions with independent manifests, matching workstation evidence and the same two pending commands. Reject swapped workstation evidence. Compare the inputs, then open each in a separate V2 database. Check the sealed rows after commit and retry both imports. Attempting to replace the first ledger with the second must fail and leave the first intact.
@@ -192,7 +209,7 @@ After building the foundation, run the [installed rehearsal](../../scripts/migra
 python -B scripts/migration/verify_catchup.py
 ```
 
-The command creates its own temporary PostgreSQL cluster, API, worker, HTTPS gateway and loopback simulators. It accepts no source archive, existing instance or provider address. It receives 14 used sets across four lots and binds each box and manual combination separately. It exercises operational V2 stock independently of the opening ledger.
+The command creates its own temporary PostgreSQL cluster, API, worker, HTTPS gateway and loopback simulators. It accepts no source archive, existing instance or provider address. The [opening check](../../scripts/migration/set_opening.py) seals the same fictional source rows used to create the rollback archive and verifies the archive digest. It compares the original keys, quantities, bins, box and manual flags with the four expected lots. Check all four listings against a fresh simulator observation before the first receiving command. Receive 14 used sets through the signed-in API using the verified lot details and separate fictional supplier costs. Bind each box and manual combination separately. After shipment, verify the original ledger still records 14 pieces with unknown cost in its separate database.
 
 | Interruption | Evidence required |
 | --- | --- |

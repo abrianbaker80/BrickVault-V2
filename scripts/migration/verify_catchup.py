@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "foundation"))
 from instance import PG_BIN, probe_listener
 from inventory_simulator import READBACK_LOTS, running_simulator
 from order_simulator import ORDERS, READBACK_ORDER, SimulatedOrders
+from set_opening import check_sweep, read_opening, recheck_opening
 from backout_market import sale
 from backout_projection import seed_rows
 from effect_boundary import assess, capture
@@ -27,7 +28,7 @@ from verify_focused import isolated_instance
 from verify_handoff import handoff
 from verify_lot_ownership import STOCK, signed_in
 from verify_market import Market, full_read
-from verify_market_observations import OBSERVATIONS, observe
+from verify_market_observations import OBSERVATIONS, detail, observe
 from verify_marketplace_admission import tick
 from verify_order_discovery import DISCOVERY, requests, scan
 from verify_order_revisions import collect
@@ -165,10 +166,16 @@ def amend(instance, client, inventory, orders, order_port, bindings, ordered_at,
 
 def exercise(instance, inventory, inventory_port, orders, order_port):
     client = signed_in(Browser, instance)
+    seed = seed_rows()
+    archive = capture_seed(PG_BIN, seed)
+    lots = read_opening(instance, seed, archive)
     initial = sweep(instance, client, inventory, inventory_port)
+    check_sweep(lots, detail(client, initial), initial)
+    # The separate fictional supplier receipts establish USD costs. None of
+    # the source rates or listing prices is used as a purchase cost.
     # JSON number 0.4 minor units is USD 0.004 for four sets. A cent-rounded
     # receipt would lose the entire cost before the outage even starts.
-    bindings = seed_bindings(client, initial, sold_cost_minor=0.4)
+    bindings = seed_bindings(client, initial, lots=lots, sold_cost_minor=0.4)
     check_observed(comparison(client, initial, bindings, current=True))
     full_read(instance, inventory, inventory_port, client, bindings)
     empty = discover(instance, client, order_port)
@@ -176,7 +183,6 @@ def exercise(instance, inventory, inventory_port, orders, order_port):
     assert all(before[name]["rows"] == 0 for name in OBLIGATION + ("sim_publication_intents", "fulfillment_movements"))
 
     initial_lots = deepcopy(inventory.lots)
-    archive = capture_seed(PG_BIN, seed_rows())
     baseline = capture(instance)
     frozen = monotonic()
     stop(instance)
@@ -276,6 +282,9 @@ def exercise(instance, inventory, inventory_port, orders, order_port):
     assert attempt["status"] == "unchanged"
     check_revision(client, attempt, amended, revision=2, quantity=2)
     client = reconcile_dispatch(instance, client, inventory, inventory_port, bindings, tracking, backing, baseline)
+    assert recheck_opening(instance, seed, archive) == lots
+    print("All four set variants traced from sealed opening through shipment. "
+          "The source ledger still records 14 unknown-cost units.", flush=True)
     attested = capture(instance)
     proof = shipment_proof(client, bindings[SOLD], tracking)
     stop(instance)

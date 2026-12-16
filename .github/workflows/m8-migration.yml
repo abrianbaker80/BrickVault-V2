@@ -5,6 +5,7 @@ on:
       - 'scripts/migration/**'
       - '.github/workflows/m8-migration.yml'
       - 'scripts/foundation/Stop-Postgres.ps1'
+      - 'scripts/foundation/verify_set_lot_readback.py'
       - 'src/BrickVault.Api/Migrations/040_opening_ledgers.sql'
 permissions:
   contents: read
@@ -32,5 +33,7 @@ jobs:
         run: python -B scripts/migration/verify_ledger.py
       - name: Reconcile fictional outage orders and handoff receipts across restarts
         run: python -B scripts/migration/verify_catchup.py
+      - name: Resume paid orders against the sealed fictional openings
+        run: python -B scripts/migration/verify_batch.py
       - name: Rehearse exclusive simulator writes and recovery after a lost reply
         run: python -B scripts/migration/verify_fence.py

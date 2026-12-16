@@ -23,13 +23,13 @@ SOLD = str(READBACK_SOLD_LOT)
 MISSING = str(READBACK_MISSING_LOT)
 
 
-def seed_bindings(client, sweep, *, sold_cost_minor=None):
+def seed_bindings(client, sweep, *, lots=READBACK_LOTS, sold_cost_minor=None):
     catalog = write(client, "catalog", 0, itemType="set", itemNumber=READBACK_SET, variant=None,
                     name=READBACK_NAME, colorState="not-applicable", colorId=None, condition="used",
                     completeness="complete", source="Readback qualification", license="operator-owned",
                     mapping="confirmed")["entityId"]
     bindings = {}
-    for lot in READBACK_LOTS:
+    for lot in lots:
         inventory_id = str(lot.inventory_id)
         code = "READBACK-" + inventory_id
         contents = dict(includesBox=lot.includes_box, includesInstructions=lot.includes_instructions)
