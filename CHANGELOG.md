@@ -2,6 +2,8 @@
 
 ## M8 migration rehearsals
 
+- The [archived rate review](docs/verification/m8-offline-migration.md#compare-archived-listing-rates) compares earlier part costs with saved listing rates. It highlights empty listings, conflicting values and missing evidence while keeping unresolved costs unknown.
+
 - The [operation comparison](docs/verification/m8-offline-migration.md#review-operation-history) flags changes to historical requests, targets and completion evidence. The opening ledger retains known targets and counters when a dispatch record is missing or invalid. No operation is replayed.
 
 - The [snapshot comparison](docs/verification/m8-offline-migration.md#review-costs-across-an-inventory-reload) now flags a lost unit cost, changes to paid amounts and a listing that moves to a different local lot. It keeps both observations separate and checks when a lot was created before accepting a packing deduction.

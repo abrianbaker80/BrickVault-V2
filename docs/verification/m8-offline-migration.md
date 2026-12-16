@@ -128,6 +128,19 @@ A listing can survive a reload under a different local number. A local number ca
 
 Run `python -B -m unittest discover -s scripts/migration -p test_delta.py` and the ledger check below. In a separate fictional database the [reload test](../../scripts/migration/verify_pair.py) removes a cost of 1.2320 from one lot and moves a second listing from key 12 to 14 without its former paid price. The quantity stays at five. Verify both warnings, zero new packing deductions and no approval to publish or promote either observation. The comparison command exits 2 when review is needed.
 
+### Compare archived listing rates
+
+Run the [listing cost review](../../scripts/migration/listing_costs.py) inside the restricted evidence boundary. It uses a separate reviewed register when an inventory response survives in an archive. Leave the response cache excluded from migration. Never copy a cache, request or response into the opening ledger.
+
+1. Verify the earlier archive, the current archive and the original inventory response against their source records. Retain the response digest and fetch time. Two backups can contain the same cached response. Count that as one observation. Check the scope of the original request and capture any omissions separately.
+2. Project the earlier inventory and the archived response to separate lists. For each bound record retain only `listing`, `item_type`, `item_no`, `color_id`, `condition`, `quantity` and `unit_cost`. Use the listing number, never the old local number. Take the earlier rate from `cost_per_unit` and the response rate from `my_cost`. Preserve decimal strings through four places and explicit nulls. Keep zero quantities. Reconcile keys and counts to each original source before approving the register. A duplicate listing on either side rejects the register.
+3. Encode the two lists as `prior` and `observed` in canonical `listing-costs-1` JSON using `snapshot.encode`. Include `installation`, `input_sha256`, `archive_sha256`, `prior_archive_sha256`, `response_sha256`, `prior_at` and `observed_at`. Use timestamps with offsets. If a dump header only establishes a local date, use that date alone for `prior_at`. Even the latest possible end of that day must precede the observation. The observation must precede or coincide with the current capture.
+4. Independently verify and pin the canonical bytes. Call `listing_cost_report(data, register=raw, expected_sha256=pin, **options)` with the same snapshot and evidence options as the opening rehearsal. The function verifies the register digest and snapshot binding. The source review establishes the origin and completeness of its observations. Keep the register and report private.
+
+The report covers positive part lots with unknown unit costs. The remaining unknown units appear in a separate control for other item types. Known costs, including explicit zero, stay untouched. Check outcomes for missing rates, zero, disagreements, changed identity and duplicate or absent bindings. An unresolved local part or color blocks both rates. A changed quantity or an earlier empty listing remains visible even when rates agree. Agreement cannot establish the purchase, currency or continuity of the pieces on hand.
+
+Run `python -B -m unittest discover -s scripts/migration -p test_listing_costs.py` and the ledger check below. The SQL reload exercise verifies that an earlier rate can agree with a listing while the current cost stays unknown. Applying the same register to the wrong capture must fail.
+
 ## Verify the V2 opening ledger
 
 Run the normal foundation setup and build first. Then run the following in the same session as the examples above.

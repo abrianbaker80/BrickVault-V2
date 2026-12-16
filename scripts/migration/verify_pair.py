@@ -9,8 +9,9 @@ from examples import uid
 from history import CACHE
 from isolated import capture
 from ledger import _apply
+from listing_costs import listing_cost_report
 from opening import opening_plan
-from snapshot import decode, digest, identity
+from snapshot import decode, digest, encode, identity
 from values import require
 from verify_postgres import disposable, expect_rejection
 from verify_projection import EXPECTED_JOURNALS, observer, restored_example
@@ -103,6 +104,23 @@ def _check_reload(later, reloaded):
     require(old["lot"] == identify("inventory_items", 12) and old["price_paid"] == "2.00")
     require(new["lot"] == identify("inventory_items", 14) and new["price_paid"] is None)
     require(not report["promotion_allowed"] and not report["publish_allowed"])
+
+    # An external observation can corroborate the old rate without changing
+    # the missing opening cost or identifying the receipt for these units.
+    original, current = decode(before), decode(after)
+    item = dict(listing=999, item_type="PART", item_no="Fiction-1", color_id=2, condition="U", quantity=3)
+    proof = dict(format="listing-costs-1", installation=current["installation"], input_sha256=second["capture_sha256"],
+                 archive_sha256=current["archive_sha256"], prior_archive_sha256=original["archive_sha256"],
+                 response_sha256=digest("fictional reply"), prior_at=original["captured_at"],
+                 observed_at="2026-01-04T08:00:00Z", prior=[dict(item, unit_cost=change["before"]["cost_per_unit"])],
+                 observed=[dict(item, unit_cost="1.2320")])
+    register = dict(register=encode(proof).encode(), expected_sha256=digest(proof))
+    expect_rejection(lambda: listing_cost_report(before, **register, **first))
+    result = listing_cost_report(after, **register, **second)
+    row, = result["rows"]
+    require(row["lot"] == change["lot"] and row["outcome"] == "agree" and not row["reasons"])
+    require(not result["posting_allowed"] and not result["receipt_continuity_verified"])
+    require(result["controls"] == dict(unknown_units=5, excluded_nonpart_units=2, outcomes={"agree": 1}))
 
 
 def _check_persisted(lab, db, index, options):
