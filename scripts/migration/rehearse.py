@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 import sys
 
-from examples import deletion_example, delta_example, example, listing_example
+from examples import deletion_example, delta_example, example, listing_example, packing_example
 from snapshot import encode, rehearse
 from values import require
 
@@ -36,6 +36,8 @@ def main(argv=None):
     cases.add_argument("--listings", action="store_true")
     cases.add_argument("--purchases", action="store_true")
     cases.add_argument("--deletions", action="store_true")
+    cases.add_argument("--packing", action="store_true", help="earlier capture of historical packing")
+    cases.add_argument("--packing-later", action="store_true", help="later capture of historical packing")
     compare = commands.add_parser("compare", help="reconcile two fictional snapshots by lot and placement")
     reconcile = commands.add_parser("reconcile", help="prepare an offline operator report from two fictional snapshots")
     for pair in (compare, reconcile):
@@ -61,7 +63,9 @@ def main(argv=None):
         target = external(args.output)
         require(not target.exists())
         if args.command == "example":
-            if args.deletions:
+            if args.packing or args.packing_later:
+                result = packing_example(later=args.packing_later)
+            elif args.deletions:
                 result = deletion_example()
             elif args.listings:
                 result = listing_example()

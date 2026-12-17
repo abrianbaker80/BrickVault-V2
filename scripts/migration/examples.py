@@ -179,6 +179,43 @@ def delta_example(*, wrong_bin=False):
     return bundle
 
 
+def packing_example(*, later=False):
+    """A shipped figure and a shipped part drawn from two bins before either capture."""
+    from controls import source_controls
+
+    bundle = example()
+    bundle.update(snapshot=uid(109 if later else 108),
+                  captured_at="2026-01-06T12:00:00Z" if later else "2026-01-05T12:00:00Z",
+                  database_sha256=digest(["packing database", later]),
+                  archive_sha256=digest(["packing archive", later]))
+    sources = bundle["sources"]
+
+    def add(name, *values):
+        sources[name]["rows"].append(dict(zip(FIELDS[name], values, strict=True)))
+
+    created = "2026-01-01T09:00:00"
+    packed = "2026-01-03T11:00:00"
+    add("inventory_items", 14, None, None, "MINIFIG", "Figure-3", "U", None, False, False,
+        0, 21, None, "2.0000", None, "USD", "import", 1014, created)
+    add("inventory_items", 15, 1, 2, "PART", "Fiction-1", "N", None, False, False,
+        0, 21, None, "1.0000", None, "USD", "import", None, created)
+    add("inventory_locations", 35, 14, 21, 0, True)
+    add("inventory_locations", 36, 15, 21, 0, True)
+    add("inventory_locations", 37, 15, 22, 0, False)
+    add("orders", 17, 503, "in", "shipped", "2026-01-03T10:00:00", packed, "2026-01-03T12:00:00",
+        "7.00", "0.00", True)
+    add("order_items", 63, 17, 14, None, 1014, "MINIFIG", "Figure-3", 0, "U", 1, "2.0000", 0, 1, 1)
+    add("order_items", 64, 17, 15, None, 1015, "PART", "Fiction-1", 2, "N", 5, "1.0000", 0, 5, 5)
+    for key, line, placement, count in ((73, 63, 35, 1), (74, 64, 36, 2), (75, 64, 37, 3)):
+        add("order_item_allocations", key, line, placement, count, count, count, False, None, packed)
+    add("sync_queue", 11, 15, "DELETE", "COMPLETED", 1, True, "DELETE", 1015, True, True)
+    tables = {name: data["rows"] for name, data in sources.items() if "rows" in data}
+    for name, rows in tables.items():
+        sources[name].update(count=len(rows), checksum=digest(rows))
+    bundle["controls"] = source_controls(tables)
+    return bundle
+
+
 def history_and_pending():
     when = "2026-01-01T10:00:00"
     return {

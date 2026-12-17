@@ -4,9 +4,11 @@ from collections import Counter, defaultdict
 from datetime import datetime
 from decimal import Decimal
 
+from deletion_trace import attach_deletion_evidence
 from effects import ACKS, QUEUE, STEPS
 from history import CACHE
 from opening import opening_plan
+from packing_history import packing_history
 from snapshot import encode, identity
 from values import require
 
@@ -178,11 +180,12 @@ def _dispute(facts, row):
 def _consumption(before, after, changed, uncertain, issues):
     prior = before["order_item_allocations"]
     by_lot, by_place = Counter(), Counter()
-    for old in prior.values():
+    earlier, later = {}, {}
+    for key, old in prior.items():
         if old["consumed"] is not None:
             reason = _dispute(before, old)
             if reason:
-                issues["earlier_" + reason] += 1
+                earlier[key] = reason
     for key, row in after["order_item_allocations"].items():
         old = prior.get(key)
         prior_pack = old and old["consumed"] is not None
@@ -192,7 +195,7 @@ def _consumption(before, after, changed, uncertain, issues):
             continue
         reason = _dispute(after, row)
         if reason:
-            issues[reason] += 1
+            later[key] = reason
             continue
         # A parcel already deducted at packing contributes zero when it ships.
         if prior_pack:
@@ -203,17 +206,17 @@ def _consumption(before, after, changed, uncertain, issues):
         if previous and previous["disposition"] != "open":
             # Later allocations on a previously packed or closed order may
             # merely fill gaps in the history of an earlier deduction.
-            issues["prior_order_not_open"] += 1
+            later[key] = "prior_order_not_open"
             continue
         if ((old and old["released"] is not None) or line["lot"] in uncertain
                 or key in changed["order_item_allocations"] or row["line"] in changed["order_items"]
                 or row["placement"] in changed["inventory_locations"] or place["location"] in changed["locations"]
                 or line["order"] in changed["orders"] or line["lot"] in changed["inventory_items"]):
-            issues["unresolved_consumption"] += 1
+            later[key] = "unresolved_consumption"
             continue
         by_lot[place["lot"]] += row["packed"]
         by_place[row["placement"]] += row["packed"]
-    return by_lot, by_place
+    return by_lot, by_place, earlier, later
 
 
 def compare_snapshots(earlier, later, *, earlier_options=None, later_options=None):
@@ -261,7 +264,15 @@ def compare_snapshots(earlier, later, *, earlier_options=None, later_options=Non
             issues[side + "_exceptions"] = len(header["exceptions"])
         if header["fenced_lines"]:
             issues[side + "_fenced_lines"] = header["fenced_lines"]
-    lots, places = _consumption(before, after, changed, uncertain, issues)
+    lots, places, prior, current = _consumption(before, after, changed, uncertain, issues)
+    # Classify only after the strict movement calculation. Historical evidence
+    # cannot justify a new deduction or change the opening facts.
+    packing = packing_history((first, second), (before, after), (prior, current), identify)
+    attach_deletion_evidence(packing, first, second)
+    corroborated = {r["source"] for r in packing["rows"] if r["classification"] == "corroborated_minifig_color"}
+    require(all(prior.get(k) == current.get(k) == "unresolved_consumption" for k in corroborated))
+    issues.update("earlier_" + reason for key, reason in prior.items() if key not in corroborated)
+    issues.update(reason for key, reason in current.items() if key not in corroborated)
     stock = _movement(old_lots, new_lots, lots)
     bins = _movement(before["inventory_locations"], after["inventory_locations"], places)
     for name, totals in (("lots", stock), ("placements", bins)):
@@ -270,4 +281,5 @@ def compare_snapshots(earlier, later, *, earlier_options=None, later_options=Non
     return dict(mode="net_stock_comparison", publish_allowed=False, promotion_allowed=False,
                 inputs=[h["input_sha256"] for h in headers], streams=streams,
                 lots=stock, placements=bins, lot_evidence_changes=evidence,
-                listing_binding_changes=bindings, operation_evidence_changes=operations, review=dict(issues))
+                listing_binding_changes=bindings, operation_evidence_changes=operations,
+                packing_history=packing, review=dict(issues))

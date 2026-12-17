@@ -117,6 +117,36 @@ Importer `m8-offline-3` retains valid endpoints and counters even on a malformed
 
 Run `python -B -m unittest discover -s scripts/migration -p test_delta.py` and the SQL and ledger checks below. The fictional reload changes a completed update into a deletion under the same queue key. Verify the review even though there is no net stock change and both records carry completion evidence. The ledger check reads back the action, targets, counter, result and acknowledgement flags.
 
+### Review historical packing
+
+Use the paired comparison to distinguish a legacy minifigure color convention from a missing or changed listing. Both fictional captures follow the same shipment. Choose a new temporary prefix outside Git.
+
+```powershell
+$prefix = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString())
+$tool = 'scripts/migration/rehearse.py'
+python -B $tool example --packing "$prefix.first.json"
+python -B $tool example --packing-later "$prefix.second.json"
+python -B $tool compare "$prefix.first.json" "$prefix.second.json" "$prefix.detail.json"
+if ($LASTEXITCODE -ne 2) { throw 'Expected unresolved packing evidence' }
+python -B $tool reconcile "$prefix.first.json" "$prefix.second.json" "$prefix.report.json"
+if ($LASTEXITCODE -ne 2) { throw 'Expected an operator review' }
+(Get-Content -LiteralPath "$prefix.report.json" -Raw | ConvertFrom-Json).changes.packing_history
+```
+
+| Observation | Expected result | Interpretation |
+| --- | --- | --- |
+| One figure with order color zero and no inventory color | One corroborated allocation, one piece | Keep the original values. The same earlier shipment appears twice. |
+| Five parts packed from two bins | Two disputed allocations on one order line in each capture | Neither allocation has a current listing binding. Keep both under review. |
+| A completed deletion recorded for that lot and listing | One request associated with both draws in each capture | The keys agree. Sequence and remote completion remain unknown. |
+| Net movement | Zero new deductions, no unexplained stock difference | The earlier packing history cannot justify any new movement. |
+
+The [packing comparison](../../scripts/migration/packing_history.py) applies only after checking movement independently. V1 can transmit zero for a minifigure with no local color. Zero can also be a real color key. Require the order's zero key, absent lot color and no zero catalog entry or mapping target in either capture. A case difference in an item number, even with only one similar catalog entry, remains disputed.
+
+- Require unchanged allocation and related identities in both captures, a shipped incoming order, exact quantity and timing evidence, a matching active location, matching condition and item number, a single unambiguous catalog record and one identifiable listing and line. No related holds, shortages, competing claims or disputed sibling draws may pass this check. Follow unresolved queue attempts and held order lines by their listing ID even when the local lot reference is absent or points elsewhere.
+- Never apply the convention to parts, sets, open orders, newly observed deductions or unshipped packing. Check dates in V1 local time. No local offset is inferred. A shipment impossible even at the earliest valid instant relative to capture stays disputed.
+- `compare` keeps opaque references in `packing_history.rows` for restricted review. Use the corresponding `changes.packing_history` totals in `reconcile`. Each allocation appears once across the pair, with per-capture quantities. Reason counts can overlap. The same deletion can appear on several allocations. Count distinct request keys within each capture and never sum the two snapshots.
+- A deletion association requires a recorded historical send and result for the exact lot and attempted listing. The lot must be unbound and the listing must have no current owner. Keep every matching request separate. A match never resolves the dispute, proves a deletion, supplies a missing deduction or permits a retry. Check the [deletion evidence](#trace-deletion-requests) before deciding how to handle it.
+
 ### Trace deletion requests
 
 Unchanged requests can still lack evidence of a send. The [deletion trace](../../scripts/migration/deletion_trace.py) keeps one row per queue key when the requested action or the recorded dispatch is a deletion. If an input denies a dispatch but names a deletion as its attempted action, retain that contradiction for review. The attempted action remains unconfirmed. Run the fictional example with a new temporary prefix outside Git.

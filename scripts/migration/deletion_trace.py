@@ -93,3 +93,33 @@ def trace(plan):
     require(controls["total"] == controls["historical"] + controls["fenced"])
     return dict(rows=rows, controls=controls, replay_allowed=False, posting_allowed=False,
                 promotion_allowed=False, publish_allowed=False)
+
+
+def attach_deletion_evidence(history, earlier, later):
+    """Annotate disputes with observed deletion keys. Never resolve a missing binding."""
+    counts = {}
+    for side, plan in (("earlier", earlier), ("later", later)):
+        by_pair = defaultdict(list)
+        missing = [row[side] for row in history["rows"] if row["classification"] == "disputed"
+                   and row[side] and row[side]["listing"] and row[side]["current_listing"] is None]
+        for request in trace(plan)["rows"] if missing else ():
+            if (request["disposition"] == "historical" and request["queued_action"] == "DELETE"
+                    and request["attempted_action"] == "DELETE" and request["has_remote_result"]
+                    and request["binding_state"] == "unbound_target" and request["attempted_listing"]
+                    and request["attempted_listing_owners"] == 0):
+                by_pair[request["target"], request["attempted_listing"]].append(request["source"])
+
+        # One order line may have draws from several bins. Count each queue
+        # entry once, keep repeated sends separate and never choose a winner.
+        entries, lines = set(), set()
+        allocations = units = 0
+        for detail in missing:
+            keys = by_pair.get((detail["lot"], detail["listing"]), [])
+            if keys:
+                detail["recorded_deletions"] = sorted(keys)
+                entries.update(keys)
+                lines.add(detail["line"])
+                allocations += 1
+                units += detail["units"]
+        counts[side] = dict(requests=len(entries), lines=len(lines), allocations=allocations, units=units)
+    history["controls"]["deletion_evidence"] = counts
