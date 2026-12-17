@@ -99,6 +99,9 @@ def _check_queue(queue, projected, identify):
                         action=action if action in actions else "unknown",
                         has_dispatch_attempt=raw["has_dispatch_attempt"], has_remote_result=raw["has_remote_result"],
                         has_completion_time=raw["has_processed_at"])
+        if not raw["has_dispatch_attempt"] and raw["attempt_operation"] is not None:
+            observed = raw["attempt_operation"]
+            expected["conflicting_action"] = observed if observed in actions else "unknown"
         if type(local) is int and local > 0:
             expected["target"] = identify("inventory_items", local)
             if action in actions:

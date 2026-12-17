@@ -5,6 +5,7 @@ from hashlib import sha256
 
 import effects
 import pending
+from deletion_trace import trace
 from delta import compare_snapshots
 from exposure import exposure_report
 from opening import opening_plan, receipt
@@ -52,7 +53,8 @@ def _opening(data, options, expected):
                 captured_at=evidence["captured_at"], format=evidence["format"],
                 stock=stock, source_custody=header["controls"]["custody"], custody=summary["custody"],
                 order_dispositions=dict(Counter(r["disposition"] for r in plan["orders"])),
-                effects=_effects(plan, evidence["manifest"]), fenced_lines=summary["fenced_lines"],
+                effects=_effects(plan, evidence["manifest"]), deletions=trace(plan)["controls"],
+                fenced_lines=summary["fenced_lines"],
                 exception_counts=summary["exception_counts"])
 
 
@@ -88,7 +90,7 @@ def reconciliation_report(earlier, later, *, earlier_options=None, later_options
     changes = {key: delta[key] for key in ("lots", "placements", "streams", "review")}
     for key in ("lot_evidence_changes", "listing_binding_changes", "operation_evidence_changes"):
         changes[key] = len(delta[key])
-    return dict(mode="offline_reconciliation", review=True, opening_allowed=False, posting_allowed=False,
+    return dict(mode="offline_reconciliation", review=True, opening_allowed=False, posting_allowed=False, replay_allowed=False,
                 publish_allowed=False, promotion_allowed=False,
                 outstanding_evidence=["physical_custody", "live_listings_and_orders", "operational_readback",
                                       "workstation_qualification", "writer_exclusion", "rollback",

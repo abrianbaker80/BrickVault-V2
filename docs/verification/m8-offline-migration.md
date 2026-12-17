@@ -117,6 +117,29 @@ Importer `m8-offline-3` retains valid endpoints and counters even on a malformed
 
 Run `python -B -m unittest discover -s scripts/migration -p test_delta.py` and the SQL and ledger checks below. The fictional reload changes a completed update into a deletion under the same queue key. Verify the review even though there is no net stock change and both records carry completion evidence. The ledger check reads back the action, targets, counter, result and acknowledgement flags.
 
+### Trace deletion requests
+
+Unchanged requests can still lack evidence of a send. The [deletion trace](../../scripts/migration/deletion_trace.py) keeps one row per queue key when the requested action or the recorded dispatch is a deletion. If an input denies a dispatch but names a deletion as its attempted action, retain that contradiction for review. The attempted action remains unconfirmed. Run the fictional example with a new temporary prefix outside Git.
+
+```powershell
+$prefix = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString())
+python -B scripts/migration/rehearse.py example --deletions "$prefix.source.json"
+python -B scripts/migration/rehearse.py deletions "$prefix.source.json" "$prefix.deletions.json"
+```
+
+A saved report with deletions returns 2 for review. A report with none returns 0. Failure returns 1. The [operator report](m8-operator-rehearsal.md) includes counts per capture, even when the operation change count is zero. Only the separate detail report includes opaque references. Keep both private.
+
+| Example | Evidence to retain | Action |
+| --- | --- | --- |
+| Completed with no dispatch record | The queued action is DELETE. The attempted action and attempted listing remain unknown. | Keep the request blocked. Never send it to the current occupant of the local key. |
+| Completed with a different historical binding | The attempted listing and current listing disagree. The local completion remains historical. | Inspect the binding change. Never infer remote success from the local completion or a missing listing. |
+
+The [restricted reader](../../scripts/migration/deletion_review.py) can also compare a separately reviewed archive register with the original capture. Check the source payload, local deletion event, listing identity and timestamps against the retained archive first. Retain an independent SHA-256 pin of the exact register bytes for each capture. The reader does not authenticate the underlying audit event.
+
+- Use format `archived-deletions-1` with `installation`, `input_sha256`, `archive_sha256`, `evidence_sha256` and `requests`. The last digest identifies the separately retained evidence. Each request contains positive integer `queue`, `local` and `listing` keys, V1 local `created_at` in ISO format, and a boolean `matching_event` recording whether the reviewer matched a local deletion event.
+- Call `deletion_report` with original bytes, the usual capture evidence, `register` bytes and `expected_sha256`. It requires exactly the completed deletions classed as `missing_wire_intent`. A duplicate or omitted queue key, an inconsistent known target or a different capture fails the comparison.
+- A different listing created on a later local date at the same key suggests reuse. Keep that occupant separate from the archived request. Check the old listing against independent store observations within their recorded scope and time. Neither the archived request nor an acknowledgement supplies a missing dispatch. Replay, posting, promotion and publication stay disabled.
+
 ### Review costs across an inventory reload
 
 A listing can survive a reload under a different local number. A local number can also be reused. Treat either change as a reason to inspect the underlying records. An unchanged store total can hide a lost cost or opposing adjustments on different lots.

@@ -107,6 +107,11 @@ def _dispatch(name, row, identify, same_target_actions, repeated=False):
         planned, remote = row["operation"], row["attempt_inventory_id"]
         detail["has_dispatch_attempt"] = attempted
         detail["queued_action"] = planned if planned in actions else "unknown"
+        # An inconsistent interchange can supply an action while denying
+        # the existence of a dispatch. Preserve that contradiction separately.
+        if not attempted and row["attempt_operation"] is not None:
+            marker = row["attempt_operation"]
+            detail["conflicting_action"] = marker if marker in actions else "unknown"
         if _positive(remote):
             detail["attempt_remote_lot"] = str(remote)
         if (planned not in actions

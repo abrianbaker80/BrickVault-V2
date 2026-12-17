@@ -86,6 +86,19 @@ def example(*, interrupted=False):
                 sources=sources, controls=controls)
 
 
+def deletion_example():
+    """One completed request with no wire record and one stale historical binding."""
+    bundle = example()
+    queue = bundle["sources"]["sync_queue"]
+    first, = queue["rows"]
+    first.update(operation="DELETE", attempt_operation="DELETE", attempt_inventory_id=888)
+    queue["rows"].append(dict(first, queue_id=12, inventory_id=None, retry_count=0,
+                              has_dispatch_attempt=False, attempt_operation=None,
+                              attempt_inventory_id=None, has_remote_result=False, has_processed_at=False))
+    queue.update(count=2, checksum=digest(queue["rows"]))
+    return bundle
+
+
 def reloaded_shipments():
     """A later reload reused two local keys. Only one old listing survives."""
     bundle = example()

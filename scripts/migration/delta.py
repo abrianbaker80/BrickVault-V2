@@ -59,8 +59,11 @@ def _operation_evidence_changes(before, after, identify):
     changes = []
     for stream, names in fields.items():
         for key in sorted(before[stream].keys() & after[stream].keys()):
-            old, new = (observation(side[stream][key], names) for side in (before, after))
-            changed = [name for name in names if old[name] != new[name]]
+            fields_to_compare = names
+            if stream == QUEUE and any("conflicting_action" in side[stream][key] for side in (before, after)):
+                fields_to_compare = (*names, "conflicting_action")
+            old, new = (observation(side[stream][key], fields_to_compare) for side in (before, after))
+            changed = [name for name in fields_to_compare if old[name] != new[name]]
             if changed:
                 changes.append(dict(stream=stream, source=key, changed_fields=changed, before=old, after=new))
     return changes

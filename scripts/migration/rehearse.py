@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 import sys
 
-from examples import delta_example, example, listing_example
+from examples import deletion_example, delta_example, example, listing_example
 from snapshot import encode, rehearse
 from values import require
 
@@ -35,6 +35,7 @@ def main(argv=None):
     cases.add_argument("--wrong-bin", action="store_true")
     cases.add_argument("--listings", action="store_true")
     cases.add_argument("--purchases", action="store_true")
+    cases.add_argument("--deletions", action="store_true")
     compare = commands.add_parser("compare", help="reconcile two fictional snapshots by lot and placement")
     reconcile = commands.add_parser("reconcile", help="prepare an offline operator report from two fictional snapshots")
     for pair in (compare, reconcile):
@@ -44,11 +45,12 @@ def main(argv=None):
     ledger = commands.add_parser("ledger", help="verify two fresh, disposable V2 ledgers and a retry")
     exposure = commands.add_parser("exposure", help="compare historical listings to orders and bin claims")
     purchases = commands.add_parser("purchases", help="reconcile purchase history without posting receipts")
-    for command in (run, ledger, exposure, purchases):
+    deletions = commands.add_parser("deletions", help="trace deletion requests without reissuing them")
+    for command in (run, ledger, exposure, purchases, deletions):
         command.add_argument("source", type=Path)
         command.add_argument("--probe", type=Path)
         command.add_argument("--approved-schema")
-    for command in (sample, run, ledger, compare, reconcile, exposure, purchases):
+    for command in (sample, run, ledger, compare, reconcile, exposure, purchases, deletions):
         command.add_argument("output", type=Path)
     try:
         args = parser.parse_args(argv)
@@ -59,7 +61,9 @@ def main(argv=None):
         target = external(args.output)
         require(not target.exists())
         if args.command == "example":
-            if args.listings:
+            if args.deletions:
+                result = deletion_example()
+            elif args.listings:
                 result = listing_example()
             elif args.purchases:
                 from purchase_example import purchase_example
@@ -86,6 +90,9 @@ def main(argv=None):
             elif args.command == "exposure":
                 from exposure import exposure_report
                 execute = exposure_report
+            elif args.command == "deletions":
+                from deletion_review import deletion_report
+                execute = deletion_report
             elif args.command == "purchases":
                 from purchases import purchase_report
                 execute = purchase_report
@@ -97,7 +104,12 @@ def main(argv=None):
         if args.command == "reconcile":
             print("Offline report saved. Independent checks required. Opening and publication disabled.")
             return 2
-        if args.command == "purchases":
+        if args.command == "deletions":
+            if result["review"]:
+                print("Review deletion evidence. Replay and publication disabled.")
+                return 2
+            print("No deletion requests found. Replay and publication disabled.")
+        elif args.command == "purchases":
             if result["review"]:
                 print("Review purchase history and receipt evidence. Posting disabled.")
                 return 2

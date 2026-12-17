@@ -2,6 +2,8 @@
 
 ## M8 migration rehearsals
 
+- The [deletion review](docs/verification/m8-offline-migration.md#trace-deletion-requests) now shows unchanged historical requests, missing dispatches and conflicting listing identities. A later lot that shares an old local number cannot supply a missing send record.
+
 - The [operator reconciliation report](docs/verification/m8-operator-rehearsal.md) compares two fictional snapshots, separates unknown costs from paid amounts, and flags unresolved placements and work. Physical evidence and owner decisions remain separate.
 
 - The [installed order rehearsal](docs/verification/m8-offline-migration.md#resume-a-batch-of-paid-orders) starts from a sealed opening and checks all 60 active orders after a mid-batch restart. The four-set shipment rehearsal now checks the original bins, set contents and listing terms before receiving stock.
