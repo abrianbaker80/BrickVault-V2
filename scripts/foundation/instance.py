@@ -608,6 +608,14 @@ class Instance:
                     REVOKE ALL ON FUNCTION brickvault.fulfillment_basis_slice(uuid,uuid,uuid,int4multirange,integer)
                         FROM PUBLIC, bv_api, bv_worker;
                 END IF;
+                IF (SELECT max(version) FROM brickvault.schema_version) >= 45 THEN
+                    REVOKE ALL ON brickvault.opening_stock_admissions, brickvault.opening_stock_candidates,
+                        brickvault.physical_stock_positions FROM PUBLIC, bv_api, bv_worker;
+                    REVOKE ALL ON FUNCTION brickvault.guard_opening_stock(), brickvault.location_physical_stock(uuid)
+                        FROM PUBLIC, bv_api, bv_worker;
+                    GRANT SELECT ON brickvault.physical_stock_positions TO bv_api;
+                    GRANT EXECUTE ON FUNCTION brickvault.location_physical_stock(uuid) TO bv_api;
+                END IF;
             END $grants$;
             COMMIT;
         """,

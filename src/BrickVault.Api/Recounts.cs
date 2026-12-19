@@ -53,6 +53,12 @@ internal sealed class Recounts(NpgsqlDataSource db)
         }
         else
         {
+            if (input.Scope == "matching" && input.ItemType is null or "part")
+            {
+                // Freeze the matching set on one side of opening admission.
+                await Execute(c, tx, "SELECT pg_advisory_xact_lock_shared(471139, 145)", ct);
+                await StockRegister.RequireReceiptScope(c, tx, ct, input.LocationId);
+            }
             await Execute(c, tx, "INSERT INTO brickvault.recount_previews(id,mode,query,item_type,location_id,digest) VALUES ($1,$2,$3,$4,$5,$6)",
                 ct, input.PreviewId, input.Scope, Nullable(NpgsqlDbType.Text, input.Q), Nullable(NpgsqlDbType.Text, input.ItemType),
                 Nullable(NpgsqlDbType.Uuid, input.LocationId), digest);

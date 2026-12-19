@@ -1,0 +1,201 @@
+"""Exercise opening admissions against the actual Workbench API in an empty lab."""
+
+from concurrent.futures import ThreadPoolExecutor
+from decimal import Decimal
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from effect_boundary import assess, capture
+from ledger import _apply_with_custody, local_port
+from opening_stock import admit, preview
+from values import require
+from verify_batch import Browser, isolated_instance, probe_listener, signed_in, start, stop
+from verify_opening_cost import _terms
+from verify_opening_custody import example, opening_plan, snapshot
+
+from verify_add_part import ADD_PART, base_request, bin_with_capacity, save
+from verify_bin_locks import LOCKS, lock
+from verify_intake_receiving import item, purchase
+from verify_intake_stations import unique_id
+from verify_location_registry import detail
+from verify_receiving import post
+
+
+def mixed():
+    bundle = example()
+    lots = bundle["sources"]["inventory_items"]["rows"]
+    lots.append(dict(lots[0], inventory_id=14, quantity=2, bl_inventory_id=1014))
+    places = bundle["sources"]["inventory_locations"]["rows"]
+    places.append(dict(places[0], inventory_location_id=35, inventory_id=14))
+    return opening_plan(snapshot(bundle))
+
+
+def rejects(sql, statement, constraint):
+    require(sql(f"""
+        CREATE TEMP TABLE rejection (name text);
+        DO $check$
+        DECLARE label text;
+        BEGIN
+            {statement};
+            RAISE EXCEPTION 'Opening write should have been rejected';
+        EXCEPTION WHEN check_violation THEN
+            GET STACKED DIAGNOSTICS label = CONSTRAINT_NAME;
+            INSERT INTO rejection VALUES(label);
+        END $check$;
+        SELECT name FROM rejection
+    """) == constraint)
+
+
+def insert(run_id, digest, change=""):
+    return f"""
+        WITH roster AS (
+            SELECT jsonb_agg(to_jsonb(c) ORDER BY c.position_id) AS positions
+            FROM brickvault.opening_stock_candidates c WHERE c.run_id='{run_id}'
+        ), proposed AS (SELECT positions {change} AS body FROM roster)
+        INSERT INTO brickvault.opening_stock_admissions(run_id,positions,reviewed_sha256)
+        SELECT '{run_id}',body,{digest} FROM proposed
+    """
+
+
+def verify(lab):
+    def sql(query):
+        return lab.sql(query, lab.database, "bv_migrator")
+
+    plan = mixed()
+    run = plan["runs"][0]["run_id"]
+    _apply_with_custody(lab, lab.database, plan, opening_cost=_terms(plan, "all_listed", "0.001"))
+    owner = signed_in(Browser, lab)
+    a = bin_with_capacity(owner, "A-01", 3)
+    other = item(owner, "part", "Fiction-1", "External color number", 22)
+    require(not preview(lab, run)["positions"])
+    part = item(owner, "part", "Fiction-1", "Training plate", 2)
+    # One missing destination keeps the entire split lot out of the proposal.
+    require(preview(lab, run)["included"] == 2)
+    b = bin_with_capacity(owner, "A-02", 1)
+    spare = bin_with_capacity(owner, "SPARE", 9)
+    first = preview(lab, run)
+    require((first["included"], first["excluded"], len(first["positions"])) == (5, 2, 3))
+    require(sum(p["recorded_cost"] for p in first["positions"]) == Decimal("0.005"))
+    require([sum(p[key] for p in first["positions"]) for key in
+             ("build_units", "customer_units", "unclaimed_units")] == [1, 1, 3])
+    require(detail(owner, a)["bin"]["physicalQuantity"] == 0)
+    require(not owner.call("inventory/positions")["rows"])
+    digest = "encode(sha256(convert_to(body::text,'UTF8')),'hex')"
+    valid = insert(run, digest)
+    rejects(sql, insert(run, "'"+("0"*64)+"'"), "opening_stock_review")
+    rejects(sql, insert(run, digest, "- 0"), "opening_stock_changed")
+    rejects(sql, insert(run, digest, "|| positions"), "opening_stock_changed")
+    rejects(sql, valid, "location_capacity_exceeded")
+    require(sql("SELECT count(*) FROM brickvault.physical_stock_positions") == "0")
+    owner.call("locations/capacities", "POST", dict(commandId=unique_id(), expectedRevision=2,
+               locationId=a, pieceLimit=6, reason="Rechecked the training bin"))
+    rejects(sql, insert(run, f"'{first['reviewed_sha256']}'"), "opening_stock_review")
+    owner.call(LOCKS, "POST", lock(b, 0, other))
+    rejects(sql, valid, "opening_stock_bin_lock")
+    owner.call(LOCKS, "POST", lock(b, 1))
+    second = preview(lab, run)
+    reviewed = second["reviewed_sha256"]
+    require(reviewed != first["reviewed_sha256"])
+    before = capture(lab)
+    with ThreadPoolExecutor(2) as pool:
+        list(pool.map(lambda _: admit(lab, run, reviewed), range(2)))
+    after = capture(lab)
+    require(before["gates"]["opening_stock_admissions"] == 0 and after["gates"]["opening_stock_admissions"] == 1)
+    require(assess(before, after)["branch"] == "preserve")
+    require(assess(after, capture(lab))["reasons"] == ["baseline_not_clear", "current_not_clear"])
+    require(sql("SELECT count(*) FROM brickvault.opening_stock_admissions") == "1")
+    for action in ("UPDATE brickvault.opening_stock_admissions SET positions=positions",
+                   "DELETE FROM brickvault.opening_stock_admissions", "TRUNCATE brickvault.opening_stock_admissions"):
+        rejects(sql, action, "immutable_opening_stock")
+    require(sql("SELECT count(*) FROM brickvault.purchases") == "0")
+    require(sql("SELECT count(*) FROM brickvault.offers") == "0")
+    require(sql("SELECT count(*) FROM brickvault.deliveries") == "0")
+    require(sql("SELECT sum(quantity),count(*) FROM brickvault.physical_stock_positions") == "5|3")
+    measured = detail(owner, a)["bin"]
+    require((measured["physicalQuantity"], measured["positionCount"]) == (4, 2))
+    stop(lab)
+    start(lab)
+    owner = signed_in(Browser, lab)
+    route = f"{ADD_PART}/bins?catalogId={part}&catalogRevision=1&quantity=2"
+    bins = owner.call(route)["bins"]
+    require([r["location"]["id"] for r in bins] == [a, spare])
+    require((bins[0]["matchingQuantity"], bins[0]["physicalQuantity"], bins[0]["remainingQuantity"]) == (4, 4, 2))
+    for path in ("inventory/positions", f"receiving/bins/{a}", f"receiving/bins/{a}/movements",
+                 f"receiving/bins/{a}/counts", f"financial-exports/positions?workspaceId={owner.lineage}",
+                 "financials?from=2026-01-01&through=2026-01-02"):
+        require(owner.call(path, expected=409)["code"] == "opening_stock_in_scope")
+    request = dict(previewId=unique_id(), scope="matching", positionIds=[], q=None, itemType=None, locationId=a)
+    require(owner.call("inventory/recounts/previews", "POST", request, expected=409)["code"] == "opening_stock_in_scope")
+    require(owner.call(f"receiving/bins/{spare}")["complete"])
+    require(owner.call(f"inventory/positions?locationId={spare}")["complete"])
+    intake = base_request(part, purchase(owner, "Independent test receipt", 3), a, "A-01")
+    refusal = save(owner, intake, expected=409)
+    require(refusal["code"] == "location_capacity_exceeded" and refusal["capacity"]["remainingQuantity"] == 2)
+    saved = save(owner, dict(intake, quantity=2))
+    # Reopen the same count by either saved identifier, without first knowing
+    # its position. A workspace-wide or bin-wide count is still incomplete.
+    sent, count = post(owner, "receiving/counts", saved["purchaseRevision"], purchaseId=saved["purchaseId"],
+                       positionId=saved["placementId"], locationId=a, confirmedLocationCode="A-01",
+                       countedQuantity=2, reason="Witnessed the new delivery separately")
+    counts = f"receiving/bins/{a}/counts"
+    for selector in ("observationId=" + count["entityId"], "commandId=" + sent["commandId"]):
+        exact = owner.call(counts + "?" + selector)
+        observation, = exact["observations"]
+        require(exact["complete"] and observation["id"] == count["entityId"])
+        require(exact["positionId"] == saved["placementId"] and len(exact["positions"]) == 1)
+    require(owner.call(counts, expected=409)["code"] == "opening_stock_in_scope")
+    require([r["location"]["id"] for r in owner.call(route)["bins"]] == [spare])
+    archive = dict(commandId=unique_id(), locationId=a, expectedRevision=3, confirmedLabel="A-01",
+                   reason="Training bin retired", expectedPhysicalQuantity=2, expectedPositionCount=1)
+    require(owner.call("locations/archives", "POST", archive, expected=409)["code"] == "location_archive_stock_changed")
+    owner.call("locations/archives", "POST", dict(archive, commandId=unique_id(),
+               expectedPhysicalQuantity=6, expectedPositionCount=3))
+    admit(lab, run, reviewed)
+    require(sql("SELECT origin,sum(quantity) FROM brickvault.physical_stock_positions GROUP BY origin ORDER BY origin")
+            == "opening|5\nreceipt|2")
+
+
+def race(lab):
+    # Either writer can take the last space. A part receipt has its own
+    # transaction and must contend with the entire two-bin opening.
+    plan = mixed()
+    run = plan["runs"][0]["run_id"]
+    _apply_with_custody(lab, lab.database, plan, opening_cost=_terms(plan, "all_listed", "0.001"))
+    owner = signed_in(Browser, lab)
+    a = bin_with_capacity(owner, "A-01", 5)
+    b = bin_with_capacity(owner, "A-02", 1)
+    part = item(owner, "part", "Fiction-1", "Training plate", 2)
+    intake = base_request(part, purchase(owner, "Concurrent test receipt", 2), a, "A-01")
+    receipt = preview(lab, run)
+    statement = insert(run, f"'{receipt['reviewed_sha256']}'")
+    with ThreadPoolExecutor(2) as pool:
+        opening = pool.submit(lab.sql, f"""
+            CREATE TEMP TABLE verdict(name text);
+            DO $attempt$
+            DECLARE label text;
+            BEGIN
+                {statement};
+                INSERT INTO verdict VALUES('admitted');
+            EXCEPTION WHEN check_violation THEN
+                GET STACKED DIAGNOSTICS label = CONSTRAINT_NAME;
+                INSERT INTO verdict VALUES(label);
+            END $attempt$;
+            SELECT name FROM verdict
+        """, lab.database, "bv_migrator")
+        receiving = save(owner, dict(intake, quantity=2), expected=(200, 409))
+        outcome = (opening.result(), receiving.get("code"))
+    actual = [detail(owner, bin_id)["bin"]["physicalQuantity"] for bin_id in (a, b)]
+    if outcome == ("admitted", "location_capacity_exceeded"):
+        require(actual == [4, 1])
+    else:
+        require(outcome == ("location_capacity_exceeded", None) and "deliveryId" in receiving)
+        require(actual == [2, 0])
+
+
+if __name__ == "__main__":
+    with TemporaryDirectory(prefix="bv-m8-stock-") as root:
+        with isolated_instance(Path(root), "admission", local_port(probe_listener)) as instance:
+            verify(instance)
+        with isolated_instance(Path(root), "concurrent", local_port(probe_listener)) as peer:
+            race(peer)
+    print("Reviewed opening stock, protected custody, mixed capacity and archive confirmed.")

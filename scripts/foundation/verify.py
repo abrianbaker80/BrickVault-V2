@@ -593,7 +593,7 @@ def migration_test(s):
             and s.sql(trigger_definition, db) == original_trigger
             and s.sql(inspect, db) == expected, "Interrupted fulfillment basis upgrade changed the prior database.")
     s.sql("DROP TABLE brickvault.opening_fulfillment_basis", db, "bv_migrator")
-    s.migrate(db)
+    s.migrate(db, to=44)
     require(s.sql(trigger_definition, db) != original_trigger, "Fulfillment cost trigger was not upgraded.")
     basis_access = """
         WITH apps AS (SELECT unnest(ARRAY['bv_api','bv_worker']::name[]) AS app)
@@ -618,6 +618,55 @@ def migration_test(s):
     require(s.sql(basis_access, db).splitlines() == ["4", "4"], "Fulfillment basis grant fixture is incomplete.")
     s.grants(db)
     require(s.sql(basis_access, db).splitlines() == ["0", "0"], "Restored fulfillment basis access is too broad.")
+    location_stock = "SELECT pg_get_functiondef('brickvault.location_physical_stock(uuid)'::regprocedure)"
+    prior_stock = s.sql(location_stock, db)
+    s.sql("CREATE TABLE brickvault.physical_stock_positions(test boolean)", db, "bv_migrator")
+    expected_failure(lambda: s.migrate(db))
+    require(s.sql("SELECT max(version) FROM brickvault.schema_version", db) == "44"
+            and s.sql("""SELECT to_regclass('brickvault.opening_stock_admissions') IS NULL
+                            AND to_regclass('brickvault.opening_stock_candidates') IS NULL
+                            AND to_regprocedure('brickvault.guard_opening_stock()') IS NULL""", db) == "t"
+            and s.sql(location_stock, db) == prior_stock and s.sql(inspect, db) == expected,
+            "Interrupted opening stock upgrade changed the prior database.")
+    s.sql("DROP TABLE brickvault.physical_stock_positions", db, "bv_migrator")
+    s.migrate(db)
+    require(s.sql(location_stock, db) != prior_stock
+            and s.sql("SELECT count(*) FROM brickvault.opening_stock_admissions", db) == "0",
+            "Opening stock upgrade did not preserve the empty admission ledger.")
+    stock_access = """
+        WITH apps AS (SELECT unnest(ARRAY['bv_api','bv_worker']::name[]) AS app)
+        SELECT (
+            SELECT count(*) FROM apps
+            CROSS JOIN unnest(ARRAY['brickvault.opening_stock_admissions',
+                                    'brickvault.opening_stock_candidates']) AS ledger(relation)
+            WHERE has_table_privilege(app, relation, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
+               OR has_any_column_privilege(app, relation, 'SELECT,INSERT,UPDATE,REFERENCES')
+        ), (
+            SELECT count(*) FROM apps WHERE has_function_privilege(app, 'brickvault.guard_opening_stock()', 'EXECUTE')
+        ), (
+            SELECT count(*) FROM apps WHERE
+                has_table_privilege(app, 'brickvault.physical_stock_positions',
+                                    'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
+                OR has_any_column_privilege(app, 'brickvault.physical_stock_positions', 'INSERT,UPDATE,REFERENCES')
+                OR (app='bv_worker' AND (
+                    has_any_column_privilege(app, 'brickvault.physical_stock_positions', 'SELECT')
+                    OR has_function_privilege(app, 'brickvault.location_physical_stock(uuid)', 'EXECUTE')))
+        )
+    """
+    require(s.sql(stock_access, db) == "0|0|0", "Migration exposed opening stock data.")
+    s.sql("""
+        GRANT SELECT ON brickvault.opening_stock_admissions, brickvault.opening_stock_candidates
+            TO PUBLIC, bv_api, bv_worker;
+        GRANT SELECT, UPDATE ON brickvault.physical_stock_positions TO PUBLIC, bv_api, bv_worker;
+        GRANT EXECUTE ON FUNCTION brickvault.guard_opening_stock(), brickvault.location_physical_stock(uuid)
+            TO PUBLIC, bv_api, bv_worker
+    """, db, "bv_migrator")
+    require(s.sql(stock_access, db) == "4|2|2", "Opening stock grant fixture is incomplete.")
+    s.grants(db)
+    require(s.sql(stock_access, db) == "0|0|0"
+            and s.sql("""SELECT has_table_privilege('bv_api','brickvault.physical_stock_positions','SELECT')
+                            AND has_function_privilege('bv_api','brickvault.location_physical_stock(uuid)','EXECUTE')""",
+                      db) == "t", "Restored opening stock access differs from the API read contract.")
     require(
         s.sql(inspect, db, "bv_api") == expected,
         "Retried upgrade lost the original record.",

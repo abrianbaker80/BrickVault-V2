@@ -110,6 +110,7 @@ def _readback(lab, database, plan):
           (SELECT coalesce(sum(bridge),0) FROM brickvault.opening_lines),
           (SELECT coalesce(sum(historical),0) FROM brickvault.opening_lines),
           (SELECT coalesce(sum(quantity),0) FROM brickvault.opening_lots WHERE unit_cost IS NULL),
+          (SELECT count(*) FROM brickvault.opening_stock_admissions),
           (SELECT count(*) FROM brickvault.purchases),
           (SELECT count(*) FROM brickvault.offers),
           (SELECT count(*) FROM brickvault.jobs),
@@ -124,7 +125,7 @@ def _readback(lab, database, plan):
     totals, orders = summary["controls"], summary["custody"]
     expected = [summary["plan_sha256"], summary["rows"]["sources"], totals["recorded_units"],
                 totals["active_build_units"], orders["reserved"], orders["picked"], orders["bridge"],
-                orders["historical"], totals["unknown_cost_units"], 0, 0, 0, 0, 0, 0]
+                orders["historical"], totals["unknown_cost_units"], 0, 0, 0, 0, 0, 0, 0]
     require(row == "|".join(map(str, expected)))
     return summary
 

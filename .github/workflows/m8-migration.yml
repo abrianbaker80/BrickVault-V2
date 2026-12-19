@@ -10,6 +10,7 @@ on:
       - 'src/BrickVault.Api/Migrations/042_opening_cost_declarations.sql'
       - 'src/BrickVault.Api/Migrations/043_opening_custody.sql'
       - 'src/BrickVault.Api/Migrations/044_fulfillment_basis.sql'
+      - 'src/BrickVault.Api/Migrations/045_opening_stock.sql'
 permissions:
   contents: read
 jobs:
@@ -34,6 +35,8 @@ jobs:
           .tools/dotnet/dotnet publish src/BrickVault.Api -c Release --no-restore -o .tools/foundation/release
       - name: Apply and verify V2 opening ledgers in disposable isolated databases
         run: python -B scripts/migration/verify_ledger.py
+      - name: Verify opening stock
+        run: python -B scripts/migration/verify_opening_stock.py
       - name: Reconcile fictional outage orders and handoff receipts across restarts
         run: python -B scripts/migration/verify_catchup.py
       - name: Resume paid orders against the sealed fictional openings

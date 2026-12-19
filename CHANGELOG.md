@@ -2,6 +2,8 @@
 
 ## M8 migration rehearsals
 
+- [Reviewed opening stock](docs/verification/m8-offline-migration.md#count-reviewed-opening-stock-in-bins) now occupies space in the migration lab. Add Part, capacity checks and bin retirement count it alongside V2 receipts. Affected purchase-only views flag incomplete coverage. The backout check preserves any lab with admitted stock.
+
 - [Fulfillment costs by order](docs/verification/m8-offline-migration.md#verify-fulfillment-costs-by-order) now distinguish customer claims within a shared bin. Receipt handoffs and returns use the same cost allocation calculation as the migration test. A split-parcel check preserves the exact cost of a partial return.
 
 - [Opening custody by bin](docs/verification/m8-offline-migration.md#reconcile-opening-custody-by-bin) now separates build holds, customer reservations and unclaimed stock. The migration flags mismatched claims and traces a packed piece through shipment without a second deduction.

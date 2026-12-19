@@ -174,7 +174,7 @@ internal sealed partial class Receiving
             WITH occupancy AS (
                 SELECT location_id,sum(quantity) AS physical_quantity,
                     sum(quantity) FILTER (WHERE catalog_id=$1 AND catalog_revision=$2) AS matching_quantity
-                FROM brickvault.current_placement_stock WHERE quantity>0 GROUP BY location_id
+                FROM brickvault.physical_stock_positions GROUP BY location_id
             ), candidates AS (
                 SELECT l.id,l.revision,l.code,l.name,COALESCE(o.matching_quantity,0) AS matching_quantity,
                     COALESCE(o.physical_quantity,0) AS physical_quantity,c.piece_limit,
