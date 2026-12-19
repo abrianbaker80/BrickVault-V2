@@ -44,4 +44,6 @@ internal sealed record FulfillmentRestockReview(string InventoryId,int OrderRevi
 internal sealed record FulfillmentCustodyPage(string OrderId,int OrderRevision,int Version,string ProviderStatus,bool Current,
     IReadOnlyList<FulfillmentPickSource> Sources,IReadOnlyList<FulfillmentBalance> Balances,
     IReadOnlyList<FulfillmentParcel> Parcels,IReadOnlyList<FulfillmentHistory> Events,IReadOnlyList<FulfillmentCost> Costs,IReadOnlyList<FulfillmentRestockReview> RestockReviews,
-    IReadOnlyList<FulfillmentAmendment> Amendments);
+    IReadOnlyList<FulfillmentAmendment> Amendments,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    OpeningPickPage? Opening = null);

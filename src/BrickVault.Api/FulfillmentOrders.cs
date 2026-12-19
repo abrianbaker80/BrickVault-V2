@@ -12,6 +12,27 @@ internal sealed class FulfillmentOrders(NpgsqlDataSource db)
     private const string RowColumns = """
         order_id::text,revision,provider_status,address_state,pickup,work_review,shortage,work_action,shipping_method,payment_status
         """;
+    // Show a proven opening allocation in the operator queue without changing
+    // simulator demand, receipt allocations, parcel eligibility or shipping.
+    private static async Task<string> OperatorQueue(NpgsqlConnection c, NpgsqlTransaction tx, CancellationToken token) =>
+        !await OpeningPicks.Admitted(c, tx, token) ? "brickvault.fulfillment_work_queue" : """
+        (
+            SELECT q.order_id,q.revision,q.provider_status,q.address_state,q.pickup,q.shipping_method,q.payment_status,
+                   q.terms,q.original_address,q.approved_address,q.review_id,q.contents_trusted,q.short_pick,
+                   CASE WHEN o.ready THEN 0 ELSE q.shortage END shortage,
+                   CASE WHEN o.ready AND o.remaining THEN 'opening-pick'
+                        WHEN o.ready THEN 'opening-totes'
+                        WHEN o.in_tote THEN 'opening-inspect'
+                        ELSE q.work_action END work_action,
+                   CASE WHEN o.ready THEN o.remaining WHEN o.in_tote THEN false ELSE q.work_ready END work_ready,
+                   CASE WHEN o.ready THEN NOT o.remaining WHEN o.in_tote THEN true ELSE q.work_review END work_review
+            FROM brickvault.fulfillment_work_queue q
+            LEFT JOIN (
+                SELECT remote_order,bool_and(ready) ready,bool_or(in_tote<reserved) remaining,bool_or(in_tote>0) in_tote
+                FROM brickvault.opening_pick_sources GROUP BY remote_order
+            ) o ON o.remote_order=q.order_id
+        ) queue
+        """;
     private static readonly IReadOnlyDictionary<string, string> Filters = new Dictionary<string, string>(StringComparer.Ordinal)
     {
         ["all"] = "true", ["ready"] = "work_ready", ["review"] = "work_review", ["shortage"] = "(shortage>0 OR short_pick>0)",
@@ -35,14 +56,15 @@ internal sealed class FulfillmentOrders(NpgsqlDataSource db)
         await using var connection = await db.OpenConnectionAsync(token);
         await using var tx = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
         await Migration.CheckWithin(connection, tx, token);
+        var queue = await OperatorQueue(connection, tx, token);
         var counts = (await Rows(connection, tx, $"""
             SELECT count(*)::integer,count(*) FILTER (WHERE {Filters["ready"]})::integer,
                 count(*) FILTER (WHERE {Filters["review"]})::integer,count(*) FILTER (WHERE {Filters["shortage"]})::integer,
                 count(*) FILTER (WHERE {Filters["pickup"]})::integer,count(*) FILTER (WHERE {Filters["closed"]})::integer
-            FROM brickvault.fulfillment_work_queue
+            FROM {queue}
             """, r => new FulfillmentQueueCounts(r.GetInt32(0), r.GetInt32(1), r.GetInt32(2), r.GetInt32(3), r.GetInt32(4), r.GetInt32(5)), token)).Single();
         var rows = await Rows(connection, tx, $"""
-            SELECT {RowColumns} FROM brickvault.fulfillment_work_queue
+            SELECT {RowColumns} FROM {queue}
             WHERE ({predicate}) AND ($1::bigint IS NULL OR order_id<$1) ORDER BY order_id DESC LIMIT $2
             """, Row, token, Nullable(NpgsqlDbType.Bigint, cursor), size + 1);
         await tx.CommitAsync(token);
@@ -62,7 +84,7 @@ internal sealed class FulfillmentOrders(NpgsqlDataSource db)
     private static async Task<Snapshot> Read(NpgsqlConnection connection, NpgsqlTransaction tx, long orderId, CancellationToken token) =>
         (await Rows(connection, tx, $"""
             SELECT {RowColumns},terms,original_address,approved_address,review_id,contents_trusted
-            FROM brickvault.fulfillment_work_queue WHERE order_id=$1
+            FROM {await OperatorQueue(connection, tx, token)} WHERE order_id=$1
             """, r => new Snapshot(Row(r), Json<FulfillmentTerms>(r, 10), Json<FulfillmentAddress>(r, 11),
                 Json<FulfillmentAddress>(r, 12), Optional<Guid>(r, 13), r.GetBoolean(14)), token, orderId)).SingleOrDefault()
         ?? throw new Fault(404, "fulfillment_order_missing", "This order has no discovery or accepted contents.");
@@ -121,18 +143,23 @@ internal sealed class FulfillmentOrders(NpgsqlDataSource db)
             SELECT command_id,revision,action,address,reason,recorded_at FROM brickvault.fulfillment_address_reviews WHERE command_id=$1
             """, r => new FulfillmentAddressReview(r.GetGuid(0), r.GetInt32(1), r.GetString(2), Json<FulfillmentAddress>(r, 3)!,
                 r.GetString(4), r.GetDateTime(5)), token, reviewId)).Single() : null;
-        var lines = await Lines(connection, tx, id, revision, token);
+        var lines = await Lines(connection, tx, id, revision, snapshot.Order.NextAction, token);
         var (events, next) = await Timeline(connection, tx, id, before, token);
         await tx.CommitAsync(token);
         return new(snapshot.Order, snapshot.Terms, snapshot.Original, snapshot.Effective, currentReview, revision?.Cost, lines, events, next);
     }
 
     private static async Task<IReadOnlyList<FulfillmentOrderLine>> Lines(NpgsqlConnection connection, NpgsqlTransaction tx,
-        long orderId, OrderRevision? revision, CancellationToken token)
+        long orderId, OrderRevision? revision, string action, CancellationToken token)
     {
         var open = await Rows(connection, tx, """
             SELECT inventory_id,allocated,shortfall,reason FROM brickvault.fulfillment_line_obligations WHERE order_id=$1
             """, r => (Id:r.GetInt64(0).ToString(CultureInfo.InvariantCulture), Reserved:r.GetInt32(1), Short:r.GetInt32(2), Reason:Text(r,3)), token, orderId);
+        if (action is "opening-pick" or "opening-totes")
+            open = await Rows(connection, tx, """
+                SELECT listing,sum(reserved)::integer FROM brickvault.opening_pick_sources
+                WHERE remote_order=$1 AND ready GROUP BY listing
+                """, r => (Id:r.GetString(0), Reserved:r.GetInt32(1), Short:0, Reason:(string?)null), token, orderId);
         var byLot = open.ToDictionary(r => r.Id);
         var sources = (await Rows(connection, tx, """
             SELECT b.inventory_id,p.id,p.purchase_id,origin.delivery_id,p.location_id,p.location_code,b.quantity
@@ -177,6 +204,9 @@ internal sealed class FulfillmentOrders(NpgsqlDataSource db)
                 SELECT id,'demand',revision,state,recorded_at,NULL,reason FROM brickvault.sim_customer_demand_events WHERE order_id=$1
                 UNION ALL
                 SELECT id,'custody',order_revision,kind,recorded_at,NULL,reason FROM brickvault.fulfillment_events WHERE order_id=$1
+                UNION ALL
+                SELECT id,'custody',order_revision,'opening-' || action,recorded_at,NULL,NULL
+                FROM brickvault.opening_pick_history WHERE remote_order=$1
                 UNION ALL
                 SELECT id,'document',revision,kind,issued_at,NULL,NULL FROM brickvault.fulfillment_shipping_documents WHERE order_id=$1
                 UNION ALL

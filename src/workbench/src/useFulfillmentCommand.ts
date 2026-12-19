@@ -26,7 +26,7 @@ export function useFulfillmentCommand(props: Context) {
         if (!key?.startsWith(prefix())) continue
         const item: Saved = JSON.parse(localStorage.getItem(key)!)
         if (!idPattern.test(item.id) || key !== prefix() + item.id ||
-            !/^(fulfillment-(custody|postage|document|dispatch|address|refund)|financial-settlement)$/.test(item.kind) ||
+            !/^(fulfillment-(opening-pick|custody|postage|document|dispatch|address|refund)|financial-settlement)$/.test(item.kind) ||
             !/^[a-f0-9]{64}$/.test(item.digest)) throw new Error('Unreadable fulfillment journal.')
         found.push(item)
       }
@@ -40,8 +40,9 @@ export function useFulfillmentCommand(props: Context) {
   onMounted(() => window.addEventListener('storage', load))
   onBeforeUnmount(() => window.removeEventListener('storage', load))
   const pending = computed(() => entries.value[0] ?? null)
-  const options = (body: object) => ({
-    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Workspace-Id': props.workspaceId, 'X-CSRF-Token': props.csrf },
+  const options = (body: object, opening = false) => ({
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Workspace-Id': props.workspaceId, 'X-CSRF-Token': props.csrf,
+      ...(opening ? { 'X-BV-Location-Contract': '2' } : {}) },
     body: JSON.stringify(body)
   })
   async function submit(path: string, kind: string, body: object) {
@@ -57,7 +58,7 @@ export function useFulfillmentCommand(props: Context) {
       localStorage.setItem(storageKey, JSON.stringify({ id, kind, digest }))
       load()
       try {
-        const receipt = await read(path, valid.FulfillmentReceipt, options(data))
+        const receipt = await read(path, valid.FulfillmentReceipt, options(data, kind === 'fulfillment-opening-pick'))
         if (receipt.commandId !== id || receipt.kind !== kind) throw new ContractFailure()
         localStorage.removeItem(storageKey)
         return receipt

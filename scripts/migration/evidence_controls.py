@@ -3,6 +3,7 @@
 from collections import Counter, defaultdict
 from datetime import datetime
 from operator import itemgetter
+import re
 
 from history import CACHE, CHANGES, RECOMMENDATIONS
 from pending import DETAILS, EVENTS, EVENT_STATES, JOBS, JOB_PHASES, JOB_STATES, WORKBENCH
@@ -158,9 +159,92 @@ def _check_receipts(receipts, projected, identify):
                                   if e["reason"] == "incomplete_mutation_receipt"))
 
 
+def _step_reason(raw, fact, links, actions):
+    operation, action = raw["operation_id"], raw["action"]
+    if "operation" not in fact or type(action) is not str:
+        return "invalid_fulfillment_operation"
+    if None in links[operation] or len(links[operation]) != 1:
+        return "inconsistent_fulfillment_order"
+    if "attempts" not in fact or "same_target_actions" not in fact:
+        return "invalid_dispatch_evidence"
+    if actions[operation, action] > 1:
+        return "duplicate_fulfillment_action"
+    if fact["state"] == "COMPLETED":
+        if fact["has_completion_time"] and fact["has_remote_result"] and fact["attempts"]:
+            return "legacy_completion_recorded"
+        return "incomplete_completion_evidence"
+    if fact["same_target_actions"] > 1:
+        return "possible_repeat_dispatch"
+    if fact["state"] == "PENDING" and not (fact["attempts"] or fact["has_remote_result"] or fact["has_completion_time"]):
+        return "pending_without_send_evidence"
+    return "unresolved_dispatch"
+
+
+def _check_steps(steps, projected, identify):
+    name = "order_fulfillment_steps"
+    known = ("PACK_STATUS", "TRACKING", "SHIP_STATUS", "DRIVE_THRU")
+    states = ("PENDING", "IN_PROGRESS", "REVIEW_REQUIRED", "FAILED", "COMPLETED")
+    rows = {r["source"]: r for r in projected["rows"] if r["stream"] == name}
+    # Count order-level repeats even when the operation link is unusable.
+    # Within a single operation, any missing or conflicting order fences the group.
+    links, actions, repeats = defaultdict(set), Counter(), Counter()
+    facts = []
+    for raw in steps:
+        order, operation, action = raw["order_id"], raw["operation_id"], raw["action"]
+        state, attempts = raw["state"], raw["attempts"]
+        require(type(raw["has_remote_result"]) is bool and type(raw["has_completed_at"]) is bool)
+        fact = dict(source=identify(name, raw["step_id"]), stream=name, action=action if action in known else "unknown",
+                    state=state if state in states else "unknown", has_remote_result=raw["has_remote_result"],
+                    has_completion_time=raw["has_completed_at"])
+        if type(attempts) is int and attempts >= 0:
+            fact["attempts"] = attempts
+        if type(order) is int and order > 0:
+            fact["target"] = identify("orders", order)
+            if action in known:
+                repeats[order, action] += 1
+        if type(operation) is str and re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", operation):
+            fact["operation"] = identify("fulfillment_operation", operation)
+            if type(action) is str:
+                links[operation].add(order if "target" in fact else None)
+                actions[operation, action] += 1
+        facts.append((raw, fact))
+    for raw, fact in facts:
+        if "target" in fact and fact["action"] in known:
+            fact["same_target_actions"] = repeats[raw["order_id"], fact["action"]]
+        reason = _step_reason(raw, fact, links, actions)
+        fact.update(reason=reason, disposition="historical" if reason == "legacy_completion_recorded" else "fenced")
+        require(fact["source"] in rows)
+        _same(rows.pop(fact["source"]), fact)
+    require(not rows)
+
+
+def _check_workbench(operations, projected, identify):
+    rows = {r["source"]: r for r in projected["rows"] if r["stream"] == WORKBENCH}
+    # A parent receipt can exist without child detail rows. Check it in its own right.
+    for raw in operations:
+        source = identify(WORKBENCH, raw["operation_id"])
+        status = raw["status"]
+        state = status if status in ("queued", "running", "completed", "failed") else "unknown"
+        expected = dict(source=source, stream=WORKBENCH, state=state,
+                        disposition="fenced", reason="invalid_workbench_totals")
+        counts = {key: raw[key] for key in ("selection_count", "processed", "succeeded", "failed")}
+        if all(type(value) is int and value >= 0 for value in counts.values()):
+            expected.update(counts)
+            selected = counts["selection_count"]
+            if state != "completed":
+                expected["reason"] = "unresolved_workbench_operation"
+            elif selected > 0 and (counts["processed"], counts["succeeded"], counts["failed"]) == (selected, selected, 0):
+                expected.update(disposition="historical", reason="workbench_completion_recorded")
+        require(source in rows)
+        _same(rows.pop(source), expected)
+    require(not rows)
+
+
 def check_journals(tables, projected, identify):
-    """Verify the dispatch queue and pending client commands against the original evidence."""
+    """Verify each dispatch, receipt and pending client command against the original evidence."""
     _check_queue(tables["sync_queue"], projected, identify)
+    _check_steps(tables["order_fulfillment_steps"], projected, identify)
+    _check_workbench(tables[WORKBENCH], projected, identify)
     _check_acknowledgements(tables, projected, identify)
     _check_receipts(tables["inventory_mutation_requests"], projected, identify)
     servers = {

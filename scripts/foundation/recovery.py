@@ -122,6 +122,7 @@ SCHEMA_FACTS[42] = SCHEMA_FACTS[41] + ("opening_cost_declarations",)
 SCHEMA_FACTS[43] = SCHEMA_FACTS[42]  # Custody views derive from the sealed opening tables.
 SCHEMA_FACTS[44] = SCHEMA_FACTS[43]  # Fulfillment basis uses existing receipt and opening facts.
 SCHEMA_FACTS[45] = SCHEMA_FACTS[44] + ("opening_stock_admissions",)
+SCHEMA_FACTS[46] = SCHEMA_FACTS[45] + ("opening_pick_events",)
 
 
 # Only the stopped-copy upgrade uses these column introductions to reconstruct

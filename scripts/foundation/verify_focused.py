@@ -98,6 +98,14 @@ def run_project(lab, project, port, browser, run_tests, *, include_recovery=Fals
     if project == "fulfillment-custody":
         from verify_custody_workbench import qualify_custody_workbench
         qualify_custody_workbench(lab, port, browser, run_tests)
+        # Run the migration harness in its own process. Its verifier imports
+        # this module and must select only a freshly initialized lab.
+        from pathlib import Path
+        import subprocess
+        import sys
+        from instance import NO_WINDOW
+        check = Path(__file__).resolve().parents[1] / "migration" / "verify_opening_picks.py"
+        subprocess.run([sys.executable, "-B", check, "--workbench"], check=True, creationflags=NO_WINDOW)
         return
     if project == "fulfillment-shipping":
         from verify_fulfillment_shipping import qualify_shipping_workbench

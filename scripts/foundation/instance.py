@@ -616,6 +616,21 @@ class Instance:
                     GRANT SELECT ON brickvault.physical_stock_positions TO bv_api;
                     GRANT EXECUTE ON FUNCTION brickvault.location_physical_stock(uuid) TO bv_api;
                 END IF;
+                IF (SELECT max(version) FROM brickvault.schema_version) >= 46 THEN
+                    REVOKE ALL ON brickvault.opening_pick_events, brickvault.opening_pick_sources,
+                        brickvault.opening_pick_balances, brickvault.opening_stock_scopes,
+                        brickvault.opening_pick_history FROM PUBLIC, bv_api, bv_worker;
+                    REVOKE ALL ON FUNCTION brickvault.guard_opening_pick(), brickvault.require_opening_pick_receipt(),
+                        brickvault.guard_opening_binding(), brickvault.guard_receipt_pick_tote(),
+                        brickvault.pick_tote_conflict(bigint,text,boolean),
+                        brickvault.post_opening_pick(uuid,uuid,uuid,uuid,uuid,uuid,integer,integer,text,text,text,text,integer,uuid,text,integer)
+                        FROM PUBLIC, bv_api, bv_worker;
+                    GRANT SELECT ON brickvault.opening_pick_sources, brickvault.opening_pick_balances,
+                        brickvault.opening_stock_scopes, brickvault.opening_pick_history TO bv_api;
+                    GRANT EXECUTE ON FUNCTION brickvault.pick_tote_conflict(bigint,text,boolean),
+                        brickvault.post_opening_pick(uuid,uuid,uuid,uuid,uuid,uuid,integer,integer,text,text,text,text,integer,uuid,text,integer)
+                        TO bv_api;
+                END IF;
             END $grants$;
             COMMIT;
         """,

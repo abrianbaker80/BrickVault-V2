@@ -23,8 +23,8 @@ internal sealed class StockRegister(NpgsqlDataSource db)
         CancellationToken ct, Guid? locationId = null, Guid? positionId = null)
     {
         await using var command = Query(connection, tx, """
-            SELECT 1 FROM brickvault.physical_stock_positions
-            WHERE origin='opening' AND ($1::uuid IS NULL OR location_id=$1)
+            SELECT 1 FROM brickvault.opening_stock_scopes
+            WHERE ($1::uuid IS NULL OR location_id=$1)
               AND ($2::uuid IS NULL OR position_id=$2) LIMIT 1
             """, Nullable(NpgsqlDbType.Uuid, locationId), Nullable(NpgsqlDbType.Uuid, positionId));
         if (await command.ExecuteScalarAsync(ct) is not null)

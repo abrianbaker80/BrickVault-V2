@@ -142,7 +142,8 @@ async function save() {
         <p v-if="!data.lines.length" class="empty">{{ data.order.revision ? 'No lines in the accepted order.' : 'Awaiting accepted order contents.' }}</p>
         <article v-for="line in data.lines" :key="line.inventoryId" class="body line">
           <h3>{{ line.itemNumber || 'Historical lot' }} · Lot {{ line.inventoryId }}</h3>
-          <p>{{ line.quantity }} ordered · {{ line.reserved }} reserved in bins · {{ line.shortfall }} unbacked</p>
+          <p v-if="['opening-pick', 'opening-totes'].includes(data.order.nextAction)">{{ line.quantity }} ordered · {{ line.reserved }} reserved across bins and totes</p>
+          <p v-else>{{ line.quantity }} ordered · {{ line.reserved }} reserved in bins · {{ line.shortfall }} unbacked</p>
           <p>Color {{ line.colorId ?? 'unknown' }} · {{ line.condition==='N' ? 'New' : line.condition==='U' ? 'Used' : 'Condition unknown' }} · {{ line.unitPrice ?? 'Unknown price' }} {{ line.currencyCode }}</p>
           <p v-if="line.itemType === 'SET'">Set completeness · {{ line.completeness==='C' ? 'Complete' : line.completeness==='B' ? 'Incomplete' : line.completeness ?? 'Unknown' }}</p>
           <p v-if="line.description">{{ line.description }}</p>

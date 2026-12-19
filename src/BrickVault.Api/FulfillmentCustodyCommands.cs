@@ -33,8 +33,7 @@ internal sealed partial class FulfillmentCustody
         var qty=cmd.Quantity!.Value;
         if(qty>line.Quantity) throw Blocked("The confirmed quantity exceeds the remaining reservation at this position.");
         await using(var occupied=Query(c,tx,"""
-            SELECT EXISTS(SELECT FROM brickvault.fulfillment_balances WHERE state IN ('picked','packed','recovery')
-                AND ((order_id=$2 AND tote_code<>$1) OR (order_id<>$2 AND upper(tote_code)=upper($1))))
+            SELECT brickvault.pick_tote_conflict($2,$1,false)
             """,tote,order.Id))
             if(await occupied.ExecuteScalarAsync(token) is true) throw Blocked("Use this order’s active tote, or choose an empty tote for a new order.");
         if(cmd.Action=="short")

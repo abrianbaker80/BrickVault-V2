@@ -7329,6 +7329,127 @@
         }
       }
     },
+    "/api/v1/fulfillment/opening-picks/{runId}/{orderId}": {
+      "get": {
+        "operationId": "getOpeningPicks",
+        "description": "Read sealed opening stock in the migration rehearsal. The order ID is the opening order UUID. Pieces in a tote remain part of the reservation and on-hand stock.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpeningPickPage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "runId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "orderId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/fulfillment/opening-picks": {
+      "post": {
+        "operationId": "recordOpeningPick",
+        "description": "Pick reserved opening stock into a tote or return inspected pieces against the original pick. Both actions preserve the reservation and total on hand. Neither releases stock for sale, ships an order or posts a financial entry.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpeningPickReceipt"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "X-BV-Location-Contract",
+            "in": "header",
+            "required": false,
+            "description": "Send 2 to receive the remaining capacity when an inspected return would overfill the bin.",
+            "schema": {"type": "string", "const": "2"}
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpeningPickCommand"
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/fulfillment/orders/{orderId}/custody": {
       "get": {
         "operationId": "getFulfillmentCustody",
@@ -26812,6 +26933,409 @@
         },
         "additionalProperties": false
       },
+      "OpeningPickPage": {
+        "type": "object",
+        "required": [
+          "runId",
+          "orderId",
+          "orderRevision",
+          "version",
+          "sources",
+          "events"
+        ],
+        "properties": {
+          "runId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "orderId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "orderRevision": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0,
+            "description": "Zero when the opening order has no matching revision."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OpeningPickSource"
+            }
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OpeningPickEvent"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "OpeningPickSource": {
+        "type": "object",
+        "required": [
+          "claimId",
+          "positionId",
+          "locationId",
+          "catalogId",
+          "binCode",
+          "itemNumber",
+          "condition",
+          "colorId",
+          "reserved",
+          "inTote",
+          "pickable",
+          "unitCostUsd",
+          "status"
+        ],
+        "properties": {
+          "claimId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "positionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "locationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "catalogId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "binCode": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 48
+          },
+          "itemNumber": {
+            "type": "string"
+          },
+          "condition": {
+            "type": "string",
+            "enum": [
+              "U",
+              "N"
+            ]
+          },
+          "colorId": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "reserved": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1,
+            "description": "Total reserved pieces, including pieces already in the tote."
+          },
+          "inTote": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "pickable": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "unitCostUsd": {
+            "type": "string",
+            "description": "Exact USD opening cost per piece."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "review"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "OpeningPickEvent": {
+        "type": "object",
+        "required": [
+          "id",
+          "commandId",
+          "claimId",
+          "positionId",
+          "pickId",
+          "version",
+          "orderRevision",
+          "action",
+          "binCode",
+          "toteCode",
+          "condition",
+          "quantity",
+          "remainingInTote",
+          "costUsd",
+          "recordedAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "commandId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "claimId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "positionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "pickId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Send null for a pick and the original pick event ID for an inspected return."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          },
+          "orderRevision": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "pick",
+              "inspect-return"
+            ]
+          },
+          "binCode": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 48
+          },
+          "toteCode": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "condition": {
+            "type": "string",
+            "enum": [
+              "U",
+              "N"
+            ]
+          },
+          "quantity": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1,
+            "maximum": 1000000
+          },
+          "remainingInTote": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0,
+            "description": "Outstanding quantity for this pick. Return events report zero."
+          },
+          "costUsd": {
+            "type": "string",
+            "description": "Exact opening cost in USD for the event quantity."
+          },
+          "recordedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "additionalProperties": false,
+        "if": {
+          "properties": {
+            "action": {
+              "const": "pick"
+            }
+          }
+        },
+        "then": {
+          "properties": {
+            "pickId": {
+              "type": "null"
+            }
+          }
+        },
+        "else": {
+          "properties": {
+            "pickId": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "remainingInTote": {
+              "const": 0
+            }
+          }
+        }
+      },
+      "OpeningPickCommand": {
+        "type": "object",
+        "required": [
+          "runId",
+          "orderId",
+          "claimId",
+          "positionId",
+          "commandId",
+          "expectedOrderRevision",
+          "expectedVersion",
+          "action",
+          "binCode",
+          "toteCode",
+          "itemNumber",
+          "colorId",
+          "condition",
+          "quantity",
+          "pickId"
+        ],
+        "properties": {
+          "runId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "orderId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "claimId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "positionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "commandId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "expectedOrderRevision": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          },
+          "expectedVersion": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "pick",
+              "inspect-return"
+            ]
+          },
+          "binCode": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 48
+          },
+          "itemNumber": {"type":"string","minLength":1,"maxLength":64},
+          "colorId": {"type":"integer","format":"int32","minimum":0},
+          "toteCode": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "condition": {
+            "type": "string",
+            "enum": [
+              "U",
+              "N"
+            ]
+          },
+          "quantity": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1,
+            "maximum": 1000000
+          },
+          "pickId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Send null for a pick and the original pick event ID for an inspected return."
+          }
+        },
+        "additionalProperties": false,
+        "if": {
+          "properties": {
+            "action": {
+              "const": "pick"
+            }
+          }
+        },
+        "then": {
+          "properties": {
+            "pickId": {
+              "type": "null"
+            }
+          }
+        },
+        "else": {
+          "properties": {
+            "pickId": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        }
+      },
+      "OpeningPickReceipt": {
+        "type": "object",
+        "properties": {
+          "commandId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "entityId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          },
+          "kind": {
+            "type": "string",
+            "const": "fulfillment-opening-pick"
+          },
+          "correlationId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "commandId",
+          "entityId",
+          "revision",
+          "kind",
+          "correlationId"
+        ],
+        "additionalProperties": false
+      },
       "FulfillmentCustodyPage": {
         "type": "object",
         "required": [
@@ -26829,6 +27353,7 @@
           "amendments"
         ],
         "properties": {
+          "opening": { "$ref": "#/components/schemas/OpeningPickPage" },
           "orderId": {
             "type": "string"
           },

@@ -71,7 +71,8 @@ internal sealed partial class FulfillmentCustody(NpgsqlDataSource db)
                 r.GetString(5),Optional<DateTime>(r,6),Text(r,7),Optional<int>(r,8),r.GetInt32(9)),token,id);
         var amendments=await Rows(c,tx,"SELECT inventory_id,excess_quantity FROM brickvault.fulfillment_amendment_excess WHERE order_id=$1 ORDER BY inventory_id",
             r=>new FulfillmentAmendment(Decimal(r.GetInt64(0)),r.GetInt32(1)),token,id);
-        return new(orderId,order.Revision,order.Version,order.Status,order.Trusted,sources,balances,parcels,events,costs,reviews,amendments);
+        var opening = await OpeningPicks.ForOrder(c, tx, id, token);
+        return new(orderId,order.Revision,order.Version,order.Status,order.Trusted,sources,balances,parcels,events,costs,reviews,amendments,opening);
     }
 
     // The original accepted order line preserves the identity confirmed at pick even if catalog terms change later.

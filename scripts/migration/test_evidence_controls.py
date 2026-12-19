@@ -6,8 +6,10 @@ from unittest.mock import patch
 from examples import example, history_and_pending, uid
 from history import CACHE, CHANGES, RECOMMENDATIONS
 from opening import opening_plan
-from pending import DETAILS, EVENTS, JOBS
+from pending import DETAILS, EVENTS, JOBS, WORKBENCH
 import snapshot
+
+STEPS = "order_fulfillment_steps"
 
 
 def sample():
@@ -17,8 +19,17 @@ def sample():
     return bundle
 
 
+def operations(stream, *changes):
+    bundle = example(interrupted=True)
+    entry = bundle["sources"][stream]
+    original, = entry["rows"]
+    rows = [dict(original, **change) for change in changes]
+    entry.update(rows=rows, count=len(rows), checksum=snapshot.digest(rows))
+    return bundle
+
+
 class EvidenceControlsTests(TestCase):
-    def reject(self, module, name, corrupt):
+    def reject(self, module, name, corrupt, bundle=None):
         project = getattr(module, name)
 
         def altered(*args):
@@ -27,7 +38,100 @@ class EvidenceControlsTests(TestCase):
             return result
 
         with patch.object(module, name, altered), self.assertRaises(ValueError):
-            snapshot.stage(sample())
+            snapshot.stage(sample() if bundle is None else bundle)
+
+    def reject_effects(self, bundle, stream, mutate):
+        # Give the corrupted mapper a matching exception list and balanced counts.
+        def corrupt(result):
+            mutate([r for r in result["rows"] if r["stream"] == stream])
+            fenced = [r for r in result["rows"] if r["disposition"] == "fenced"]
+            result["exceptions"] = [dict(source=r["source"], reason=r["reason"]) for r in fenced]
+            result["counts"].update(fenced=len(fenced), historical=len(result["rows"]) - len(fenced))
+
+        self.reject(snapshot.effects, "stage_effects", corrupt, bundle)
+
+    def test_interrupted_tracking_cannot_be_rewritten_as_completed_shipping(self):
+        bundle = example(interrupted=True)
+        identify = snapshot.identity(bundle["installation"])
+        result = snapshot.stage(bundle)["logical"]
+        step, = (r for r in result["effects"]["rows"] if r["stream"] == STEPS)
+        self.assertEqual(step, dict(stream=STEPS, source=identify(STEPS, 12), action="TRACKING",
+                                    state="IN_PROGRESS", operation=identify("fulfillment_operation", uid(2)),
+                                    target=identify("orders", 16), attempts=1, same_target_actions=1,
+                                    has_remote_result=False, has_completion_time=False,
+                                    disposition="fenced", reason="unresolved_dispatch"))
+        self.assertIn(dict(source=step["source"], reason="unresolved_dispatch"), result["exceptions"])
+        for change in (
+            dict(action="SHIP_STATUS", state="COMPLETED", has_remote_result=True, has_completion_time=True,
+                 disposition="historical", reason="legacy_completion_recorded"),
+            dict(reason="incomplete_completion_evidence"), dict(state="FAILED"), dict(action="DRIVE_THRU"),
+            dict(attempts=True), dict(same_target_actions=True), dict(has_remote_result=0), dict(has_completion_time=0),
+            dict(operation=uid(404)), dict(extra=True),
+        ):
+            with self.subTest(change=change):
+                self.reject_effects(bundle, STEPS, lambda rows: rows[0].update(change))
+
+    def test_fulfillment_targets_and_operations_cannot_swap_between_sources(self):
+        bundle = operations(STEPS, {}, dict(step_id=13, order_id=15, operation_id=uid(3)))
+        snapshot.stage(bundle)
+        for key in ("target", "operation"):
+            with self.subTest(key=key):
+                def swap(rows):
+                    first, second = rows
+                    first[key], second[key] = second[key], first[key]
+                self.reject_effects(bundle, STEPS, swap)
+
+    def test_fulfillment_repeat_and_conflict_evidence(self):
+        complete = dict(state="COMPLETED", has_remote_result=True, has_completed_at=True)
+        for change, reason in (
+            ({}, "duplicate_fulfillment_action"),
+            (dict(order_id=15), "inconsistent_fulfillment_order"),
+            (dict(order_id=True, action="PACK_STATUS"), "inconsistent_fulfillment_order"),
+            (dict(operation_id=uid(3)), "possible_repeat_dispatch"),
+            (dict(action="SHIP_STATUS", **complete), "legacy_completion_recorded"),
+            (dict(action="DRIVE_THRU", state="COMPLETED"), "incomplete_completion_evidence"),
+            (dict(action="PACK_STATUS", state="PENDING", attempts=0), "pending_without_send_evidence"),
+            (dict(action=None), "invalid_fulfillment_operation"),
+            (dict(operation_id="invalid"), "invalid_fulfillment_operation"),
+            (dict(action="private"), "invalid_dispatch_evidence"),
+            (dict(attempts=True), "invalid_dispatch_evidence"),
+        ):
+            with self.subTest(change=change):
+                bundle = operations(STEPS, complete, dict(step_id=13, **change))
+                effects = snapshot.stage(bundle)["logical"]["effects"]
+                first, second = (r for r in effects["rows"] if r["stream"] == STEPS)
+                self.assertEqual(second["reason"], reason)
+                self.assertNotIn("private", snapshot.encode(second))
+                if reason in ("duplicate_fulfillment_action", "inconsistent_fulfillment_order"):
+                    self.assertEqual(first["reason"], reason)
+                self.reject_effects(bundle, STEPS, lambda rows: rows[1].update(reason="unresolved_dispatch"))
+
+    def test_workbench_parent_facts_are_checked_even_without_child_rows(self):
+        bundle = example(interrupted=True)
+        for change in (
+            dict(processed=22), dict(processed=True), dict(selection_count=True), dict(succeeded=True),
+            dict(failed=False), dict(state="running"), dict(target=uid(10)),
+            dict(disposition="fenced", reason="unresolved_workbench_operation"),
+        ):
+            with self.subTest(change=change):
+                self.reject_effects(bundle, WORKBENCH, lambda rows: rows[0].update(change))
+        for change, reason in (
+            (dict(status="private"), "unresolved_workbench_operation"),
+            (dict(status="running", processed=0), "unresolved_workbench_operation"),
+            (dict(status="failed", failed=-1), "invalid_workbench_totals"),
+            (dict(processed=True), "invalid_workbench_totals"),
+            (dict(processed=22), "invalid_workbench_totals"),
+            (dict(selection_count=0, processed=0, succeeded=0), "invalid_workbench_totals"),
+        ):
+            with self.subTest(change=change):
+                bundle = operations(WORKBENCH, change)
+                effects = snapshot.stage(bundle)["logical"]["effects"]
+                row, = (r for r in effects["rows"] if r["stream"] == WORKBENCH)
+                self.assertEqual(row["reason"], reason)
+                self.assertNotIn("private", snapshot.encode(row))
+                self.reject_effects(bundle, WORKBENCH, lambda rows: rows[0].update(
+                    state="completed", selection_count=1, processed=1, succeeded=1, failed=0,
+                    disposition="historical", reason="workbench_completion_recorded"))
 
     def test_equal_totals_cannot_hide_an_incorrect_bin_or_claim(self):
         identify = snapshot.identity(sample()["installation"])

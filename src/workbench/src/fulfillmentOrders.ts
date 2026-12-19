@@ -12,6 +12,8 @@ export const actionLabels: Record<string, string> = {
   'review-shipping': 'Review shipping details', 'review-pickup': 'Review local pickup',
   'await-allocation': 'Await allocation', 'review-line': 'Review order lines', 'review-status': 'Review provider status',
   'review-handoff': 'Reconcile external shipment with local handoff',
+  'opening-pick': 'Pick reserved opening stock', 'opening-totes': 'All reserved pieces are in totes',
+  'opening-inspect': 'Inspect pieces in totes before returning them',
   'review-restock': 'Review the observed marketplace restock',
   'review-dispatch': 'Review tracking and shipment status',
   'review-refund': 'Review refund evidence',

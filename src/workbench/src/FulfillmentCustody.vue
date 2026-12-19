@@ -7,6 +7,8 @@ import { actionLabels, readOrder, type OrderDetail } from './fulfillmentOrders'
 import { balanceStates, custodyActions, custodyPath, readCustody, type Custody, type CustodyCommand, type CustodyTarget } from './fulfillmentCustody'
 import FulfillmentPending from './FulfillmentPending.vue'
 import FulfillmentCustodyForm from './FulfillmentCustodyForm.vue'
+import OpeningPicks from './OpeningPicks.vue'
+import type { components } from './schema'
 import { useFulfillmentCommand } from './useFulfillmentCommand'
 
 const props = defineProps<{ orderId: string; workspaceId: string; csrf: string; connected: boolean; enabled: boolean; refreshKey: number }>()
@@ -54,6 +56,16 @@ async function save(command: CustodyCommand) {
   } catch (e) { message.value=explain(e); emit('failure',e) }
   finally { ++refresh.value }
 }
+async function saveOpening(command: Omit<components['schemas']['OpeningPickCommand'], 'commandId'>) {
+  if (!canWrite.value || !page.value?.opening) return
+  try {
+    const saved = await submit('fulfillment/opening-picks', 'fulfillment-opening-pick', command)
+    message.value = command.action === 'pick' ? 'Pick recorded. The pieces remain reserved.' : 'Return inspected. The pieces remain reserved.'
+    message.value += ' Receipt ' + saved.commandId
+  } catch (e) { message.value = explain(e); emit('failure', e) }
+  finally { ++refresh.value }
+}
+
 function confirmed(id: string) {
   message.value = 'Saved receipt confirmed. ' + id
   selected.value = undefined
@@ -72,15 +84,21 @@ function confirmed(id: string) {
       <section class="panel" aria-label="Order custody">
         <header class="panel-head"><h2>Order {{ orderId }} custody</h2><span>{{ page.providerStatus }}</span></header>
         <div class="body">
-          <strong>{{ actionLabels[detail.order.nextAction] ?? detail.order.nextAction }}</strong>
-          <p>{{ totalRemaining }} reserved in bins · Order revision {{ page.orderRevision }} · Custody version {{ page.version }}</p>
+          <strong v-if="page.opening?.sources.every(source => source.status === 'ready')">
+            {{ page.opening.sources.some(source => source.pickable) ? 'Pick reserved opening stock' : 'All reserved pieces are in totes' }}
+          </strong>
+          <strong v-else-if="page.opening?.sources.some(source => source.inTote)">Inspect pieces in totes before returning them</strong>
+          <strong v-else>{{ actionLabels[detail.order.nextAction] ?? detail.order.nextAction }}</strong>
+          <p v-if="page.opening">Order revision {{ page.orderRevision }} · Opening custody version {{ page.opening.version }}</p>
+          <p v-else>{{ totalRemaining }} reserved in bins · Order revision {{ page.orderRevision }} · Custody version {{ page.version }}</p>
           <p v-if="detail.order.pickup" class="warning">Local pickup requires operator review.</p>
           <p v-if="!page.current" class="warning">Review the current order contents and buyer reservations before picking or packing.</p>
         </div>
       </section>
+      <OpeningPicks v-if="page.opening" :page="page.opening" :disabled="!canWrite || !!selected" @confirm="saveOpening" />
       <FulfillmentCustodyForm v-if="selected && !pending" :key="selected.action" :page="page" :target="selected" :disabled="!canWrite"
         @cancel="selected=undefined" @confirm="save" />
-      <section class="panel" aria-label="Pick by bin">
+      <section v-if="!page.opening || page.sources.length" class="panel" aria-label="Pick by bin">
         <header class="panel-head"><h2>Pick by bin</h2><span>{{ totalRemaining }} remaining</span></header>
         <p v-if="!page.sources.length" class="empty">No remaining bin reservations.</p>
         <article class="body" v-for="s in page.sources" :key="s.inventoryId+'.'+s.positionId">
@@ -96,7 +114,7 @@ function confirmed(id: string) {
           </div>
         </article>
       </section>
-      <section class="panel" aria-label="Stock custody and handoff">
+      <section v-if="!page.opening || page.balances.length" class="panel" aria-label="Stock custody and handoff">
         <header class="panel-head"><h2>Stock custody and handoff</h2></header>
         <p v-if="!page.balances.length" class="empty">No units in totes, parcels or recovery.</p>
         <article class="body" v-for="b in page.balances" :key="[b.pickId,b.state,b.parcelId].join('.')">
@@ -114,7 +132,7 @@ function confirmed(id: string) {
           </div>
         </article>
       </section>
-      <section class="panel" aria-label="Parcels">
+      <section v-if="!page.opening || page.parcels.length" class="panel" aria-label="Parcels">
         <header class="panel-head"><h2>Parcels</h2></header>
         <p v-if="!page.parcels.length" class="empty">No parcels recorded.</p>
         <article class="body" v-for="p in page.parcels" :key="p.id">
@@ -125,7 +143,7 @@ function confirmed(id: string) {
               @click="selected={action:'handoff',parcel:p}">Record carrier handoff</button></div>
         </article>
       </section>
-      <section class="panel" aria-label="Item cost movements">
+      <section v-if="!page.opening || page.costs.length" class="panel" aria-label="Item cost movements">
         <header class="panel-head"><h2>Item cost movements</h2></header>
         <p v-if="!page.costs.length" class="empty">No item costs have moved through handoff or return.</p>
         <ul v-else class="body rows"><li v-for="c in page.costs" :key="c.eventId+'.'+c.pickId">
@@ -142,7 +160,7 @@ function confirmed(id: string) {
           <a :href="'#observations/reconciliation/'+review.observationId">Review targeted inventory observation</a>
         </article>
       </section>
-      <section class="panel" aria-label="Custody history">
+      <section v-if="!page.opening || page.events.length" class="panel" aria-label="Custody history">
         <header class="panel-head"><h2>Custody history</h2></header>
         <p v-if="!page.events.length" class="empty">No custody actions recorded.</p>
         <ol v-else class="body rows"><li v-for="event in page.events" :key="event.id">

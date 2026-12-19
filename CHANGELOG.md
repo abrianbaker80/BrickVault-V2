@@ -2,6 +2,10 @@
 
 ## M8 migration rehearsals
 
+- Workbench can [pick reserved opening parts and inspect returns](docs/verification/m8-offline-migration.md#pick-and-inspect-opening-stock) in the isolated rehearsal. The order screen shows exact movement costs and recovers a saved pick after a lost reply. Both receipt and opening picks share one tote per order. Cancellation blocks new picks and preserves the reservation.
+
+- [Operation history](docs/verification/m8-offline-migration.md#review-operation-history) now cross-checks each fulfillment step and Workbench parent operation against its source. An unrelated completion cannot clear a pending request.
+
 - [Reviewed opening stock](docs/verification/m8-offline-migration.md#count-reviewed-opening-stock-in-bins) now occupies space in the migration lab. Add Part, capacity checks and bin retirement count it alongside V2 receipts. Affected purchase-only views flag incomplete coverage. The backout check preserves any lab with admitted stock.
 
 - [Fulfillment costs by order](docs/verification/m8-offline-migration.md#verify-fulfillment-costs-by-order) now distinguish customer claims within a shared bin. Receipt handoffs and returns use the same cost allocation calculation as the migration test. A split-parcel check preserves the exact cost of a partial return.

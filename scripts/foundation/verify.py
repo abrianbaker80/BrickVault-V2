@@ -629,7 +629,7 @@ def migration_test(s):
             and s.sql(location_stock, db) == prior_stock and s.sql(inspect, db) == expected,
             "Interrupted opening stock upgrade changed the prior database.")
     s.sql("DROP TABLE brickvault.physical_stock_positions", db, "bv_migrator")
-    s.migrate(db)
+    s.migrate(db, to=45)
     require(s.sql(location_stock, db) != prior_stock
             and s.sql("SELECT count(*) FROM brickvault.opening_stock_admissions", db) == "0",
             "Opening stock upgrade did not preserve the empty admission ledger.")
@@ -667,6 +667,69 @@ def migration_test(s):
             and s.sql("""SELECT has_table_privilege('bv_api','brickvault.physical_stock_positions','SELECT')
                             AND has_function_privilege('bv_api','brickvault.location_physical_stock(uuid)','EXECUTE')""",
                       db) == "t", "Restored opening stock access differs from the API read contract.")
+    # A collision on the last view must leave the previous stock calculation intact.
+    positions = "SELECT pg_get_viewdef('brickvault.physical_stock_positions'::regclass)"
+    prior_positions = s.sql(positions, db)
+    post_pick = "brickvault.post_opening_pick(uuid,uuid,uuid,uuid,uuid,uuid,integer,integer,text,text,text,text,integer,uuid,text,integer)"
+    s.sql("CREATE TABLE brickvault.opening_pick_history(test boolean)", db, "bv_migrator")
+    expected_failure(lambda: s.migrate(db))
+    require(s.sql("SELECT max(version) FROM brickvault.schema_version", db) == "45"
+            and s.sql(f"""SELECT to_regclass('brickvault.opening_pick_events') IS NULL
+                            AND to_regclass('brickvault.opening_pick_sources') IS NULL
+                            AND to_regclass('brickvault.opening_pick_balances') IS NULL
+                            AND to_regclass('brickvault.opening_stock_scopes') IS NULL
+                            AND to_regprocedure('brickvault.guard_opening_pick()') IS NULL
+                            AND to_regprocedure('brickvault.require_opening_pick_receipt()') IS NULL
+                            AND to_regprocedure('brickvault.guard_opening_binding()') IS NULL
+                            AND to_regprocedure('{post_pick}') IS NULL""", db) == "t"
+            and s.sql(positions, db) == prior_positions and s.sql(inspect, db) == expected,
+            "Interrupted opening pick upgrade changed the prior database.")
+    s.sql("DROP TABLE brickvault.opening_pick_history", db, "bv_migrator")
+    s.migrate(db)
+    require(s.sql(positions, db) != prior_positions
+            and s.sql("SELECT count(*) FROM brickvault.opening_pick_events", db) == "0",
+            "Opening pick upgrade did not replace stock positions with an empty event history.")
+    pick_access = f"""
+        WITH apps AS (SELECT unnest(ARRAY['bv_api','bv_worker']::name[]) AS app),
+        views AS (SELECT unnest(ARRAY['brickvault.opening_pick_sources','brickvault.opening_pick_balances',
+                                     'brickvault.opening_stock_scopes','brickvault.opening_pick_history',
+                                     'brickvault.physical_stock_positions']) AS relation)
+        SELECT (
+            SELECT count(*) FROM apps
+            WHERE has_table_privilege(app, 'brickvault.opening_pick_events',
+                                      'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
+               OR has_any_column_privilege(app, 'brickvault.opening_pick_events', 'SELECT,INSERT,UPDATE,REFERENCES')
+        ), (
+            SELECT count(*) FROM apps
+            CROSS JOIN unnest(ARRAY['brickvault.guard_opening_pick()', 'brickvault.require_opening_pick_receipt()',
+                                    'brickvault.guard_opening_binding()', 'brickvault.guard_receipt_pick_tote()']) AS guards(fn)
+            WHERE has_function_privilege(app, fn, 'EXECUTE')
+        ), (
+            SELECT count(*) FROM apps CROSS JOIN views
+            WHERE has_table_privilege(app, relation, 'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
+               OR has_any_column_privilege(app, relation, 'INSERT,UPDATE,REFERENCES')
+               OR (app='bv_worker' AND has_any_column_privilege(app, relation, 'SELECT'))
+        ), (has_function_privilege('bv_worker','{post_pick}','EXECUTE') OR
+            has_function_privilege('bv_worker','brickvault.pick_tote_conflict(bigint,text,boolean)','EXECUTE')),
+           (SELECT bool_and(has_table_privilege('bv_api',relation,'SELECT')) FROM views),
+           (has_function_privilege('bv_api','{post_pick}','EXECUTE') AND
+            has_function_privilege('bv_api','brickvault.pick_tote_conflict(bigint,text,boolean)','EXECUTE'))
+    """
+    require(s.sql(pick_access, db).split("|")[:4] == ["0", "0", "0", "f"],
+            "Opening pick migration exposed raw events, write access or guards.")
+    s.sql(f"""
+        GRANT SELECT ON brickvault.opening_pick_events TO PUBLIC, bv_api, bv_worker;
+        GRANT SELECT, UPDATE ON brickvault.opening_pick_sources, brickvault.opening_pick_balances,
+            brickvault.opening_stock_scopes, brickvault.opening_pick_history, brickvault.physical_stock_positions
+            TO PUBLIC, bv_api, bv_worker;
+        GRANT EXECUTE ON FUNCTION brickvault.guard_opening_pick(), brickvault.require_opening_pick_receipt(),
+            brickvault.guard_opening_binding(), brickvault.guard_receipt_pick_tote(),
+            brickvault.pick_tote_conflict(bigint,text,boolean), {post_pick} TO PUBLIC, bv_api, bv_worker
+    """, db, "bv_migrator")
+    require(s.sql(pick_access, db) == "2|8|10|t|t|t", "Opening pick grant fixture is incomplete.")
+    s.grants(db)
+    require(s.sql(pick_access, db) == "0|0|0|f|t|t" and s.sql(stock_access, db) == "0|0|0",
+            "Restored opening pick access differs from the API contract.")
     require(
         s.sql(inspect, db, "bv_api") == expected,
         "Retried upgrade lost the original record.",

@@ -8,8 +8,8 @@ from snapshot import encode
 
 
 def sample(timestamp):
-    counts = {"schema_version": 45, "fulfillment_bin_revisions": 0, "purchases": 2,
-              "opening_stock_admissions": 0}
+    counts = {"schema_version": 46, "fulfillment_bin_revisions": 0, "purchases": 2,
+              "opening_stock_admissions": 0, "opening_pick_events": 0}
     return {"captured_us": timestamp, "schema_ok": True, "lineage": "a" * 64,
             "purchases": {"sold": [4, "d" * 64], "other": [4, "e" * 64]}, "bin_revisions": [],
             "facts": {name: [counts.get(name, 1), "b" * 64] for name in TABLES},
@@ -52,7 +52,12 @@ class EffectBoundaryTests(TestCase):
         self.assertEqual(result["changed"], ["opening_cost_declarations"])
 
     def test_opening_stock_requires_zero_admissions_at_both_ends(self):
-        name = "opening_stock_admissions"
+        self.check_zero_activity("opening_stock_admissions")
+
+    def test_opening_stock_requires_zero_pick_events_at_both_ends(self):
+        self.check_zero_activity("opening_pick_events")
+
+    def check_zero_activity(self, name):
         before, after = sample(1), sample(2)
         after["facts"][name][0] = after["gates"][name] = 1
         self.assertEqual(self.check_preserved(before, after)["changed"], [name])
@@ -89,7 +94,7 @@ class EffectBoundaryTests(TestCase):
                 verify()
         for name in ("financial_settlement_entries", "stock_loss_postings", "fulfillment_refund_reviews",
                      "sim_publication_intents", "deliveries", "placement_transfers", "opening_cost_declarations",
-                     "opening_stock_admissions"):
+                     "opening_stock_admissions", "opening_pick_events"):
             with self.subTest(name=name), patch.dict(after["facts"], {name: [1, "f" * 64]}):
                 with self.assertRaises(ValueError):
                     verify()
@@ -123,11 +128,14 @@ class EffectBoundaryTests(TestCase):
                 lambda data: data["facts"].pop("opening_cost_declarations"),
                 lambda data: data["facts"].pop("opening_stock_admissions"),
                 lambda data: data["gates"].pop("opening_stock_admissions"),
+                lambda data: data["facts"].pop("opening_pick_events"),
+                lambda data: data["gates"].pop("opening_pick_events"),
                 lambda data: data["facts"].update(schema_version=[41, "e" * 64]),
                 lambda data: data["facts"].update(schema_version=[42, "e" * 64]),
                 lambda data: data["facts"].update(schema_version=[43, "e" * 64]),
                 lambda data: data["facts"].update(schema_version=[44, "e" * 64]),
-                lambda data: data["facts"].update(schema_version=[46, "e" * 64]),
+                lambda data: data["facts"].update(schema_version=[45, "e" * 64]),
+                lambda data: data["facts"].update(schema_version=[47, "e" * 64]),
                 lambda data: data["facts"].update(offers=[1, "bad"]),
                 lambda data: data["gates"].pop("pending_writes"),
                 lambda data: data["gates"].update(write_calls=False)):
@@ -150,7 +158,7 @@ class EffectBoundaryTests(TestCase):
         lab.sql.assert_called_once()
         self.assertEqual(lab.sql.call_args.kwargs, {"role": "bv_migrator"})
         self.assertIn("REPEATABLE READ READ ONLY", lab.sql.call_args.args[0])
-        self.assertIn("generate_series(1,45)", lab.sql.call_args.args[0])
+        self.assertIn("generate_series(1,46)", lab.sql.call_args.args[0])
         self.assertIn("FROM brickvault.opening_cost_declarations t", lab.sql.call_args.args[0])
         self.assertNotIn("opening_cost_layers", TABLES)
         self.assertNotIn("opening_cost_balances", TABLES)
@@ -161,6 +169,9 @@ class EffectBoundaryTests(TestCase):
         self.assertIn("FROM brickvault.opening_stock_admissions t", lab.sql.call_args.args[0])
         self.assertNotIn("opening_stock_candidates", TABLES)
         self.assertNotIn("physical_stock_positions", TABLES)
+        self.assertIn("FROM brickvault.opening_pick_events t", lab.sql.call_args.args[0])
+        for view in ("opening_pick_sources", "opening_pick_balances", "opening_stock_scopes", "opening_pick_history"):
+            self.assertNotIn(view, TABLES)
         self.assertNotIn(lab.database, encode(baseline))
         self.assertNotIn(lab.config["id"], encode(baseline))
         lab.config["workspaceId"] = "c" * 32
