@@ -27125,7 +27125,8 @@
           "sources",
           "events",
           "remoteOrder",
-          "parcels"
+          "parcels",
+          "shipmentAction"
         ],
         "properties": {
           "runId": {
@@ -27168,6 +27169,12 @@
             "items": {
               "$ref": "#/components/schemas/OpeningParcel"
             }
+          },
+          "shipmentAction": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "additionalProperties": false

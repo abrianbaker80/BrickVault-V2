@@ -661,6 +661,13 @@ class Instance:
                         brickvault.post_opening_handoff(uuid,uuid,bigint,integer,integer,integer,uuid,uuid,uuid,text,text,text,integer,text,boolean)
                         TO bv_api;
                 END IF;
+                IF (SELECT max(version) FROM brickvault.schema_version) >= 50 THEN
+                    REVOKE ALL ON brickvault.dispatch_handoff_sequence, brickvault.dispatch_shipped_lines,
+                        brickvault.opening_dispatch_status FROM PUBLIC, bv_api, bv_worker;
+                    REVOKE ALL ON FUNCTION brickvault.record_opening_dispatch(), brickvault.enqueue_shipment(uuid,bigint)
+                        FROM PUBLIC, bv_api, bv_worker;
+                    GRANT SELECT ON brickvault.opening_dispatch_status TO bv_api;
+                END IF;
             END $grants$;
             COMMIT;
         """,

@@ -5,6 +5,15 @@ namespace BrickVault.Api;
 
 internal sealed partial class FulfillmentCustody
 {
+    // Both parcel origins use the restore publisher's generation, independently of API quota policy.
+    internal static async Task StampGeneration(NpgsqlConnection c, NpgsqlTransaction tx, CancellationToken token)
+    {
+        var generation = Environment.GetEnvironmentVariable("BV_PUBLICATION_GENERATION");
+        if (generation is not null && !Guid.TryParseExact(generation,"D",out _)) throw new StartupFault("invalid_publication_generation");
+        await using var stamp = Query(c,tx,"SELECT set_config('brickvault.publication_generation',$1,true)",generation ?? "");
+        await stamp.ExecuteNonQueryAsync(token);
+    }
+
     private static async Task Pick(NpgsqlConnection c,NpgsqlTransaction tx,OrderState order,FulfillmentCommand cmd,Guid eid,CancellationToken token)
     {
         if(!order.Trusted || !CustomerDemand.OpenStatus(order.Status)) throw Blocked("Resolve the current order evidence before picking.");
@@ -179,11 +188,7 @@ internal sealed partial class FulfillmentCustody
             token,order.Id,parcel,cmd.ToteCode!,cmd.ParcelLabel!));
         if(lines.Count==0) throw Blocked("Confirm the current parcel, tote and packed stock. A dispatched or recovery parcel cannot be handed off.");
         foreach(var lot in lines.Select(l=>l.Lot).Distinct()) await CanShip(c,tx,order,lot,token);
-        // The restore publisher and the API quota policy have independent commissioning generations.
-        var generation = Environment.GetEnvironmentVariable("BV_PUBLICATION_GENERATION");
-        if (generation is not null && !Guid.TryParseExact(generation,"D",out _)) throw new StartupFault("invalid_publication_generation");
-        await using (var stamp = Query(c,tx,"SELECT set_config('brickvault.publication_generation',$1,true)",generation ?? ""))
-            await stamp.ExecuteNonQueryAsync(token);
+        await StampGeneration(c,tx,token);
         await Event(c,tx,order,cmd,eid,token);
         foreach(var line in lines)
             await Move(c,tx,order.Id,eid,line.Pick,line.Lot,line.Position,line.Offer,cmd.ToteCode!,parcel,"packed","shipped",line.Qty,0,token);

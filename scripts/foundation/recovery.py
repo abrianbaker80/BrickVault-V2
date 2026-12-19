@@ -126,11 +126,13 @@ SCHEMA_FACTS[46] = SCHEMA_FACTS[45] + ("opening_pick_events",)
 SCHEMA_FACTS[47] = SCHEMA_FACTS[46]  # Packing extends the existing custody journal.
 SCHEMA_FACTS[48] = SCHEMA_FACTS[47]  # Documents share a register across both parcel origins.
 SCHEMA_FACTS[49] = SCHEMA_FACTS[48] + ("opening_handoffs",)
+SCHEMA_FACTS[50] = SCHEMA_FACTS[49]  # Both origins use the same simulator dispatch journal.
 
 
 # Only the stopped-copy upgrade uses these column introductions to reconstruct
 # the historical row shape. Backups and restores sign every current column.
 ADDED_COLUMNS = {
+    50: {"fulfillment_handoff_shipping": ("opening_handoff_id", "receipt_handoff_id", "receipt_parcel_id")},
     48: {
         "fulfillment_postage": ("opening_parcel_id", "receipt_parcel_id"),
         "fulfillment_shipping_documents": ("opening_parcel_id", "receipt_parcel_id"),

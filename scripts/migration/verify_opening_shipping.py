@@ -94,13 +94,16 @@ def verify_files(owner, page, box, count, tracking, files):
     return purchase["postageId"]
 
 
-def protected(lab):
+def protected(lab, *, handoffs=0):
     snapshot = capture(lab)
     require(snapshot["schema_ok"] and snapshot["gates"]["write_calls"] == 0)
     facts = snapshot["facts"]
-    for name in ("fulfillment_events", "fulfillment_movements", "fulfillment_parcels", "fulfillment_handoff_shipping",
-                 "fulfillment_dispatch_steps", "fulfillment_dispatch_events", "financial_settlement_entries"):
+    for name in ("fulfillment_events", "fulfillment_movements", "fulfillment_parcels",
+                 "fulfillment_dispatch_events", "financial_settlement_entries"):
         require(facts[name][0] == 0)
+    require(facts["fulfillment_handoff_shipping"][0] == handoffs)
+    require(facts["fulfillment_dispatch_steps"][0] == (handoffs + 2 if handoffs else 0))
+    require(snapshot["gates"]["pending_dispatches"] == facts["fulfillment_dispatch_steps"][0])
     return {name: facts[name] for name in ("jobs", "job_effects", "purchases", "placements", "deliveries",
                                           "offers", "offer_backing", "opening_stock_admissions", "opening_lots",
                                           "opening_positions", "opening_claims", "sim_publication_intents")}

@@ -43,6 +43,7 @@ def balances(owner, path, version, shipped, packed, in_bin, action):
     require(opening["version"] == shipping["openingVersion"] == version)
     require(opening["parcels"] == shipping["openingParcels"])
     require(order["order"]["nextAction"] == action)
+    require(opening["shipmentAction"] == (action if shipped == 3 else None))
     require(order["openingReservations"] == [dict(inventoryId="999", reserved=3-shipped, inBin=in_bin,
                                                    inTote=3-shipped-packed-in_bin, packed=packed, shipped=shipped)])
     require(sum(s["reserved"] for s in opening["sources"]) == 3-shipped)
@@ -135,7 +136,7 @@ def verify(lab):
     second = inspection(pending, b)
     handoff(owner, fresh(second, documentId=winner["documentId"]), 409)
     final = handoff(owner, second)
-    done = balances(owner, path, 6, 3, 0, 0, "opening-shipped")
+    done = balances(owner, path, 6, 3, 0, 0, "opening-dispatch")
     require(not done["shippingEligible"] and not done["pickLines"] and selected(done, a) == sealed)
     require(selected(done, b)["handoffId"] == final["entityId"] and selected(done, b)["itemCostUsd"] == "0.001")
     require(detail(owner, bin_id)["bin"]["physicalQuantity"] == 1)
@@ -143,21 +144,34 @@ def verify(lab):
                    FROM brickvault.opening_current_stock WHERE shipped>0""") == "1|0|1|0|3|t|t")
     require(sql("""SELECT count(*),sum(quantity),sum(cost_minor)=0.3,NOT brickvault.pick_tote_conflict(502,'one',true)
                    FROM brickvault.opening_handoff_lines""") == "2|3|t|t")
-    for statement in ("DELETE FROM brickvault.opening_handoffs", "TRUNCATE brickvault.opening_handoffs",
+    # Plain truncation stops at the new shipping foreign key. Even including
+    # its dependants must still reach and fail the immutable journal guard.
+    require(sql("""
+        DO $check$ BEGIN
+            TRUNCATE brickvault.opening_handoffs;
+            RAISE EXCEPTION 'Expected dispatch references to block truncation';
+        EXCEPTION WHEN feature_not_supported THEN
+            NULL;
+        END $check$;
+        SELECT count(*) FROM pg_constraint WHERE contype='f'
+          AND conrelid='brickvault.fulfillment_handoff_shipping'::regclass
+          AND confrelid='brickvault.opening_handoffs'::regclass
+    """) == "1")
+    for statement in ("DELETE FROM brickvault.opening_handoffs", "TRUNCATE brickvault.opening_handoffs CASCADE",
                       "UPDATE brickvault.opening_handoffs SET quantity=1"):
         rejects(sql, statement, "immutable_opening_handoff")
     stop(lab)
     start(lab)
     owner = signed_in(Browser, lab)
     require(handoff(owner, winner) == receipt and handoff(owner, second) == final)
-    require(done == balances(owner, path, 6, 3, 0, 0, "opening-shipped"))
+    require(done == balances(owner, path, 6, 3, 0, 0, "opening-dispatch"))
     sale(lab, 2, status="CANCELLED")
     cancelled = balances(owner, path, 6, 3, 0, 0, "opening-reconcile")
     require(cancelled["openingParcels"] == done["openingParcels"] and not cancelled["shippingEligible"])
     require(handoff(owner, second) == final and detail(owner, bin_id)["bin"]["physicalQuantity"] == 1)
     after = capture(lab)
     require(after["gates"]["opening_handoffs"] == 2 and "opening_handoffs" in assess(before, after)["changed"])
-    require(protected(lab) == baseline)
+    require(protected(lab, handoffs=2) == baseline)
 
 
 def cancellation(lab):
@@ -190,7 +204,7 @@ def cancellation(lab):
                         quantity=1, pickId=first["entityId"]))
     stopped = balances(owner, path, 8, 2, 0, 1, "opening-review")
     require(not stopped["shippingEligible"] and selected(stopped, a) == selected(partial, a))
-    require(protected(lab) == baseline)
+    require(protected(lab, handoffs=1) == baseline)
 
 
 if __name__ == "__main__":
@@ -198,4 +212,4 @@ if __name__ == "__main__":
         with TemporaryDirectory(prefix="bv-m8-handoff-") as root:
             with isolated_instance(Path(root), "opening-handoff", local_port(probe_listener)) as instance:
                 scenario(instance)
-    print("Opening handoffs verified with split parcels, exact costs, replay, cancellation and zero dispatch.")
+    print("Opening handoffs verified with split parcels, exact costs, replay, cancellation and zero simulator writes.")

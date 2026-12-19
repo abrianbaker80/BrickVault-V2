@@ -2,7 +2,19 @@ import { expect } from '@playwright/test'
 import { signIn, audit } from './bin-fixture'
 import { test } from './trusted'
 
-if (process.env.BV_OPENING_CANCELLED === '1') {
+if (process.env.BV_SHARED_TRACKING === '1') {
+  test('distinguishes named parcels sharing one tracking number', async ({ page }) => {
+    await page.goto('/#fulfillment/501/shipping')
+    await signIn(page)
+    const steps = page.getByRole('region', { name: 'Marketplace dispatch' })
+    const tracking = steps.getByRole('listitem').filter({ hasText: 'Parcel tracking TRAIN-SHARED' })
+    await expect(tracking).toHaveCount(2)
+    for (const label of ['BOX-A', 'BOX-B'])
+      await expect(tracking.filter({ hasText: 'Parcel ' + label })).toHaveCount(1)
+    await expect(steps.getByRole('listitem').filter({ hasText: 'Drive Thru' })).toHaveCount(1)
+    await audit(page)
+  })
+} else if (process.env.BV_OPENING_CANCELLED === '1') {
   test('reconciles a cancellation received after the final handoff', async ({ page }) => {
     await page.goto('/#fulfillment/501')
     await signIn(page)
@@ -23,6 +35,9 @@ if (process.env.BV_OPENING_CANCELLED === '1') {
     await expect(receipts).toContainText('TRAIN-A')
     await expect(receipts).toContainText('TRAIN-B')
     await expect(receipts.getByRole('button')).toHaveCount(0)
+    const steps = page.getByRole('region', { name: 'Marketplace dispatch' })
+    await expect(steps.getByRole('listitem')).toHaveCount(4)
+    await expect(steps).toContainText('Parcel tracking TRAIN-B')
     await expect(page.getByText(/Only saved copies are available/)).toBeVisible()
     await audit(page)
   })
@@ -30,7 +45,7 @@ if (process.env.BV_OPENING_CANCELLED === '1') {
   await page.goto('/#fulfillment/501/shipping')
   await signIn(page)
   const docs = page.getByRole('region', { name: 'Issued documents' })
-  await expect(page.getByRole('region', { name: 'Marketplace dispatch' })).toContainText('Tracking stays in Workbench.')
+  await expect(page.getByRole('region', { name: 'Marketplace dispatch' })).toContainText('Simulator only.')
   const postage = page.getByRole('region', { name: 'Postage and tracking' })
   const handoff = page.getByRole('region', { name: 'Carrier handoff' })
   const review = handoff.getByRole('button', { name: 'Review carrier handoff' })
@@ -205,7 +220,11 @@ if (process.env.BV_OPENING_CANCELLED === '1') {
   await expect(copies).toHaveCount(3)
   await expect(copies.getByText(/Historical copy only/)).toHaveCount(3)
   await expect(copies.getByRole('button', { name: 'Open printable document' })).toHaveCount(3)
-  await expect(page.getByRole('region', { name: 'Marketplace dispatch' }).getByRole('button')).toHaveCount(0)
+  const steps = page.getByRole('region', { name: 'Marketplace dispatch' })
+  await expect(steps.getByRole('button')).toHaveCount(0)
+  await expect(steps.getByRole('listitem')).toHaveCount(3)
+  await expect(steps).toContainText('Parcel tracking TRAIN-A')
+  await expect(steps).not.toContainText('TRAIN-B')
   await page.setViewportSize({ width: 1280, height: 900 })
   await checkDocumentWarnings()
   await audit(page)

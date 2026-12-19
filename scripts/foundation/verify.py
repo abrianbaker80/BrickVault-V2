@@ -797,7 +797,7 @@ def migration_test(s):
     require(s.sql("""SELECT max(version), to_regclass('brickvault.opening_handoffs') IS NULL
                      FROM brickvault.schema_version""", db) == "48|t", "Interrupted handoff left a partial upgrade.")
     s.sql("DROP TABLE brickvault.opening_parcel_details", db, "bv_migrator")
-    s.migrate(db)
+    s.migrate(db, to=49)
     handoff = "brickvault.post_opening_handoff(uuid,uuid,bigint,integer,integer,integer,uuid,uuid,uuid,text,text,text,integer,text,boolean)"
     handoff_access = f"""
         SELECT count(*) FILTER (WHERE has_table_privilege('bv_api',v,'SELECT')),
@@ -819,6 +819,36 @@ def migration_test(s):
     require(s.sql(handoff_access, db) == "6|6|t", "Handoff grant fixture is incomplete.")
     s.grants(db)
     require(s.sql(handoff_access, db) == "2|0|t", "Restored opening handoff access differs from the API contract.")
+
+    s.sql("CREATE TABLE brickvault.opening_dispatch_status(test boolean)", db, "bv_migrator")
+    expected_failure(lambda: s.migrate(db))
+    require(s.sql("""SELECT max(version),to_regclass('brickvault.dispatch_shipped_lines') IS NULL
+                     FROM brickvault.schema_version""", db) == "49|t" and
+            s.sql("""SELECT count(*) FROM pg_constraint WHERE conrelid='brickvault.fulfillment_handoff_shipping'::regclass
+                     AND conname IN ('fulfillment_handoff_shipping_handoff_id_fkey',
+                                     'fulfillment_handoff_shipping_parcel_id_fkey')""", db) == "2",
+            "Interrupted dispatch upgrade changed handoff references.")
+    s.sql("DROP TABLE brickvault.opening_dispatch_status", db, "bv_migrator")
+    s.migrate(db)
+    dispatch_access = """
+        SELECT count(*) FILTER (WHERE has_table_privilege('bv_api',v,'SELECT')),
+               count(*) FILTER (WHERE has_table_privilege('bv_worker',v,'SELECT')
+                   OR has_table_privilege('bv_api',v,'INSERT,UPDATE,DELETE')
+                   OR has_function_privilege('bv_worker','brickvault.enqueue_shipment(uuid,bigint)','EXECUTE')
+                   OR has_function_privilege('bv_api','brickvault.enqueue_shipment(uuid,bigint)','EXECUTE')
+                   OR has_function_privilege('bv_api','brickvault.record_opening_dispatch()','EXECUTE')
+                   OR has_function_privilege('bv_worker','brickvault.record_opening_dispatch()','EXECUTE'))
+        FROM unnest(ARRAY['brickvault.opening_dispatch_status','brickvault.dispatch_handoff_sequence',
+                          'brickvault.dispatch_shipped_lines']) v
+    """
+    require(s.sql(dispatch_access, db) == "0|0", "Dispatch upgrade exposed restricted access.")
+    s.sql("""GRANT ALL ON brickvault.opening_dispatch_status, brickvault.dispatch_handoff_sequence,
+             brickvault.dispatch_shipped_lines TO PUBLIC, bv_api, bv_worker;
+             GRANT EXECUTE ON FUNCTION brickvault.enqueue_shipment(uuid,bigint),
+                 brickvault.record_opening_dispatch() TO PUBLIC, bv_api, bv_worker""", db, "bv_migrator")
+    require(s.sql(dispatch_access, db) == "3|3", "Dispatch grant fixture is incomplete.")
+    s.grants(db)
+    require(s.sql(dispatch_access, db) == "1|0", "Restored opening dispatch access differs from the API contract.")
     require(
         s.sql(inspect, db, "bv_api") == expected,
         "Retried upgrade lost the original record.",

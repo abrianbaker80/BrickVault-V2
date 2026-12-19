@@ -152,7 +152,7 @@ function confirmed(commandId: string) {
     <p v-if="error" class="warning" role="alert">{{ error }} <button @click="revision++">Refresh</button></p>
     <FulfillmentPending :journal="journal" :enabled="enabled" @confirmed="confirmed" @failure="failure" />
     <template v-if="page">
-      <p v-if="page.openingStock" class="message">Opening stock rehearsal · Use fictional tracking, postage and carrier evidence only. Marketplace updates are disabled.</p>
+      <p v-if="page.openingStock" class="message">Opening stock rehearsal · Use fictional tracking, postage and carrier evidence only. Shipment updates go only to the configured simulator.</p>
       <section class="panel" aria-label="Print documents"><h2>Print documents</h2>
         <div class="print-options"><label>Paper size<select v-model="paper"><option>Letter</option><option>A4</option></select></label>
         <label v-if="activeParcels.length">Packed parcel<select v-model="parcelId"><option v-for="p in activeParcels" :key="p.id" :value="p.id">{{ p.label }} · {{ p.packedQuantity }} packed</option></select></label>
@@ -197,7 +197,7 @@ function confirmed(commandId: string) {
             view="label" :connected="connected && !loading" @failure="emit('failure',$event)" /></li></ul>
         <button v-if="cursor" :disabled="moreBusy" @click="more">Earlier documents</button>
       </section>
-      <ShipmentReview v-if="dispatch && refunds" :opening-stock="page.openingStock" :dispatch="dispatch" :refunds="refunds" :enabled="ready" :revision="page.revision" :order-id="orderId" @save="save" />
+      <ShipmentReview v-if="dispatch && refunds" :opening-stock="page.openingStock" :opening-parcels="page.openingParcels" :dispatch="dispatch" :refunds="refunds" :enabled="ready" :revision="page.revision" :order-id="orderId" @save="save" />
     </template>
   </div>
 </template>

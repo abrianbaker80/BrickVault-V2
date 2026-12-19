@@ -23,7 +23,7 @@ const needsReview = computed(() => data.value?.order.addressState === 'missing' 
 const current = computed(() => data.value && base.value && base.value.revision===data.value.order.revision &&
   base.value.reviewId === (data.value.addressReview?.commandId ?? null))
 const matchedOpening = computed(() => data.value &&
-  ['opening-pick', 'opening-pack', 'opening-packed', 'opening-handoff', 'opening-shipped'].includes(data.value.order.nextAction))
+  ['opening-pick', 'opening-pack', 'opening-packed', 'opening-handoff', 'opening-dispatch', 'opening-sent', 'opening-closed', 'opening-dispatch-review'].includes(data.value.order.nextAction))
 const custody = computed(() => '#fulfillment/' + props.orderId + '/custody')
 const shipping = computed(() => '#fulfillment/' + props.orderId + '/shipping')
 

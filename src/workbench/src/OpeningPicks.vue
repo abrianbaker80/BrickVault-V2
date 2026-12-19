@@ -160,7 +160,10 @@ function confirm(event: Event, source: Source) {
         <button v-if="source.status === 'ready' && page.orderRevision && source.pickable" type="button"
           :disabled="disabled || !!selected" @click="open($event, source, { action: 'pick' })">Pick units</button>
       </div>
-      <p v-if="source.reserved && (source.status === 'review' || !page.orderRevision)" class="warning">
+      <p v-if="source.reserved && page.shipmentAction === 'opening-dispatch-review'" class="warning">
+        Leave the remaining pieces reserved. Review the shipment in Documents and shipping before continuing.
+      </p>
+      <p v-else-if="source.reserved && (source.status === 'review' || !page.orderRevision)" class="warning">
         Picking and packing paused. Review the order and its reservation.
         <span v-if="source.packed">Inspect and unpack into the original tote before returning pieces to the bin.</span>
       </p>

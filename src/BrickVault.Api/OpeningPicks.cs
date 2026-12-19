@@ -81,7 +81,7 @@ internal sealed record OpeningPickEvent(Guid Id, Guid CommandId, Guid ClaimId, G
     int RemainingInTote, string CostUsd, DateTime RecordedAt, Guid? ParcelId, string? ParcelLabel,
     Guid? PackId, int RemainingInParcel, int Shipped);
 internal sealed record OpeningPickPage(Guid RunId, Guid OrderId, string RemoteOrder, int OrderRevision, int Version,
-    IReadOnlyList<OpeningPickSource> Sources, IReadOnlyList<OpeningPickEvent> Events, IReadOnlyList<OpeningParcel> Parcels);
+    IReadOnlyList<OpeningPickSource> Sources, IReadOnlyList<OpeningPickEvent> Events, IReadOnlyList<OpeningParcel> Parcels, string? ShipmentAction);
 
 internal sealed partial class OpeningPicks(NpgsqlDataSource db)
 {
@@ -144,8 +144,17 @@ internal sealed partial class OpeningPicks(NpgsqlDataSource db)
             OrderRevisions.ParseOrderId(claims[0].RemoteOrder, out var remote)
             ? await ParcelHistory(connection, tx, remote, ct) : [];
         var version = Math.Max(events.LastOrDefault()?.Version ?? 0, parcels.Max(p => p.HandoffVersion) ?? 0);
+        string? shipment = null;
+        if (parcels.Any(p => p.HandoffId.HasValue) && OrderRevisions.ParseOrderId(claims[0].RemoteOrder, out var customer))
+        {
+            await using var command = Query(connection, tx,
+                "SELECT action FROM brickvault.opening_dispatch_status WHERE remote_order=$1", customer);
+            var action = await command.ExecuteScalarAsync(ct) as string;
+            if (action == "opening-dispatch-review" || claims.All(row => row.Source.Reserved == 0))
+                shipment = action ?? "opening-reconcile";
+        }
         return new(runId, orderId, claims[0].RemoteOrder, claims[0].Revision, version,
-            claims.Select(row => row.Source).ToList(), events, parcels);
+            claims.Select(row => row.Source).ToList(), events, parcels, shipment);
     }
 
     internal Task<Receipt> Save(OpeningPickCommand cmd, Guid correlationId, CancellationToken ct)
@@ -182,6 +191,7 @@ internal sealed partial class OpeningPicks(NpgsqlDataSource db)
         var receipt = new Receipt(commandId, Guid.NewGuid(), version + 1, kind, correlationId);
         try
         {
+            if (kind == "fulfillment-opening-handoff") await FulfillmentCustody.StampGeneration(connection, tx, ct);
             await using var write = movement(connection, tx, receipt.EntityId);
             await write.ExecuteNonQueryAsync(ct);
             await CommandJournal.Append(connection, tx, receipt, digest, null, ct);

@@ -27,8 +27,9 @@ const custodyAction = computed(() => {
   const opening = page.value?.opening
   if (!opening?.sources.length) return detail.value?.order.nextAction ?? ''
   const { sources, parcels } = opening
+  if (opening.shipmentAction === 'opening-dispatch-review') return opening.shipmentAction
   if (sources.every(s => s.shipped > 0 && !s.reserved))
-    return sources.every(s => s.status === 'ready') ? 'opening-shipped' : 'opening-reconcile'
+    return opening.shipmentAction ?? 'opening-reconcile'
   if (sources.every(s => s.status === 'ready')) {
     if (sources.some(s => s.pickable)) return 'opening-pick'
     if (sources.some(s => s.inTote)) return 'opening-pack'

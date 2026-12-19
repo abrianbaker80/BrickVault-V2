@@ -7,7 +7,7 @@ from unittest.mock import patch
 from verify_opening_parcels import (ORDER, command, fresh, isolated_instance, local_port, parcel,
                                     probe_listener, require, sale, setup, submit)
 from verify_opening_handoff import handoff, inspection
-from verify_opening_shipping import POSTAGE, SHIPPING, confirm_postage, evidence
+from verify_opening_shipping import POSTAGE, SHIPPING, confirm_postage, evidence, prepare_parcel
 from verify import run_workbench_tests
 
 
@@ -42,7 +42,7 @@ def workbench(lab):
                               (SELECT count(*) FROM brickvault.fulfillment_postage),
                               (SELECT count(*) FROM brickvault.fulfillment_dispatch_steps),
                               (SELECT count(*) FROM brickvault.sim_marketplace_calls WHERE is_read IS NOT TRUE)""",
-                    lab.database, "bv_migrator") == "1|2|0|0")
+                    lab.database, "bv_migrator") == "1|2|3|0")
 
     # Add the final piece to the waiting parcel and verify its new packing and address evidence.
     remaining = submit(owner, fresh(pick, expectedVersion=opening["version"], quantity=1))
@@ -57,8 +57,25 @@ def workbench(lab):
     require(owner.call(path)["sources"][0]["reserved"] == 0)
 
 
+def shared_number(lab):
+    owner, _, _, _, pick = setup(lab)
+    sale(lab)
+    first = submit(owner, dict(pick, quantity=3))
+    a = parcel(owner, command(pick, first, quantity=2))["entityId"]
+    b = parcel(owner, fresh(command(pick, first, label="BOX-B"), expectedVersion=2))["entityId"]
+    for box in (a, b):
+        prepare_parcel(owner, 501, box, tracking_number="TRAIN-SHARED")
+        handoff(owner, inspection(owner.call(SHIPPING), box))
+    with patch.dict("os.environ", BV_SHARED_TRACKING="1"):
+        run_workbench_tests(lab, "opening-shipping")
+    require(owner.call(ORDER)["order"]["nextAction"] == "opening-dispatch")
+
+
 if __name__ == "__main__":
     with TemporaryDirectory(prefix="bv-m8-shipping-ui-") as root:
         with isolated_instance(Path(root), "workbench", local_port(probe_listener)) as instance:
             workbench(instance)
-    print("Workbench opening documents, two tracked parcels and one recovered carrier handoff verified.")
+    with TemporaryDirectory(prefix="bv-m8-shared-label-") as root:
+        with isolated_instance(Path(root), "workbench", local_port(probe_listener)) as instance:
+            shared_number(instance)
+    print("Workbench opening documents, recovered carrier handoff and shared tracking labels verified.")

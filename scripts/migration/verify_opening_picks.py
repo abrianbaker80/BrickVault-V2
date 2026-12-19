@@ -49,6 +49,7 @@ def sale(lab, version=1, *, status="PAID", color=2, method="Sample parcel", quan
                                       lambda r: (r["status"], r["reason"]) == ("deferred", "admission-busy"))
     require(result["status"] == "accepted" and result["revision"] == version)
     require(all(method == "GET" for method, _, _ in orders.requests))
+    return header, lines
 
 
 def setup(lab, *, hold=True, split=False, prior_attempt=False):

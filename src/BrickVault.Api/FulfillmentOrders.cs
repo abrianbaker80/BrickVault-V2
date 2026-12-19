@@ -19,11 +19,13 @@ internal sealed class FulfillmentOrders(NpgsqlDataSource db)
         (
             SELECT q.order_id,q.revision,q.provider_status,q.address_state,q.pickup,q.shipping_method,q.payment_status,
                    q.terms,q.original_address,q.approved_address,q.review_id,q.contents_trusted,q.short_pick,
-                   CASE WHEN o.ready THEN 0 ELSE q.shortage END shortage,
-                   CASE WHEN o.ready AND o.remaining THEN 'opening-pick'
+                   CASE WHEN o.ready OR st.action IN ('opening-dispatch','opening-closed','opening-sent','opening-dispatch-review')
+                        THEN 0 ELSE q.shortage END shortage,
+                   CASE WHEN st.action='opening-dispatch-review' THEN st.action
+                        WHEN o.ready AND o.remaining THEN 'opening-pick'
                         WHEN o.ready AND o.loose THEN 'opening-pack'
                         WHEN o.shipped AND NOT (o.remaining OR o.loose OR o.packed)
-                            THEN CASE WHEN o.ready THEN 'opening-shipped' ELSE 'opening-reconcile' END
+                            THEN coalesce(st.action,'opening-reconcile')
                         WHEN o.ready AND o.packed AND EXISTS (
                             SELECT FROM brickvault.opening_parcel_details p WHERE p.remote_order=q.order_id
                                 AND p.handoff_id IS NULL AND p.document_id IS NOT NULL
@@ -33,20 +35,24 @@ internal sealed class FulfillmentOrders(NpgsqlDataSource db)
                         WHEN o.loose THEN 'opening-inspect'
                         WHEN o.ready IS FALSE THEN 'opening-review'
                         ELSE q.work_action END work_action,
-                   CASE WHEN o.ready THEN o.remaining OR o.loose WHEN o.ready IS FALSE THEN false ELSE q.work_ready END work_ready,
-                   CASE WHEN o.ready THEN NOT (o.remaining OR o.loose) WHEN o.ready IS FALSE THEN true ELSE q.work_review END work_review
+                   CASE WHEN st.action='opening-dispatch' THEN true WHEN o.ready THEN o.remaining OR o.loose
+                        WHEN o.ready IS FALSE THEN false ELSE q.work_ready END work_ready,
+                   CASE WHEN st.action IN ('opening-dispatch','opening-closed') THEN false
+                        WHEN o.ready THEN NOT (o.remaining OR o.loose) WHEN o.ready IS FALSE THEN true ELSE q.work_review END work_review
             FROM brickvault.fulfillment_work_queue q
             LEFT JOIN (
                 SELECT remote_order,bool_and(ready) ready,bool_or(in_bin>0) remaining,
                        bool_or(loose>0) loose,bool_or(packed>0) packed,bool_or(shipped>0) shipped
                 FROM brickvault.opening_pack_sources GROUP BY remote_order
             ) o ON o.remote_order=q.order_id
+            LEFT JOIN brickvault.opening_dispatch_status st ON st.remote_order=q.order_id
+                AND o.shipped AND (st.action='opening-dispatch-review' OR NOT (o.remaining OR o.loose OR o.packed))
         ) queue
         """;
     private static readonly IReadOnlyDictionary<string, string> Filters = new Dictionary<string, string>(StringComparer.Ordinal)
     {
         ["all"] = "true", ["ready"] = "work_ready", ["review"] = "work_review", ["shortage"] = "(shortage>0 OR short_pick>0)",
-        ["pickup"] = "pickup", ["closed"] = "work_action='closed'"
+        ["pickup"] = "pickup", ["closed"] = "work_action IN ('closed','opening-closed')"
     };
     private static string? Text(NpgsqlDataReader row, int i) => row.IsDBNull(i) ? null : row.GetString(i);
     private static T? Json<T>(NpgsqlDataReader row, int i) where T : class =>
@@ -161,7 +167,8 @@ internal sealed class FulfillmentOrders(NpgsqlDataSource db)
                 FROM brickvault.opening_pack_sources WHERE remote_order=$1 GROUP BY listing ORDER BY listing
                 """, r => new OpeningReservation(r.GetString(0), r.GetInt32(1), r.GetInt32(2), r.GetInt32(3), r.GetInt32(4), r.GetInt32(5)), token, id)
             : [];
-        var matched = action is "opening-pick" or "opening-pack" or "opening-packed" or "opening-handoff" or "opening-shipped";
+        var matched = action is "opening-pick" or "opening-pack" or "opening-packed" or "opening-handoff"
+            or "opening-dispatch" or "opening-sent" or "opening-closed" or "opening-dispatch-review";
         var lines = await Lines(connection, tx, id, revision, matched ? opening : [], token);
         var (events, next) = await Timeline(connection, tx, id, before, token);
         await tx.CommitAsync(token);
