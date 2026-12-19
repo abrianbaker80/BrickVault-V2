@@ -11,7 +11,7 @@ namespace BrickVault.Api;
 internal sealed record StockPartOutOutputInput([property: JsonRequired] Guid LineId, [property: JsonRequired] Guid CatalogId,
     [property: JsonRequired] int CatalogRevision, [property: JsonRequired] Guid LocationId,
     [property: JsonRequired] string ConfirmedLocationCode, [property: JsonRequired] int Quantity,
-    [property: JsonRequired] int? ItemCostMinor, [property: JsonRequired] string Disposition,
+    [property: JsonRequired, JsonConverter(typeof(ItemCostJson))] decimal? ItemCostMinor, [property: JsonRequired] string Disposition,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SetContents? SetContents = null);
 internal sealed record StockPartOutPhysicalResidual([property: JsonRequired] Guid LineId, [property: JsonRequired] string Disposition,
     [property: JsonRequired] string Description, [property: JsonRequired] int Quantity);
@@ -29,7 +29,8 @@ internal sealed record StockPartOutCommand
     public required int Quantity { get; init; }
     public required string Reason { get; init; }
     public required StockPartOutOutputInput[] Outputs { get; init; }
-    public required int? ResidualItemCostMinor { get; init; }
+    [JsonConverter(typeof(ItemCostJson))]
+    public required decimal? ResidualItemCostMinor { get; init; }
     public required StockPartOutPhysicalResidual[] PhysicalResiduals { get; init; }
 
     public void Validate()
@@ -78,20 +79,20 @@ internal sealed record StockPartOutCommand
 }
 
 internal sealed record StockPartOutSummary(Guid Id,Guid CommandId,DateTime RecordedAt,int Quantity,
-    int? SourceItemCostMinor,int? ResidualItemCostMinor,int OutputCount);
+    decimal? SourceItemCostMinor,decimal? ResidualItemCostMinor,int OutputCount);
 internal sealed record StockPartOutReview(string Scope,DateTime AsOf,bool Complete,StockRegisterRow Position,int PurchaseRevision,
-    bool HasOpenShortage,int HeldQuantity,int AvailableQuantity,int RequestedQuantity,bool SelectionAvailable,int? SourceItemCostMinor,
+    bool HasOpenShortage,int HeldQuantity,int AvailableQuantity,int RequestedQuantity,bool SelectionAvailable,decimal? SourceItemCostMinor,
     string Currency,IReadOnlyList<StockPartOutSummary> PartOuts,Guid? NextAfter,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? BuyerReservedQuantity = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SourceItemCostPrecision = null) : IBuyerStockProjection;
 internal sealed record StockPartOutOutput(Guid LineId,Guid DeliveryId,Guid PositionId,Guid CommandId,Guid CorrelationId,
-    CatalogRow RecordedCatalog,LocationRow Location,string ConfirmedLocationCode,int Quantity,int? ItemCostMinor,
+    CatalogRow RecordedCatalog,LocationRow Location,string ConfirmedLocationCode,int Quantity,decimal? ItemCostMinor,
     string Disposition,Guid? QuarantineId,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SetContents? SetContents = null);
 internal sealed record StockPartOutEvidence(string Scope,DateTime AsOf,bool Complete,Guid Id,Guid CommandId,Guid CorrelationId,
     int Revision,Guid PurchaseId,Guid SourcePositionId,LocationRow SourceLocation,string ConfirmedSourceLocationCode,
     CatalogRow RecordedSourceCatalog,AdjustmentReceiptEvidence Receipt,int Quantity,string Reason,DateTime RecordedAt,
-    int? SourceItemCostMinor,int? ResidualItemCostMinor,IReadOnlyList<StockPartOutOutput> Outputs,
+    decimal? SourceItemCostMinor,decimal? ResidualItemCostMinor,IReadOnlyList<StockPartOutOutput> Outputs,
     IReadOnlyList<StockPartOutPhysicalResidual> PhysicalResiduals,string? NextOutputAfter,string? NextResidualAfter,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SourceItemCostPrecision = null);
 
@@ -114,7 +115,7 @@ internal sealed class StockPartOuts(NpgsqlDataSource db)
                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
                 """,id,command.CommandId,command.PurchaseId,command.SourcePositionId,command.SourceLocationId,
                 command.ConfirmedSourceLocationCode,command.SourceCatalogId,command.SourceCatalogRevision,
-                command.ExpectedRevision,command.Quantity,command.Reason,Nullable(NpgsqlDbType.Integer,command.ResidualItemCostMinor)))
+                command.ExpectedRevision,command.Quantity,command.Reason,Nullable(NpgsqlDbType.Numeric,command.ResidualItemCostMinor)))
                 await insert.ExecuteNonQueryAsync(token);
 
             var outputs=command.Outputs;
@@ -122,13 +123,13 @@ internal sealed class StockPartOuts(NpgsqlDataSource db)
                 INSERT INTO brickvault.stock_part_out_outputs(part_out_id,line_id,catalog_id,catalog_revision,location_id,location_code,
                     quantity,item_cost_minor,disposition,set_contents)
                 SELECT $1,line_id,catalog_id,catalog_revision,location_id,location_code,quantity,item_cost_minor,disposition,set_contents
-                FROM unnest($2::uuid[],$3::uuid[],$4::integer[],$5::uuid[],$6::text[],$7::integer[],$8::integer[],$9::text[],$10::smallint[])
+                FROM unnest($2::uuid[],$3::uuid[],$4::integer[],$5::uuid[],$6::text[],$7::integer[],$8::numeric[],$9::text[],$10::smallint[])
                     AS choices(line_id,catalog_id,catalog_revision,location_id,location_code,quantity,item_cost_minor,disposition,set_contents)
                 ORDER BY line_id
                 """,id,outputs.Select(o=>o.LineId).ToArray(),outputs.Select(o=>o.CatalogId).ToArray(),
                 outputs.Select(o=>o.CatalogRevision).ToArray(),outputs.Select(o=>o.LocationId).ToArray(),
                 outputs.Select(o=>o.ConfirmedLocationCode).ToArray(),outputs.Select(o=>o.Quantity).ToArray(),
-                new NpgsqlParameter {NpgsqlDbType=NpgsqlDbType.Array|NpgsqlDbType.Integer,Value=outputs.Select(o=>o.ItemCostMinor).ToArray()},
+                new NpgsqlParameter {NpgsqlDbType=NpgsqlDbType.Array|NpgsqlDbType.Numeric,Value=outputs.Select(o=>o.ItemCostMinor).ToArray()},
                 outputs.Select(o=>o.Disposition).ToArray(),
                 new NpgsqlParameter {NpgsqlDbType=NpgsqlDbType.Array|NpgsqlDbType.Smallint, Value=outputs.Select(o=>o.SetContents?.Code).ToArray()}))
                 await insert.ExecuteNonQueryAsync(token);
@@ -211,14 +212,14 @@ internal sealed class StockPartOuts(NpgsqlDataSource db)
         ReceiptPrecision.RequireClient(priceScaleSupported, layer.Currency, layer.ReceiptItemCostMinor, precision);
         var available=position.Shortage?0:layer.Quantity-position.Held-layer.BackedQuantity-layer.QuarantinedQuantity.GetValueOrDefault();
         var selected=quantity<=available;
-        int? basis=null;
+        decimal? basis=null;
         if (selected)
         {
             await using var value=Query(connection,tx,"""
                 SELECT brickvault.basis_slot_amount(brickvault.slice_basis_slots(brickvault.open_stock_basis_slots(d.id),0,$2),
-                    d.quantity,d.item_cost_minor) FROM brickvault.deliveries d WHERE d.id=$1
+                    d.quantity,d.item_cost_minor,d.item_cost_extra_digits) FROM brickvault.deliveries d WHERE d.id=$1
                 """,layer.DeliveryId,quantity);
-            basis=(await value.ExecuteScalarAsync(token)) as int?;
+            basis=(await value.ExecuteScalarAsync(token)) as decimal?;
         }
         int? previous=null;
         if (after.HasValue)
@@ -234,8 +235,8 @@ internal sealed class StockPartOuts(NpgsqlDataSource db)
             FROM brickvault.stock_part_outs p JOIN brickvault.audit a ON a.command_id=p.command_id
             WHERE p.source_position_id=$1 AND ($2::integer IS NULL OR p.expected_purchase_revision<$2)
             ORDER BY p.expected_purchase_revision DESC LIMIT $3
-            """,r=>new StockPartOutSummary(r.GetGuid(0),r.GetGuid(1),r.GetDateTime(2),r.GetInt32(3),Optional<int>(r,4),
-                Optional<int>(r,5),r.GetInt32(6)),token,positionId,Nullable(NpgsqlDbType.Integer,previous),limit+1);
+            """,r=>new StockPartOutSummary(r.GetGuid(0),r.GetGuid(1),r.GetDateTime(2),r.GetInt32(3),Optional<decimal>(r,4),
+                Optional<decimal>(r,5),r.GetInt32(6)),token,positionId,Nullable(NpgsqlDbType.Integer,previous),limit+1);
         return new StockPartOutReview("part-out-review",position.AsOf,true,position.Position,position.Revision,position.Shortage,
             position.Held-position.Buyer,available,quantity,selected,basis,layer.Currency,history,Next(history,limit,row=>row.Id),
             BuyerStockProjection.Positive(position.Buyer), priceScaleSupported ? precision : null);
@@ -265,9 +266,9 @@ internal sealed class StockPartOuts(NpgsqlDataSource db)
             """+" "+selector,r=>new StockPartOutEvidence("part-out-receipt",r.GetDateTime(0),true,r.GetGuid(1),r.GetGuid(2),
                 r.GetGuid(3),r.GetInt32(4),r.GetGuid(5),sourcePositionId,new LocationRow(r.GetGuid(6),r.GetInt32(7),r.GetString(8),r.GetString(9)),
                 r.GetString(10),JsonSerializer.Deserialize<CatalogRow>(r.GetString(11),Wire.Json)!,
-                new AdjustmentReceiptEvidence(r.GetGuid(17),r.GetString(18),r.GetInt32(19),Optional<int>(r,20),r.GetString(21),
+                new AdjustmentReceiptEvidence(r.GetGuid(17),r.GetString(18),r.GetInt32(19),Optional<decimal>(r,20),r.GetString(21),
                     r.GetGuid(22),r.GetGuid(23),r.GetInt32(24)),
-                r.GetInt32(12),r.GetString(13),r.GetDateTime(14),Optional<int>(r,15),Optional<int>(r,16),[],[],null,null,r.GetString(25)),
+                r.GetInt32(12),r.GetString(13),r.GetDateTime(14),Optional<decimal>(r,15),Optional<decimal>(r,16),[],[],null,null,r.GetString(25)),
             token,sourcePositionId,(partOutId??commandId)!.Value)).SingleOrDefault() ??
             throw new Fault(404,"unknown_stock_part_out","No part-out receipt matches this source position and identifier.");
         ReceiptPrecision.RequireClient(priceScaleSupported,evidence.Receipt.Currency,evidence.Receipt.ItemCostMinor,evidence.SourceItemCostPrecision);
@@ -294,7 +295,7 @@ internal sealed class StockPartOuts(NpgsqlDataSource db)
             """,r=>new StockPartOutOutput(r.GetGuid(0),r.GetGuid(1),r.GetGuid(2),r.GetGuid(3),r.GetGuid(4),
                 JsonSerializer.Deserialize<CatalogRow>(r.GetString(5),Wire.Json)!,
                 new LocationRow(r.GetGuid(6),r.GetInt32(7),r.GetString(8),r.GetString(9)),r.GetString(10),r.GetInt32(11),
-                Optional<int>(r,12),r.GetString(13),r.GetString(13)=="retained"?r.GetGuid(2):null,SetContents.Read(r,14)),
+                Optional<decimal>(r,12),r.GetString(13),r.GetString(13)=="retained"?r.GetGuid(2):null,SetContents.Read(r,14)),
             token,evidence.Id,Nullable(NpgsqlDbType.Uuid,outputAnchor),outputLimit+1);
         var residuals=await Rows(connection,tx,"""
             SELECT line_id,disposition,description,quantity FROM brickvault.stock_part_out_residuals

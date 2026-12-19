@@ -1,0 +1,337 @@
+"""Reconcile net movement between two independently validated opening plans."""
+
+from collections import Counter, defaultdict
+from datetime import datetime
+from decimal import Decimal
+
+from asking_prices import compare_asks
+from deletion_trace import attach_deletion_evidence
+from effects import ACKS, QUEUE, STEPS
+from figure_custody import figure_custody
+from history import CACHE
+from opening import opening_plan
+from packing_history import packing_history
+from snapshot import encode, identity
+from values import require
+
+
+def _facts(plan):
+    result = defaultdict(dict)
+    for row in plan["sources"]:
+        result[row["stream"]][row["source"]] = row["fact"]
+    return result
+
+
+def _movement(before, after, deductions, allocations, *, placements, changed, uncertain):
+    """Keep signed residuals separate. Absence is distinct from a recorded zero."""
+    def observation(row):
+        if row is None:
+            return None
+        fields = ("quantity", "lot", "location") if placements else ("quantity",)
+        return {field: row[field] for field in fields}
+
+    rows = []
+    for key in sorted(before.keys() | after.keys() | deductions.keys()):
+        old, new = before.get(key), after.get(key)
+        difference = (new["quantity"] if new else 0) - (old["quantity"] if old else 0) + deductions[key]
+        if difference == 0:
+            continue
+        observed = [r for r in (old, new) if r]
+        lots = {r["lot"] for r in observed} if placements else {key}
+        flags = []
+        if placements and key in changed["inventory_locations"]:
+            flags.append("placement_changed")
+        if placements and any(r["location"] in changed["locations"] for r in observed):
+            flags.append("location_changed")
+        if lots.intersection(changed["inventory_items"]):
+            flags.append("lot_changed")
+        if lots.intersection(uncertain):
+            flags.append("listing_uncertain")
+        evidence = sorted(allocations.get(key, []), key=lambda row: row["allocation"])
+        require(sum(row["quantity"] for row in evidence) == deductions[key])
+        rows.append(dict(source=key, before=observation(old), after=observation(new),
+                         identity_review=flags, new_packed_units=deductions[key],
+                         allocations=evidence, difference=difference))
+    totals = dict(before=sum(r["quantity"] for r in before.values()),
+                  after=sum(r["quantity"] for r in after.values()),
+                  new_packed_units=sum(deductions.values()),
+                  excess=sum(max(0, r["difference"]) for r in rows),
+                  short=sum(max(0, -r["difference"]) for r in rows),
+                  unresolved_keys=len(rows))
+    require(totals["after"] - totals["before"] + totals["new_packed_units"] == totals["excess"] - totals["short"])
+    return totals, rows
+
+
+def _changes(before, after):
+    result = {}
+    for name in sorted(before.keys() | after.keys()):
+        old, new = before[name], after[name]
+        shared = old.keys() & new.keys()
+        result[name] = dict(retained=len(shared), added=len(new.keys() - old.keys()),
+                            removed=len(old.keys() - new.keys()),
+                            changed=sum(encode(old[k]) != encode(new[k]) for k in shared))
+    return result
+
+
+def _operation_evidence_changes(before, after, identify):
+    # Compare only evidence on the retained record. Adding another request can
+    # change same_target_actions and the disposition of an unchanged sibling.
+    dispatch = ("action", "target", "state", "attempts", "has_remote_result", "has_completion_time")
+    fields = {
+        QUEUE: ("queued_action", "has_dispatch_attempt", "attempt_remote_lot", *dispatch),
+        STEPS: ("operation", *dispatch),
+        ACKS: ("queue", "target", "origin", "has_local_snapshot", "has_remote_snapshot"),
+    }
+
+    def observation(fact, names):
+        result = {name: fact.get(name) for name in names}
+        if result.get("attempt_remote_lot") is not None:
+            result["attempt_remote_lot"] = identify(CACHE, int(result["attempt_remote_lot"]))
+        return result
+
+    changes = []
+    for stream, names in fields.items():
+        for key in sorted(before[stream].keys() & after[stream].keys()):
+            fields_to_compare = names
+            if stream == QUEUE and any("conflicting_action" in side[stream][key] for side in (before, after)):
+                fields_to_compare = (*names, "conflicting_action")
+            old, new = (observation(side[stream][key], fields_to_compare) for side in (before, after))
+            changed = [name for name in fields_to_compare if old[name] != new[name]]
+            if changed:
+                changes.append(dict(stream=stream, source=key, changed_fields=changed, before=old, after=new))
+    return changes
+
+
+def _lot_evidence(lot):
+    money = lot["money"]
+    return dict(quantity=lot["quantity"], date_added=lot["date_added"],
+                cost_per_unit=money["cost_per_unit"], cost_currency=money["cost_currency"],
+                price_paid=money["price_paid"], price_currency=money["price_currency"],
+                price_source=money["price_source"])
+
+
+def _lot_evidence_changes(before, after, rebound):
+    # Compare the validated values, but keep the original decimal and timestamp
+    # spellings in the evidence. Only price_paid carries a currency in V1.
+    def comparable(value, parse):
+        return None if value is None else parse(value)
+
+    fields = dict(cost_per_unit=Decimal, price_paid=Decimal, price_currency=str,
+                  price_source=str, date_added=datetime.fromisoformat)
+    changes = []
+    for key in sorted(before.keys() & after.keys()):
+        old, new = _lot_evidence(before[key]), _lot_evidence(after[key])
+        changed = [name for name, parse in fields.items()
+                   if comparable(old[name], parse) != comparable(new[name], parse)]
+        if changed or key in rebound:
+            changes.append(dict(lot=key, changed_fields=changed, before=old, after=new,
+                                identity_changed=key in rebound or "date_added" in changed))
+    return changes
+
+
+def _listing_bindings(before, after, identify):
+    # A reload may replace every local key. Keep both sets, including duplicate
+    # bindings, without carrying a cost or a claim from one lot to another.
+    def groups(lots):
+        bindings = defaultdict(set)
+        for key, row in lots.items():
+            if row["bl_inventory_id"] is not None:
+                bindings[row["bl_inventory_id"]].add(key)
+        return bindings
+
+    def observations(lots, keys):
+        return [dict(lot=key, **_lot_evidence(lots[key])) for key in sorted(keys)]
+
+    old, new = groups(before), groups(after)
+    # Only later owners can supply a new packing deduction. For review,
+    # identify affected sources on both sides, including a disappeared key.
+    prior = {key for keys in old.values() if len(keys) > 1 for key in keys}
+    uncertain = {key for keys in new.values() if len(keys) > 1 for key in keys}
+    changes = []
+    for remote in old.keys() & new.keys():
+        if old[remote] != new[remote]:
+            prior.update(old[remote])
+            uncertain.update(new[remote])
+            changes.append(dict(listing=identify(CACHE, int(remote)),
+                                before=observations(before, old[remote]),
+                                after=observations(after, new[remote])))
+    return sorted(changes, key=lambda row: row["listing"]), uncertain, prior | uncertain
+
+
+def _rebindings(before, after):
+    # A stable primary key alone cannot establish continuity of a sale or bin.
+    fields = {
+        "inventory_items": ("item_type", "item_no", "part", "color", "condition", "set_subcondition",
+                            "has_box", "has_instructions", "bl_inventory_id"),
+        "inventory_locations": ("lot", "location"),
+        "locations": ("code", "parent"),
+        "reserved_inventory": ("project", "lot", "placement", "part", "color"),
+        "orders": ("remote", "direction"),
+        "order_items": ("order", "lot", "remote", "remote_lot", "item_type", "item_no", "condition", "color"),
+        "order_item_allocations": ("line", "placement"),
+    }
+    return {name: {key for key in before[name].keys() & after[name].keys()
+                   if any(before[name][key][field] != after[name][key][field] for field in names)}
+            for name, names in fields.items()}
+
+
+def _same_lot(line, place, after):
+    if not place or not line or line["lot"] != place["lot"] or place["location"] not in after["locations"]:
+        return False
+    lot = after["inventory_items"].get(line["lot"])
+    if not lot or line["remote_lot"] is not None and line["remote_lot"] != lot["bl_inventory_id"]:
+        return False
+    return all(line[key] == lot[key] for key in ("item_type", "item_no", "color", "condition"))
+
+
+def _packing_evidence(order, row):
+    # The normal V1 packing transaction timestamps the allocation and order
+    # together. A late reconciliation can preserve earlier dates. That case
+    # needs review. These are local timestamps without a known UTC offset.
+    if not order or not order["packed_at"]:
+        return False
+    packed = datetime.fromisoformat(order["packed_at"])
+    if datetime.fromisoformat(order["ordered"]) > packed or datetime.fromisoformat(row["consumed"]) != packed:
+        return False
+    if order["disposition"] == "shipment_history":
+        return order["shipped_at"] is not None and datetime.fromisoformat(order["shipped_at"]) >= packed
+    return order["disposition"] == "packed_bridge" and order["shipped_at"] is None
+
+
+def _dispute(facts, row):
+    line = facts["order_items"].get(row["line"])
+    order = facts["orders"].get(line["order"]) if line else None
+    place = facts["inventory_locations"].get(row["placement"])
+    if not _packing_evidence(order, row):
+        return "unverified_packing_time"
+    if (order["direction"] != "in" or row["released"] is not None or row["substitution"]
+            or not row["packed"] == row["picked"] == row["reserved"] or not _same_lot(line, place, facts)):
+        return "unresolved_consumption"
+    added = facts["inventory_items"][line["lot"]]["date_added"]
+    if added is None or datetime.fromisoformat(added) > datetime.fromisoformat(order["packed_at"]):
+        return "unverified_packing_time"
+
+
+def _consumption(before, after, changed, uncertain, issues):
+    prior = before["order_item_allocations"]
+    by_lot, by_place = Counter(), Counter()
+    lot_evidence, place_evidence = defaultdict(list), defaultdict(list)
+    earlier, later = {}, {}
+    for key, old in prior.items():
+        if old["consumed"] is not None:
+            reason = _dispute(before, old)
+            if reason:
+                earlier[key] = reason
+    for key, row in after["order_item_allocations"].items():
+        old = prior.get(key)
+        prior_pack = old and old["consumed"] is not None
+        if prior_pack and old != row:
+            issues["changed_consumption"] += 1
+        if row["consumed"] is None:
+            continue
+        reason = _dispute(after, row)
+        if reason:
+            later[key] = reason
+            continue
+        # A parcel already deducted at packing contributes zero when it ships.
+        if prior_pack:
+            continue
+        line = after["order_items"][row["line"]]
+        place = after["inventory_locations"][row["placement"]]
+        previous = before["orders"].get(line["order"])
+        if previous and previous["disposition"] != "open":
+            # Later allocations on a previously packed or closed order may
+            # merely fill gaps in the history of an earlier deduction.
+            later[key] = "prior_order_not_open"
+            continue
+        if ((old and old["released"] is not None) or line["lot"] in uncertain
+                or key in changed["order_item_allocations"] or row["line"] in changed["order_items"]
+                or row["placement"] in changed["inventory_locations"] or place["location"] in changed["locations"]
+                or line["order"] in changed["orders"] or line["lot"] in changed["inventory_items"]):
+            later[key] = "unresolved_consumption"
+            continue
+        by_lot[place["lot"]] += row["packed"]
+        by_place[row["placement"]] += row["packed"]
+        evidence = dict(allocation=key, order=line["order"], line=row["line"],
+                        placement=row["placement"], quantity=row["packed"])
+        lot_evidence[place["lot"]].append(evidence)
+        place_evidence[row["placement"]].append(evidence)
+    return by_lot, by_place, lot_evidence, place_evidence, earlier, later
+
+
+def compare_snapshots(earlier, later, *, earlier_options=None, later_options=None):
+    """Accept original bytes only. Observations cannot authorize a handoff or a stock correction."""
+    first = opening_plan(earlier, **(earlier_options or {}))
+    second = opening_plan(later, **(later_options or {}))
+    headers = [plan["runs"][0] for plan in (first, second)]
+    left, right = [h["evidence"] for h in headers]
+    for key in ("format", "installation", "schema_sha256", "migration_sha256", "importer"):
+        require(left[key] == right[key])
+    require(left.get("reference_sha256") == right.get("reference_sha256"))
+    require(left.get("shipment_review_sha256") == right.get("shipment_review_sha256"))
+    require(left["snapshot"] != right["snapshot"])
+    require(datetime.fromisoformat(left["captured_at"]) < datetime.fromisoformat(right["captured_at"]))
+
+    before, after = _facts(first), _facts(second)
+    streams = _changes(before, after)
+    changed = _rebindings(before, after)
+    issues = Counter()
+    old_lots, new_lots = before["inventory_items"], after["inventory_items"]
+    identify = identity(left["installation"])
+    operations = _operation_evidence_changes(before, after, identify)
+    for row in operations:
+        issues["changed_" + row["stream"]] += 1
+    bindings, uncertain, review_lots = _listing_bindings(old_lots, new_lots, identify)
+    if bindings:
+        issues["changed_listing_bindings"] = len(bindings)
+    evidence = _lot_evidence_changes(old_lots, new_lots, changed["inventory_items"])
+    for row in evidence:
+        issues.update("changed_" + field for field in row["changed_fields"])
+        # A new creation timestamp can mean the local key was reused even
+        # when the catalog identity and listing still match.
+        if "date_added" in row["changed_fields"]:
+            changed["inventory_items"].add(row["lot"])
+    if left.get("workstations", {}).get("roster_sha256") != right.get("workstations", {}).get("roster_sha256"):
+        issues["client_scope_changed"] = 1
+    for name, rows in changed.items():
+        if rows:
+            issues["rebound_" + name] = len(rows)
+    removed = sum(r["removed"] for r in streams.values())
+    if removed:
+        issues["removed_sources"] = removed
+    for side, header in zip(("earlier", "later"), headers):
+        if header["exceptions"]:
+            issues[side + "_exceptions"] = len(header["exceptions"])
+        if header["fenced_lines"]:
+            issues[side + "_fenced_lines"] = header["fenced_lines"]
+    lots, places, lot_evidence, place_evidence, prior, current = _consumption(
+        before, after, changed, uncertain, issues)
+    # Classify only after the strict movement calculation. Historical evidence
+    # cannot justify a new deduction or change the opening facts.
+    packing = packing_history((first, second), (before, after), (prior, current), identify)
+    attach_deletion_evidence(packing, first, second)
+    corroborated = {r["source"] for r in packing["rows"] if r["classification"] == "corroborated_minifig_color"}
+    require(all(prior.get(k) == current.get(k) == "unresolved_consumption" for k in corroborated))
+    issues.update("earlier_" + reason for key, reason in prior.items() if key not in corroborated)
+    issues.update(reason for key, reason in current.items() if key not in corroborated)
+    stock, lot_rows = _movement(old_lots, new_lots, lots, lot_evidence,
+                                placements=False, changed=changed, uncertain=review_lots)
+    bins, place_rows = _movement(before["inventory_locations"], after["inventory_locations"], places,
+                                 place_evidence, placements=True, changed=changed, uncertain=review_lots)
+    for name, totals in (("lots", stock), ("placements", bins)):
+        if totals["unresolved_keys"]:
+            issues["unexplained_" + name] = totals["unresolved_keys"]
+    asks = compare_asks(before, after, changed["inventory_items"],
+                        datetime.fromisoformat(left["captured_at"]), datetime.fromisoformat(right["captured_at"]))
+    if asks["controls"]["review_lots"]:
+        issues["asking_prices"] = asks["controls"]["review_lots"]
+    figures = figure_custody((earlier, later), (before, after), identify,
+                             datetime.fromisoformat(left["captured_at"]), changed["inventory_items"])
+    if figures["controls"]["review_figures"]:
+        issues["figure_custody"] = figures["controls"]["review_figures"]
+    return dict(mode="net_stock_comparison", publish_allowed=False, promotion_allowed=False,
+                inputs=[h["input_sha256"] for h in headers], plans=[h["plan_sha256"] for h in headers],
+                movement_trace=dict(lots=lot_rows, placements=place_rows), streams=streams,
+                lots=stock, placements=bins, lot_evidence_changes=evidence,
+                listing_binding_changes=bindings, operation_evidence_changes=operations,
+                packing_history=packing, figure_custody=figures, asking_prices=asks, review=dict(issues))

@@ -12,6 +12,18 @@ export const actionLabels: Record<string, string> = {
   'review-shipping': 'Review shipping details', 'review-pickup': 'Review local pickup',
   'await-allocation': 'Await allocation', 'review-line': 'Review order lines', 'review-status': 'Review provider status',
   'review-handoff': 'Reconcile external shipment with local handoff',
+  'opening-pick': 'Pick reserved opening stock', 'opening-pack': 'Verify tote and pack opening stock',
+  'opening-packed': 'Packed and reserved · Verify postage and tracking',
+  'opening-handoff': 'Verify tracked parcels for carrier handoff',
+  'opening-local': 'Review earlier handoffs before reconciling the shipment',
+  'opening-dispatch': 'Check tracking, shipment status and Drive Thru in the simulator',
+  'opening-sent': 'Shipment confirmed in the simulator. Refresh order discovery.',
+  'opening-closed': 'Shipment and buyer notice verified in the simulator',
+  'opening-dispatch-review': 'Review tracking for the shipped parcel before continuing',
+  'opening-reconcile': 'Reconcile the changed order with its shipped parcels',
+  'opening-unpack': 'Inspect packed pieces before returning them to the tote',
+  'opening-review': 'Review protected opening reservations',
+  'opening-inspect': 'Inspect pieces in totes before returning them',
   'review-restock': 'Review the observed marketplace restock',
   'review-dispatch': 'Review tracking and shipment status',
   'review-refund': 'Review refund evidence',
@@ -36,6 +48,8 @@ export async function readOrder(workspace: string, orderId: string, before?: str
   const result = await read('fulfillment/orders/' + encodeURIComponent(orderId) + query, valid.FulfillmentOrderDetail,
     { headers: { 'X-Workspace-Id': workspace } })
   if (result.order.orderId !== orderId || (result.order.addressState === 'approved' && !result.addressReview) ||
+      new Set(result.openingReservations.map(row => row.inventoryId)).size !== result.openingReservations.length ||
+      result.openingReservations.some(row => row.inBin + row.inTote + row.packed !== row.reserved) ||
       new Set(result.lines.map(line => line.inventoryId)).size !== result.lines.length) throw new ContractFailure()
   return result
 }

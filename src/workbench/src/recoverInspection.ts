@@ -1,4 +1,5 @@
 import { sameLabel } from './binLabels'
+import { scaledMinor } from './minorAmounts'
 import { contentKey } from './setContents'
 import { api, ApiFailure, ContractFailure, type RecoveryCommand, type RecoveryEvidence } from './api'
 
@@ -7,7 +8,7 @@ export async function recoverInspection(command:RecoveryCommand) {
   const visited=new Set<string>()
   const saleable=command.allocations.reduce((sum,row)=>sum+row.saleableQuantity,0)
   const quarantine=command.allocations.reduce((sum,row)=>sum+row.quarantineQuantity,0)
-  let restoredCost=0
+  let restoredCost=0n
   let receipt:RecoveryEvidence | undefined
   let after=''
   do {
@@ -29,12 +30,12 @@ export async function recoverInspection(command:RecoveryCommand) {
       const source=remaining.get(row.quarantineId)
       if (!source || row.saleableQuantity!==source.saleableQuantity || row.quarantineQuantity!==source.quarantineQuantity) throw new ContractFailure()
       remaining.delete(row.quarantineId)
-      restoredCost+=row.restoredItemCostMinor ?? 0
+      restoredCost+=scaledMinor(row.restoredItemCostMinor ?? 0)
     }
     after=page.nextAfter || ''
     if (after && (!remaining.size || visited.has(after))) throw new ContractFailure()
     visited.add(after)
   } while (after)
-  if (remaining.size || (receipt.restoredItemCostMinor!==null && receipt.restoredItemCostMinor!==restoredCost)) throw new ContractFailure()
+  if (remaining.size || (receipt.restoredItemCostMinor!==null && scaledMinor(receipt.restoredItemCostMinor)!==restoredCost)) throw new ContractFailure()
   return receipt
 }

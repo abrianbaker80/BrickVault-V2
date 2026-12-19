@@ -8,7 +8,7 @@ internal sealed record PaidParcel(string Carrier, string Service, string Purchas
 internal static class FulfillmentPrint
 {
     internal static byte[] Render(string kind, string order, int revision, string paper, Guid document,
-        FulfillmentParcel? parcel, FulfillmentDestination? destination, IReadOnlyList<ShippingLine> lines, PaidParcel? paid)
+        FulfillmentParcel? parcel, FulfillmentDestination? destination, IReadOnlyList<ShippingLine> lines, PaidParcel? paid, bool openingStock = false)
     {
         var title = kind switch { "pick" => "Pick list", "packing" => "Packing slip", "postage" => "Postage record", _ => throw Fault.Invalid() };
         if (paper is not ("Letter" or "A4")) throw Fault.Invalid();
@@ -18,6 +18,8 @@ internal static class FulfillmentPrint
             .Append("@page{size:").Append(paper).Append(";margin:16mm}*{box-sizing:border-box}body{font:11pt system-ui,sans-serif;color:#161616;margin:0}")
             .Append("main{max-width:184mm;margin:auto}h1{font-size:20pt;margin:0 0 3mm}h2{font-size:13pt}address{font-style:normal;white-space:pre-line}table{width:100%;border-collapse:collapse;margin:5mm 0}th,td{text-align:left;vertical-align:top;border-bottom:1px solid #aaa;padding:2mm;overflow-wrap:anywhere}th{white-space:nowrap;overflow-wrap:normal}thead{display:table-header-group}tr{break-inside:avoid}footer{font-size:9pt;overflow-wrap:anywhere}p,address{overflow-wrap:anywhere}@media screen{body{padding:5vw}}")
             .Append("</style><main><h1>").Append(title).Append("</h1><p>Order ").Append(E(order)).Append(" · revision ").Append(revision).Append("</p>");
+        if (openingStock && kind == "pick")
+            html.Append("<p><strong>Opening stock snapshot.</strong> Check current quantities in Pick and pack before moving pieces.</p>");
         if (parcel is not null)
         {
             html.Append("<p>Parcel ").Append(E(parcel.Label)).Append(" · version ").Append(parcel.PackVersion);

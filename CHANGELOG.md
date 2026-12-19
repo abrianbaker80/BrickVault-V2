@@ -1,5 +1,84 @@
 # Changelog
 
+## M8 migration rehearsals
+
+- New [opening shipments](docs/verification/m8-offline-migration.md#confirm-opening-shipments-in-the-simulator) use the existing simulator publisher. Workbench keeps a tracking receipt for each parcel and checks the status and a single Drive Thru for the order. An earlier local-only handoff keeps the entire order out of automatic dispatch.
+
+- Workbench can [record carrier handoff for a migrated parcel](docs/verification/m8-offline-migration.md#verify-handoff-of-opening-parcels) in a fictional rehearsal. The receipt preserves the tracking number and exact item cost. Only the shipped pieces leave stock and their reservation. A lost reply can be recovered without a second deduction. This exercise keeps the publisher disabled.
+
+- The [shipping rehearsal](docs/verification/m8-offline-migration.md#prepare-documents-for-opening-parcels) now covers migrated parcels. Workbench issues pick lists and packing slips, requires tracking for each postage record and flags earlier documents after a parcel or destination changes. Original copies remain available for reprint.
+
+- Workbench can [pack reserved opening stock and inspect unpacked pieces](docs/verification/m8-offline-migration.md#pack-and-inspect-opening-parcels) in the isolated rehearsal. The order screen separates loose pieces from parcel contents and recovers a saved pack after a lost reply. Packing preserves exact costs and reservations. Carrier handoff for this stock remains unavailable.
+
+- The [private movement comparison](docs/verification/m8-offline-migration.md#trace-a-quantity-difference) identifies each unexplained lot or bin change and the packing deductions used to calculate it. The operator summary links to the exact comparison without including its source identifiers.
+
+- Workbench can [pick reserved opening parts and inspect returns](docs/verification/m8-offline-migration.md#pick-and-inspect-opening-stock) in the isolated rehearsal. The order screen shows exact movement costs and recovers a saved pick after a lost reply. Both receipt and opening picks share one tote per order. Cancellation blocks new picks and preserves the reservation.
+
+- [Operation history](docs/verification/m8-offline-migration.md#review-operation-history) now cross-checks each fulfillment step and Workbench parent operation against its source. An unrelated completion cannot clear a pending request.
+
+- [Reviewed opening stock](docs/verification/m8-offline-migration.md#count-reviewed-opening-stock-in-bins) now occupies space in the migration lab. Add Part, capacity checks and bin retirement count it alongside V2 receipts. Affected purchase-only views flag incomplete coverage. The backout check preserves any lab with admitted stock.
+
+- [Fulfillment costs by order](docs/verification/m8-offline-migration.md#verify-fulfillment-costs-by-order) now distinguish customer claims within a shared bin. Receipt handoffs and returns use the same cost allocation calculation as the migration test. A split-parcel check preserves the exact cost of a partial return.
+
+- [Opening custody by bin](docs/verification/m8-offline-migration.md#reconcile-opening-custody-by-bin) now separates build holds, customer reservations and unclaimed stock. The migration flags mismatched claims and traces a packed piece through shipment without a second deduction.
+
+- [Stored opening costs](docs/verification/m8-offline-migration.md#verify-stored-opening-costs) now survive database restarts. The ledger checks the approved rate and every position before sealing. A shipment exercise reconciles remaining and reserved costs by bin.
+
+- [Declared opening costs](docs/verification/m8-offline-migration.md#apply-a-declared-opening-cost) allocate an approved rate to existing listed units by bin, preserve the original values and keep future receipts separate.
+
+- [Selling price comparison](docs/verification/m8-offline-migration.md#compare-recorded-asking-prices) shows price changes even when V1 recorded no price history. Reviews keep the original precision and distinguish missing prices from zero.
+
+- [Awaiting Parts](docs/verification/m8-offline-migration.md#compare-awaiting-parts) tracks each bag and its receipts across snapshots. A repair and a new arrival now show up separately even when the hold count stays the same. New SQL captures reject malformed receipt payloads as evidence.
+
+- [Historical packing review](docs/verification/m8-offline-migration.md#review-historical-packing) identifies corroborated minifigure color differences in unchanged shipments. It keeps missing listing links under review and counts a recorded deletion once when one order line was packed from multiple bins.
+
+- The [deletion review](docs/verification/m8-offline-migration.md#trace-deletion-requests) now shows unchanged historical requests, missing dispatches and conflicting listing identities. A later lot that shares an old local number cannot supply a missing send record.
+
+- The [operator reconciliation report](docs/verification/m8-operator-rehearsal.md) compares two fictional snapshots, separates unknown costs from paid amounts, and flags unresolved placements and work. Physical evidence and owner decisions remain separate.
+
+- The [installed order rehearsal](docs/verification/m8-offline-migration.md#resume-a-batch-of-paid-orders) starts from a sealed opening and checks all 60 active orders after a mid-batch restart. The four-set shipment rehearsal now checks the original bins, set contents and listing terms before receiving stock.
+
+- The [larger opening rehearsal](docs/verification/m8-offline-migration.md#check-larger-fictional-openings) checks 2,000 fictional lots and 100 orders. It detects a misplaced piece even when the overall count, bin balance and recorded cost still agree.
+
+- [Shipment recovery](docs/verification/m8-offline-migration.md#check-custody-and-cost-before-a-recovery-deduction) checks the shipped balance against the parcel and receipt, keeps thousandth costs through rollback and rejects orders outside the recovery window.
+
+- The [archived rate review](docs/verification/m8-offline-migration.md#compare-archived-listing-rates) compares earlier part costs with saved listing rates. It highlights empty listings, conflicting values and missing evidence while keeping unresolved costs unknown.
+
+- The [operation comparison](docs/verification/m8-offline-migration.md#review-operation-history) flags changes to historical requests, targets and completion evidence. The opening ledger retains known targets and counters when a dispatch record is missing or invalid. No operation is replayed.
+
+- The [snapshot comparison](docs/verification/m8-offline-migration.md#review-costs-across-an-inventory-reload) now flags a lost unit cost, changes to paid amounts and a listing that moves to a different local lot. It keeps both observations separate and checks when a lot was created before accepting a packing deduction.
+
+- [Add Part](docs/verification/m7-workstation.md#check-exact-item-costs) carries per-piece costs to the thousandth through stock movements, shipments, returns, profit and exports. Schema 41 keeps previous receipt allocations intact. A blank cost stays unknown.
+
+- [Reviewed shipment links](docs/verification/m8-offline-migration.md#check-historical-shipment-links) keep completed sales separate from current stock when a later reload reused an inventory number. The opening ledger preserves the original reference and any missing allocation evidence.
+
+- The [independent schema check](docs/verification/m8-offline-migration.md#verify-an-independent-schema-reference) catches changes shared by two database copies before importing business records. Each opening ledger retains the reference and release fingerprints.
+
+- The migration reader now checks each customer reservation and build hold against its original placement. A change to the wrong bin fails even when the lot totals still agree.
+
+- The [paired ledger rehearsal](docs/verification/m8-offline-migration.md#follow-two-snapshots-into-v2) follows a late receipt and a shipment through two isolated V2 ledgers. Saved requests and uncertain tracking stay blocked. The shipment cannot deduct previously packed stock again.
+
+- [Workstation journal checks](docs/verification/m8-offline-migration.md#verify-workstation-journals) now require both copies of each registered profile around the database snapshot. A pending request stays blocked even when the server has a matching receipt.
+
+- The [purchase history review](docs/verification/m8-offline-migration.md#review-purchase-history) keeps each order amount once, shows differences at the original line precision and flags missing or conflicting references. Historical orders cannot create receipts or change inventory costs.
+
+- [Listing comparisons](docs/verification/m8-offline-migration.md#compare-listings-with-bin-claims) flag cached quantities above the stock left after order reservations and build holds, even when the cache matches V1's order calculation. Sets keep their individual box and manual details.
+
+- The [offline recovery checks](docs/verification/m8-offline-migration.md#check-database-and-application-coverage) now detect an outdated application directory, missing migration files and changes to restored rows even when counts stay the same. Database checks can proceed while workstation history is still missing.
+
+- Both rollback exercises restore the same pre-outage PostgreSQL snapshot of fictional inventory. A separate [publisher handover](docs/verification/m8-offline-migration.md#test-exclusive-publishing-in-the-simulator) tests competing claims, stale connections and a lost reply across a V2 restart.
+
+- [Rollback exercises](docs/verification/m8-offline-migration.md#rehearse-both-rollback-branches) recover a fictional missed sale and a later order after shipment in separate disposable targets. Replaying a recovery must preserve the original parcel, cost and reservation without another deduction or marketplace write.
+
+- The [outage rehearsal](docs/verification/m8-offline-migration.md#rehearse-order-catch-up-and-shipment-recovery) follows a fictional order through a missed sale, an amendment, a parcel handoff and a lost shipment response. It checks that repeated reads preserve the reservation and that the simulator receives each shipping update once.
+
+- Comparing two captures flags deductions in the wrong bin even when the overall stock count balances. Shipping a parcel that was already deducted at packing adds no second deduction.
+
+- Migration review separates historical pricing recommendations from applied changes. It flags missing cached listings, unresolved notifications and disputed job evidence without replaying any requests.
+- V2 records opening balances in an isolated, immutable ledger. Rehearsals verify exact location and cost splits, open orders, holds and prior deductions across two temporary databases and a retry. Operational inventory and publishing remain unchanged.
+
+- [Offline rehearsal](docs/verification/m8-offline-migration.md) checks a source register and two fictional extracts. It keeps set contents separate, reconciles placements and reservations, flags prior packing deductions and records pending operations without dispatch. A read-only PostgreSQL probe checks keys, counts and schema changes.
+
 ## M7 workstation and Add Part
 
 - Bag labels use the printer’s resolution to keep text at six points or larger even when margins reduce the printable area. The connector rejects text that cannot fit before submitting a print job.

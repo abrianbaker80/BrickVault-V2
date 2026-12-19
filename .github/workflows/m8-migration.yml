@@ -1,0 +1,60 @@
+name: Offline migration
+on:
+  pull_request:
+    paths:
+      - 'scripts/migration/**'
+      - '.github/workflows/m8-migration.yml'
+      - 'scripts/foundation/Stop-Postgres.ps1'
+      - 'scripts/foundation/verify_set_lot_readback.py'
+      - 'src/BrickVault.Api/Migrations/040_opening_ledgers.sql'
+      - 'src/BrickVault.Api/Migrations/042_opening_cost_declarations.sql'
+      - 'src/BrickVault.Api/Migrations/043_opening_custody.sql'
+      - 'src/BrickVault.Api/Migrations/044_fulfillment_basis.sql'
+      - 'src/BrickVault.Api/Migrations/045_opening_stock.sql'
+      - 'src/BrickVault.Api/Migrations/046_opening_picks.sql'
+      - 'src/BrickVault.Api/Migrations/047_opening_parcels.sql'
+      - 'src/BrickVault.Api/Migrations/048_opening_shipping.sql'
+      - 'src/BrickVault.Api/Migrations/049_opening_handoff.sql'
+      - 'src/BrickVault.Api/Migrations/050_opening_dispatch.sql'
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Reconcile fictional extracts and injected failures
+        run: python -B -m unittest discover -s scripts/migration -v
+      - name: Verify the read-only probe in an isolated disposable cluster
+        run: python -B scripts/migration/verify_postgres.py --bin "$(pg_config --bindir)"
+      - name: Install pinned foundation tools and build the embedded database migrations
+        run: |
+          python -B scripts/foundation/setup.py
+          .tools/dotnet/dotnet restore src/BrickVault.Api --locked-mode
+          .tools/dotnet/dotnet publish src/BrickVault.Api -c Release --no-restore -o .tools/foundation/release
+      - name: Apply and verify V2 opening ledgers in disposable isolated databases
+        run: python -B scripts/migration/verify_ledger.py
+      - name: Verify opening stock
+        run: python -B scripts/migration/verify_opening_stock.py
+      - name: Verify opening picks
+        run: python -B scripts/migration/verify_opening_picks.py
+      - name: Verify opening parcels
+        run: python -B scripts/migration/verify_opening_parcels.py
+      - name: Verify opening shipping records
+        run: python -B scripts/migration/verify_opening_shipping.py
+      - name: Verify opening parcel handoffs
+        run: python -B scripts/migration/verify_opening_handoff.py
+      - name: Confirm tracking, shipment and one buyer notice for opening orders in the simulator
+        run: python -B scripts/migration/verify_opening_dispatch.py
+      - name: Reconcile fictional outage orders and handoff receipts across restarts
+        run: python -B scripts/migration/verify_catchup.py
+      - name: Resume paid orders against the sealed fictional openings
+        run: python -B scripts/migration/verify_batch.py
+      - name: Rehearse exclusive simulator writes and recovery after a lost reply
+        run: python -B scripts/migration/verify_fence.py

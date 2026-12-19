@@ -147,6 +147,7 @@ try
     var publication = new Publication(db);
     var fulfillment = new FulfillmentOrders(db);
     var custody = new FulfillmentCustody(db);
+    var openingPicks = new OpeningPicks(db);
     var shipping = new FulfillmentShipping(db);
     var customerDemand = new CustomerDemand(db);
     var setInspections = new SetPositionInspections(db);
@@ -266,6 +267,14 @@ try
         ((Session)http.Items[typeof(Session)]!).RequireWorkspace(http.Request.Headers);
         return await next(context);
     });
+    fulfillmentReads.MapGet("/opening-picks/{runId:guid}/{orderId:guid}",
+        (Guid runId, Guid orderId, CancellationToken ct) => openingPicks.Get(runId, orderId, ct));
+    api.MapPost("/fulfillment/opening-handoffs", (HttpContext c, CancellationToken ct) =>
+        Save<OpeningHandoffCommand>(c, openingPicks.Handoff, ct));
+    api.MapPost("/fulfillment/opening-packs", (HttpContext c, CancellationToken ct) =>
+        Save<OpeningPackCommand>(c, openingPicks.Pack, ct));
+    api.MapPost("/fulfillment/opening-picks", (HttpContext c, CancellationToken ct) =>
+        Save<OpeningPickCommand>(c, openingPicks.Save, ct));
     fulfillmentReads.MapGet("/orders", (string? filter,string? before,int? limit,CancellationToken ct) => fulfillment.Queue(filter,before,limit,ct));
     fulfillmentReads.MapGet("/orders/{orderId}", (string orderId,string? before,CancellationToken ct) => fulfillment.Detail(orderId,before,ct));
     api.MapPost("/fulfillment/address-reviews",(HttpContext c,CancellationToken ct)=>Save<FulfillmentAddressCommand>(c,fulfillment.ReviewAddress,ct));

@@ -29,6 +29,7 @@ internal sealed partial class FinancialReports(NpgsqlDataSource db)
         await using var connection = await db.OpenConnectionAsync(token);
         await using var tx = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
         await Migration.CheckWithin(connection, tx, token);
+        await StockRegister.RequireReceiptScope(connection, tx, token);
         var (asOf,facts,orderIds,orders,commercial) = await ReadOrders(connection,tx,start,end,token);
         var attributed = await AllocateShared(connection, tx, facts, commercial,orderIds, end, token);
         var (purchases, batches) = LayerTotals(facts, attributed, orders);

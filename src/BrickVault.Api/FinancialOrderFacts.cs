@@ -29,13 +29,13 @@ internal sealed partial class FinancialReports
         var quantity = r.GetInt32(11);
         var fact = new FinancialFact(shipped ? "cost-of-goods" : "cost-of-goods-return", "realized",
             r.GetDateTime(10), shipped ? "carrier-handoff" : "physical-return", currency,
-            (shipped ? -1 : 1) * Receipt(Optional<int>(r,14), currency),
+            (shipped ? -1 : 1) * Receipt(Optional<decimal>(r,14), currency),
             r.GetGuid(0), String(r,17) == "fifo"
                 ? "Mixed-bin FIFO receipt assignment · "+String(r,18) : "Identified receipt layer and assigned original slots",
             OrderId: Id(r.GetInt64(1)),
             OrderRevision: r.GetInt32(2), PurchaseId: r.GetGuid(3), DeliveryId: r.GetGuid(4),
             PositionId: r.GetGuid(5), ParcelId: r.GetGuid(6), InventoryId: Id(r.GetInt64(7)), OfferId: r.GetGuid(8),
-            Quantity: quantity, Slots: r.GetString(12), RecordedMinor: Optional<int>(r,19), AmountPrecision: r.GetString(20));
+            Quantity: quantity, Slots: r.GetString(12), RecordedMinor: Optional<decimal>(r,19), AmountPrecision: r.GetString(20));
         var price = Parse(String(r,15));
         var sellingCurrency = String(r,16);
         return new(fact, !shipped ? null : fact with

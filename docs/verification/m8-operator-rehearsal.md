@@ -1,0 +1,80 @@
+# M8 operator rehearsal and reconciliation record
+
+**Current outcome — hold the cutover.** V1 remains the only live publisher. This procedure creates an offline report. It cannot open inventory, dispatch a request, transfer authority or approve a production window. The [master plan](../architecture/MASTER_PLAN.md) governs any later transition.
+
+## Practice with fictional data
+
+Use PowerShell with Python 3.13 from the V2 repository root. These commands create separate files in a new temporary directory. The examples need no database, credentials or provider access.
+
+```powershell
+$folder = New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString()))
+$tool = 'scripts/migration/rehearse.py'
+$first = Join-Path $folder.FullName 'before.json'
+python -B $tool example $first
+if ($LASTEXITCODE -ne 0) { throw 'Could not create the first example' }
+foreach ($case in 'shipped', 'wrong-bin') {
+    $later = Join-Path $folder.FullName "$case.json"
+    $report = Join-Path $folder.FullName "$case.report.json"
+    $comparison = Join-Path $folder.FullName "$case.comparison.json"
+    python -B $tool example "--$case" $later
+    if ($LASTEXITCODE -ne 0) { throw 'Could not create the later example' }
+    python -B $tool compare $first $later $comparison
+    $expected = if ($case -eq 'shipped') { 0 } else { 2 }
+    if ($LASTEXITCODE -ne $expected) { throw 'Unexpected movement comparison' }
+    python -B $tool reconcile $first $later $report --comparison $comparison
+    if ($LASTEXITCODE -ne 2) { throw 'Expected an offline report requiring review' }
+    $record = Get-Content -Raw -LiteralPath $report | ConvertFrom-Json
+    $record.changes.placements
+    $record.changes.movement_trace
+    (Get-Content -Raw -LiteralPath $comparison | ConvertFrom-Json).movement_trace.placements
+}
+$folder.FullName
+```
+
+The [report command](../../scripts/migration/rehearse.py) accepts two original fictional snapshots in time order and a new output path outside Git. Exit 1 rejects the request. Exit 2 means a report was written and review is required. Preserve both inputs, the detailed comparison and the report together. For each [quantity difference](m8-offline-migration.md#trace-a-quantity-difference), record the comparison digest, level, source reference, signed quantity and linked packing evidence in the private decision record. Keep the decision pending until the physical review and owner disposition are recorded. A new run needs a new destination. The report contains private inventory and purchasing information when produced through the restricted library. Never publish it.
+
+| What to check | First capture | Shipped example | Wrong-bin example |
+| --- | --- | --- | --- |
+| Recorded units and total placements | 5 each | 4 each | 4 each |
+| Build holds and buyer reservations | 1 each | 1 each | 1 each |
+| Units with unknown cost | 2 | 2 | 2 |
+| Recorded paid amounts by currency | CAD 3.69 and USD 4.00 | CAD 2.46 and USD 4.00 | CAD 2.46 and USD 4.00 |
+| Change by placement | Baseline | One explained deduction | One short and one excess across two placements |
+| Operator response | Retain the baseline | Check physical custody and listing evidence | Stop and inspect both positions before any correction |
+
+Each capture has three local listing bindings and no comparable cache rows. A zero count of observed overages cannot establish current availability. In the disputed case the lot balance still matches. The disputed bin cannot cover both the buyer reservation and the build hold. Use the [detailed comparison](m8-offline-migration.md#compare-movement-between-captures) and original placement records to trace the difference. A paid amount with a currency does not establish receipt cost.
+
+## Review the private evidence
+
+The coordinator prepares the evidence. The operator confirms physical facts. The independent reviewer checks both captures and the resulting decisions. The owner decides exceptions and any change of authority. Keep names, source keys, amounts, receipts and evidence links in the restricted record.
+
+1. **Match the captures.** Record the release commit, both capture times and input hashes. Match the installation, approved schema, migration history, archive and workstation scope. Require the [restricted capture checks](m8-offline-migration.md#restricted-snapshot-boundary) for actual archives. Resolve missing profiles and unavailable evidence before claiming coverage. The fictional command cannot validate a private restore.
+2. **Compare stock and custody.** Compare both reports with independently counted source rows, sealed V2 results and physical counts by bin and lot. Record counted units, uncounted units and discrepancies separately. Check unlocated pieces, excess placements, holds, reservations, picked units, open shortages, incomplete figures and excluded stock. A pick remains part of a reservation. [Compare Awaiting Parts](m8-offline-migration.md#compare-awaiting-parts) by intake and unit. Match each held bag to its physical location and missing pieces. Keep unverified bags on hold even when the total agrees or a similar lot exists. [Review historical packing](m8-offline-migration.md#review-historical-packing) by order line, placement and listing. Count split draws separately from orders and deletion requests. Check V1 packing deductions against parcels and handoff evidence before allowing any further deduction. The operator chooses which existing hold releases pieces.
+3. **Check cost and money.** Compare paid totals separately by currency. Check the [declared opening cost](m8-offline-migration.md#apply-a-declared-opening-cost) against the exact approved positions. [Read back each stored opening position](m8-offline-migration.md#verify-stored-opening-costs) and match both digests after restart. [Check each bin’s claims](m8-offline-migration.md#reconcile-opening-custody-by-bin) and resolve disputed quantities. Keep picked pieces within customer reservations. [Match the reserved cost to each order](m8-offline-migration.md#verify-fulfillment-costs-by-order) and check any partial return against its original parcel. Count each opening unit once and confirm that later receipts keep their own costs. In the separate [bin occupancy rehearsal](m8-offline-migration.md#count-reviewed-opening-stock-in-bins), check excluded quantities, held pieces, remaining capacity and the archive receipt. Preserve the ledger after admitting stock. For [reserved opening stock](m8-offline-migration.md#pick-and-inspect-opening-stock), compare the original bin, tote, exact cost and protected quantity after a lost pick reply and a partial inspected return. For [opening parcels](m8-offline-migration.md#pack-and-inspect-opening-parcels), verify loose and packed quantities separately, recover a saved pack and inspect each unpack against the original tote. For [shipping records](m8-offline-migration.md#prepare-documents-for-opening-parcels), compare the tracking on each parcel, test a changed destination and check that old documents remain readable. For [carrier handoff](m8-offline-migration.md#verify-handoff-of-opening-parcels), verify the receipt for each parcel and reconcile shipped quantities and item costs to the original picks. For [simulated shipment confirmation](m8-offline-migration.md#confirm-opening-shipments-in-the-simulator), compare the tracking list, shipment status and one sent flag after restart. Hold unfamiliar tracking for review. Pause new picks, packing, document issuance and handoff on cancellation. Retain all movements even when the original bin balance is restored. Preserve the legacy amount, source and precision. Keep missing costs unknown. Require independent receipt evidence for a new cost basis. Match historical orders and charges to their source records. Keep per-piece thousandths through inventory and profit and round only at settlement.
+4. **Check listings and unfinished work.** [Compare recorded asking prices](m8-offline-migration.md#compare-recorded-asking-prices) against the original lots. Check changes with and without history separately from purchase costs and pricing recommendations. Trace each listing to its condition, color, box, instructions, bin and quantity. Inspect zero-quantity listings and unmatched commitments. Compare original queue actions with the attempts actually sent, pending workstation requests and fulfillment receipts. Read each capture's deletion counts even if no operations changed. [Trace unresolved requests](m8-offline-migration.md#trace-deletion-requests) by queue key before drawing conclusions from a current listing. An absent stream has no observed count. A historical result cannot prove remote success. Keep uncertain operations blocked and never replay a V1 journal.
+5. **Check the operating workflows.** Attach witnessed results for intake, counting, printing, reservations, pick, pack, carrier handoff, tracking, Drive Thru, adjustments and profit. Record missing device checks explicitly. Compare [batch recovery](m8-offline-migration.md#resume-a-batch-of-paid-orders) and [both return paths](m8-offline-migration.md#rehearse-both-rollback-branches) with separately measured representative downtime and agreed recovery objectives.
+
+## Record a decision
+
+Use a new private record for each pair of captures. Retain superseded decisions. Link each discrepancy to its own disposition.
+
+| Field | Required entry |
+| --- | --- |
+| Scope | Release, both capture and plan digests, time range, operator and reviewer |
+| Coverage | Source totals, V2 totals, physically witnessed subset, differences, unknowns and links to all supporting checks |
+| Exception | Reference, affected order or lot and bin, quantity, money and currency, customer impact and sale exposure |
+| Containment | Current restriction, verified marketplace visibility, evidence time, who checked it and when to recheck |
+| Decision | Pending, resolved or explicitly accepted within a verified restriction. Include owner, date, rationale and evidence |
+| Follow-up | Responsible person, next action, deadline or reopening condition and superseding record |
+| Outcome | Hold, or submit the reviewed record for a separate owner decision. Record the precise missing checks |
+
+**Worked decision.** The wrong-bin example has one piece missing from one position and an extra piece in another. The physical location and sale exposure are unknown. Record it as pending, hold both positions for investigation and obtain a witnessed recount. The reviewer compares the corrected evidence with the original two positions. No automatic transfer, release or stock adjustment follows from this report.
+
+## Keep the live transition separate
+
+For [M9](../architecture/FEATURE_MATRIX.md), require the approved window, release, restore evidence, stop thresholds, qualified devices and independent sign-off. The following are evidence requirements for a future authorized window. No action here authorizes a live read or write.
+
+- Establish the freeze time and last confirmed order and inventory observations. Record every client, worker, scheduled job and manual write path, the evidence that each stopped, and each in-flight request. Keep V2 publication off. Require one consistent final capture with journals and a verified recovery point.
+- Account for orders before and after the freeze, both filing states, changed open orders, manual edits and all listing scopes. Record two consistent passes or equivalent proof of a stable boundary. Resolve or isolate every conflict. A local restriction cannot remove an exposed listing. Unsafe exposure requires verified withdrawal or closure under separate authority, or postponement.
+- Stop for a second writer, missing or stale evidence, unexplained units, unconfirmed critical actions, data loss or a failed required workflow. If no new V2 business effect exists, verify fresh observations and account for missed orders before considering V1 restart. If any receipt, reservation, pick, shipment, financial entry or possible send exists, preserve the V2 ledger, reconcile every effect and prefer forward recovery. Verify reconstruction before any return to V1.
+- Keep both publishers disabled during an unresolved handover. Only a separate owner decision may release one writer. Verify the first authorized operation by fresh readback, again after restart and through the first reporting cycle. Retirement of V1 remains a separate decision.

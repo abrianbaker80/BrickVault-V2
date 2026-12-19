@@ -125,15 +125,18 @@ internal sealed partial class Receiving
         // Unknown shares never turn into free pieces. Untracked spares have no receipt to transfer.
         await using (var output = Query(c,tx,"""
             INSERT INTO brickvault.deliveries(id,command_id,purchase_id,reference,quantity,catalog_id,catalog_revision,
-                item_cost_minor,item_cost_scale_verified,figure_grade,buyer_note,private_note)
+                item_cost_minor,item_cost_scale_verified,item_cost_extra_digits,figure_grade,buyer_note,private_note)
             SELECT $1,$2,d.purchase_id,$3,1,d.catalog_id,$4,
-                CASE WHEN totals.amount <= 100000000 THEN totals.amount::integer END,totals.amount IS NOT NULL,
+                totals.amount,totals.amount IS NOT NULL,
+                CASE WHEN totals.amount IS NULL THEN 0 ELSE greatest(d.item_cost_extra_digits,totals.extra_digits) END,
                 d.figure_grade,d.buyer_note,d.private_note
             FROM brickvault.deliveries d JOIN brickvault.financial_receipt_precision p ON p.delivery_id=d.id
             CROSS JOIN LATERAL (
                 SELECT CASE WHEN count(*)=count(i.known_item_cost_minor) THEN
-                    p.known_item_cost_minor+coalesce(sum(i.known_item_cost_minor),0) END AS amount
-                FROM brickvault.figure_inputs i WHERE i.repair_id=$5
+                    p.known_item_cost_minor+coalesce(sum(i.known_item_cost_minor),0) END AS amount,
+                    max(source.item_cost_extra_digits) AS extra_digits
+                FROM brickvault.figure_inputs i JOIN brickvault.deliveries source ON source.id=i.source_delivery_id
+                WHERE i.repair_id=$5
             ) totals WHERE d.id=$6 AND (totals.amount IS NULL OR totals.amount<=100000000)
             """,outputId,request.CommandId,"REPAIRED-"+outputId.ToString("N"),request.CatalogRevision,repairId,request.DeliveryId))
             if (await output.ExecuteNonQueryAsync(token) != 1)

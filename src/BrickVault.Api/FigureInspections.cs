@@ -31,7 +31,8 @@ internal sealed record FigureBagCommand : PurchaseChange
     [JsonIgnore] public override string Kind => "figure-bag";
     public required Guid CatalogId { get; init; }
     public required int CatalogRevision { get; init; }
-    public required int? ItemCostMinor { get; init; }
+    [JsonConverter(typeof(ItemCostJson))]
+    public required decimal? ItemCostMinor { get; init; }
     public int? AmountScaleVersion { get; init; }
     public StockNotes? StockNotes { get; init; }
     public IntakeDeliveryConfirmation? IntakeConfirmation { get; init; }
@@ -39,7 +40,7 @@ internal sealed record FigureBagCommand : PurchaseChange
     public required PieceCheck[] Inspection { get; init; }
     public required bool Confirmed { get; init; }
     protected override bool Valid() => ValidParent && Confirmed && CatalogId != Guid.Empty && CatalogRevision > 0 &&
-        Money(ItemCostMinor) && (ItemCostMinor is null ? AmountScaleVersion is null : AmountScaleVersion == 1) &&
+        ReceiptPrecision.ValidCost(AmountScaleVersion, ItemCostMinor) &&
         (StockNotes is null || (StockNotes.Valid && StockNotes.Grade != "New: Never Assembled")) &&
         (IntakeConfirmation is null || (IntakeConfirmation.Valid && IntakeConfirmation.CatalogId == CatalogId &&
             IntakeConfirmation.CatalogRevision == CatalogRevision && IntakeConfirmation.Scale is null)) &&
@@ -49,12 +50,12 @@ internal sealed record FigureBagCommand : PurchaseChange
 
 internal sealed record InspectedPiece(PieceCheck Check, CatalogRow Part, CatalogRow? Alternate);
 internal sealed record FigureResult(Guid CommandId, Guid CorrelationId, Guid DeliveryId, string Reference,
-    Guid? OutputDeliveryId, Guid? PlacementId, int? ItemCostMinor);
+    Guid? OutputDeliveryId, Guid? PlacementId, decimal? ItemCostMinor);
 internal sealed record FigureBag(Guid DeliveryId, Guid CommandId, string Reference, Guid PurchaseId, int PurchaseRevision,
-    string PurchaseReference, string Currency, int? ItemCostMinor, string? HoldingLocation, DateTime ReceivedAt,
+    string PurchaseReference, string Currency, decimal? ItemCostMinor, string? HoldingLocation, DateTime ReceivedAt,
     CatalogRow Figure, InspectedPiece[] Inspection, StockNotes? StockNotes, FinishedFigure? Completed);
 internal sealed record FinishedFigure(Guid CommandId, Guid DeliveryId, Guid PlacementId, string LocationCode,
-    int? ItemCostMinor, DateTime CompletedAt, FigureReplacement[] Replacements);
+    decimal? ItemCostMinor, DateTime CompletedAt, FigureReplacement[] Replacements);
 internal sealed record FigureSource(Guid PositionId, Guid CatalogId, int CatalogRevision, Guid PurchaseId, int PurchaseRevision,
     string PurchaseReference, string Reference, string Currency, string LocationCode, int FreeQuantity);
 internal sealed record FigureBoard(IReadOnlyList<FigureBag> Bags, IReadOnlyList<FigureSource> Sources);
@@ -96,7 +97,8 @@ internal sealed partial class Receiving
             ItemCostMinor = request.ItemCostMinor, AmountScaleVersion = request.AmountScaleVersion, StockNotes = request.StockNotes
         };
         if (request.IntakeConfirmation is { } proof) receipt = receipt with { IntakeConfirmation = proof };
-        var saved = await SaveWithin(c, tx, receipt, digest, correlation, scaleSupported, stations, workspaceId, token);
+        var saved = await SaveWithin(c, tx, receipt, digest, correlation, scaleSupported, stations, workspaceId, token,
+            extendedFromUnitCost: true);
         await RecordInspection(c, tx, saved.EntityId, request.CatalogId, request.CatalogRevision,
             request.Inspection, request.HoldingLocation, false, token);
         var result = await FigureReadback(c, tx, saved.CommandId, token);
@@ -132,7 +134,7 @@ internal sealed partial class Receiving
             LEFT JOIN brickvault.deliveries o ON o.id=a.output_delivery_id LEFT JOIN brickvault.placements p ON p.delivery_id=o.id
             JOIN brickvault.commands c ON c.command_id=$1 AND (d.command_id=c.command_id OR a.command_id=c.command_id)
             """, r => new FigureResult(r.GetGuid(0),r.GetGuid(1),r.GetGuid(2),r.GetString(3),Optional<Guid>(r,4),
-                Optional<Guid>(r,5),Optional<int>(r,6)), token, command)).Single();
+                Optional<Guid>(r,5),Optional<decimal>(r,6)), token, command)).Single();
 
     public async Task<FigureBoard> AwaitingParts(CancellationToken token)
     {
@@ -153,11 +155,11 @@ internal sealed partial class Receiving
             LEFT JOIN brickvault.placements placed ON placed.delivery_id=o.id
             ORDER BY a.occurred_at DESC,d.id
             """, r => new FigureBag(r.GetGuid(0),r.GetGuid(1),r.GetString(2),r.GetGuid(3),r.GetInt32(4),r.GetString(5),
-                r.GetString(6),Optional<int>(r,7),r[8] as string,r.GetDateTime(9),
+                r.GetString(6),Optional<decimal>(r,7),r[8] as string,r.GetDateTime(9),
                 JsonSerializer.Deserialize<CatalogRow>(r.GetString(10),Wire.Json)!,
                 JsonSerializer.Deserialize<InspectedPiece[]>(r.GetString(11),Wire.Json)!,StockNotes.Read(r),
                 r.IsDBNull(12) ? null : new FinishedFigure(r.GetGuid(12),r.GetGuid(13),r.GetGuid(14),r.GetString(15),
-                    Optional<int>(r,16),r.GetDateTime(17),JsonSerializer.Deserialize<FigureReplacement[]>(r.GetString(18),Wire.Json)!)), token);
+                    Optional<decimal>(r,16),r.GetDateTime(17),JsonSerializer.Deserialize<FigureReplacement[]>(r.GetString(18),Wire.Json)!)), token);
         var needed = bags.Where(b => b.Completed is null).SelectMany(b => b.Inspection)
             .Where(p => p.Check.Required != p.Check.Present).Select(p => p.Check.EffectiveId).Distinct().ToArray();
         var sources = needed.Length == 0 ? [] : await Rows(c, tx, """

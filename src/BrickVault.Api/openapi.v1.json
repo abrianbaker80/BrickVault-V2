@@ -7329,6 +7329,241 @@
         }
       }
     },
+    "/api/v1/fulfillment/opening-picks/{runId}/{orderId}": {
+      "get": {
+        "operationId": "getOpeningPicks",
+        "description": "Read sealed opening stock in the migration rehearsal. The order ID is the opening order UUID. Pieces in a tote remain part of the reservation and on-hand stock.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpeningPickPage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "runId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "orderId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/fulfillment/opening-handoffs": {
+      "post": {
+        "operationId": "recordOpeningHandoff",
+        "description": "Record one verified parcel against its current rehearsal postage and release only the shipped reservations. No marketplace writes.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpeningHandoffReceipt"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpeningHandoffCommand"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/fulfillment/opening-packs": {
+      "post": {
+        "operationId": "recordOpeningPack",
+        "description": "Verify loose stock into a named rehearsal parcel or inspect and return it to the original tote. Uses the same version as picking and never confirms handoff.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpeningPackReceipt"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpeningPackCommand"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/fulfillment/opening-picks": {
+      "post": {
+        "operationId": "recordOpeningPick",
+        "description": "Pick reserved opening stock into a tote or return inspected pieces against the original pick. Both actions preserve the reservation and total on hand. Neither releases stock for sale, ships an order or posts a financial entry.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpeningPickReceipt"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "X-BV-Location-Contract",
+            "in": "header",
+            "required": false,
+            "description": "Send 2 to receive the remaining capacity when an inspected return would overfill the bin.",
+            "schema": {"type": "string", "const": "2"}
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpeningPickCommand"
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/fulfillment/orders/{orderId}/custody": {
       "get": {
         "operationId": "getFulfillmentCustody",
@@ -9355,8 +9590,8 @@
           "expectedRevision": {"type":"integer","minimum":1},
           "catalogId": {"type":"string","format":"uuid"},
           "catalogRevision": {"type":"integer","minimum":1},
-          "itemCostMinor": {"anyOf":[{"type":"integer","minimum":0,"maximum":100000000},{"type":"null"}]},
-          "amountScaleVersion": {"type":"integer","const":1},
+          "itemCostMinor": {"anyOf":[{"type":"number","minimum":0,"maximum":100000000},{"type":"null"}],"description":"Total item cost in purchase currency minor units, including exact fractional minor units. Zero records no cost. Null records unknown cost."},
+          "amountScaleVersion": {"description":"Version 2 records the exact total for a unit cost with up to three currency decimals. Version 1 retains whole minor units.","type":"integer","enum":[1,2]},
           "stockNotes": {"$ref":"#/components/schemas/StockNotes"},
           "intakeConfirmation": {"$ref":"#/components/schemas/IntakeDeliveryConfirmation"},
           "holdingLocation": {"anyOf":[{"type":"string","minLength":1,"maxLength":80},{"type":"null"}]},
@@ -9412,7 +9647,7 @@
           "reference": {"type":"string"},
           "outputDeliveryId": {"anyOf":[{"type":"string","format":"uuid"},{"type":"null"}]},
           "placementId": {"anyOf":[{"type":"string","format":"uuid"},{"type":"null"}]},
-          "itemCostMinor": {"anyOf":[{"type":"integer","minimum":0,"maximum":100000000},{"type":"null"}]}
+          "itemCostMinor": {"anyOf":[{"type":"number","minimum":0,"maximum":100000000},{"type":"null"}]}
         }
       },
       "InspectedPiece": {
@@ -9432,7 +9667,7 @@
           "deliveryId": {"type":"string","format":"uuid"},
           "placementId": {"type":"string","format":"uuid"},
           "locationCode": {"type":"string"},
-          "itemCostMinor": {"anyOf":[{"type":"integer","minimum":0,"maximum":100000000},{"type":"null"}]},
+          "itemCostMinor": {"anyOf":[{"type":"number","minimum":0,"maximum":100000000},{"type":"null"}]},
           "completedAt": {"type":"string","format":"date-time"},
           "replacements": {"type":"array","items":{"$ref":"#/components/schemas/FigureReplacement"},"maxItems":64}
         }
@@ -9448,7 +9683,7 @@
           "purchaseRevision": {"type":"integer","minimum":1},
           "purchaseReference": {"type":"string"},
           "currency": {"type":"string"},
-          "itemCostMinor": {"anyOf":[{"type":"integer","minimum":0,"maximum":100000000},{"type":"null"}]},
+          "itemCostMinor": {"anyOf":[{"type":"number","minimum":0,"maximum":100000000},{"type":"null"}]},
           "holdingLocation": {"anyOf":[{"type":"string"},{"type":"null"}]},
           "receivedAt": {"type":"string","format":"date-time"},
           "figure": {"$ref":"#/components/schemas/CatalogRow"},
@@ -9505,9 +9740,9 @@
           "locationId": {"type":"string","format":"uuid"},
           "confirmedLocationCode": {"type":"string","minLength":1,"maxLength":48},
           "quantity": {"type":"integer","minimum":1,"maximum":1000000},
-          "itemCostMinor": {"anyOf":[{"type":"integer","minimum":0,"maximum":100000000},{"type":"null"}]},
+          "itemCostMinor": {"anyOf":[{"type":"number","minimum":0,"maximum":100000000},{"type":"null"}],"description":"Total item cost in purchase currency minor units, including exact fractional minor units. Zero records no cost. Null records unknown cost."},
           "reference": {"anyOf":[{"type":"string","minLength":1,"maxLength":64},{"type":"null"}]},
-          "amountScaleVersion": {"description":"Include version 1 with a documented item cost in the purchase currency's minor units.","anyOf":[{"type":"integer","const":1},{"type":"null"}]},
+          "amountScaleVersion": {"description":"Version 2 records the exact total for a unit cost with up to three currency decimals. Version 1 retains whole minor units.","anyOf":[{"type":"integer","enum":[1,2]},{"type":"null"}]},
           "setContents": {"anyOf":[{"$ref":"#/components/schemas/SetContents"},{"type":"null"}]},
           "intakeConfirmation": {"anyOf":[{"$ref":"#/components/schemas/IntakeDeliveryConfirmation"},{"type":"null"}]},
           "intakeLabel": {"anyOf":[{"$ref":"#/components/schemas/IntakeLabelIntent"},{"type":"null"}]},
@@ -9862,10 +10097,9 @@
           },
           "recordedMinor": {
             "type": [
-              "integer",
+              "number",
               "null"
-            ],
-            "format": "int32"
+            ]
           },
           "amountPrecision": {
             "anyOf": [
@@ -10274,10 +10508,9 @@
           },
           "recordedItemCostMinor": {
             "type": [
-              "integer",
+              "number",
               "null"
-            ],
-            "format": "int32"
+            ]
           },
           "itemCostPrecision": {
             "type": "string",
@@ -14019,11 +14252,12 @@
           },
           "itemCostMinor": {
             "type": [
-              "integer",
+              "number",
               "null"
             ],
             "minimum": 0,
-            "maximum": 100000000
+            "maximum": 100000000,
+            "description": "Total item cost in purchase currency minor units, including exact fractional minor units. Zero records no cost. Null records unknown cost."
           },
           "setContents": {
             "$ref": "#/components/schemas/SetContents"
@@ -14035,9 +14269,12 @@
             "$ref": "#/components/schemas/IntakeLabelIntent"
           },
           "amountScaleVersion": {
-            "const": 1,
+            "description": "Version 2 records a documented delivery total to thousandths or the native currency scale if finer. Version 1 retains whole minor units.",
             "type": "integer",
-            "description": "Present for a newly entered amount parsed under the current BrickVault currency convention. Requires X-BrickVault-Price-Scale: 1. Replay retains the original body."
+            "enum": [
+              1,
+              2
+            ]
           }
         },
         "required": [
@@ -14279,7 +14516,7 @@
           },
           "itemCostMinor": {
             "type": [
-              "integer",
+              "number",
               "null"
             ],
             "minimum": 0,
@@ -14440,21 +14677,38 @@
             "maximum": 1000000
           },
           "knownItemCostMinor": {
-            "type": [
-              "integer",
-              "null"
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100000100000000
+              },
+              {
+                "type": "string",
+                "pattern": "^[0-9]{13,15}[.][0-9]{1,3}$"
+              },
+              {
+                "type": "null"
+              }
             ],
-            "minimum": 0,
-            "maximum": 100000100000000
+            "description": "Large fractional subtotals use exact decimal text."
           },
           "knownPurchaseComponentsMinor": {
-            "type": [
-              "integer",
-              "null"
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100000100000000
+              },
+              {
+                "type": "string",
+                "pattern": "^[0-9]{13,15}[.][0-9]{1,3}$"
+              },
+              {
+                "type": "null"
+              }
             ],
-            "minimum": 0,
-            "maximum": 100000100000000,
-            "description": "Historical subtotal of known supplier receipt costs and the original purchase charge. The itemized invoice provides the current known net."
+            "description": "Historical subtotal of known supplier receipt costs and the original purchase charge. The itemized invoice provides the current known net. Large fractional subtotals use exact decimal text."
           }
         },
         "required": [
@@ -15387,7 +15641,7 @@
           },
           "receiptItemCostMinor": {
             "type": [
-              "integer",
+              "number",
               "null"
             ],
             "minimum": 0,
@@ -16525,21 +16779,38 @@
             "format": "int64"
           },
           "knownItemCostMinor": {
-            "type": [
-              "integer",
-              "null"
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100000100000000
+              },
+              {
+                "type": "string",
+                "pattern": "^[0-9]{13,15}[.][0-9]{1,3}$"
+              },
+              {
+                "type": "null"
+              }
             ],
-            "minimum": 0,
-            "maximum": 100000100000000
+            "description": "Large fractional subtotals use exact decimal text."
           },
           "knownPurchaseComponentsMinor": {
-            "type": [
-              "integer",
-              "null"
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100000100000000
+              },
+              {
+                "type": "string",
+                "pattern": "^[0-9]{13,15}[.][0-9]{1,3}$"
+              },
+              {
+                "type": "null"
+              }
             ],
-            "minimum": 0,
-            "maximum": 100000100000000,
-            "description": "Historical subtotal of known supplier receipt costs and the original purchase charge. The itemized invoice provides the current known net."
+            "description": "Historical subtotal of known supplier receipt costs and the original purchase charge. The itemized invoice provides the current known net. Large fractional subtotals use exact decimal text."
           }
         },
         "required": [
@@ -16576,7 +16847,7 @@
           },
           "itemCostMinor": {
             "type": [
-              "integer",
+              "number",
               "null"
             ],
             "minimum": 0,
@@ -17059,7 +17330,7 @@
           },
           "allocatedItemCostMinor": {
             "type": [
-              "integer",
+              "number",
               "null"
             ],
             "minimum": 0,
@@ -17068,7 +17339,7 @@
           },
           "remainingDeliveryItemCostMinor": {
             "type": [
-              "integer",
+              "number",
               "null"
             ],
             "minimum": 0,
@@ -17131,10 +17402,9 @@
           },
           "priorTransformedItemCostMinor": {
             "type": [
-              "integer",
+              "number",
               "null"
             ],
-            "format": "int32",
             "minimum": 0,
             "maximum": 100000000
           }
@@ -17318,7 +17588,7 @@
           },
           "itemCostMinor": {
             "type": [
-              "integer",
+              "number",
               "null"
             ],
             "minimum": 0,
@@ -17342,7 +17612,7 @@
           },
           "allocatedLostItemCostMinor": {
             "type": [
-              "integer",
+              "number",
               "null"
             ],
             "minimum": 0,
@@ -17350,7 +17620,7 @@
           },
           "remainingItemCostMinor": {
             "type": [
-              "integer",
+              "number",
               "null"
             ],
             "minimum": 0,
@@ -18463,7 +18733,7 @@
           },
           "itemCostMinor": {
             "type": [
-              "integer",
+              "number",
               "null"
             ],
             "minimum": 0,
@@ -18471,7 +18741,7 @@
           },
           "allocatedLostItemCostMinor": {
             "type": [
-              "integer",
+              "number",
               "null"
             ],
             "minimum": 0,
@@ -18479,7 +18749,7 @@
           },
           "remainingItemCostMinor": {
             "type": [
-              "integer",
+              "number",
               "null"
             ],
             "minimum": 0,
@@ -20193,7 +20463,7 @@
           },
           "originalItemCostMinor": {
             "type": [
-              "integer",
+              "number",
               "null"
             ],
             "minimum": 0,
@@ -20201,7 +20471,7 @@
           },
           "restoredItemCostMinor": {
             "type": [
-              "integer",
+              "number",
               "null"
             ],
             "minimum": 0,
@@ -20209,7 +20479,7 @@
           },
           "remainingItemCostMinor": {
             "type": [
-              "integer",
+              "number",
               "null"
             ],
             "minimum": 0,
@@ -20262,7 +20532,7 @@
           },
           "restoredItemCostMinor": {
             "type": [
-              "integer",
+              "number",
               "null"
             ],
             "minimum": 0,
@@ -20336,7 +20606,7 @@
           },
           "originalAllocatedItemCostMinor": {
             "type": [
-              "integer",
+              "number",
               "null"
             ],
             "minimum": 0,
@@ -20344,7 +20614,7 @@
           },
           "restoredItemCostMinor": {
             "type": [
-              "integer",
+              "number",
               "null"
             ],
             "minimum": 0,
@@ -20352,7 +20622,7 @@
           },
           "remainingLostItemCostMinor": {
             "type": [
-              "integer",
+              "number",
               "null"
             ],
             "minimum": 0,
@@ -20443,7 +20713,7 @@
           },
           "restoredItemCostMinor": {
             "type": [
-              "integer",
+              "number",
               "null"
             ],
             "minimum": 0,
@@ -20536,7 +20806,7 @@
           },
           "restoredItemCostMinor": {
             "type": [
-              "integer",
+              "number",
               "null"
             ],
             "minimum": 0,
@@ -20616,14 +20886,14 @@
               "string",
               "null"
             ],
-            "pattern": "^(0|[1-9][0-9]*)$"
+            "pattern": "^(0|[1-9][0-9]*)([.][0-9]{1,3})?$"
           },
           "restoredItemCostMinor": {
             "type": [
               "string",
               "null"
             ],
-            "pattern": "^(0|[1-9][0-9]*)$"
+            "pattern": "^(0|[1-9][0-9]*)([.][0-9]{1,3})?$"
           }
         },
         "required": [
@@ -20668,12 +20938,12 @@
           },
           "itemCostMinor": {
             "type": [
-              "integer",
+              "number",
               "null"
             ],
-            "format": "int32",
             "minimum": 0,
-            "maximum": 100000000
+            "maximum": 100000000,
+            "description": "Total item cost in purchase currency minor units, including exact fractional minor units. Zero records no cost. Null records unknown cost."
           },
           "disposition": {
             "type": "string",
@@ -20793,12 +21063,12 @@
           },
           "residualItemCostMinor": {
             "type": [
-              "integer",
+              "number",
               "null"
             ],
-            "format": "int32",
             "minimum": 0,
-            "maximum": 100000000
+            "maximum": 100000000,
+            "description": "Total item cost in purchase currency minor units, including exact fractional minor units. Zero records no cost. Null records unknown cost."
           },
           "physicalResiduals": {
             "type": "array",
@@ -20849,19 +21119,17 @@
           },
           "sourceItemCostMinor": {
             "type": [
-              "integer",
+              "number",
               "null"
             ],
-            "format": "int32",
             "minimum": 0,
             "maximum": 100000000
           },
           "residualItemCostMinor": {
             "type": [
-              "integer",
+              "number",
               "null"
             ],
-            "format": "int32",
             "minimum": 0,
             "maximum": 100000000
           },
@@ -20932,10 +21200,9 @@
           },
           "sourceItemCostMinor": {
             "type": [
-              "integer",
+              "number",
               "null"
             ],
-            "format": "int32",
             "minimum": 0,
             "maximum": 100000000
           },
@@ -21033,10 +21300,9 @@
           },
           "itemCostMinor": {
             "type": [
-              "integer",
+              "number",
               "null"
             ],
-            "format": "int32",
             "minimum": 0,
             "maximum": 100000000
           },
@@ -21145,19 +21411,17 @@
           },
           "sourceItemCostMinor": {
             "type": [
-              "integer",
+              "number",
               "null"
             ],
-            "format": "int32",
             "minimum": 0,
             "maximum": 100000000
           },
           "residualItemCostMinor": {
             "type": [
-              "integer",
+              "number",
               "null"
             ],
-            "format": "int32",
             "minimum": 0,
             "maximum": 100000000
           },
@@ -21297,10 +21561,9 @@
           },
           "consumedItemCostMinor": {
             "type": [
-              "integer",
+              "number",
               "null"
             ],
-            "format": "int32",
             "minimum": 0,
             "maximum": 100000000
           }
@@ -22901,7 +23164,7 @@
               "string",
               "null"
             ],
-            "pattern": "^(0|-?[1-9][0-9]*)$",
+            "pattern": "^-?(0|[1-9][0-9]*)([.][0-9]{1,3})?$",
             "description": "Exact signed minor units from documented supplier receipt costs plus known unapplied components. Null if no amount is known."
           },
           "unappliedMinor": {
@@ -25481,6 +25744,43 @@
         },
         "additionalProperties": false
       },
+      "OpeningReservation": {
+        "type": "object",
+        "required": [
+          "inventoryId",
+          "reserved",
+          "inBin",
+          "inTote",
+          "packed",
+          "shipped"
+        ],
+        "properties": {
+          "inventoryId": {
+            "type": "string"
+          },
+          "reserved": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "inBin": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "inTote": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "packed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "shipped": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
       "FulfillmentOrderDetail": {
         "type": "object",
         "required": [
@@ -25491,6 +25791,7 @@
           "addressReview",
           "cost",
           "lines",
+          "openingReservations",
           "timeline",
           "nextEventBefore"
         ],
@@ -25552,6 +25853,12 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/FulfillmentOrderLine"
+            }
+          },
+          "openingReservations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OpeningReservation"
             }
           },
           "timeline": {
@@ -25872,6 +26179,7 @@
           "parcelId",
           "orderRevision",
           "packVersion",
+          "addressReviewId",
           "issuedAt",
           "digest",
           "postageId",
@@ -25911,6 +26219,13 @@
               "null"
             ],
             "format": "int32"
+          },
+          "addressReviewId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
           },
           "issuedAt": {
             "type": "string",
@@ -26023,12 +26338,15 @@
           "addressState",
           "addressReviewId",
           "shippingEligible",
+          "openingStock",
           "destination",
           "pickBasis",
           "pickLines",
           "parcels",
           "documents",
-          "nextBefore"
+          "nextBefore",
+          "openingVersion",
+          "openingParcels"
         ],
         "properties": {
           "orderId": {
@@ -26047,6 +26365,9 @@
               "null"
             ],
             "format": "uuid"
+          },
+          "openingStock": {
+            "type": "boolean"
           },
           "shippingEligible": {
             "type": "boolean"
@@ -26088,6 +26409,16 @@
               "null"
             ],
             "format": "uuid"
+          },
+          "openingVersion": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "openingParcels": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OpeningParcel"
+            }
           }
         },
         "additionalProperties": false
@@ -26697,10 +27028,9 @@
           },
           "itemCostMinor": {
             "type": [
-              "integer",
+              "number",
               "null"
-            ],
-            "format": "int32"
+            ]
           }
         },
         "additionalProperties": false
@@ -26785,6 +27115,956 @@
         },
         "additionalProperties": false
       },
+      "OpeningPickPage": {
+        "type": "object",
+        "required": [
+          "runId",
+          "orderId",
+          "orderRevision",
+          "version",
+          "sources",
+          "events",
+          "remoteOrder",
+          "parcels",
+          "shipmentAction"
+        ],
+        "properties": {
+          "runId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "orderId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "orderRevision": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0,
+            "description": "Zero when the opening order has no matching revision."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OpeningPickSource"
+            }
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OpeningPickEvent"
+            }
+          },
+          "remoteOrder": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "parcels": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OpeningParcel"
+            }
+          },
+          "shipmentAction": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "OpeningPickSource": {
+        "type": "object",
+        "required": [
+          "claimId",
+          "positionId",
+          "locationId",
+          "catalogId",
+          "binCode",
+          "itemNumber",
+          "condition",
+          "colorId",
+          "reserved",
+          "inTote",
+          "pickable",
+          "unitCostUsd",
+          "status",
+          "packed",
+          "shipped"
+        ],
+        "properties": {
+          "claimId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "positionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "locationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "catalogId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "binCode": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 48
+          },
+          "itemNumber": {
+            "type": "string"
+          },
+          "condition": {
+            "type": "string",
+            "enum": [
+              "U",
+              "N"
+            ]
+          },
+          "colorId": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "reserved": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0,
+            "description": "Total reserved across bins, loose tote pieces and parcels."
+          },
+          "inTote": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0,
+            "description": "Loose pieces in the tote, excluding packed stock."
+          },
+          "pickable": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "unitCostUsd": {
+            "type": "string",
+            "description": "Exact USD opening cost per piece."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "review"
+            ]
+          },
+          "packed": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "shipped": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "OpeningPickEvent": {
+        "type": "object",
+        "required": [
+          "id",
+          "commandId",
+          "claimId",
+          "positionId",
+          "pickId",
+          "version",
+          "orderRevision",
+          "action",
+          "binCode",
+          "toteCode",
+          "condition",
+          "quantity",
+          "remainingInTote",
+          "costUsd",
+          "recordedAt",
+          "parcelId",
+          "parcelLabel",
+          "packId",
+          "remainingInParcel",
+          "shipped"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "commandId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "claimId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "positionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "pickId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Original pick for a bin return, pack or unpack."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          },
+          "orderRevision": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "pick",
+              "inspect-return",
+              "pack",
+              "unpack"
+            ]
+          },
+          "binCode": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 48
+          },
+          "toteCode": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "condition": {
+            "type": "string",
+            "enum": [
+              "U",
+              "N"
+            ]
+          },
+          "quantity": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1,
+            "maximum": 1000000
+          },
+          "remainingInTote": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0,
+            "description": "Loose quantity remaining from this pick. Zero on other events."
+          },
+          "costUsd": {
+            "type": "string",
+            "description": "Exact opening cost in USD for the event quantity."
+          },
+          "recordedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "parcelId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "parcelLabel": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "packId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "remainingInParcel": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "shipped": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false,
+        "if": {
+          "properties": {
+            "action": {
+              "const": "pick"
+            }
+          }
+        },
+        "then": {
+          "properties": {
+            "pickId": {
+              "type": "null"
+            }
+          }
+        },
+        "else": {
+          "properties": {
+            "pickId": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "remainingInTote": {
+              "const": 0
+            }
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "action": {
+                  "enum": [
+                    "pack",
+                    "unpack"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "parcelId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "parcelLabel": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "parcelId": {
+                  "type": "null"
+                },
+                "parcelLabel": {
+                  "type": "null"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "action": {
+                  "const": "unpack"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "packId": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "packId": {
+                  "type": "null"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "action": {
+                  "const": "pack"
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "remainingInParcel": {
+                  "const": 0
+                }
+              }
+            }
+          }
+        ]
+      },
+      "OpeningParcel": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "toteCode": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "packVersion": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          },
+          "quantity": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "itemCostUsd": {
+            "type": "string"
+          },
+          "documentId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "carrier": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "trackingNumber": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "handoffId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "handedOffAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "evidence": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "handoffVersion": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "toteCode",
+          "packVersion",
+          "quantity",
+          "itemCostUsd",
+          "documentId",
+          "carrier",
+          "trackingNumber",
+          "handoffId",
+          "handedOffAt",
+          "evidence",
+          "handoffVersion"
+        ],
+        "additionalProperties": false
+      },
+      "OpeningHandoffCommand": {
+        "type": "object",
+        "properties": {
+          "commandId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "orderId": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "expectedOrderRevision": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          },
+          "expectedVersion": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          },
+          "expectedPackVersion": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          },
+          "expectedAddressReviewId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "parcelId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "documentId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "confirmedOrder": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "parcelLabel": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "toteCode": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "trackingNumber": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 150
+          },
+          "quantity": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          },
+          "evidence": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          },
+          "handoffConfirmed": {
+            "type": "boolean",
+            "const": true
+          }
+        },
+        "required": [
+          "commandId",
+          "orderId",
+          "expectedOrderRevision",
+          "expectedVersion",
+          "expectedPackVersion",
+          "expectedAddressReviewId",
+          "parcelId",
+          "documentId",
+          "confirmedOrder",
+          "parcelLabel",
+          "toteCode",
+          "trackingNumber",
+          "quantity",
+          "evidence",
+          "handoffConfirmed"
+        ],
+        "additionalProperties": false
+      },
+      "OpeningHandoffReceipt": {
+        "type": "object",
+        "properties": {
+          "commandId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "entityId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          },
+          "kind": {
+            "type": "string",
+            "const": "fulfillment-opening-handoff"
+          },
+          "correlationId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "commandId",
+          "entityId",
+          "revision",
+          "kind",
+          "correlationId"
+        ],
+        "additionalProperties": false
+      },
+      "OpeningPackCommand": {
+        "type": "object",
+        "required": [
+          "runId",
+          "orderId",
+          "claimId",
+          "positionId",
+          "commandId",
+          "expectedOrderRevision",
+          "expectedVersion",
+          "action",
+          "itemNumber",
+          "colorId",
+          "toteCode",
+          "condition",
+          "quantity",
+          "pickId",
+          "confirmedOrder",
+          "packId",
+          "parcelId",
+          "parcelLabel"
+        ],
+        "properties": {
+          "runId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "orderId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "claimId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "positionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "commandId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "expectedOrderRevision": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          },
+          "expectedVersion": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "pack",
+              "unpack"
+            ]
+          },
+          "itemNumber": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "colorId": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "toteCode": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "condition": {
+            "type": "string",
+            "enum": [
+              "U",
+              "N"
+            ]
+          },
+          "quantity": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1,
+            "maximum": 1000000
+          },
+          "pickId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "confirmedOrder": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "packId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Original packing event on unpack."
+          },
+          "parcelId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Null creates a parcel on pack. Its first pack event ID identifies the parcel."
+          },
+          "parcelLabel": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          }
+        },
+        "additionalProperties": false,
+        "if": {
+          "properties": {
+            "action": {
+              "const": "pack"
+            }
+          }
+        },
+        "then": {
+          "properties": {
+            "packId": {
+              "type": "null"
+            }
+          }
+        },
+        "else": {
+          "properties": {
+            "packId": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "parcelId": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        }
+      },
+      "OpeningPackReceipt": {
+        "type": "object",
+        "properties": {
+          "commandId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "entityId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          },
+          "kind": {
+            "type": "string",
+            "const": "fulfillment-opening-pack"
+          },
+          "correlationId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "commandId",
+          "entityId",
+          "revision",
+          "kind",
+          "correlationId"
+        ],
+        "additionalProperties": false
+      },
+      "OpeningPickCommand": {
+        "type": "object",
+        "required": [
+          "runId",
+          "orderId",
+          "claimId",
+          "positionId",
+          "commandId",
+          "expectedOrderRevision",
+          "expectedVersion",
+          "action",
+          "binCode",
+          "toteCode",
+          "itemNumber",
+          "colorId",
+          "condition",
+          "quantity",
+          "pickId"
+        ],
+        "properties": {
+          "runId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "orderId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "claimId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "positionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "commandId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "expectedOrderRevision": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          },
+          "expectedVersion": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "pick",
+              "inspect-return"
+            ]
+          },
+          "binCode": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 48
+          },
+          "itemNumber": {"type":"string","minLength":1,"maxLength":64},
+          "colorId": {"type":"integer","format":"int32","minimum":0},
+          "toteCode": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "condition": {
+            "type": "string",
+            "enum": [
+              "U",
+              "N"
+            ]
+          },
+          "quantity": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1,
+            "maximum": 1000000
+          },
+          "pickId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Send null for a pick and the original pick event ID for an inspected return."
+          }
+        },
+        "additionalProperties": false,
+        "if": {
+          "properties": {
+            "action": {
+              "const": "pick"
+            }
+          }
+        },
+        "then": {
+          "properties": {
+            "pickId": {
+              "type": "null"
+            }
+          }
+        },
+        "else": {
+          "properties": {
+            "pickId": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        }
+      },
+      "OpeningPickReceipt": {
+        "type": "object",
+        "properties": {
+          "commandId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "entityId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          },
+          "kind": {
+            "type": "string",
+            "const": "fulfillment-opening-pick"
+          },
+          "correlationId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "commandId",
+          "entityId",
+          "revision",
+          "kind",
+          "correlationId"
+        ],
+        "additionalProperties": false
+      },
       "FulfillmentCustodyPage": {
         "type": "object",
         "required": [
@@ -26802,6 +28082,7 @@
           "amendments"
         ],
         "properties": {
+          "opening": { "$ref": "#/components/schemas/OpeningPickPage" },
           "orderId": {
             "type": "string"
           },
@@ -27065,10 +28346,9 @@
           },
           "netShippedItemCostMinor": {
             "type": [
-              "integer",
+              "number",
               "null"
-            ],
-            "format": "int32"
+            ]
           }
         },
         "additionalProperties": false

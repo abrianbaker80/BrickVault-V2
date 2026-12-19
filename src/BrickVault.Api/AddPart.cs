@@ -19,7 +19,8 @@ internal sealed record AddPartCommand : PurchaseChange
     public required Guid LocationId { get; init; }
     public required string ConfirmedLocationCode { get; init; }
     public required int Quantity { get; init; }
-    public required int? ItemCostMinor { get; init; }
+    [JsonConverter(typeof(ItemCostJson))]
+    public required decimal? ItemCostMinor { get; init; }
     public string? Reference { get; init; }
     public int? AmountScaleVersion { get; init; }
     public SetContents? SetContents { get; init; }
@@ -37,8 +38,7 @@ internal sealed record AddPartCommand : PurchaseChange
 
     protected override bool Valid() => ValidParent && ExpectedRevision <= int.MaxValue - (DraftPrice is null ? 2 : 3) &&
         CatalogId != Guid.Empty && CatalogRevision > 0 && LocationId != Guid.Empty && Text(ConfirmedLocationCode, 48) &&
-        ValidQuantity(Quantity) && Money(ItemCostMinor) && (Reference is null || Text(Reference, 64)) &&
-        (ItemCostMinor is null ? AmountScaleVersion is null : AmountScaleVersion == 1) &&
+        ValidQuantity(Quantity) && ReceiptPrecision.ValidCost(AmountScaleVersion, ItemCostMinor) && (Reference is null || Text(Reference, 64)) &&
         (IntakeConfirmation is null || (IntakeConfirmation.Valid && IntakeConfirmation.CatalogId == CatalogId &&
             IntakeConfirmation.CatalogRevision == CatalogRevision)) &&
         (IntakeLabel is null || (IntakeLabel.Valid && IntakeLabel.CatalogId == CatalogId && IntakeLabel.CatalogRevision == CatalogRevision)) &&
@@ -89,7 +89,8 @@ internal sealed partial class Receiving
         if (request.SetContents is { } contents) deliver = deliver with { SetContents = contents };
         if (request.IntakeConfirmation is { } proof) deliver = deliver with { IntakeConfirmation = proof };
         if (request.IntakeLabel is { } label) deliver = deliver with { IntakeLabel = label };
-        var delivery = await SaveWithin(connection, tx, deliver, digest, correlation, priceScaleSupported, stations, workspaceId, token);
+        var delivery = await SaveWithin(connection, tx, deliver, digest, correlation, priceScaleSupported, stations, workspaceId, token,
+            extendedFromUnitCost: true);
         var putaway = new PutawayCommand
         {
             CommandId = AddPartChild(correlation, "putaway"), PurchaseId = request.PurchaseId, ExpectedRevision = delivery.Revision,
@@ -173,7 +174,7 @@ internal sealed partial class Receiving
             WITH occupancy AS (
                 SELECT location_id,sum(quantity) AS physical_quantity,
                     sum(quantity) FILTER (WHERE catalog_id=$1 AND catalog_revision=$2) AS matching_quantity
-                FROM brickvault.current_placement_stock WHERE quantity>0 GROUP BY location_id
+                FROM brickvault.physical_stock_positions GROUP BY location_id
             ), candidates AS (
                 SELECT l.id,l.revision,l.code,l.name,COALESCE(o.matching_quantity,0) AS matching_quantity,
                     COALESCE(o.physical_quantity,0) AS physical_quantity,c.piece_limit,

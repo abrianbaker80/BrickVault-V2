@@ -13,7 +13,7 @@ internal sealed record StockReceiptLot(string Scope, DateTime AsOf, bool Complet
     Guid DeliveryId, string DeliveryReference, Guid PurchaseId, string PurchaseReference, int PurchaseRevision,
     string Source, string Currency, Guid? ReceiptCatalogId, int? ReceiptCatalogRevision,
     Guid ReceiptCommandId, Guid ReceiptCorrelationId, int ReceivedRevision, DateTime? ReceivedAt,
-    int? ItemCostMinor, int? AllocatedLostItemCostMinor, int? RemainingItemCostMinor,
+    decimal? ItemCostMinor, decimal? AllocatedLostItemCostMinor, decimal? RemainingItemCostMinor,
     int ReceivedQuantity, int UnplacedQuantity, int PositionedQuantity, int CurrentOnHandQuantity, int LostQuantity,
     int PositionCount, int OfferBackedQuantity, int HeldQuantity, int FreeToBackQuantity, bool HasUndatedEvents,
     IReadOnlyList<StockRegisterRow> Positions, IReadOnlyList<StockReceiptLotEvent> Events,
@@ -42,11 +42,11 @@ internal sealed class StockReceiptLots(NpgsqlDataSource db)
         var evidence = (await Rows(connection, tx, """
             SELECT transaction_timestamp(),d.reference,d.purchase_id,buy.reference,buy.revision,buy.source,buy.currency,
                 d.catalog_id,d.catalog_revision,d.command_id,c.correlation_id,c.revision,a.occurred_at,d.item_cost_minor,
-                d.quantity,s.active_lost_quantity::integer,s.active_allocated_item_cost_minor::integer,
+                d.quantity,s.active_lost_quantity::integer,s.active_allocated_item_cost_minor,
                 d.quantity-(EXISTS (SELECT FROM brickvault.figure_repairs r WHERE r.bag_delivery_id=d.id))::integer
                     -COALESCE((SELECT sum(placed.quantity) FROM brickvault.placements placed WHERE placed.delivery_id=d.id),0)::integer,
                 s.gross_lost_quantity::bigint,s.recovered_quantity::bigint,
-                s.gross_allocated_item_cost_minor::text,s.restored_item_cost_minor::text,
+                trim_scale(s.gross_allocated_item_cost_minor)::text,trim_scale(s.restored_item_cost_minor)::text,
                 po.parent_transformation_id,po.source_delivery_id,po.source_position_id,
                 po.transformed_out_quantity,po.transformed_out_item_cost_minor,
                 f.outside_bin,f.buyer_custody,f.recovery,f.dispatched,f.cogs,precision.item_cost_precision
@@ -63,7 +63,7 @@ internal sealed class StockReceiptLots(NpgsqlDataSource db)
                 PurchaseReference = r.GetString(3), Revision = r.GetInt32(4), Source = r.GetString(5), Currency = r.GetString(6),
                 CatalogId = Optional<Guid>(r, 7), CatalogRevision = Optional<int>(r, 8), Command = r.GetGuid(9),
                 Correlation = r.GetGuid(10), ReceivedRevision = r.GetInt32(11), ReceivedAt = Optional<DateTime>(r, 12),
-                Cost = Optional<int>(r, 13), Received = r.GetInt32(14), Lost = r.GetInt32(15), LostBasis = Optional<int>(r, 16),
+                Cost = Optional<decimal>(r, 13), Received = r.GetInt32(14), Lost = r.GetInt32(15), LostBasis = Optional<decimal>(r, 16),
                 Unplaced = r.GetInt32(17), Recovery = DeliveryRecoveryTotals.Read(r, 18, recoveries),
                 Transformed = LayerPartOut.Read(r, 22, partOuts), Fulfillment = FulfilledLayer.Read(r, 27),
                 Precision = r.GetString(32)

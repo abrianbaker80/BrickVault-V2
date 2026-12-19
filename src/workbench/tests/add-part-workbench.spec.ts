@@ -192,10 +192,17 @@ test('runs the repeat intake loop and recovers the exact stock save after a lost
   await expect(qty).toBeFocused()
   await expect(identity.getByRole('checkbox', { name: /I verified this item/ })).toHaveCount(0)
   await qty.fill('3')
-  await cost.fill('0.005')
+  await cost.fill('0.0051')
   await placement.getByRole('group', { name: 'Ranked bins' }).getByRole('button', { name: /AP-A01/ }).click()
-  await expect(footer).toContainText('exact receipt total')
+  await expect(footer).toContainText('up to 3 decimal places')
   await expect(footer.getByRole('button', { name: /Save/ })).toBeDisabled()
+  await cost.fill('')
+  await expect(count).toContainText('Receipt item cost · Unknown')
+  await cost.fill('0.000')
+  await expect(count).toContainText('Receipt item cost · USD 0.00')
+  await cost.fill('0.005')
+  await expect(count).toContainText('Receipt item cost · USD 0.015')
+  await expect(footer.getByRole('button', { name: /Save/ })).toBeEnabled()
   const tare = capture.getByRole('button', { name: 'Tare empty scale', exact: true })
   await tare.click()
   await expect(capture).toContainText('The scale sent no complete weight reports.')
@@ -239,7 +246,9 @@ test('runs the repeat intake loop and recovers the exact stock save after a lost
   await page.setViewportSize({ width: 1280, height: 720 })
   const firstSave = page.waitForRequest(request => request.url().endsWith('/receiving/intake/add-part') && request.method() === 'POST')
   await save.click()
-  expect((await firstSave).postDataJSON().confirmedLocationCode).toBe('ap-old')
+  expect((await firstSave).postDataJSON()).toMatchObject({
+    confirmedLocationCode: 'ap-old', itemCostMinor: 1, amountScaleVersion: 2
+  })
   await expect(saved).toContainText('Unpublished draft offer saved.')
   await expect(batch).toHaveValue(await batch.locator('option').filter({ hasText: 'December workbench batch' }).getAttribute('value') ?? '')
   await expect(catalogSearch).toBeFocused()
@@ -265,6 +274,8 @@ test('runs the repeat intake loop and recovers the exact stock save after a lost
   await color7.click()
   await capture.getByRole('button', { name: 'Count on scale', exact: true }).click({ timeout: 25000 })
   await capture.getByRole('button', { name: 'Confirm 2 inspected pieces' }).click({ timeout: 25000 })
+  await cost.fill('0.003')
+  await expect(count).toContainText('Receipt item cost · USD 0.006')
   const request = page.waitForRequest(request => request.url().endsWith('/receiving/intake/add-part') && request.method() === 'POST')
   await page.route('**/receiving/intake/add-part', async route => {
     const response = await route.fetch()
@@ -274,7 +285,7 @@ test('runs the repeat intake loop and recovers the exact stock save after a lost
   }, { times: 1 })
   await page.keyboard.press('Control+Enter')
   const original = (await request).postDataJSON()
-  expect(original.confirmedLocationCode).toBe('AP-A01')
+  expect(original).toMatchObject({ confirmedLocationCode: 'AP-A01', itemCostMinor: 0.6, amountScaleVersion: 2 })
   const pending = page.getByRole('region', { name: 'Pending confirmations' })
   await expect(pending).toContainText(original.commandId)
   const originalStation = await station.inputValue()
@@ -303,7 +314,7 @@ test('runs the repeat intake loop and recovers the exact stock save after a lost
   await expect(cost).toHaveValue('')
   await cost.fill('0.07')
   await condition.selectOption('used')
-  await expect(cost).toHaveValue('0.005')
+  await expect(cost).toHaveValue('0.003')
   await page.keyboard.press('Control+k')
   await expect(catalogSearch).toBeFocused()
   await catalogSearch.fill('MANUAL-NEW-VARIANT')
@@ -343,11 +354,12 @@ test('runs the repeat intake loop and recovers the exact stock save after a lost
   const shutter = capture.getByRole('button', { name: 'Capture item', exact: true })
   const isCameraCommand = (request: Request) => request.method() === 'POST' &&
     /\/intake-stations\/[^/]+\/jobs$/.test(request.url()) && request.postDataJSON().kind === 'camera_recognition'
-  async function prepareSaveAndCapture() {
+  async function prepareSaveAndCapture(unitCost: string) {
     await identity.getByRole('checkbox', { name: /I verified this item/ }).focus()
     await page.keyboard.press('Space')
     await expect(capture).toContainText('Camera match confirmed')
     await qty.fill('1')
+    await cost.fill(unitCost)
     await placement.getByRole('group', { name: 'Ranked bins' }).getByRole('button', { name: /AP-B01/ }).click()
     await expect(shutter).toBeEnabled()
     await page.keyboard.press('Control+Shift+C')
@@ -366,11 +378,15 @@ test('runs the repeat intake loop and recovers the exact stock save after a lost
     return { pending, resume }
   }
 
-  await prepareSaveAndCapture()
+  await prepareSaveAndCapture('')
+  const unknownSave = page.waitForRequest(r => r.url().endsWith('/receiving/intake/add-part') && r.method() === 'POST')
   const held = await holdDirectory()
   const freshCapture = page.waitForRequest(isCameraCommand)
   try {
     await recapture.getByRole('button', { name: 'Save and capture' }).click()
+    const unknown = (await unknownSave).postDataJSON()
+    expect(unknown.itemCostMinor).toBeNull()
+    expect(unknown).not.toHaveProperty('amountScaleVersion')
     await expect(saved).toContainText('AP-B01')
     await held.pending
     await expect(capture).toContainText('Waiting to start the next capture')
@@ -380,12 +396,14 @@ test('runs the repeat intake loop and recovers the exact stock save after a lost
   await expect(identity).toContainText('Camera suggestion · confirm the physical variant.')
   await expect(identity.getByRole('checkbox', { name: /I verified this item/ })).not.toBeChecked()
 
-  await prepareSaveAndCapture()
+  await prepareSaveAndCapture('0.000')
+  const zeroSave = page.waitForRequest(r => r.url().endsWith('/receiving/intake/add-part') && r.method() === 'POST')
   const delayed = await holdDirectory()
   const cameraRequests: Request[] = []
   page.on('request', request => { if (isCameraCommand(request)) cameraRequests.push(request) })
   try {
     await recapture.getByRole('button', { name: 'Save and capture' }).click()
+    expect((await zeroSave).postDataJSON()).toMatchObject({ itemCostMinor: 0, amountScaleVersion: 2 })
     await delayed.pending
     await expect(capture).toContainText('Waiting to start the next capture')
     await catalogSearch.fill('Manual entry while station reconnects')

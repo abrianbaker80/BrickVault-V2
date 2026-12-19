@@ -113,11 +113,32 @@ SCHEMA_FACTS[36] = SCHEMA_FACTS[35] + ("catalog_visual_colors", "catalog_visual_
 SCHEMA_FACTS[37] = SCHEMA_FACTS[36] + ("bin_lock_policy_events", "bin_lock_policy_fence", "bin_lock_events")
 SCHEMA_FACTS[38] = SCHEMA_FACTS[37]
 SCHEMA_FACTS[39] = SCHEMA_FACTS[38] + ("figure_bags", "figure_repairs", "figure_inputs")
+SCHEMA_FACTS[40] = SCHEMA_FACTS[39] + (
+    "opening_runs", "opening_sources", "opening_lots", "opening_positions",
+    "opening_orders", "opening_lines", "opening_claims", "opening_seals",
+)
+SCHEMA_FACTS[41] = SCHEMA_FACTS[40]
+SCHEMA_FACTS[42] = SCHEMA_FACTS[41] + ("opening_cost_declarations",)
+SCHEMA_FACTS[43] = SCHEMA_FACTS[42]  # Custody views derive from the sealed opening tables.
+SCHEMA_FACTS[44] = SCHEMA_FACTS[43]  # Fulfillment basis uses existing receipt and opening facts.
+SCHEMA_FACTS[45] = SCHEMA_FACTS[44] + ("opening_stock_admissions",)
+SCHEMA_FACTS[46] = SCHEMA_FACTS[45] + ("opening_pick_events",)
+SCHEMA_FACTS[47] = SCHEMA_FACTS[46]  # Packing extends the existing custody journal.
+SCHEMA_FACTS[48] = SCHEMA_FACTS[47]  # Documents share a register across both parcel origins.
+SCHEMA_FACTS[49] = SCHEMA_FACTS[48] + ("opening_handoffs",)
+SCHEMA_FACTS[50] = SCHEMA_FACTS[49]  # Both origins use the same simulator dispatch journal.
 
 
 # Only the stopped-copy upgrade uses these column introductions to reconstruct
 # the historical row shape. Backups and restores sign every current column.
 ADDED_COLUMNS = {
+    50: {"fulfillment_handoff_shipping": ("opening_handoff_id", "receipt_handoff_id", "receipt_parcel_id")},
+    48: {
+        "fulfillment_postage": ("opening_parcel_id", "receipt_parcel_id"),
+        "fulfillment_shipping_documents": ("opening_parcel_id", "receipt_parcel_id"),
+    },
+    47: {"opening_pick_events": ("parcel_id", "parcel_label", "pack_id")},
+    41: {"deliveries": ("item_cost_extra_digits",)},
     38: {
         "deliveries": ("figure_grade", "buyer_note", "private_note"),
         "offers": ("buyer_description",),

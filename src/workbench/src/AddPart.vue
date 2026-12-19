@@ -41,7 +41,7 @@ function readPreferences(): Preferences {
       station: typeof saved.station === 'string' ? saved.station : '', condition: saved.condition === 'new' ? 'new' : 'used',
       keep: saved.keep === true, preview: saved.preview === true,
       costs: Object.fromEntries(Object.entries(saved.costs ?? {}).filter(([key, value]) =>
-        /^[A-Z]{3}:(new|used)$/.test(key) && typeof value === 'string' && /^(?:[0-9]+(?:\.[0-9]+)?)?$/.test(value))),
+        /^[A-Z]{3}:(new|used)$/.test(key) && typeof value === 'string' && /^(?:\d+(?:\.\d+)?|\.\d+)?$/.test(value))),
       recent: Array.isArray(saved.recent) ? saved.recent.filter(id => typeof id === 'string').slice(0, 8) : [],
       favoriteColors: storedColors(saved.favoriteColors), recentColors: storedColors(saved.recentColors).slice(0, 8) }
   } catch { return defaults }
@@ -442,7 +442,7 @@ async function saveBag() {
     commandId: inspectionId.value, purchaseId: batch.id, expectedRevision: batch.revision,
     catalogId: figure.id, catalogRevision: figure.revision, inspection: checks.value, confirmed: true,
     holdingLocation: holding.value.trim() || null, itemCostMinor: amounts.value.cost,
-    ...(amounts.value.cost !== null ? { amountScaleVersion: 1 } : {}),
+    ...(amounts.value.cost !== null ? { amountScaleVersion: 2 } : {}),
     ...(stockNotes.value ? { stockNotes: stockNotes.value } : {}),
     ...(intakeConfirmation.value ? { intakeConfirmation: intakeConfirmation.value } : {})
   }
@@ -583,7 +583,7 @@ async function save(andCapture = false) {
     catalogId: selected.id, catalogRevision: selected.revision, locationId: bin.location.id, confirmedLocationCode: bin.confirmedCode, quantity: pieces.value,
     ...(bin.lockBin ? { lockBin: bin.lockBin } : {}),
     ...(stockNotes.value ? { stockNotes: stockNotes.value } : {}),
-    itemCostMinor: amounts.value.cost, ...(amounts.value.cost !== null ? { amountScaleVersion: 1 } : {}),
+    itemCostMinor: amounts.value.cost, ...(amounts.value.cost !== null ? { amountScaleVersion: 2 } : {}),
     ...(kind.value === 'set' && setContents.value ? { setContents: setContents.value } : {}),
     ...(amounts.value.draft ? { draftPrice: amounts.value.draft } : {}),
     ...(confirmation ? { intakeConfirmation: confirmation } : {}), ...(label ? { intakeLabel: label } : {}) }

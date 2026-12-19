@@ -159,6 +159,7 @@ internal sealed class ManagementExports(NpgsqlDataSource db)
         await using var conn=await db.OpenConnectionAsync(token);
         await using var tx=await conn.BeginTransactionAsync(IsolationLevel.RepeatableRead,token);
         await Migration.CheckWithin(conn,tx,token);
+        if (scope == "positions") await StockRegister.RequireReceiptScope(conn, tx, token);
         await using var clock=Query(conn,tx,"SELECT transaction_timestamp()");
         var at=(DateTime)(await clock.ExecuteScalarAsync(token))!;
         var csv=new ReconciledCsv(writer,scope,at,null,null,selected.Columns,selected.Additive);

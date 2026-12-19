@@ -25,6 +25,7 @@ internal sealed class BinStock(NpgsqlDataSource db)
             await readOnly.ExecuteNonQueryAsync(token);
         await Migration.CheckWithin(connection, tx, token);
 
+        await StockRegister.RequireReceiptScope(connection, tx, token, locationId);
         await using var clock = Query(connection, tx, "SELECT transaction_timestamp()");
         var asOf = (DateTime)(await clock.ExecuteScalarAsync(token))!;
         var locations = await Rows(connection, tx, """
