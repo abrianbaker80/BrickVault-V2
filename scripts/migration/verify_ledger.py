@@ -10,6 +10,7 @@ from opening import TABLES, opening_plan, receipt
 from shipment_links import ShipmentReview
 from snapshot import digest, encode
 from values import require
+from verify_fulfillment_basis import verify_fulfillment_basis
 from verify_opening_cost import verify_declared_cost, verify_durable_cost
 from verify_opening_custody import verify_custody
 from verify_pair import verify_pair
@@ -162,6 +163,23 @@ def verify():
                 result = _apply(lab, db, case)
                 require(result == _apply(lab, db, opening_plan(raw)))
                 require(result["custody"]["bridge"] == index)
+                if index:
+                    require(sql_check(lab, db, """
+                        SELECT coverage,claim_slots IS NULL,item_cost_minor IS NULL
+                        FROM brickvault.opening_fulfillment_basis
+                    """) == "review|t|t")
+                    rejected(lambda: sql_check(lab, db, """
+                        SELECT b.* FROM brickvault.opening_fulfillment_sources s
+                        CROSS JOIN LATERAL brickvault.fulfillment_basis_slice(
+                            s.run_id,s.position_id,s.claim_id,'{[1,2)}',1) b
+                    """))
+                else:
+                    require(sql_check(lab, db, """
+                        SELECT s.coverage,b.basis_slots=s.claim_slots,b.item_cost_minor IS NULL
+                        FROM brickvault.opening_fulfillment_sources s
+                        CROSS JOIN LATERAL brickvault.fulfillment_basis_slice(
+                            s.run_id,s.position_id,s.claim_id,s.claim_slots,1) b
+                    """) == "undeclared|t|t")
                 require(result["custody"]["reserved"] == 1)
                 require(result["rows"]["sources"] == (30 if index else 22))
                 require(Decimal(sql_check(lab, db, "SELECT sum(extended_cost) FROM brickvault.opening_lots")) ==
@@ -174,6 +192,7 @@ def verify():
                 """) == expected)
         verify_durable_cost(lab, rejected)
         verify_custody(lab)
+        verify_fulfillment_basis(lab)
         verify_pair(lab, rejected)
         verify_volume(lab, rejected)
     print("Opening ledgers passed. Two independent databases per case, simultaneous retries, "

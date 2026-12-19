@@ -9,6 +9,7 @@ on:
       - 'src/BrickVault.Api/Migrations/040_opening_ledgers.sql'
       - 'src/BrickVault.Api/Migrations/042_opening_cost_declarations.sql'
       - 'src/BrickVault.Api/Migrations/043_opening_custody.sql'
+      - 'src/BrickVault.Api/Migrations/044_fulfillment_basis.sql'
 permissions:
   contents: read
 jobs:

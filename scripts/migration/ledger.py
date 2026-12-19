@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 
+from fulfillment_basis import check_basis, read_basis
 from opening import TABLES, opening_plan, receipt
 from opening_custody import check_custody, read_custody
 from rehearsal import local_port
@@ -145,7 +146,10 @@ def _apply_with_custody(lab, database, plan, *, opening_cost=None):
     if declaration is not None:
         verify_saved_cost(lab, database, projection, opening_cost)
         summary["opening_cost"] = cost_summary(projection)
-    return summary, check_custody(plan, projection, read_custody(lab, database))
+    rows = read_custody(lab, database)
+    custody = check_custody(plan, projection, rows)
+    custody["fulfillment_basis"] = check_basis(plan, rows, read_basis(lab, database))
+    return summary, custody
 
 
 def _apply(lab, database, plan, *, opening_cost=None):

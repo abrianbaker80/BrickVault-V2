@@ -295,6 +295,16 @@ Run the [ledger command](#apply-a-declared-opening-cost) with the reviewed snaps
 
 The [independent comparison](../../scripts/migration/opening_custody.py) rejects different assignments even when totals agree. The views derive custody from sealed evidence and do not create supplier deliveries. Operational allocation, return inspection and profit reporting for opening stock still need separate verification.
 
+### Verify fulfillment costs by order
+
+The [ledger command](#apply-a-declared-opening-cost) reports `position_custody.fulfillment_basis`. Compare `reserved_units` against the original customer demand. The sum of declared, undeclared, review and outside-limit quantities must equal all active reservations. Picked value is already included in declared value. No current order cost comes from a previous shipment or packed deduction.
+
+The [schema 44 calculation](../../src/BrickVault.Api/Migrations/044_fulfillment_basis.sql) distinguishes each customer allocation by run, position and claim. It sets aside the build hold, then assigns disjoint ranges of equal-cost pieces to active customer claims in ID order. Those ranges identify shares of a position, without implying physical pick order. A position with more than 2,147,483,647 units or an allocation with more than 1,000,000 pieces falls outside the supported range. The ledger returns review status 2 for unsupported quantities and unresolved custody, even when the source totals agree. A disputed claim has no usable range. An undeclared cost stays unknown even when V1 recorded a rate.
+
+The [independent comparison](../../scripts/migration/fulfillment_basis.py) verifies each order, line, placement, quantity, range and exact amount. The [fictional check](../../scripts/migration/verify_fulfillment_basis.py) reserves five pieces across two orders, including one pick, for USD 0.005. A three-piece order splits into two parcels. Returning one piece from the first parcel leaves USD 0.002 assigned to the order. A restart must reproduce the same calculation.
+
+The receipt-backed handoff and return trigger uses the same range selection. A receipt uses its delivery basis and precision. An opening uses the declared per-piece rate and remains separate from supplier costs. An opening calculation creates no movement, expense or revenue. Activating opening stock for operations still requires catalog and bin mappings, an accepted stock origin, allocation and parcel evidence, inspection and profit reconciliation.
+
 ### Check larger fictional openings
 
 The [volume exercise](../../scripts/migration/verify_volume.py) runs inside `verify_ledger.py`. It creates 2,000 fictional part lots spread across 200 bins, one historical update per lot and a starting balance of 32,000 pieces. Every fifth lot has unknown cost. The other lots have a recorded unit cost of 0.0010 with no confirmed cost currency.
@@ -372,7 +382,7 @@ Reject an altered archive, a changed starting balance, the source cluster or an 
 | A buyer ordered one set while V2 was offline. The V2 ledger remained unchanged. | Catch up the missing order in the target. Keep 14 on hand, one reserved and 13 sellable. |
 | V2 reserved two sets after an amendment, shipped the parcel and lost the status reply. A new buyer ordered another set after V2 stopped. | Preserve V2 as soon as the first reservation exists. Keep the uncertain send blocked until confirmed. Reject stale filed status. Preserve the original two-unit shipment and reserve the new buyer's unit in the same bin. Keep 12 on hand, one reserved and 11 sellable. |
 
-The [boundary check](../../scripts/migration/effect_boundary.py) compares schema 43 recovery tables in read-only transactions. Only sessions and worker health are transient. An unexpected table, incomplete evidence, a different database lineage, changed rows, possible sends or outstanding work rules out the clean path. Even a new recorded read conservatively selects preservation. Matching samples cannot exclude intervening activity or physical work outside the ledger.
+The [boundary check](../../scripts/migration/effect_boundary.py) compares schema 44 recovery tables in read-only transactions. Only sessions and worker health are transient. An unexpected table, incomplete evidence, a different database lineage, changed rows, possible sends or outstanding work rules out the clean path. Even a new recorded read conservatively selects preservation. Matching samples cannot exclude intervening activity or physical work outside the ledger.
 
 The shipment case covers only the recorded scans, order revisions, demand and fulfillment of this one parcel. Stop if another business stream changes, a required count differs or a send is unresolved. Check each custody command against its receipt and recheck the frozen database against the evidence collected before stopping. Keep the full V2 ledger intact even after a successful comparison.
 

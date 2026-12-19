@@ -521,6 +521,7 @@ class Instance:
                     GRANT INSERT ON brickvault.fulfillment_events,brickvault.fulfillment_movements,brickvault.fulfillment_parcels TO bv_api;
                     GRANT SELECT ON brickvault.fulfillment_line_progress TO bv_worker;
                     GRANT EXECUTE ON FUNCTION brickvault.reconcile_fulfillment_custody(bigint,integer) TO bv_api,bv_worker;
+                    REVOKE ALL ON FUNCTION brickvault.fulfillment_cost_slots() FROM PUBLIC, bv_api, bv_worker;
                 END IF;
                 IF (SELECT max(version) FROM brickvault.schema_version) >= 29 THEN
                     GRANT INSERT ON brickvault.fulfillment_address_reviews TO bv_api;
@@ -599,6 +600,12 @@ class Instance:
                 END IF;
                 IF (SELECT max(version) FROM brickvault.schema_version) >= 43 THEN
                     REVOKE ALL ON brickvault.opening_claim_assignments, brickvault.opening_position_custody
+                        FROM PUBLIC, bv_api, bv_worker;
+                END IF;
+                IF (SELECT max(version) FROM brickvault.schema_version) >= 44 THEN
+                    REVOKE ALL ON brickvault.opening_fulfillment_sources, brickvault.opening_fulfillment_basis
+                        FROM PUBLIC, bv_api, bv_worker;
+                    REVOKE ALL ON FUNCTION brickvault.fulfillment_basis_slice(uuid,uuid,uuid,int4multirange,integer)
                         FROM PUBLIC, bv_api, bv_worker;
                 END IF;
             END $grants$;

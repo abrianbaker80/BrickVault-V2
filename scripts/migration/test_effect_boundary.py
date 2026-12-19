@@ -8,7 +8,7 @@ from snapshot import encode
 
 
 def sample(timestamp):
-    counts = {"schema_version": 43, "fulfillment_bin_revisions": 0, "purchases": 2}
+    counts = {"schema_version": 44, "fulfillment_bin_revisions": 0, "purchases": 2}
     return {"captured_us": timestamp, "schema_ok": True, "lineage": "a" * 64,
             "purchases": {"sold": [4, "d" * 64], "other": [4, "e" * 64]}, "bin_revisions": [],
             "facts": {name: [counts.get(name, 1), "b" * 64] for name in TABLES},
@@ -107,7 +107,8 @@ class EffectBoundaryTests(TestCase):
                 lambda data: data["facts"].pop("opening_cost_declarations"),
                 lambda data: data["facts"].update(schema_version=[41, "e" * 64]),
                 lambda data: data["facts"].update(schema_version=[42, "e" * 64]),
-                lambda data: data["facts"].update(schema_version=[44, "e" * 64]),
+                lambda data: data["facts"].update(schema_version=[43, "e" * 64]),
+                lambda data: data["facts"].update(schema_version=[45, "e" * 64]),
                 lambda data: data["facts"].update(offers=[1, "bad"]),
                 lambda data: data["gates"].pop("pending_writes"),
                 lambda data: data["gates"].update(write_calls=False)):
@@ -130,12 +131,14 @@ class EffectBoundaryTests(TestCase):
         lab.sql.assert_called_once()
         self.assertEqual(lab.sql.call_args.kwargs, {"role": "bv_migrator"})
         self.assertIn("REPEATABLE READ READ ONLY", lab.sql.call_args.args[0])
-        self.assertIn("generate_series(1,43)", lab.sql.call_args.args[0])
+        self.assertIn("generate_series(1,44)", lab.sql.call_args.args[0])
         self.assertIn("FROM brickvault.opening_cost_declarations t", lab.sql.call_args.args[0])
         self.assertNotIn("opening_cost_layers", TABLES)
         self.assertNotIn("opening_cost_balances", TABLES)
         self.assertNotIn("opening_claim_assignments", TABLES)
         self.assertNotIn("opening_position_custody", TABLES)
+        self.assertNotIn("opening_fulfillment_sources", TABLES)
+        self.assertNotIn("opening_fulfillment_basis", TABLES)
         self.assertNotIn(lab.database, encode(baseline))
         self.assertNotIn(lab.config["id"], encode(baseline))
         lab.config["workspaceId"] = "c" * 32

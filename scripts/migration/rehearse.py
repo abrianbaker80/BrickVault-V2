@@ -169,6 +169,11 @@ def main(argv=None):
             print("Net stock movements reconcile. Promotion disabled.")
         elif args.command != "example":
             issues = result["logical"]["exceptions"] if args.command == "run" else result["exception_counts"]
+            if args.command == "ledger":
+                custody = result["position_custody"]
+                basis = custody["fulfillment_basis"]
+                issues = (issues or custody["review_units"] or custody["unassigned_claim_units"]
+                          or custody["disputed_claims"] or basis["review_units"] or basis["outside_limit_units"])
             if issues or result.get("fenced_lines"):
                 print("Two runs matched. Review required. Promotion disabled.")
                 return 2

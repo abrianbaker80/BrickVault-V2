@@ -564,7 +564,7 @@ def migration_test(s):
             and s.sql("SELECT count(*) FROM brickvault.opening_cost_balances", db) == "0"
             and s.sql(inspect, db) == expected, "Interrupted opening custody upgrade changed the prior database.")
     s.sql("DROP TABLE brickvault.opening_position_custody", db, "bv_migrator")
-    s.migrate(db)
+    s.migrate(db, to=43)
     custody_access = """
         SELECT count(*) FROM unnest(ARRAY['bv_api','bv_worker']::name[]) AS apps(app)
         CROSS JOIN unnest(ARRAY['brickvault.opening_claim_assignments',
@@ -580,6 +580,44 @@ def migration_test(s):
     require(s.sql(custody_access, db) == "4", "Opening custody grant fixture did not expose both views.")
     s.grants(db)
     require(s.sql(custody_access, db) == "0", "An application role still has access to opening custody.")
+    # Fail at the last view. The source view, helper and trigger replacement
+    # must roll back together, preserving the existing receipt calculation.
+    trigger_definition = "SELECT pg_get_functiondef('brickvault.fulfillment_cost_slots()'::regprocedure)"
+    original_trigger = s.sql(trigger_definition, db)
+    s.sql("CREATE TABLE brickvault.opening_fulfillment_basis(test boolean)", db, "bv_migrator")
+    expected_failure(lambda: s.migrate(db))
+    require(s.sql("SELECT max(version) FROM brickvault.schema_version", db) == "43"
+            and s.sql("SELECT to_regclass('brickvault.opening_fulfillment_sources') IS NULL", db) == "t"
+            and s.sql("""SELECT to_regprocedure(
+                'brickvault.fulfillment_basis_slice(uuid,uuid,uuid,int4multirange,integer)') IS NULL""", db) == "t"
+            and s.sql(trigger_definition, db) == original_trigger
+            and s.sql(inspect, db) == expected, "Interrupted fulfillment basis upgrade changed the prior database.")
+    s.sql("DROP TABLE brickvault.opening_fulfillment_basis", db, "bv_migrator")
+    s.migrate(db)
+    require(s.sql(trigger_definition, db) != original_trigger, "Fulfillment cost trigger was not upgraded.")
+    basis_access = """
+        WITH apps AS (SELECT unnest(ARRAY['bv_api','bv_worker']::name[]) AS app)
+        SELECT count(*) FROM apps
+        CROSS JOIN unnest(ARRAY['brickvault.opening_fulfillment_sources',
+                                'brickvault.opening_fulfillment_basis']) AS ledger(relation)
+        WHERE has_table_privilege(app, relation, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
+           OR has_any_column_privilege(app, relation, 'SELECT,INSERT,UPDATE,REFERENCES')
+        UNION ALL
+        SELECT count(*) FROM apps
+        CROSS JOIN unnest(ARRAY['brickvault.fulfillment_cost_slots()',
+                                'brickvault.fulfillment_basis_slice(uuid,uuid,uuid,int4multirange,integer)']) AS f(fn)
+        WHERE has_function_privilege(app, fn, 'EXECUTE')
+    """
+    require(s.sql(basis_access, db).splitlines() == ["0", "0"], "Migration exposed fulfillment basis objects.")
+    s.sql("""
+        GRANT SELECT ON brickvault.opening_fulfillment_sources, brickvault.opening_fulfillment_basis
+            TO PUBLIC, bv_api, bv_worker;
+        GRANT EXECUTE ON FUNCTION brickvault.fulfillment_cost_slots(),
+            brickvault.fulfillment_basis_slice(uuid,uuid,uuid,int4multirange,integer) TO PUBLIC, bv_api, bv_worker
+    """, db, "bv_migrator")
+    require(s.sql(basis_access, db).splitlines() == ["4", "4"], "Fulfillment basis grant fixture is incomplete.")
+    s.grants(db)
+    require(s.sql(basis_access, db).splitlines() == ["0", "0"], "Restored fulfillment basis access is too broad.")
     require(
         s.sql(inspect, db, "bv_api") == expected,
         "Retried upgrade lost the original record.",
