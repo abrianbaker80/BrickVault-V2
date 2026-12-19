@@ -18,6 +18,7 @@ on:
       - 'src/BrickVault.Api/Migrations/050_opening_dispatch.sql'
       - 'src/BrickVault.Api/Migrations/051_opening_order_financials.sql'
       - 'src/BrickVault.Api/Migrations/052_opening_financial_inventory.sql'
+      - 'src/BrickVault.Api/Migrations/053_opening_queue_scope.sql'
 permissions:
   contents: read
 jobs:

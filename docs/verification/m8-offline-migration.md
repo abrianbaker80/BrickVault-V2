@@ -419,6 +419,16 @@ The [volume exercise](../../scripts/migration/verify_volume.py) runs inside `ver
 
 Use the recorded timings to compare the same fictional workload. Translation and comparison exclude database setup. The database timings include application, replay and checks. The exercise measures offline ledger work only. It cannot establish the duration of a production freeze or qualify a live cutover.
 
+### Check opening orders at volume
+
+After building the release, run `python -B scripts/migration/verify_opening_queue_volume.py` for the [larger order check](../../scripts/migration/verify_opening_queue_volume.py). Use the same 2,000 admitted positions and 60 paid orders as the valuation exercise. Ship the first parcel with tracking and keep the simulator publisher disabled. Check 118 customer reservations still on hand, one order awaiting dispatch and 59 still requiring picks.
+
+[Schema 53](../../src/BrickVault.Api/Migrations/053_opening_queue_scope.sql) expands the reviewed positions once per reference to the roster. It matches the existing claims to their positions before reading order history. Every new request still checks the latest payment, listing, observations and custody. A missing order or changed evidence must continue to block the pick.
+
+Compare both views against the original schema 46 queries in one read-only snapshot. Check both directions, including duplicate rows. Compare queue, custody and shipping reads on the installed API. Record elapsed times as measurements of the fictional workload. Repeat the mismatch, cancellation and prior-attempt checks in the [pick exercise](#pick-and-inspect-opening-stock).
+
+For the [full handoff exercise](../../scripts/migration/verify_opening_shipment_batch.py), run `python -B scripts/migration/verify_opening_shipment_batch.py`. Check the results after 10, 30 and 60 carrier handoffs. Restart after 30, then replay the last handoff and verify that the receipt is unchanged. Each check matches every lot and remaining reservation against the bin CSV and compares order results with the financial CSV. The 40 previous deductions stay in history. After the last two-piece shipment, expect 31,800 pieces worth $31.800 at the declared rate, no remaining customer reservations and $0.120 in newly shipped item cost. The 180 dispatch steps stay pending. The publisher must remain disabled.
+
 ### Resume a batch of paid orders
 
 After building the foundation, run the [batch exercise](../../scripts/migration/verify_batch.py) with assertions enabled.
@@ -486,7 +496,7 @@ Reject an altered archive, a changed starting balance, the source cluster or an 
 | A buyer ordered one set while V2 was offline. The V2 ledger remained unchanged. | Catch up the missing order in the target. Keep 14 on hand, one reserved and 13 sellable. |
 | V2 reserved two sets after an amendment, shipped the parcel and lost the status reply. A new buyer ordered another set after V2 stopped. | Preserve V2 as soon as the first reservation exists. Keep the uncertain send blocked until confirmed. Reject stale filed status. Preserve the original two-unit shipment and reserve the new buyer's unit in the same bin. Keep 12 on hand, one reserved and 11 sellable. |
 
-The [boundary check](../../scripts/migration/effect_boundary.py) compares schema 52 recovery tables in read-only transactions. Both captures must have zero opening stock admissions, movement events and handoffs. An unchanged admission or a fully reversed pick or pack still requires preservation. Only sessions and worker health are transient. An unexpected table, incomplete evidence, a different database lineage, changed rows, possible sends or outstanding work rules out the clean path. Even a new recorded read conservatively selects preservation. Matching samples cannot exclude intervening activity or physical work outside the ledger.
+The [boundary check](../../scripts/migration/effect_boundary.py) compares schema 53 recovery tables in read-only transactions. Both captures must have zero opening stock admissions, movement events and handoffs. An unchanged admission or a fully reversed pick or pack still requires preservation. Only sessions and worker health are transient. An unexpected table, incomplete evidence, a different database lineage, changed rows, possible sends or outstanding work rules out the clean path. Even a new recorded read conservatively selects preservation. Matching samples cannot exclude intervening activity or physical work outside the ledger.
 
 The shipment case covers only the recorded scans, order revisions, demand and fulfillment of this one parcel. Stop if another business stream changes, a required count differs or a send is unresolved. Check each custody command against its receipt and recheck the frozen database against the evidence collected before stopping. Keep the full V2 ledger intact even after a successful comparison.
 

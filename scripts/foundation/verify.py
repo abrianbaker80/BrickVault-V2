@@ -874,7 +874,7 @@ def migration_test(s):
     require(s.sql("""SELECT max(version),to_regclass('brickvault.financial_opening_inventory') IS NULL
                      FROM brickvault.schema_version""", db) == "51|t", "Interrupted valuation left partial views.")
     s.sql("DROP TABLE brickvault.financial_opening_controls", db, "bv_migrator")
-    s.migrate(db)
+    s.migrate(db, to=52)
     valuation_access = """
         SELECT count(*) FILTER (WHERE has_table_privilege('bv_api',v,'SELECT')),
                count(*) FILTER (WHERE has_table_privilege('bv_worker',v,'SELECT,INSERT,UPDATE,DELETE')
@@ -887,6 +887,23 @@ def migration_test(s):
     require(s.sql(valuation_access, db) == "2|2", "Opening valuation grant fixture is incomplete.")
     s.grants(db)
     require(s.sql(valuation_access, db) == "2|0", "Opening valuation must be API read-only.")
+
+    # An incompatible output name interrupts the second view replacement.
+    # The first replacement must roll back, including its original access.
+    scope = "SELECT pg_get_viewdef('brickvault.opening_stock_scopes'::regclass)"
+    old_scope = s.sql(scope, db)
+    s.sql("ALTER VIEW brickvault.opening_pick_sources RENAME COLUMN ready TO conflicting_name", db, "bv_migrator")
+    expected_failure(lambda: s.migrate(db))
+    require(s.sql("SELECT max(version) FROM brickvault.schema_version", db) == "52" and
+            s.sql(scope, db) == old_scope, "Interrupted queue upgrade changed the opening scope.")
+    s.sql("ALTER VIEW brickvault.opening_pick_sources RENAME COLUMN conflicting_name TO ready", db, "bv_migrator")
+    s.migrate(db)
+    require(s.sql(scope, db) != old_scope, "Opening scope was not upgraded.")
+    require(s.sql("""SELECT bool_and(has_table_privilege('bv_api',v,'SELECT') AND
+                      NOT has_table_privilege('bv_api',v,'INSERT,UPDATE,DELETE') AND
+                      NOT has_table_privilege('bv_worker',v,'SELECT,INSERT,UPDATE,DELETE'))
+                     FROM unnest(ARRAY['brickvault.opening_stock_scopes','brickvault.opening_pick_sources']) v""",
+                  db) == "t", "Opening queue replacement changed view access.")
     require(
         s.sql(inspect, db, "bv_api") == expected,
         "Retried upgrade lost the original record.",
