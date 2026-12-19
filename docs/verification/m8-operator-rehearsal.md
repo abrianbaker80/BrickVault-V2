@@ -15,17 +15,23 @@ if ($LASTEXITCODE -ne 0) { throw 'Could not create the first example' }
 foreach ($case in 'shipped', 'wrong-bin') {
     $later = Join-Path $folder.FullName "$case.json"
     $report = Join-Path $folder.FullName "$case.report.json"
+    $comparison = Join-Path $folder.FullName "$case.comparison.json"
     python -B $tool example "--$case" $later
     if ($LASTEXITCODE -ne 0) { throw 'Could not create the later example' }
-    python -B $tool reconcile $first $later $report
+    python -B $tool compare $first $later $comparison
+    $expected = if ($case -eq 'shipped') { 0 } else { 2 }
+    if ($LASTEXITCODE -ne $expected) { throw 'Unexpected movement comparison' }
+    python -B $tool reconcile $first $later $report --comparison $comparison
     if ($LASTEXITCODE -ne 2) { throw 'Expected an offline report requiring review' }
     $record = Get-Content -Raw -LiteralPath $report | ConvertFrom-Json
     $record.changes.placements
+    $record.changes.movement_trace
+    (Get-Content -Raw -LiteralPath $comparison | ConvertFrom-Json).movement_trace.placements
 }
 $folder.FullName
 ```
 
-The [report command](../../scripts/migration/rehearse.py) accepts two original fictional snapshots in time order and a new output path outside Git. Exit 1 rejects the request. Exit 2 means a report was written and review is required. Preserve both inputs and the report together. A new run needs a new destination. The report contains private inventory and purchasing information when produced through the restricted library. Never publish it.
+The [report command](../../scripts/migration/rehearse.py) accepts two original fictional snapshots in time order and a new output path outside Git. Exit 1 rejects the request. Exit 2 means a report was written and review is required. Preserve both inputs, the detailed comparison and the report together. For each [quantity difference](m8-offline-migration.md#trace-a-quantity-difference), record the comparison digest, level, source reference, signed quantity and linked packing evidence in the private decision record. Keep the decision pending until the physical review and owner disposition are recorded. A new run needs a new destination. The report contains private inventory and purchasing information when produced through the restricted library. Never publish it.
 
 | What to check | First capture | Shipped example | Wrong-bin example |
 | --- | --- | --- | --- |

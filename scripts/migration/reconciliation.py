@@ -10,6 +10,7 @@ from delta import compare_snapshots
 from exposure import exposure_report
 from opening import opening_plan, receipt
 from purchases import purchase_report
+from snapshot import encode
 from values import require
 
 
@@ -84,14 +85,30 @@ def _side(data, options, expected, opening_cost=None):
     return result
 
 
-def reconciliation_report(earlier, later, *, earlier_options=None, later_options=None, opening_cost=None):
+def reconciliation_report(earlier, later, *, earlier_options=None, later_options=None, opening_cost=None,
+                          comparison=None):
     """Compare original snapshots under the existing per-capture evidence rules."""
     require(type(earlier) is bytes and type(later) is bytes)
     require(all(o is None or isinstance(o, dict) for o in (earlier_options, later_options)))
     delta = compare_snapshots(earlier, later, earlier_options=earlier_options, later_options=later_options)
     inputs = [sha256(data).hexdigest() for data in (earlier, later)]
     require(delta["inputs"] == inputs)
+    # Regenerate from the original bytes. Never accept a saved comparison as
+    # evidence for the quantities, order references or posting authority.
+    canonical = (encode(delta) + "\n").encode("utf-8")
+    require(comparison is None or (type(comparison) is bytes and comparison == canonical))
+    first = _side(earlier, earlier_options or {}, inputs[0])
+    second = _side(later, later_options or {}, inputs[1], opening_cost)
+    require(delta.get("plans") == [first["plan_sha256"], second["plan_sha256"]])
     changes = {key: delta[key] for key in ("lots", "placements", "streams", "review")}
+    controls = {}
+    for name in ("lots", "placements"):
+        rows, totals = delta["movement_trace"][name], delta[name]
+        require(len(rows) == totals["unresolved_keys"])
+        require(sum(max(0, row["difference"]) for row in rows) == totals["excess"])
+        require(sum(max(0, -row["difference"]) for row in rows) == totals["short"])
+        controls[name] = len(rows)
+    changes["movement_trace"] = dict(**controls, comparison_sha256=sha256(canonical).hexdigest())
     changes["packing_history"] = delta["packing_history"]["controls"]
     changes["figure_custody"] = delta["figure_custody"]["controls"]
     changes["asking_prices"] = delta["asking_prices"]["controls"]
@@ -102,5 +119,4 @@ def reconciliation_report(earlier, later, *, earlier_options=None, later_options
                 outstanding_evidence=["physical_custody", "live_listings_and_orders", "operational_readback",
                                       "workstation_qualification", "writer_exclusion", "rollback",
                                       "exception_decisions", "cutover_authorization"],
-                earlier=_side(earlier, earlier_options or {}, inputs[0]),
-                later=_side(later, later_options or {}, inputs[1], opening_cost), changes=changes)
+                earlier=first, later=second, changes=changes)

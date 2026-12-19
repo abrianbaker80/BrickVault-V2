@@ -22,15 +22,44 @@ def _facts(plan):
     return result
 
 
-def _movement(before, after, deductions):
-    # Positive and negative residuals never cancel across bins or lots.
-    residuals = [after.get(key, {}).get("quantity", 0) - before.get(key, {}).get("quantity", 0)
-                 + deductions[key] for key in before.keys() | after.keys() | deductions.keys()]
-    return dict(before=sum(r["quantity"] for r in before.values()),
-                after=sum(r["quantity"] for r in after.values()),
-                new_packed_units=sum(deductions.values()),
-                excess=sum(n for n in residuals if n > 0), short=sum(-n for n in residuals if n < 0),
-                unresolved_keys=sum(n != 0 for n in residuals))
+def _movement(before, after, deductions, allocations, *, placements, changed, uncertain):
+    """Keep signed residuals separate. Absence is distinct from a recorded zero."""
+    def observation(row):
+        if row is None:
+            return None
+        fields = ("quantity", "lot", "location") if placements else ("quantity",)
+        return {field: row[field] for field in fields}
+
+    rows = []
+    for key in sorted(before.keys() | after.keys() | deductions.keys()):
+        old, new = before.get(key), after.get(key)
+        difference = (new["quantity"] if new else 0) - (old["quantity"] if old else 0) + deductions[key]
+        if difference == 0:
+            continue
+        observed = [r for r in (old, new) if r]
+        lots = {r["lot"] for r in observed} if placements else {key}
+        flags = []
+        if placements and key in changed["inventory_locations"]:
+            flags.append("placement_changed")
+        if placements and any(r["location"] in changed["locations"] for r in observed):
+            flags.append("location_changed")
+        if lots.intersection(changed["inventory_items"]):
+            flags.append("lot_changed")
+        if lots.intersection(uncertain):
+            flags.append("listing_uncertain")
+        evidence = sorted(allocations.get(key, []), key=lambda row: row["allocation"])
+        require(sum(row["quantity"] for row in evidence) == deductions[key])
+        rows.append(dict(source=key, before=observation(old), after=observation(new),
+                         identity_review=flags, new_packed_units=deductions[key],
+                         allocations=evidence, difference=difference))
+    totals = dict(before=sum(r["quantity"] for r in before.values()),
+                  after=sum(r["quantity"] for r in after.values()),
+                  new_packed_units=sum(deductions.values()),
+                  excess=sum(max(0, r["difference"]) for r in rows),
+                  short=sum(max(0, -r["difference"]) for r in rows),
+                  unresolved_keys=len(rows))
+    require(totals["after"] - totals["before"] + totals["new_packed_units"] == totals["excess"] - totals["short"])
+    return totals, rows
 
 
 def _changes(before, after):
@@ -114,15 +143,19 @@ def _listing_bindings(before, after, identify):
         return [dict(lot=key, **_lot_evidence(lots[key])) for key in sorted(keys)]
 
     old, new = groups(before), groups(after)
+    # Only later owners can supply a new packing deduction. For review,
+    # identify affected sources on both sides, including a disappeared key.
+    prior = {key for keys in old.values() if len(keys) > 1 for key in keys}
     uncertain = {key for keys in new.values() if len(keys) > 1 for key in keys}
     changes = []
     for remote in old.keys() & new.keys():
         if old[remote] != new[remote]:
+            prior.update(old[remote])
             uncertain.update(new[remote])
             changes.append(dict(listing=identify(CACHE, int(remote)),
                                 before=observations(before, old[remote]),
                                 after=observations(after, new[remote])))
-    return sorted(changes, key=lambda row: row["listing"]), uncertain
+    return sorted(changes, key=lambda row: row["listing"]), uncertain, prior | uncertain
 
 
 def _rebindings(before, after):
@@ -182,6 +215,7 @@ def _dispute(facts, row):
 def _consumption(before, after, changed, uncertain, issues):
     prior = before["order_item_allocations"]
     by_lot, by_place = Counter(), Counter()
+    lot_evidence, place_evidence = defaultdict(list), defaultdict(list)
     earlier, later = {}, {}
     for key, old in prior.items():
         if old["consumed"] is not None:
@@ -218,7 +252,11 @@ def _consumption(before, after, changed, uncertain, issues):
             continue
         by_lot[place["lot"]] += row["packed"]
         by_place[row["placement"]] += row["packed"]
-    return by_lot, by_place, earlier, later
+        evidence = dict(allocation=key, order=line["order"], line=row["line"],
+                        placement=row["placement"], quantity=row["packed"])
+        lot_evidence[place["lot"]].append(evidence)
+        place_evidence[row["placement"]].append(evidence)
+    return by_lot, by_place, lot_evidence, place_evidence, earlier, later
 
 
 def compare_snapshots(earlier, later, *, earlier_options=None, later_options=None):
@@ -243,7 +281,7 @@ def compare_snapshots(earlier, later, *, earlier_options=None, later_options=Non
     operations = _operation_evidence_changes(before, after, identify)
     for row in operations:
         issues["changed_" + row["stream"]] += 1
-    bindings, uncertain = _listing_bindings(old_lots, new_lots, identify)
+    bindings, uncertain, review_lots = _listing_bindings(old_lots, new_lots, identify)
     if bindings:
         issues["changed_listing_bindings"] = len(bindings)
     evidence = _lot_evidence_changes(old_lots, new_lots, changed["inventory_items"])
@@ -266,7 +304,8 @@ def compare_snapshots(earlier, later, *, earlier_options=None, later_options=Non
             issues[side + "_exceptions"] = len(header["exceptions"])
         if header["fenced_lines"]:
             issues[side + "_fenced_lines"] = header["fenced_lines"]
-    lots, places, prior, current = _consumption(before, after, changed, uncertain, issues)
+    lots, places, lot_evidence, place_evidence, prior, current = _consumption(
+        before, after, changed, uncertain, issues)
     # Classify only after the strict movement calculation. Historical evidence
     # cannot justify a new deduction or change the opening facts.
     packing = packing_history((first, second), (before, after), (prior, current), identify)
@@ -275,8 +314,10 @@ def compare_snapshots(earlier, later, *, earlier_options=None, later_options=Non
     require(all(prior.get(k) == current.get(k) == "unresolved_consumption" for k in corroborated))
     issues.update("earlier_" + reason for key, reason in prior.items() if key not in corroborated)
     issues.update(reason for key, reason in current.items() if key not in corroborated)
-    stock = _movement(old_lots, new_lots, lots)
-    bins = _movement(before["inventory_locations"], after["inventory_locations"], places)
+    stock, lot_rows = _movement(old_lots, new_lots, lots, lot_evidence,
+                                placements=False, changed=changed, uncertain=review_lots)
+    bins, place_rows = _movement(before["inventory_locations"], after["inventory_locations"], places,
+                                 place_evidence, placements=True, changed=changed, uncertain=review_lots)
     for name, totals in (("lots", stock), ("placements", bins)):
         if totals["unresolved_keys"]:
             issues["unexplained_" + name] = totals["unresolved_keys"]
@@ -289,7 +330,8 @@ def compare_snapshots(earlier, later, *, earlier_options=None, later_options=Non
     if figures["controls"]["review_figures"]:
         issues["figure_custody"] = figures["controls"]["review_figures"]
     return dict(mode="net_stock_comparison", publish_allowed=False, promotion_allowed=False,
-                inputs=[h["input_sha256"] for h in headers], streams=streams,
+                inputs=[h["input_sha256"] for h in headers], plans=[h["plan_sha256"] for h in headers],
+                movement_trace=dict(lots=lot_rows, placements=place_rows), streams=streams,
                 lots=stock, placements=bins, lot_evidence_changes=evidence,
                 listing_binding_changes=bindings, operation_evidence_changes=operations,
                 packing_history=packing, figure_custody=figures, asking_prices=asks, review=dict(issues))

@@ -36,6 +36,7 @@ class DeltaTests(TestCase):
         self.assertEqual(result["lot_evidence_changes"], [])
         self.assertEqual(result["listing_binding_changes"], [])
         self.assertEqual(result["lots"], result["placements"])
+        self.assertEqual(result["movement_trace"], dict(lots=[], placements=[]))
         self.assertEqual(result["lots"], dict(before=5, after=4, new_packed_units=1,
                                              excess=0, short=0, unresolved_keys=0))
         self.assertEqual(sum(c["retained"] for c in result["streams"].values()), 22)
@@ -279,6 +280,21 @@ class DeltaTests(TestCase):
             price_source="import", date_added="2026-01-03T09:00:00")])
         self.assertEqual(result["lots"]["new_packed_units"], 1)  # unaffected listing
         self.assertNotIn("Sample-2", encode(group))
+        lots = {row["source"]: row for row in result["movement_trace"]["lots"]}
+        old, new = (lots[identify("inventory_items", key)] for key in (12, 14))
+        self.assertEqual((old["after"], old["difference"]), (None, -1))
+        self.assertEqual((new["before"], new["difference"]), (None, 1))
+        self.assertIn("listing_uncertain", old["identity_review"])
+        self.assertIn("listing_uncertain", new["identity_review"])
+
+        sources["inventory_locations"]["rows"][2]["inventory_location_id"] = 35
+        moved = compare_snapshots(raw(earlier), raw(updated(later, "inventory_locations")))
+        placements = moved["movement_trace"]["placements"]
+        self.assertEqual({row["source"]: row["difference"] for row in placements},
+                         {identify("inventory_locations", 33): -1, identify("inventory_locations", 35): 1})
+        for row in placements:
+            self.assertIn("listing_uncertain", row["identity_review"])
+        self.assertEqual(moved["placements"]["new_packed_units"], 1)
 
     def test_swapped_listings_do_not_imply_cost_or_custody_continuity(self):
         earlier = example()
@@ -311,6 +327,9 @@ class DeltaTests(TestCase):
                 result = compare_snapshots(raw(earlier), raw(later))
                 self.assertEqual(result["placements"]["new_packed_units"], 0)
                 self.assertEqual(result["lots"]["short"], 1)
+                for level in ("lots", "placements"):
+                    row, = result["movement_trace"][level]
+                    self.assertIn("listing_uncertain", row["identity_review"])
                 self.assertEqual(result["review"]["unresolved_consumption"], 1)
                 if left == right:
                     self.assertEqual(result["listing_binding_changes"], [])
@@ -349,6 +368,35 @@ class DeltaTests(TestCase):
         self.assertEqual(result["placements"]["short"], 1)
         self.assertEqual(result["review"]["unexplained_placements"], 2)
         self.assertEqual(result["review"]["later_fenced_lines"], 1)
+
+        identify = identity(example()["installation"])
+        trace = result["movement_trace"]
+        self.assertEqual(trace["lots"], [])
+        rows = trace["placements"]
+        a, b = (identify("inventory_locations", key) for key in (31, 32))
+        self.assertEqual([r["source"] for r in rows], sorted((a, b)))
+        by_key = {r["source"]: r for r in rows}
+        lot = identify("inventory_items", 11)
+        for key, location, start, packed, delta in ((a, 21, 2, 0, -1), (b, 22, 1, 1, 1)):
+            row = by_key[key]
+            self.assertEqual(row["before"], dict(lot=lot, location=identify("locations", location), quantity=start))
+            self.assertEqual(row["after"], dict(row["before"], quantity=1))
+            self.assertEqual((row["new_packed_units"], row["difference"], row["identity_review"]), (packed, delta, []))
+        self.assertEqual(by_key[a]["allocations"], [])
+        self.assertEqual(by_key[b]["allocations"], [dict(allocation=identify("order_item_allocations", 73),
+                         order=identify("orders", 17), line=identify("order_items", 63), placement=b, quantity=1)])
+        self.assertNotIn("A-01", encode(trace))
+        self.assertEqual(trace, compare_snapshots(raw(example()), raw(delta_example(wrong_bin=True)))["movement_trace"])
+
+    def test_changed_bin_identity_cannot_explain_a_deduction(self):
+        first, second = example(), delta_example()
+        second["sources"]["locations"]["rows"][1]["location_code"] = "RENAMED"
+        report = compare_snapshots(raw(first), raw(updated(second, "locations")))
+        self.assertEqual(report["review"]["rebound_locations"], 1)
+        place, = report["movement_trace"]["placements"]
+        self.assertEqual(place["identity_review"], ["location_changed"])
+        self.assertEqual((place["difference"], place["allocations"]), (-1, []))
+        self.assertNotIn("RENAMED", encode(report))
 
     def test_transition_to_shipped_never_debits_a_prior_pack_twice(self):
         earlier = delta_example()

@@ -52,6 +52,7 @@ def main(argv=None):
     cases.add_argument("--packing-later", action="store_true", help="later capture of historical packing")
     compare = commands.add_parser("compare", help="reconcile two fictional snapshots by lot and placement")
     reconcile = commands.add_parser("reconcile", help="prepare an offline operator report from two fictional snapshots")
+    reconcile.add_argument("--comparison", type=Path, help="require an exact saved compare report from the same inputs")
     for pair in (compare, reconcile):
         pair.add_argument("earlier", type=Path)
         pair.add_argument("later", type=Path)
@@ -107,6 +108,10 @@ def main(argv=None):
             earlier, later = external(args.earlier), external(args.later)
             require(earlier.is_file() and later.is_file())
             report = reconciliation_report if args.command == "reconcile" else compare_snapshots
+            if args.command == "reconcile" and args.comparison is not None:
+                saved = external(args.comparison)
+                require(saved.is_file())
+                cost_options["comparison"] = saved.read_bytes()
             result = report(earlier.read_bytes(), later.read_bytes(), **cost_options)
         else:
             source = external(args.source)

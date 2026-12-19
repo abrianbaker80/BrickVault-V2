@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 
 import rehearse
-from snapshot import decode
+from snapshot import decode, encode
 
 
 class ReconcileCommandTests(TestCase):
@@ -24,15 +24,50 @@ class ReconcileCommandTests(TestCase):
                 self.assertEqual(rehearse.main(args), 2)
                 saved = destination.read_bytes()
                 report = decode(saved)
-                for flag in ("opening_allowed", "promotion_allowed", "publish_allowed"):
+                for flag in ("opening_allowed", "promotion_allowed", "publish_allowed", "posting_allowed", "replay_allowed"):
                     self.assertIs(report[flag], False)
                 self.assertTrue(report["review"])
+                comparison, linked = Path(later + ".comparison"), Path(later + ".linked")
+                expected = 0 if option == "--shipped" else 2
+                self.assertEqual(rehearse.main(["compare", first, later, str(comparison)]), expected)
+                private = comparison.read_bytes()
+                self.assertEqual(rehearse.main(["reconcile", first, later, str(linked),
+                                                "--comparison", str(comparison)]), 2)
+                self.assertEqual(linked.read_bytes(), saved)
+                self.assertEqual(comparison.read_bytes(), private)
+                self.assertEqual(report["changes"]["movement_trace"],
+                                 dict(lots=0, placements=expected, comparison_sha256=sha256(private).hexdigest()))
                 for source in (first, later):
                     self.assertIn(sha256(Path(source).read_bytes()).hexdigest().encode(), saved)
                 self.assertEqual(rehearse.main(args), 1)
                 self.assertEqual(destination.read_bytes(), saved)
                 self.assertNotIn(directory, output.getvalue())
                 self.assertNotIn("Fiction-1", output.getvalue())
+
+    def test_rejected_comparisons_leave_no_report_or_private_diagnostics(self):
+        with TemporaryDirectory() as directory, redirect_stdout(StringIO()) as output, redirect_stderr(StringIO()) as errors:
+            first, later, other, target = (str(Path(directory) / name) for name in ("first", "later", "other", "report"))
+            saved, different = Path(directory) / "comparison", Path(directory) / "different"
+            self.assertEqual(rehearse.main(["example", first]), 0)
+            self.assertEqual(rehearse.main(["example", "--wrong-bin", later]), 0)
+            self.assertEqual(rehearse.main(["example", "--shipped", other]), 0)
+            self.assertEqual(rehearse.main(["compare", first, later, str(saved)]), 2)
+            self.assertEqual(rehearse.main(["compare", first, other, str(different)]), 0)
+            data = saved.read_bytes()
+            forged = decode(data)
+            forged["plans"][1] = "0" * 64
+            for label, candidate in (("missing", None), ("other-pair", different.read_bytes()),
+                                     ("truncated", data[:-1]), ("tampered", data + b"private-marker"),
+                                     ("wrong-plan", (encode(forged) + "\n").encode())):
+                with self.subTest(label=label):
+                    path = Path(directory) / label
+                    if candidate is not None:
+                        path.write_bytes(candidate)
+                    self.assertEqual(rehearse.main(["reconcile", first, later, target, "--comparison", str(path)]), 1)
+                    self.assertFalse(Path(target).exists())
+            console = output.getvalue() + errors.getvalue()
+            for value in (directory, "private-marker", "Fiction-1", forged["inputs"][0]):
+                self.assertNotIn(value, console)
 
     def test_argument_errors_cannot_signal_a_saved_report_or_repeat_private_paths(self):
         with TemporaryDirectory() as directory, redirect_stdout(StringIO()) as output, redirect_stderr(StringIO()) as errors:

@@ -8,7 +8,7 @@ from delta import compare_snapshots
 from examples import example, uid
 from ledger import _apply
 from opening import opening_plan, receipt
-from snapshot import FIELDS, digest, encode
+from snapshot import FIELDS, digest, encode, identity
 from values import require
 from verify_postgres import expect_rejection
 from volume_controls import verify_volume_rows
@@ -64,6 +64,20 @@ def _cost(plan):
     return sum(Decimal(row["extended_cost"]) for row in plan["positions"] if row["extended_cost"] is not None)
 
 
+def verify_shift(delta, installation):
+    identify = identity(installation)
+    for scope, stream in (("lots", "inventory_items"), ("placements", "inventory_locations")):
+        rows = delta["movement_trace"][scope]
+        require(len(rows) == 2 and {r["source"]: r["difference"] for r in rows} == {
+            identify(stream, 1401): -1, identify(stream, 1601): 1})
+        for row in rows:
+            require(not row["allocations"] and not row["identity_review"] and row["before"]["quantity"] == 16)
+            if scope == "placements":
+                require(row["before"]["location"] == row["after"]["location"] == identify("locations", 1))
+                key = 1401 if row["difference"] == -1 else 1601
+                require(row["before"]["lot"] == row["after"]["lot"] == identify("inventory_items", key))
+
+
 def verify_volume(lab, reject_write):
     earlier, later = (encode(fixture(later=side)).encode() for side in (False, True))
     start = monotonic()
@@ -102,6 +116,7 @@ def verify_volume(lab, reject_write):
     disputed = compare_snapshots(earlier, shifted)
     require(disputed["lots"] == disputed["placements"] == dict(delta["lots"], excess=1, short=1, unresolved_keys=2))
     require(disputed["review"] == dict(unexplained_lots=2, unexplained_placements=2))
+    verify_shift(disputed, first["runs"][0]["installation"])
     altered = opening_plan(shifted)
     require(receipt(altered)["controls"] == summary["controls"] and _cost(altered) == _cost(final))
     db = "bv_m2_opening_volume_disputed"
