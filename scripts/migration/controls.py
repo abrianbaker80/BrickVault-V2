@@ -126,6 +126,30 @@ def _check_rows(tables, stock, custody, crosswalk, identify):
                 same(row["substitution"], raw["is_substitution"])
                 same(row["consumed"], raw["consumed_at"])
                 same(row["released"], raw["released_at"])
+    # Totals cannot detect an exchange of same-number bags or equal shortages.
+    held = Counter(identify("pending_minifigures", raw["pending_id"]) for raw in tables["pending_minifigures"]
+                   if raw["status"] == "awaiting_parts")
+    require(held == Counter(e["source"] for e in custody["exceptions"]
+                            if e["reason"] == "verify_awaiting_parts_custody"))
+    for row, raw in pairs(custody["figures"], "pending_minifigures"):
+        link(row["source"], "pending_minifigures", raw["pending_id"])
+        link(row["intake"], "inventory_mutation_requests", raw["intake_request_id"])
+        same(row["unit"], raw["unit_index"])
+        same(row["number"], raw["minifig_no"])
+        same(row["condition"], raw["condition"])
+        same(row["disposition"], {"awaiting_parts": "held_for_repair",
+                                  "completed": "completion_history"}[raw["status"]])
+        link(row["completion"], "inventory_mutation_requests", raw["completion_request_id"])
+        link(row["lot"], "inventory_items", raw["inventory_id"])
+        link(row["original"], "inventory_items", raw["original_inventory_id"])
+        same(row["completed_at"], raw["completed_at"])
+    for row, raw in pairs(custody["shortages"], "order_item_shortages"):
+        link(row["source"], "order_item_shortages", raw["shortage_id"])
+        link(row["order"], "orders", raw["order_id"])
+        link(row["line"], "order_items", raw["order_item_id"])
+        same(row["required"], raw["required_qty"])
+        same(row["packed"], raw["packed_qty"])
+        same(row["short"], raw["shortage_qty"])
 
 
 def check_controls(tables, stock, custody, effects, catalog, crosswalk, pricing, prior_work, identify):

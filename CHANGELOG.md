@@ -2,6 +2,8 @@
 
 ## M8 migration rehearsals
 
+- [Awaiting Parts](docs/verification/m8-offline-migration.md#compare-awaiting-parts) tracks each bag and its receipts across snapshots. A repair and a new arrival now show up separately even when the hold count stays the same. New SQL captures reject malformed receipt payloads as evidence.
+
 - [Historical packing review](docs/verification/m8-offline-migration.md#review-historical-packing) identifies corroborated minifigure color differences in unchanged shipments. It keeps missing listing links under review and counts a recorded deletion once when one order line was packed from multiple bins.
 
 - The [deletion review](docs/verification/m8-offline-migration.md#trace-deletion-requests) now shows unchanged historical requests, missing dispatches and conflicting listing identities. A later lot that shares an old local number cannot supply a missing send record.

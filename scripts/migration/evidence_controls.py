@@ -142,10 +142,27 @@ def _check_acknowledgements(tables, projected, identify):
     require(not rows)
 
 
+def _check_receipts(receipts, projected, identify):
+    name = "inventory_mutation_requests"
+    rows = {r["source"]: r for r in projected["rows"] if r["stream"] == name}
+    incomplete = Counter()
+    for raw in receipts:
+        source = identify(name, raw["request_id"])
+        expected = dict(source=source, stream=name, disposition="historical", reason="local_mutation_receipt")
+        if not (raw["has_request_payload"] is True and raw["has_response_payload"] is True):
+            expected.update(disposition="fenced", reason="incomplete_mutation_receipt")
+            incomplete[source] += 1
+        require(source in rows)
+        _same(rows[source], expected)
+    require(incomplete == Counter(e["source"] for e in projected["exceptions"]
+                                  if e["reason"] == "incomplete_mutation_receipt"))
+
+
 def check_journals(tables, projected, identify):
     """Verify the dispatch queue and pending client commands against the original evidence."""
     _check_queue(tables["sync_queue"], projected, identify)
     _check_acknowledgements(tables, projected, identify)
+    _check_receipts(tables["inventory_mutation_requests"], projected, identify)
     servers = {
         "client_inventory": ("inventory_mutation_requests", "request_id"),
         "client_workbench": ("inventory_workbench_operations", "operation_id"),

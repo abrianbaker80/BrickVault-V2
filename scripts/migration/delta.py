@@ -6,6 +6,7 @@ from decimal import Decimal
 
 from deletion_trace import attach_deletion_evidence
 from effects import ACKS, QUEUE, STEPS
+from figure_custody import figure_custody
 from history import CACHE
 from opening import opening_plan
 from packing_history import packing_history
@@ -278,8 +279,12 @@ def compare_snapshots(earlier, later, *, earlier_options=None, later_options=Non
     for name, totals in (("lots", stock), ("placements", bins)):
         if totals["unresolved_keys"]:
             issues["unexplained_" + name] = totals["unresolved_keys"]
+    figures = figure_custody((earlier, later), (before, after), identify,
+                             datetime.fromisoformat(left["captured_at"]), changed["inventory_items"])
+    if figures["controls"]["review_figures"]:
+        issues["figure_custody"] = figures["controls"]["review_figures"]
     return dict(mode="net_stock_comparison", publish_allowed=False, promotion_allowed=False,
                 inputs=[h["input_sha256"] for h in headers], streams=streams,
                 lots=stock, placements=bins, lot_evidence_changes=evidence,
                 listing_binding_changes=bindings, operation_evidence_changes=operations,
-                packing_history=packing, review=dict(issues))
+                packing_history=packing, figure_custody=figures, review=dict(issues))

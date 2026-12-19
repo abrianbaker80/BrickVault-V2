@@ -38,7 +38,16 @@ def _source(rows):
     return result
 
 
-def _type(rows, field):
+def _type(name, rows, field):
+    # The base example contains only a held figure. Its nullable completion
+    # columns still have types, and completed_at is an instant, not a flag.
+    if name == "pending_minifigures":
+        if field in ("inventory_id", "original_inventory_id"):
+            return "bigint"
+        if field == "completed_at":
+            return "timestamptz"
+    if name == "order_item_shortages" and field in ("shortage_id", "order_id", "order_item_id"):
+        return "bigint"
     if field.endswith('_qty') or field.startswith('quantity'):
         return 'bigint'
     if field in DECIMALS:
@@ -193,7 +202,7 @@ def restored_example(sql):
         source["checksum"] = digest(source["rows"])
     for name, rows in history_and_pending().items():
         fixture["sources"][name].update(rows=rows, count=len(rows), checksum=digest(rows))
-    checksum = "4f52ad88ff0d2c1d0f60b62455daabcfc6ab2ec05bee148465319406f5ebeade"
+    checksum = "7f5fff492af1733b0ceb2836f8edbb0b95b4770349f3a71104cd456b9621e873"
     reviewed = {"setup.sql": [checksum]}
     db = "brickvault_restore_example"
     sql(f"CREATE DATABASE {db}; CREATE ROLE exercise_reader;")
@@ -216,7 +225,7 @@ def restored_example(sql):
         else:
             keys = dict.fromkeys(EVIDENCE.get(k, k) for k in FIELDS.get(name, spec.key)
                                  if k not in ("attempt_operation", "attempt_inventory_id"))
-        columns = ", ".join(f"{field} {_type(typed, field)}" for field in keys)
+        columns = ", ".join(f"{field} {_type(name, typed, field)}" for field in keys)
         statements.append(f"CREATE TABLE {name} ({columns}, PRIMARY KEY ({', '.join(spec.key)}));")
         if typed:
             # Only code-owned examples are used to construct this fixture.
@@ -263,6 +272,8 @@ def _verify_result_shapes(read):
     # Test the projection against PostgreSQL JSON semantics, including SQL
     # NULL and a JSON string containing the word true.
     for name, field in (("sync_queue", "has_remote_result"), ("order_fulfillment_steps", "has_remote_result"),
+                        ("inventory_mutation_requests", "has_request_payload"),
+                        ("inventory_mutation_requests", "has_response_payload"),
                         ("inventory_sync_acknowledgements", "has_local_snapshot"),
                         ("inventory_sync_acknowledgements", "has_remote_snapshot")):
         flags = read(f"""

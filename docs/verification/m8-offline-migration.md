@@ -117,6 +117,24 @@ Importer `m8-offline-3` retains valid endpoints and counters even on a malformed
 
 Run `python -B -m unittest discover -s scripts/migration -p test_delta.py` and the SQL and ledger checks below. The fictional reload changes a completed update into a deletion under the same queue key. Verify the review even though there is no net stock change and both records carry completion evidence. The ledger check reads back the action, targets, counter, result and acknowledgement flags.
 
+### Compare Awaiting Parts
+
+```powershell
+$bags = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString())
+python -B scripts/migration/rehearse.py example --figures "$bags.first.json"
+python -B scripts/migration/rehearse.py example --figures-later "$bags.second.json"
+python -B scripts/migration/rehearse.py compare "$bags.first.json" "$bags.second.json" "$bags.delta.json"
+python -B scripts/migration/rehearse.py reconcile "$bags.first.json" "$bags.second.json" "$bags.report.json"
+```
+
+Both reports exit 2 for review. The fictional intake starts with two bags of the same used figure. Unit 1 stays on hold. Unit 2 has a completion receipt and a destination lot in the later capture. Another intake adds a new bag. The count stays at two held bags, but three individual records require review. The extra stock unit and its placement remain unexplained until checked independently. A matching lot cannot release a bag or justify a posting.
+
+Read `figure_custody.rows` in the comparison and `changes.figure_custody` in the operator report. The [comparison](../../scripts/migration/figure_custody.py) follows the pending record across captures. Check the intake and unit index together. Several siblings can share one intake receipt. An intake unit or a completion receipt associated with multiple records needs investigation, even if the association moved between captures. Each record counts once in `review_figures` and may have several reasons. Inspect changed fields even when a hold persists.
+
+Check the exact catalog number and condition, both receipt payload flags, completion time and original and current destination references. A missing lot creation date or one that postdates completion even at UTC+14 needs review. Keep a deleted link unlinked. A reused lot number, a similar listing or a historical response cannot prove present custody. The [database exercise](../../scripts/migration/verify_figures.py) reads back the individual references after retrying both isolated openings. It also checks the order, line and quantities of an unresolved shortage. It grants no right to replay a request, release a hold or sell stock.
+
+New SQL captures require a nonempty JSON object for each mutation request and response. A scalar, array or empty object leaves the receipt under review. Older archived flags retain the meaning of the reader that produced them. Rechecking a flag cannot validate the original payload.
+
 ### Review historical packing
 
 Use the paired comparison to distinguish a legacy minifigure color convention from a missing or changed listing. Both fictional captures follow the same shipment. Choose a new temporary prefix outside Git.

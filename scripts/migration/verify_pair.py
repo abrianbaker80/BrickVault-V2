@@ -13,6 +13,7 @@ from listing_costs import listing_cost_report
 from opening import opening_plan
 from snapshot import decode, digest, encode, identity
 from values import require
+from verify_figures import prepare_figures, verify_figures
 from verify_postgres import disposable, expect_rejection
 from verify_projection import EXPECTED_JOURNALS, observer, restored_example
 
@@ -42,12 +43,18 @@ def _captures():
                     "WHERE queue_id=10 RETURNING 10;"
                     ).split() == [b"11", b"14", b"33", b"10"])
         captures = []
-        for index, db in enumerate(("earlier", "later", "reloaded")):
-            when = ("2026-01-02T10:00:00Z", "2026-01-03T10:00:00Z", "2026-01-04T10:00:00Z")[index]
-            counts = base["row_counts"] | {"public.inventory_mutation_requests": int(index != 0)}
+        counts = base["row_counts"]
+        bags, repair = prepare_figures(sql, template, counts)
+        for db, when, expected_counts in (
+            ("earlier", "2026-01-02T10:00:00Z", counts | {"public.inventory_mutation_requests": 0}),
+            ("later", "2026-01-03T10:00:00Z", counts),
+            ("reloaded", "2026-01-04T10:00:00Z", counts),
+            ("bags", "2026-01-05T12:00:00Z", bags),
+            ("repair", "2026-01-06T12:00:00Z", repair),
+        ):
             # These are fixture identifiers, not verified archive files.
             manifest = dict(base, backup_id=db, sha256=digest(["fictional database", db]),
-                            row_counts=counts, snapshot_started_at=when)
+                            row_counts=expected_counts, snapshot_started_at=when)
             header = dict(installation=installation, snapshot=identity(installation)("snapshot", db),
                           captured_at=when, database_sha256=manifest["sha256"],
                           archive_sha256=digest(["fictional archive", db]))
@@ -79,7 +86,11 @@ def _compare(earlier, later):
     })
     require(report["streams"]["client_workbench"]["retained"] == 1)
     require(set(report["review"]) == {"earlier_exceptions", "later_exceptions",
-                                      "earlier_fenced_lines", "later_fenced_lines"})
+                                      "earlier_fenced_lines", "later_fenced_lines", "figure_custody"})
+    require(report["review"]["figure_custody"] == 1)
+    figures = report["figure_custody"]["controls"]
+    require(figures["transitions"] == {"unchanged_hold": 1})
+    require(figures["changed_fields"]["intake_receipt"] == 1)
 
 
 def _check_reload(later, reloaded):
@@ -230,7 +241,8 @@ def _check_persisted(lab, db, index, options):
 
 
 def verify_pair(lab, reject_write):
-    earlier, later, reloaded = _captures()
+    earlier, later, reloaded, bags, repair = _captures()
+    verify_figures(lab, bags, repair)
     _compare(earlier, later)
     _check_reload(later, reloaded)
     pair = (earlier, later)

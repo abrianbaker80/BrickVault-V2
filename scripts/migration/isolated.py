@@ -42,7 +42,8 @@ def _column(name, field):
         column = EVIDENCE[field]
         # A scalar false, JSON string or array cannot support a recorded
         # completion. V1 also used the literal true for inventory deletions.
-        if field in ("has_remote_result", "has_local_snapshot", "has_remote_snapshot"):
+        if field in ("has_remote_result", "has_local_snapshot", "has_remote_snapshot",
+                     "has_request_payload", "has_response_payload"):
             valid = f"jsonb_typeof({column}) = 'object' AND {column} <> '{{}}'::jsonb"
             if name == "sync_queue" and field == "has_remote_result":
                 valid += " OR (operation = 'DELETE' AND remote_result = 'true'::jsonb)"

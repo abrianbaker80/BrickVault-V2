@@ -89,6 +89,7 @@ def reconciliation_report(earlier, later, *, earlier_options=None, later_options
     require(delta["inputs"] == inputs)
     changes = {key: delta[key] for key in ("lots", "placements", "streams", "review")}
     changes["packing_history"] = delta["packing_history"]["controls"]
+    changes["figure_custody"] = delta["figure_custody"]["controls"]
     for key in ("lot_evidence_changes", "listing_binding_changes", "operation_evidence_changes"):
         changes[key] = len(delta[key])
     return dict(mode="offline_reconciliation", review=True, opening_allowed=False, posting_allowed=False, replay_allowed=False,
