@@ -216,7 +216,23 @@ def verify(lab):
                           (SELECT count(*) FROM brickvault.sim_customer_demand_allocations),
                           (SELECT count(*) FROM brickvault.jobs JOIN brickvault.opening_pick_events USING(command_id))
                 """) == "0|0|0|0|0|0|0")
-    for statement in ("DELETE FROM brickvault.opening_pick_events", "TRUNCATE brickvault.opening_pick_events",
+    # Shipping documents and postage now reference the pick journal. PostgreSQL
+    # rejects a standalone TRUNCATE before invoking the immutable-history trigger.
+    require(sql("""
+        DO $check$
+        BEGIN
+            TRUNCATE brickvault.opening_pick_events;
+            RAISE EXCEPTION 'Expected a dependent shipping table to prevent truncation';
+        EXCEPTION WHEN feature_not_supported THEN
+            NULL;
+        END $check$;
+        SELECT count(*) FROM pg_constraint
+        WHERE contype='f' AND confrelid='brickvault.opening_pick_events'::regclass
+          AND conrelid IN ('brickvault.fulfillment_shipping_documents'::regclass,
+                           'brickvault.fulfillment_postage'::regclass)
+    """) == "2")
+    # Including the dependants reaches the trigger. Require its exact rejection.
+    for statement in ("DELETE FROM brickvault.opening_pick_events", "TRUNCATE brickvault.opening_pick_events CASCADE",
                       "UPDATE brickvault.opening_pick_events SET quantity=1"):
         rejects(sql, statement, "immutable_opening_pick")
     after = capture(lab)
