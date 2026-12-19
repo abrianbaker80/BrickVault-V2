@@ -113,10 +113,17 @@ def _apply(lab, database, plan):
     return _readback(lab, database, plan)
 
 
-def rehearse_ledger(data, **options):
+def rehearse_ledger(data, *, opening_cost=None, **options):
     first = opening_plan(data, **options)
     second = opening_plan(data, **options)
     require(first == second)
+    declared = {}
+    if opening_cost is not None:
+        from opening_costs import cost_report, cost_summary
+        from opening_cost_sql import verify_cost_positions
+        projection = cost_report(first, opening_cost)
+        require(projection == cost_report(second, opening_cost))
+        declared["opening_cost"] = cost_summary(projection)
     with rehearsal_cluster() as lab:
         result = _apply(lab, lab.database, first)
         require(result == _apply(lab, lab.database, first))
@@ -125,4 +132,7 @@ def rehearse_ledger(data, **options):
         lab.migrate(other)
         lab.grants(other)
         require(result == _apply(lab, other, second))
-    return dict(result, independent_databases=2, verified_retry=True)
+        if opening_cost is not None:
+            for database in (lab.database, other):
+                verify_cost_positions(lab, database, projection, opening_cost)
+    return dict(result, **declared, independent_databases=2, verified_retry=True)

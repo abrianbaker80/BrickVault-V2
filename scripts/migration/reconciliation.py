@@ -33,7 +33,7 @@ def _effects(plan, manifest):
     return result
 
 
-def _opening(data, options, expected):
+def _opening(data, options, expected, opening_cost=None):
     plan = opening_plan(data, **options)
     header, = plan["runs"]
     evidence = header["evidence"]
@@ -49,7 +49,11 @@ def _opening(data, options, expected):
             unresolved[state[row["lot"]]] += row["quantity"]
     stock = dict(summary["controls"], unlocated_units=unresolved["unlocated"],
                  overplaced_lot_units=unresolved["overplaced"])
-    return dict(input_sha256=expected, plan_sha256=summary["plan_sha256"],
+    declared = {}
+    if opening_cost is not None:
+        from opening_costs import cost_report, cost_summary
+        declared["opening_cost"] = cost_summary(cost_report(plan, opening_cost))
+    return dict(**declared, input_sha256=expected, plan_sha256=summary["plan_sha256"],
                 captured_at=evidence["captured_at"], format=evidence["format"],
                 stock=stock, source_custody=header["controls"]["custody"], custody=summary["custody"],
                 order_dispositions=dict(Counter(r["disposition"] for r in plan["orders"])),
@@ -67,10 +71,10 @@ def _listing(data, options, expected):
                 visibility_verified=False, live_quantity_verified=False)
 
 
-def _side(data, options, expected):
+def _side(data, options, expected, opening_cost=None):
     # Reconcile the same original bytes through each independent path. Keep
     # only the controls, never the per-listing, per-order or command evidence.
-    result = _opening(data, options, expected)
+    result = _opening(data, options, expected, opening_cost)
     result["listing"] = _listing(data, options, expected)
     purchases = purchase_report(data, **options)
     require(purchases["input_sha256"] == expected and purchases["plan_sha256"] == result["plan_sha256"])
@@ -80,7 +84,7 @@ def _side(data, options, expected):
     return result
 
 
-def reconciliation_report(earlier, later, *, earlier_options=None, later_options=None):
+def reconciliation_report(earlier, later, *, earlier_options=None, later_options=None, opening_cost=None):
     """Compare original snapshots under the existing per-capture evidence rules."""
     require(type(earlier) is bytes and type(later) is bytes)
     require(all(o is None or isinstance(o, dict) for o in (earlier_options, later_options)))
@@ -99,4 +103,4 @@ def reconciliation_report(earlier, later, *, earlier_options=None, later_options
                                       "workstation_qualification", "writer_exclusion", "rollback",
                                       "exception_decisions", "cutover_authorization"],
                 earlier=_side(earlier, earlier_options or {}, inputs[0]),
-                later=_side(later, later_options or {}, inputs[1]), changes=changes)
+                later=_side(later, later_options or {}, inputs[1], opening_cost), changes=changes)

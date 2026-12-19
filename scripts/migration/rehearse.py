@@ -25,6 +25,15 @@ class RehearsalParser(argparse.ArgumentParser):
         raise ValueError("invalid rehearsal arguments")
 
 
+def _cost_options(args):
+    path, pin = getattr(args, "opening_decision", None), getattr(args, "decision_sha256", None)
+    require((path is None) == (pin is None))
+    if path is None:
+        return {}
+    from opening_costs import OpeningDecision
+    return dict(opening_cost=OpeningDecision(data=external(path).read_bytes(), expected_sha256=pin))
+
+
 def main(argv=None):
     parser = RehearsalParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -51,11 +60,18 @@ def main(argv=None):
     exposure = commands.add_parser("exposure", help="compare historical listings to orders and bin claims")
     purchases = commands.add_parser("purchases", help="reconcile purchase history without posting receipts")
     deletions = commands.add_parser("deletions", help="trace deletion requests without reissuing them")
-    for command in (run, ledger, exposure, purchases, deletions):
+    proposal = commands.add_parser("cost-proposal", help="prepare opening terms for independent review")
+    proposal.add_argument("--scope", required=True, choices=("parts", "all_listed"))
+    proposal.add_argument("--unit-cost", required=True, help="USD per opening unit with three decimal places")
+    schedule = commands.add_parser("cost-schedule", help="allocate approved opening costs by position")
+    for command in (schedule, ledger, reconcile):
+        command.add_argument("--opening-decision", type=Path, required=command is schedule)
+        command.add_argument("--decision-sha256", required=command is schedule)
+    for command in (run, ledger, exposure, purchases, deletions, proposal, schedule):
         command.add_argument("source", type=Path)
         command.add_argument("--probe", type=Path)
         command.add_argument("--approved-schema")
-    for command in (sample, run, ledger, compare, reconcile, exposure, purchases, deletions):
+    for command in (sample, run, ledger, compare, reconcile, exposure, purchases, deletions, proposal, schedule):
         command.add_argument("output", type=Path)
     try:
         args = parser.parse_args(argv)
@@ -65,6 +81,7 @@ def main(argv=None):
     try:
         target = external(args.output)
         require(not target.exists())
+        cost_options = _cost_options(args)
         if args.command == "example":
             if args.changed_asks:
                 result = changed_asks_example()
@@ -90,7 +107,7 @@ def main(argv=None):
             earlier, later = external(args.earlier), external(args.later)
             require(earlier.is_file() and later.is_file())
             report = reconciliation_report if args.command == "reconcile" else compare_snapshots
-            result = report(earlier.read_bytes(), later.read_bytes())
+            result = report(earlier.read_bytes(), later.read_bytes(), **cost_options)
         else:
             source = external(args.source)
             require(source.is_file())
@@ -108,11 +125,25 @@ def main(argv=None):
             elif args.command == "purchases":
                 from purchases import purchase_report
                 execute = purchase_report
-            result = execute(source.read_bytes(), probe_data=probe, approved_schema=args.approved_schema)
-        data = (encode(result) + "\n").encode("utf-8")
+            inputs = source.read_bytes()
+            options = dict(probe_data=probe, approved_schema=args.approved_schema)
+            if args.command in ("cost-proposal", "cost-schedule"):
+                from opening import opening_plan
+                from opening_costs import cost_report, proposed_decision
+                plan = opening_plan(inputs, **options)
+                if args.command == "cost-proposal":
+                    result = proposed_decision(plan, scope=args.scope, unit_cost=args.unit_cost)
+                else:
+                    result = cost_report(plan, cost_options["opening_cost"])
+            else:
+                result = execute(inputs, **options, **cost_options)
+        data = result if args.command == "cost-proposal" else (encode(result) + "\n").encode("utf-8")
         with os.fdopen(os.open(target, os.O_CREAT | os.O_EXCL | os.O_WRONLY |
                                getattr(os, "O_BINARY", 0), 0o600), "wb") as output:
             output.write(data)
+        if args.command in ("cost-proposal", "cost-schedule"):
+            print("Offline cost evidence saved. Review required. Posting disabled.")
+            return 2
         if args.command == "reconcile":
             print("Offline report saved. Independent checks required. Opening and publication disabled.")
             return 2

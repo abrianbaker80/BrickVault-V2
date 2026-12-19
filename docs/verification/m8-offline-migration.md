@@ -117,6 +117,29 @@ Importer `m8-offline-3` retains valid endpoints and counters even on a malformed
 
 Run `python -B -m unittest discover -s scripts/migration -p test_delta.py` and the SQL and ledger checks below. The fictional reload changes a completed update into a deletion under the same queue key. Verify the review even though there is no net stock change and both records carry completion evidence. The ledger check reads back the action, targets, counter, result and acknowledgement flags.
 
+### Apply a declared opening cost
+
+D23 allows a reviewed cost for existing listed units at one opening. Keep the decision private. The [cost schedule](../../scripts/migration/opening_costs.py) is separate from the original opening ledger, which must continue to match V1. It supplies the declared rate and amount for each covered position. Keep those amounts separate from historical rates, paid amounts, selling prices and purchase reports. A declared cost is not a purchase or proof of a payment.
+
+The example below uses a fictional USD 0.003 per unit. Run each command from the repository root. The proposal, schedule and operator report return 2 for review. Use an independently retained decision digest for an actual rehearsal. Computing the digest below illustrates the file format only.
+
+```powershell
+$p = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString())
+python -B scripts/migration/rehearse.py example "$p.before.json"
+python -B scripts/migration/rehearse.py example --changed-asks "$p.open.json"
+python -B scripts/migration/rehearse.py cost-proposal "$p.open.json" "$p.terms.json" --scope all_listed --unit-cost 0.003
+$pin = (Get-FileHash -LiteralPath "$p.terms.json" -Algorithm SHA256).Hash.ToLowerInvariant()
+$terms = @('--opening-decision', "$p.terms.json", '--decision-sha256', $pin)
+python -B scripts/migration/rehearse.py cost-schedule "$p.open.json" "$p.positions.json" @terms
+python -B scripts/migration/rehearse.py reconcile "$p.before.json" "$p.open.json" "$p.report.json" @terms
+python -B scripts/migration/rehearse.py ledger "$p.open.json" "$p.ledger.json" @terms
+```
+
+1. **Establish the boundary.** Review the installation, capture, input and plan digests, item scope and exact listing, lot and quantity register. Record the owner's rate, scope and reviewed digest separately. The decision is valid only for that opening. A new capture, reloaded listing, moved quantity or changed plan needs a new comparison. Never copy this rate to later receipts.
+2. **Count current units once.** `all_listed` selects positive on-hand quantities with a unique local listing binding. Each set or figure counts as one sale unit. `parts` restricts the declaration to loose parts. A duplicate binding, even to a zero row, is ambiguous. Missing or disputed cache observations stay visible. An observation after the snapshot cannot corroborate a quantity, even when the counts agree. Never add cached quantities, claims, historical packing, pending bags or future deliveries. A local binding alone cannot verify live visibility.
+3. **Check valuation.** For this fixture, five units in four positions total USD 0.015. In parts-only scope, three units in two positions total USD 0.009. The other two units retain their source evidence only. Compare `later.opening_cost` with the schedule and inspect excluded units, unknown costs, cache differences and unlocated quantities separately. A declaration can cover a missing or conflicting historical cost. Never add the historical value again.
+4. **Verify the source ledger.** The [SQL check](../../scripts/migration/opening_cost_sql.py) independently reads the sealed sources and positions and checks every split and amount. The fictional batch verifies the opening before separate Add Part receipts with unknown costs. No approval to post, publish or promote follows from these tests. Operational use requires durable provenance through sales, returns and profit reports.
+
 ### Compare recorded asking prices
 
 ```powershell

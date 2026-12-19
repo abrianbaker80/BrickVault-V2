@@ -1,9 +1,12 @@
 """Select the active slice of two sealed fictional ledgers for installed catch-up."""
 
 from dataclasses import dataclass
+from hashlib import sha256
 
 from ledger import _apply
 from opening import opening_plan, receipt
+from opening_cost_sql import verify_cost_positions
+from opening_costs import OpeningDecision, cost_report, proposed_decision
 from snapshot import decode, encode
 from values import require
 from verify_volume import fixture
@@ -28,6 +31,17 @@ def _seal(instance, *, later):
     require(summary == receipt(plan) and not summary["fenced_lines"] and not summary["exception_counts"])
     require(not summary["publish_allowed"] and not summary["promotion_allowed"])
     verify_volume_rows(instance, db, later=later)
+    if not later:
+        # A fictional declaration belongs only to this opening. Subsequent
+        # Add Part commands have their own receipt and cost evidence.
+        terms = proposed_decision(plan, scope="parts", unit_cost="0.003")
+        decision = OpeningDecision(data=terms, expected_sha256=sha256(terms).hexdigest())
+        report = cost_report(plan, decision)
+        require(report["controls"]["declared_lots"] == 2000)
+        require(report["controls"]["declared_units"] == 32000)
+        require(report["controls"]["declared_amount"] == "96.000")
+        verify_cost_positions(instance, db, report, decision)
+        print("Opening costs verified for 32000 fictional units before separate Add Part receipts.", flush=True)
     return db
 
 

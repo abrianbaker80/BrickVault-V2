@@ -2,6 +2,8 @@
 
 ## M8 migration rehearsals
 
+- [Declared opening costs](docs/verification/m8-offline-migration.md#apply-a-declared-opening-cost) allocate an approved rate to existing listed units by bin, preserve the original values and keep future receipts separate.
+
 - [Selling price comparison](docs/verification/m8-offline-migration.md#compare-recorded-asking-prices) shows price changes even when V1 recorded no price history. Reviews keep the original precision and distinguish missing prices from zero.
 
 - [Awaiting Parts](docs/verification/m8-offline-migration.md#compare-awaiting-parts) tracks each bag and its receipts across snapshots. A repair and a new arrival now show up separately even when the hold count stays the same. New SQL captures reject malformed receipt payloads as evidence.

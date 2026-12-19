@@ -10,6 +10,7 @@ from opening import TABLES, opening_plan, receipt
 from shipment_links import ShipmentReview
 from snapshot import digest, encode
 from values import require
+from verify_opening_cost import verify_declared_cost
 from verify_pair import verify_pair
 from verify_volume import verify_volume
 
@@ -65,6 +66,7 @@ def verify():
         with ThreadPoolExecutor(max_workers=2) as pool:
             results = list(pool.map(lambda _: _apply(lab, first, ordinary), (1, 2)))
         require(results[0] == results[1] == receipt(ordinary))
+        verify_declared_cost(lab, first, data[0])
         require(sql_check(lab, first, """
             SELECT count(*),sum(quantity),sum(extended_cost),
                    sum(quantity) FILTER (WHERE extended_cost IS NULL)
@@ -106,12 +108,16 @@ def verify():
         require(_apply(lab, db, plan)["fenced_lines"] == 1)
         history = example()
         for name, rows in history_and_pending().items():
+            if name == "bricklink_store_inventory_cache":
+                rows[-1]["last_refreshed_at"] = "2030-01-01T00:00:00Z"
             history["sources"][name].update(rows=rows, count=len(rows), checksum=digest(rows))
         db = "bv_m2_opening_history"
         lab.create_db(db)
         lab.migrate(db)
         lab.grants(db)
         result = _apply(lab, db, opening_plan(encode(history).encode()))
+        cached = verify_declared_cost(lab, db, encode(history).encode())
+        require(cached == dict(same=1, different=3, after_capture=1))
         require(result["exception_counts"] == dict(pending_price_review=1, cached_quantity_difference=1,
                                                     unsettled_notification=1))
         require(sql_check(lab, db, """
