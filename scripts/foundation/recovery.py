@@ -118,6 +118,7 @@ SCHEMA_FACTS[40] = SCHEMA_FACTS[39] + (
     "opening_orders", "opening_lines", "opening_claims", "opening_seals",
 )
 SCHEMA_FACTS[41] = SCHEMA_FACTS[40]
+SCHEMA_FACTS[42] = SCHEMA_FACTS[41] + ("opening_cost_declarations",)
 
 
 # Only the stopped-copy upgrade uses these column introductions to reconstruct

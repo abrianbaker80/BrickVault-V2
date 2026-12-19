@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 
 from opening import TABLES, opening_plan, receipt
 from rehearsal import local_port
-from snapshot import encode
+from snapshot import digest, encode
 from values import require
 
 
@@ -30,7 +30,7 @@ def rehearsal_cluster():
             lab.pg_stop()
 
 
-def _transaction(tables):
+def _transaction(tables, declaration=None):
     """Use COPY for data, including arbitrary quotes, newlines and backslashes.
 
     SQL identifiers come exclusively from the fixed table register. PostgreSQL
@@ -39,7 +39,16 @@ def _transaction(tables):
     """
     require(tuple(tables) == TABLES)
     rows = []
-    for name, records in tables.items():
+    # Keep the historical plan and its digest unchanged. The optional
+    # decision must be included before the seal and match on every retry.
+    batch = dict(tables)
+    seal = batch.pop("seals")
+    batch["cost_declarations"] = [] if declaration is None else [declaration]
+    batch["seals"] = seal
+    # Pin the request independently of COPY. Losing a declaration from the
+    # stream must never turn a priced first import into an unpriced seal.
+    expected = "NULL" if declaration is None else f"'{digest(declaration)}'"
+    for name, records in batch.items():
         for record in records:
             line = encode(record)
             require(not any(character in line for character in "\n\r\t\x01"))
@@ -52,10 +61,20 @@ def _transaction(tables):
         r"COPY pg_temp.incoming FROM STDIN WITH (FORMAT csv, DELIMITER E'\t', QUOTE E'\x01');",
         *rows, r"\.",
         "CREATE INDEX ON pg_temp.incoming (target);",
+        f"""
+            DO $cost$ BEGIN
+                IF (SELECT count(*) <> {int(declaration is not None)}
+                           OR min(encode(sha256(convert_to(brickvault.opening_cost_object(doc),'UTF8')),'hex'))
+                              IS DISTINCT FROM {expected}
+                    FROM pg_temp.incoming WHERE target='cost_declarations') THEN
+                    RAISE check_violation USING CONSTRAINT='opening_cost_request';
+                END IF;
+            END $cost$;
+        """,
         "CREATE TEMP TABLE first_import ON COMMIT DROP AS "
         "SELECT NOT EXISTS (SELECT FROM brickvault.opening_runs) AS allowed;",
     ]
-    for name in TABLES:
+    for name in batch:
         table = "brickvault.opening_" + name
         rows_sql = (f"SELECT p.* FROM pg_temp.incoming i CROSS JOIN LATERAL "
                     f"jsonb_populate_record(NULL::{table}, i.doc) p WHERE i.target='{name}'")
@@ -108,31 +127,36 @@ def _readback(lab, database, plan):
     return summary
 
 
-def _apply(lab, database, plan):
-    lab.sql(_transaction(plan), database, "bv_migrator")
-    return _readback(lab, database, plan)
+def _declaration(plan, decision, report):
+    return dict(run_id=plan["runs"][0]["run_id"], scope=report["scope"], unit_cost=report["unit_cost"],
+                decision_sha256=decision.expected_sha256, positions_sha256=report["positions_sha256"])
+
+
+def _apply(lab, database, plan, *, opening_cost=None):
+    declaration = None
+    if opening_cost is not None:
+        from opening_costs import cost_report, cost_summary
+        from opening_cost_sql import verify_saved_cost
+        projection = cost_report(plan, opening_cost)
+        declaration = _declaration(plan, opening_cost, projection)
+    lab.sql(_transaction(plan, declaration), database, "bv_migrator")
+    summary = _readback(lab, database, plan)
+    if declaration is not None:
+        verify_saved_cost(lab, database, projection, opening_cost)
+        summary["opening_cost"] = cost_summary(projection)
+    return summary
 
 
 def rehearse_ledger(data, *, opening_cost=None, **options):
     first = opening_plan(data, **options)
     second = opening_plan(data, **options)
     require(first == second)
-    declared = {}
-    if opening_cost is not None:
-        from opening_costs import cost_report, cost_summary
-        from opening_cost_sql import verify_cost_positions
-        projection = cost_report(first, opening_cost)
-        require(projection == cost_report(second, opening_cost))
-        declared["opening_cost"] = cost_summary(projection)
     with rehearsal_cluster() as lab:
-        result = _apply(lab, lab.database, first)
-        require(result == _apply(lab, lab.database, first))
+        result = _apply(lab, lab.database, first, opening_cost=opening_cost)
+        require(result == _apply(lab, lab.database, first, opening_cost=opening_cost))
         other = "bv_m2_opening_repeat"
         lab.create_db(other)
         lab.migrate(other)
         lab.grants(other)
-        require(result == _apply(lab, other, second))
-        if opening_cost is not None:
-            for database in (lab.database, other):
-                verify_cost_positions(lab, database, projection, opening_cost)
-    return dict(result, **declared, independent_databases=2, verified_retry=True)
+        require(result == _apply(lab, other, second, opening_cost=opening_cost))
+    return dict(result, independent_databases=2, verified_retry=True)

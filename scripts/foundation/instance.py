@@ -587,6 +587,15 @@ class Instance:
                     REVOKE ALL ON brickvault.opening_runs, brickvault.opening_sources, brickvault.opening_lots,
                         brickvault.opening_positions, brickvault.opening_orders, brickvault.opening_lines,
                         brickvault.opening_claims, brickvault.opening_seals FROM bv_api, bv_worker;
+                    -- Restoring without ACLs restores the default PUBLIC execute privilege.
+                    REVOKE ALL ON FUNCTION brickvault.protect_opening(), brickvault.validate_opening()
+                        FROM PUBLIC, bv_api, bv_worker;
+                END IF;
+                IF (SELECT max(version) FROM brickvault.schema_version) >= 42 THEN
+                    REVOKE ALL ON brickvault.opening_cost_declarations, brickvault.opening_cost_layers,
+                        brickvault.opening_cost_balances FROM PUBLIC, bv_api, bv_worker;
+                    REVOKE ALL ON FUNCTION brickvault.opening_cost_object(jsonb), brickvault.validate_opening_cost()
+                        FROM PUBLIC, bv_api, bv_worker;
                 END IF;
             END $grants$;
             COMMIT;

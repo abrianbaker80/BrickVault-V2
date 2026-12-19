@@ -10,7 +10,7 @@ from opening import TABLES, opening_plan, receipt
 from shipment_links import ShipmentReview
 from snapshot import digest, encode
 from values import require
-from verify_opening_cost import verify_declared_cost
+from verify_opening_cost import verify_declared_cost, verify_durable_cost
 from verify_pair import verify_pair
 from verify_volume import verify_volume
 
@@ -168,6 +168,7 @@ def verify():
                       (SELECT paid_currency c, sum(paid_value) paid
                        FROM brickvault.opening_lots GROUP BY paid_currency) t;
                 """) == expected)
+        verify_durable_cost(lab, rejected)
         verify_pair(lab, rejected)
         verify_volume(lab, rejected)
     print("Opening ledgers passed. Two independent databases per case, simultaneous retries, "

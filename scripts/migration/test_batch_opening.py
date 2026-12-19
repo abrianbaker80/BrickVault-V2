@@ -3,7 +3,7 @@
 from copy import deepcopy
 from unittest import TestCase
 
-from batch_opening import match_claims
+from batch_opening import match_claims, match_cost_layers
 
 
 class BatchOpeningTests(TestCase):
@@ -15,6 +15,22 @@ class BatchOpeningTests(TestCase):
         for actual in (self.expected[1:], self.expected[:-1] + self.expected[:1]):
             with self.assertRaises(ValueError):
                 match_claims(self.expected, actual)
+
+    def test_shipment_preserves_fractional_cost_and_reservations_do_not_double_count(self):
+        layers = [dict(position_id=i, lot=i, placement=i, location_id="bin", quantity=3,
+                       basis="owner_declared", unit_cost="0.001", extended_cost="0.003") for i in (1, 2)]
+        rows = [[2, 2, 2, "bin", 3, 0, 2], [1, 1, 1, "bin", 2, 1, 1]]
+        self.assertEqual(match_cost_layers(layers, rows),
+                         dict(units=6, shipped=1, remaining=5, reserved=3, opening_cost="0.006",
+                              remaining_cost="0.005", shipped_cost="0.001", reserved_cost="0.003"))
+        for field, value in enumerate((1, 1, 1, "other", 4, 1, 4)):
+            changed = deepcopy(rows)
+            changed[0][field] = value
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                match_cost_layers(layers, changed)
+        rows[0][4], rows[1][4] = 2, 3
+        with self.assertRaises(ValueError):
+            match_cost_layers(layers, rows)
 
     def test_balanced_claim_changes_still_fail(self):
         for field in range(6):

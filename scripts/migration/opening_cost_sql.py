@@ -119,3 +119,37 @@ def verify_cost_positions(lab, db, report, decision):
                   excluded_units=dict(excluded), legacy_units=dict(prior), cache_comparison_units=dict(cached),
                   unresolved_placement_units=unresolved)
     require(encode(report.get("controls")) == encode(totals))
+
+
+def verify_saved_cost(lab, db, report, decision):
+    """Match the saved decision and every derived layer to independent source readback."""
+    verify_cost_positions(lab, db, report, decision)
+    raw = lab.sql("""
+        BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
+        SET LOCAL search_path=pg_catalog;
+        SELECT json_build_object(
+            'decision_sha256', b.decision_sha256, 'positions_sha256', b.positions_sha256,
+            'scope', b.scope, 'unit_cost', b.unit_cost::text, 'currency', b.currency,
+            'recorded_units', b.recorded_units, 'declared_units', b.declared_units,
+            'declared_lots', b.declared_lots, 'declared_amount', b.declared_amount::text,
+            'positions', b.positions, 'source_only_units', b.source_only_units,
+            'unknown_units', b.unknown_units, 'unresolved_placement_units', b.unresolved_placement_units,
+            'layers', (SELECT json_agg(json_build_object(
+                'position_id',l.position_id, 'lot',l.lot, 'placement',l.placement,
+                'location_id',l.location_id, 'quantity',l.quantity, 'basis',l.basis,
+                'legacy_unit_cost',l.legacy_unit_cost, 'unit_cost',l.unit_cost::text,
+                'extended_cost',l.extended_cost::text) ORDER BY l.position_id)
+                FROM brickvault.opening_cost_layers l WHERE l.run_id=b.run_id))
+        FROM brickvault.opening_cost_balances b JOIN brickvault.opening_seals s USING (run_id)
+        JOIN brickvault.opening_runs r USING (run_id) WHERE NOT r.publish_allowed;
+        COMMIT;
+    """, db, "bv_migrator")
+    require(bool(raw))
+    saved = decode(raw)
+    expected = {key: report[key] for key in ("decision_sha256", "positions_sha256", "scope", "unit_cost", "currency")}
+    expected.update({key: report["controls"][key] for key in (
+        "recorded_units", "declared_units", "declared_lots", "declared_amount",
+        "source_only_units", "unknown_units", "unresolved_placement_units")})
+    expected.update(positions=len(report["positions"]), layers=report["positions"])
+    require(encode(saved) == encode(expected))
+    return saved

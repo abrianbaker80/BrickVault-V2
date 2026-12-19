@@ -525,8 +525,38 @@ def migration_test(s):
                    WHERE attrelid='brickvault.deliveries'::regclass AND attname='item_cost_minor'""", db) == "t"
             and s.sql(inspect, db) == expected, "Interrupted unit cost upgrade changed the prior database.")
     s.sql("DROP FUNCTION brickvault.item_cost_extra_digits(text)", db, "bv_migrator")
+    s.migrate(db, to=41)
+    s.sql("CREATE TABLE brickvault.opening_cost_balances(test boolean)", db, "bv_migrator")
+    expected_failure(lambda: s.migrate(db))
+    require(s.sql("SELECT max(version) FROM brickvault.schema_version", db) == "41"
+            and s.sql("SELECT to_regclass('brickvault.opening_cost_declarations') IS NULL", db) == "t"
+            and s.sql("SELECT to_regclass('brickvault.opening_cost_layers') IS NULL", db) == "t"
+            and s.sql(inspect, db) == expected, "Interrupted opening cost upgrade changed the prior database.")
+    s.sql("DROP TABLE brickvault.opening_cost_balances", db, "bv_migrator")
     s.migrate(db)
+    # Reproduce the default function permissions after a --no-acl restore.
+    opening_access = """
+        SELECT count(*) FROM unnest(ARRAY['bv_api','bv_worker']::name[]) AS apps(app)
+        CROSS JOIN unnest(ARRAY['brickvault.protect_opening()', 'brickvault.validate_opening()',
+                                'brickvault.opening_cost_object(jsonb)', 'brickvault.validate_opening_cost()']) AS f(fn)
+        WHERE has_function_privilege(app, fn, 'EXECUTE')
+    """
+    require(s.sql(opening_access, db) == "0", "Migration exposed an opening function to an application role.")
+    s.sql("""
+        GRANT EXECUTE ON FUNCTION brickvault.protect_opening(), brickvault.validate_opening(),
+            brickvault.opening_cost_object(jsonb), brickvault.validate_opening_cost() TO PUBLIC
+    """, db, "bv_migrator")
+    require(s.sql(opening_access, db) == "8", "Opening function permissions did not match the restore fixture.")
     s.grants(db)
+    require(s.sql(opening_access, db) == "0", "A restored opening function remains executable by an application role.")
+    require(s.sql("""
+        SELECT bool_and(NOT has_table_privilege(app, relation,
+                            'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
+                    AND NOT has_any_column_privilege(app, relation, 'SELECT,INSERT,UPDATE,REFERENCES'))
+        FROM unnest(ARRAY['bv_api','bv_worker']::name[]) AS apps(app)
+        CROSS JOIN unnest(ARRAY['brickvault.opening_cost_declarations','brickvault.opening_cost_layers',
+                                'brickvault.opening_cost_balances']) AS ledger(relation)
+    """, db) == "t", "An application role has access to the opening cost ledger.")
     require(
         s.sql(inspect, db, "bv_api") == expected,
         "Retried upgrade lost the original record.",

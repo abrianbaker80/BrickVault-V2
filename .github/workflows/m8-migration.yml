@@ -7,6 +7,7 @@ on:
       - 'scripts/foundation/Stop-Postgres.ps1'
       - 'scripts/foundation/verify_set_lot_readback.py'
       - 'src/BrickVault.Api/Migrations/040_opening_ledgers.sql'
+      - 'src/BrickVault.Api/Migrations/042_opening_cost_declarations.sql'
 permissions:
   contents: read
 jobs:
