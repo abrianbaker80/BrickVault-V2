@@ -110,15 +110,13 @@ def check_claims(instance, actual):
             WHERE a.stream='order_item_allocations' AND a.fact->>'consumed' IS NOT NULL
               AND o.disposition='shipment_history' AND line.historical>0 AND line.bridge=0
             GROUP BY a.run_id, (a.fact->>'placement')::uuid, line.lot
-        ), reserved AS (
-            SELECT run_id, placement, sum(quantity) AS units
-            FROM opening_claims WHERE line_id IS NOT NULL GROUP BY run_id, placement
         )
         SELECT json_agg(json_build_array(p.position_id,p.lot,p.placement,p.location_id,
-                                         p.quantity,coalesce(s.units,0),coalesce(c.units,0)))
-        FROM opening_positions p
+                                         p.quantity,coalesce(s.units,0),p.customer_units))
+        FROM opening_position_custody p
         LEFT JOIN shipped s ON (s.run_id,s.lot,s.placement)=(p.run_id,p.lot,p.placement)
-        LEFT JOIN reserved c ON (c.run_id,c.placement)=(p.run_id,p.placement);
+        WHERE NOT p.requires_review AND p.build_units=0 AND p.picked_units=0
+          AND p.quantity=p.unclaimed_units+p.customer_units;
         COMMIT;
     """, db, "bv_migrator")
     result = match_cost_layers(saved["layers"], decode(changes))

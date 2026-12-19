@@ -5,12 +5,13 @@ from copy import deepcopy
 from decimal import Decimal
 
 from examples import example, history_and_pending, reloaded_shipments
-from ledger import _apply, _transaction, rehearsal_cluster
+from ledger import _apply, _apply_with_custody, _transaction, rehearsal_cluster
 from opening import TABLES, opening_plan, receipt
 from shipment_links import ShipmentReview
 from snapshot import digest, encode
 from values import require
 from verify_opening_cost import verify_declared_cost, verify_durable_cost
+from verify_opening_custody import verify_custody
 from verify_pair import verify_pair
 from verify_volume import verify_volume
 
@@ -134,7 +135,10 @@ def verify():
         lab.create_db(db)
         lab.migrate(db)
         lab.grants(db)
-        require(_apply(lab, db, plan)["fenced_lines"] == 2)
+        report, custody = _apply_with_custody(lab, db, plan)
+        require(report["fenced_lines"] == 2)
+        require((custody["review_units"], custody["build_units"], custody["customer_units"],
+                 custody["unclaimed_units"]) == (0, 1, 1, 3))
         rejected(lambda: _apply(lab, db, opening_plan(raw)))
         require(_apply(lab, db, plan) == receipt(plan))
         require(sql_check(lab, db, """
@@ -169,6 +173,7 @@ def verify():
                        FROM brickvault.opening_lots GROUP BY paid_currency) t;
                 """) == expected)
         verify_durable_cost(lab, rejected)
+        verify_custody(lab)
         verify_pair(lab, rejected)
         verify_volume(lab, rejected)
     print("Opening ledgers passed. Two independent databases per case, simultaneous retries, "

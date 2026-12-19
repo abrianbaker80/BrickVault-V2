@@ -6,6 +6,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 from opening import TABLES, opening_plan, receipt
+from opening_custody import check_custody, read_custody
 from rehearsal import local_port
 from snapshot import digest, encode
 from values import require
@@ -132,8 +133,8 @@ def _declaration(plan, decision, report):
                 decision_sha256=decision.expected_sha256, positions_sha256=report["positions_sha256"])
 
 
-def _apply(lab, database, plan, *, opening_cost=None):
-    declaration = None
+def _apply_with_custody(lab, database, plan, *, opening_cost=None):
+    declaration = projection = None
     if opening_cost is not None:
         from opening_costs import cost_report, cost_summary
         from opening_cost_sql import verify_saved_cost
@@ -144,6 +145,11 @@ def _apply(lab, database, plan, *, opening_cost=None):
     if declaration is not None:
         verify_saved_cost(lab, database, projection, opening_cost)
         summary["opening_cost"] = cost_summary(projection)
+    return summary, check_custody(plan, projection, read_custody(lab, database))
+
+
+def _apply(lab, database, plan, *, opening_cost=None):
+    summary, _ = _apply_with_custody(lab, database, plan, opening_cost=opening_cost)
     return summary
 
 
@@ -152,11 +158,12 @@ def rehearse_ledger(data, *, opening_cost=None, **options):
     second = opening_plan(data, **options)
     require(first == second)
     with rehearsal_cluster() as lab:
-        result = _apply(lab, lab.database, first, opening_cost=opening_cost)
-        require(result == _apply(lab, lab.database, first, opening_cost=opening_cost))
+        result = _apply_with_custody(lab, lab.database, first, opening_cost=opening_cost)
+        require(result == _apply_with_custody(lab, lab.database, first, opening_cost=opening_cost))
         other = "bv_m2_opening_repeat"
         lab.create_db(other)
         lab.migrate(other)
         lab.grants(other)
-        require(result == _apply(lab, other, second, opening_cost=opening_cost))
-    return dict(result, independent_databases=2, verified_retry=True)
+        require(result == _apply_with_custody(lab, other, second, opening_cost=opening_cost))
+    summary, custody = result
+    return dict(summary, position_custody=custody, independent_databases=2, verified_retry=True)

@@ -2,6 +2,8 @@
 
 ## M8 migration rehearsals
 
+- [Opening custody by bin](docs/verification/m8-offline-migration.md#reconcile-opening-custody-by-bin) now separates build holds, customer reservations and unclaimed stock. The migration flags mismatched claims and traces a packed piece through shipment without a second deduction.
+
 - [Stored opening costs](docs/verification/m8-offline-migration.md#verify-stored-opening-costs) now survive database restarts. The ledger checks the approved rate and every position before sealing. A shipment exercise reconciles remaining and reserved costs by bin.
 
 - [Declared opening costs](docs/verification/m8-offline-migration.md#apply-a-declared-opening-cost) allocate an approved rate to existing listed units by bin, preserve the original values and keep future receipts separate.

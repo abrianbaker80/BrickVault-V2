@@ -533,7 +533,7 @@ def migration_test(s):
             and s.sql("SELECT to_regclass('brickvault.opening_cost_layers') IS NULL", db) == "t"
             and s.sql(inspect, db) == expected, "Interrupted opening cost upgrade changed the prior database.")
     s.sql("DROP TABLE brickvault.opening_cost_balances", db, "bv_migrator")
-    s.migrate(db)
+    s.migrate(db, to=42)
     # Reproduce the default function permissions after a --no-acl restore.
     opening_access = """
         SELECT count(*) FROM unnest(ARRAY['bv_api','bv_worker']::name[]) AS apps(app)
@@ -557,6 +557,29 @@ def migration_test(s):
         CROSS JOIN unnest(ARRAY['brickvault.opening_cost_declarations','brickvault.opening_cost_layers',
                                 'brickvault.opening_cost_balances']) AS ledger(relation)
     """, db) == "t", "An application role has access to the opening cost ledger.")
+    s.sql("CREATE TABLE brickvault.opening_position_custody(test boolean)", db, "bv_migrator")
+    expected_failure(lambda: s.migrate(db))
+    require(s.sql("SELECT max(version) FROM brickvault.schema_version", db) == "42"
+            and s.sql("SELECT to_regclass('brickvault.opening_claim_assignments') IS NULL", db) == "t"
+            and s.sql("SELECT count(*) FROM brickvault.opening_cost_balances", db) == "0"
+            and s.sql(inspect, db) == expected, "Interrupted opening custody upgrade changed the prior database.")
+    s.sql("DROP TABLE brickvault.opening_position_custody", db, "bv_migrator")
+    s.migrate(db)
+    custody_access = """
+        SELECT count(*) FROM unnest(ARRAY['bv_api','bv_worker']::name[]) AS apps(app)
+        CROSS JOIN unnest(ARRAY['brickvault.opening_claim_assignments',
+                                'brickvault.opening_position_custody']) AS ledger(relation)
+        WHERE has_table_privilege(app, relation, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
+           OR has_any_column_privilege(app, relation, 'SELECT,INSERT,UPDATE,REFERENCES')
+    """
+    require(s.sql(custody_access, db) == "0", "Migration exposed opening custody to an application role.")
+    s.sql("""
+        GRANT SELECT ON brickvault.opening_claim_assignments, brickvault.opening_position_custody
+            TO PUBLIC, bv_api, bv_worker
+    """, db, "bv_migrator")
+    require(s.sql(custody_access, db) == "4", "Opening custody grant fixture did not expose both views.")
+    s.grants(db)
+    require(s.sql(custody_access, db) == "0", "An application role still has access to opening custody.")
     require(
         s.sql(inspect, db, "bv_api") == expected,
         "Retried upgrade lost the original record.",

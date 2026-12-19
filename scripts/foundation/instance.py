@@ -597,6 +597,10 @@ class Instance:
                     REVOKE ALL ON FUNCTION brickvault.opening_cost_object(jsonb), brickvault.validate_opening_cost()
                         FROM PUBLIC, bv_api, bv_worker;
                 END IF;
+                IF (SELECT max(version) FROM brickvault.schema_version) >= 43 THEN
+                    REVOKE ALL ON brickvault.opening_claim_assignments, brickvault.opening_position_custody
+                        FROM PUBLIC, bv_api, bv_worker;
+                END IF;
             END $grants$;
             COMMIT;
         """,
