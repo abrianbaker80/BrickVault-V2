@@ -124,11 +124,16 @@ SCHEMA_FACTS[44] = SCHEMA_FACTS[43]  # Fulfillment basis uses existing receipt a
 SCHEMA_FACTS[45] = SCHEMA_FACTS[44] + ("opening_stock_admissions",)
 SCHEMA_FACTS[46] = SCHEMA_FACTS[45] + ("opening_pick_events",)
 SCHEMA_FACTS[47] = SCHEMA_FACTS[46]  # Packing extends the existing custody journal.
+SCHEMA_FACTS[48] = SCHEMA_FACTS[47]  # Documents share a register across both parcel origins.
 
 
 # Only the stopped-copy upgrade uses these column introductions to reconstruct
 # the historical row shape. Backups and restores sign every current column.
 ADDED_COLUMNS = {
+    48: {
+        "fulfillment_postage": ("opening_parcel_id", "receipt_parcel_id"),
+        "fulfillment_shipping_documents": ("opening_parcel_id", "receipt_parcel_id"),
+    },
     47: {"opening_pick_events": ("parcel_id", "parcel_label", "pack_id")},
     41: {"deliveries": ("item_cost_extra_digits",)},
     38: {

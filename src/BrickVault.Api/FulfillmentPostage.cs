@@ -34,9 +34,9 @@ internal sealed partial class FulfillmentShipping
         await using var tx=await c.BeginTransactionAsync(ct);
         await Migration.CheckWithin(c,tx,ct);
         if(await CommandJournal.Replay(c,tx,cmd.CommandId,digest,ct) is {} replay) return replay;
-        await Lock(c,tx,ct);
+        var opening=await LockShipping(c,tx,order,ct);
         var dest=await Destination(c,tx,order,cmd.ExpectedRevision,cmd.ExpectedAddressReviewId,ct);
-        var parcel=await CurrentParcel(c,tx,order,cmd.ParcelId,cmd.ExpectedPackVersion,ct);
+        var parcel=await CurrentParcel(c,tx,order,cmd.ParcelId,cmd.ExpectedPackVersion,opening,ct);
         var postage=cmd.ExistingPostageId??cmd.CommandId;
         if(!cmd.ExistingPostageId.HasValue)
         {
@@ -49,10 +49,12 @@ internal sealed partial class FulfillmentShipping
                     Nullable(NpgsqlDbType.Bytea,cmd.LabelPdf),Nullable(NpgsqlDbType.Bytea,cmd.LabelPdf is null?null:SHA256.HashData(cmd.LabelPdf)));
                 await write.ExecuteNonQueryAsync(ct);
             }
+            catch (PostgresException ex) when (ex.ConstraintName == "opening_shipping_stale") { throw Stale(); }
             catch(PostgresException ex) when(ex.ConstraintName=="fulfillment_postage_purchase")
             {throw new Fault(409,"postage_already_recorded","This carrier purchase was recorded already. Open the existing record.");}
         }
-        var lines=await Lines(c,tx,order,parcel.Id,ct);
+        var lines=await Lines(c,tx,order,parcel.Id,opening,ct);
+        if (lines.Count == 0 || lines.Sum(line => (long)line.Quantity) != parcel.PackedQuantity) throw Stale();
         var paid=(await Rows(c,tx,"""
             SELECT carrier,service,purchase_reference,actual_cost,currency,tracking_number FROM brickvault.fulfillment_postage WHERE id=$1 AND parcel_id=$2
             """,r=>new PaidParcel(r.GetString(0),r.GetString(1),r.GetString(2),r.GetDecimal(3),r.GetString(4),r.GetString(5)),

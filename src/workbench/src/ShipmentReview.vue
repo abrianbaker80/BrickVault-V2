@@ -3,7 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { time } from './presentation'
 import type { components } from './schema'
 type Schema = components['schemas']
-const props = defineProps<{ orderId:string; revision:number; enabled:boolean; dispatch:Schema['FulfillmentDispatchPage']; refunds:Schema['FulfillmentRefundPage'] }>()
+const props = defineProps<{ orderId:string; revision:number; enabled:boolean; openingStock:boolean; dispatch:Schema['FulfillmentDispatchPage']; refunds:Schema['FulfillmentRefundPage'] }>()
 const emit = defineEmits<{ save:[path:string, kind:string, body:object] }>()
 const reasons = ref<Record<string,string>>({})
 const status = ref('review'), evidence = ref(''), reference = ref(''), amount = ref(''), currency = ref('USD')
@@ -34,7 +34,8 @@ function record() {
 </script>
 <template>
   <section class="panel" aria-label="Marketplace dispatch"><h2>Marketplace dispatch</h2>
-    <p v-if="!dispatch.steps.length">After carrier handoff, Workbench sends tracking to BrickLink. Once all parcels have shipped, it confirms the order status and sends the buyer one Drive Thru email.</p>
+    <p v-if="openingStock">Carrier handoff is unavailable for opening stock. Tracking stays in Workbench.</p>
+    <p v-else-if="!dispatch.steps.length">After carrier handoff, Workbench sends tracking to BrickLink. Once all parcels have shipped, it confirms the order status and sends the buyer one Drive Thru email.</p>
     <ol class="stages"><li v-for="s in orderedSteps" :key="s.id"><strong>{{ stageNames[s.kind] }} · {{ human(s.state) }}</strong>
       <p v-if="s.kind === 'tracking'">Parcel tracking {{ s.trackingNumber }}</p>
       <p v-if="s.expectedTracking && (s.kind !== 'tracking' || s.expectedTracking !== s.trackingNumber)">Order tracking to verify · {{ s.expectedTracking }}</p>

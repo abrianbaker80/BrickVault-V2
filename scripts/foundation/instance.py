@@ -642,6 +642,13 @@ class Instance:
                         brickvault.post_opening_pack(uuid,uuid,uuid,uuid,uuid,uuid,integer,integer,text,bigint,text,text,integer,text,integer,uuid,uuid,uuid,text)
                         TO bv_api;
                 END IF;
+                IF (SELECT max(version) FROM brickvault.schema_version) >= 48 THEN
+                    REVOKE ALL ON brickvault.opening_shipping_orders, brickvault.opening_shipping_parcels,
+                        brickvault.opening_shipping_lines FROM PUBLIC, bv_api, bv_worker;
+                    REVOKE ALL ON FUNCTION brickvault.guard_shipping_origin() FROM PUBLIC, bv_api, bv_worker;
+                    GRANT SELECT ON brickvault.opening_shipping_orders, brickvault.opening_shipping_parcels,
+                        brickvault.opening_shipping_lines TO bv_api;
+                END IF;
             END $grants$;
             COMMIT;
         """,

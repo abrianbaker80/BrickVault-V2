@@ -26117,6 +26117,7 @@
           "parcelId",
           "orderRevision",
           "packVersion",
+          "addressReviewId",
           "issuedAt",
           "digest",
           "postageId",
@@ -26156,6 +26157,13 @@
               "null"
             ],
             "format": "int32"
+          },
+          "addressReviewId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
           },
           "issuedAt": {
             "type": "string",
@@ -26268,6 +26276,7 @@
           "addressState",
           "addressReviewId",
           "shippingEligible",
+          "openingStock",
           "destination",
           "pickBasis",
           "pickLines",
@@ -26292,6 +26301,9 @@
               "null"
             ],
             "format": "uuid"
+          },
+          "openingStock": {
+            "type": "boolean"
           },
           "shippingEligible": {
             "type": "boolean"

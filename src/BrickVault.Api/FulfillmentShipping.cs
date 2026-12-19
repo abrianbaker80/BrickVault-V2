@@ -19,29 +19,32 @@ internal sealed partial class FulfillmentShipping(NpgsqlDataSource db)
         var id = Order(orderId);
         await using var c = await db.OpenConnectionAsync(ct);
         await using var tx = await c.BeginTransactionAsync(IsolationLevel.RepeatableRead, ct);
+        await Migration.CheckWithin(c, tx, ct);
         var context = (await Rows(c, tx, """
             SELECT revision,address_state,review_id,
                 contents_trusted AND address_state IN ('original','approved') AND NOT pickup AND NULLIF(trim(shipping_method),'') IS NOT NULL
             FROM brickvault.fulfillment_order_queue WHERE order_id=$1 AND revision IS NOT NULL
             """, r => (Revision:r.GetInt32(0), State:r.GetString(1), Review:Optional<Guid>(r,2), Eligible:r.GetBoolean(3)), ct, id)).SingleOrDefault();
         if (context.Revision == 0) throw new Fault(404,"fulfillment_order_unknown","The order has no accepted revision.");
-        var lines = await Lines(c, tx, id, null, ct);
-        var parcels = await Parcels(c, tx, id, null, ct);
+        var opening = await OpeningReady(c, tx, id, ct);
+        var eligible = context.Eligible && opening is not false;
+        List<ShippingLine> lines = opening is false ? [] : await Lines(c, tx, id, null, opening.HasValue, ct);
+        var parcels = await Parcels(c, tx, id, null, opening.HasValue, ct);
         if (before.HasValue && !(await Rows(c,tx,"SELECT 1 FROM brickvault.fulfillment_shipping_documents WHERE order_id=$1 AND id=$2",r=>r.GetInt32(0),ct,id,before.Value)).Any())
             throw new Fault(400,"invalid_shipping_cursor","This cursor does not belong to the order.");
         var docs = await Rows(c,tx,"""
             SELECT d.id,d.kind,d.format,d.parcel_id,d.revision,d.pack_version,d.issued_at,encode(d.digest,'hex'),
-                p.id,p.carrier,p.service,p.purchase_reference,p.actual_cost,p.currency,p.tracking_number,p.label_digest IS NOT NULL
+                p.id,p.carrier,p.service,p.purchase_reference,p.actual_cost,p.currency,p.tracking_number,p.label_digest IS NOT NULL,d.address_review_id
             FROM brickvault.fulfillment_shipping_documents d LEFT JOIN brickvault.fulfillment_postage p ON p.id=d.postage_id
             WHERE d.order_id=$1 AND ($2::uuid IS NULL OR (d.issued_at,d.id) <
                 (SELECT issued_at,id FROM brickvault.fulfillment_shipping_documents WHERE id=$2 AND order_id=$1))
             ORDER BY d.issued_at DESC,d.id DESC LIMIT 26
             """, r => new ShippingDocumentRow(r.GetGuid(0),r.GetString(1),r.GetString(2),Optional<Guid>(r,3),r.GetInt32(4),
                 Optional<int>(r,5),r.GetDateTime(6),r.GetString(7),Optional<Guid>(r,8),StringOrNull(r,9),StringOrNull(r,10),
-                StringOrNull(r,11),Optional<decimal>(r,12),StringOrNull(r,13),StringOrNull(r,14),r.GetBoolean(15)), ct,id,Uuid(before));
-        var destination = context.Eligible ? (await FulfillmentOrders.ShippingDestination(c,tx,id,ct)).Address : null;
+                StringOrNull(r,11),Optional<decimal>(r,12),StringOrNull(r,13),StringOrNull(r,14),r.GetBoolean(15),Optional<Guid>(r,16)), ct,id,Uuid(before));
+        var destination = eligible ? (await FulfillmentOrders.ShippingDestination(c,tx,id,ct)).Address : null;
         await tx.CommitAsync(ct);
-        return new(orderId,context.Revision,context.State,context.Review,context.Eligible,destination,PickBasis(lines),lines,parcels,
+        return new(orderId,context.Revision,context.State,context.Review,eligible,opening.HasValue,destination,PickBasis(lines),lines,parcels,
             docs.Take(25).ToArray(),docs.Count>25?docs[24].Id:null);
     }
 
@@ -57,15 +60,48 @@ internal sealed partial class FulfillmentShipping(NpgsqlDataSource db)
 
     private static string? StringOrNull(NpgsqlDataReader r,int i) => r.IsDBNull(i)?null:r.GetString(i);
     private static string PickBasis(List<ShippingLine> lines) => Convert.ToHexString(Hash("pick-plan",lines));
-    private static Task<List<FulfillmentParcel>> Parcels(NpgsqlConnection c,NpgsqlTransaction tx,long id,Guid? parcel,CancellationToken ct) =>
-        Rows(c,tx,"""
+    // Null identifies ordinary receipt stock. A changed or cancelled opening must
+    // remain visible for reprints without falling through to receipt shipping.
+    private static async Task<bool?> OpeningReady(NpgsqlConnection c, NpgsqlTransaction tx, long id, CancellationToken ct)
+    {
+        if (!await OpeningPicks.Admitted(c, tx, ct)) return null;
+        await using var read = Query(c, tx, "SELECT ready FROM brickvault.opening_shipping_orders WHERE order_id=$1", id);
+        return (bool?)await read.ExecuteScalarAsync(ct);
+    }
+
+    private static async Task<bool> LockShipping(NpgsqlConnection c, NpgsqlTransaction tx, long order, CancellationToken ct)
+    {
+        await Lock(c, tx, ct);
+        await using var guard = Query(c, tx, "SELECT pg_advisory_xact_lock(471139,66)");
+        await guard.ExecuteNonQueryAsync(ct);
+        var opening = await OpeningReady(c, tx, order, ct);
+        if (opening is false) throw Stale();
+        return opening.HasValue;
+    }
+
+    private static Task<List<FulfillmentParcel>> Parcels(NpgsqlConnection c,NpgsqlTransaction tx,long id,Guid? parcel,bool opening,CancellationToken ct) =>
+        Rows(c,tx,opening ? """
+            SELECT id,label,tote_code,pack_version,packed_quantity,NULL::uuid
+            FROM brickvault.opening_shipping_parcels
+            WHERE order_id=$1 AND ($2::uuid IS NULL OR id=$2) ORDER BY label,id
+            """ : """
             SELECT p.id,p.label,p.tote_code,s.pack_version,s.packed_quantity,s.handoff_event_id
             FROM brickvault.fulfillment_parcels p JOIN brickvault.fulfillment_parcel_status s ON s.parcel_id=p.id
             WHERE p.order_id=$1 AND ($2::uuid IS NULL OR p.id=$2) ORDER BY p.label,p.id
             """,r=>new FulfillmentParcel(r.GetGuid(0),r.GetString(1),r.GetString(2),r.GetInt32(3),r.GetInt32(4),Optional<Guid>(r,5)),ct,id,Uuid(parcel));
 
-    private static Task<List<ShippingLine>> Lines(NpgsqlConnection c,NpgsqlTransaction tx,long id,Guid? parcel,CancellationToken ct)
+    private static Task<List<ShippingLine>> Lines(NpgsqlConnection c,NpgsqlTransaction tx,long id,Guid? parcel,bool opening,CancellationToken ct)
     {
+        if (opening)
+        {
+            return Rows(c,tx,"""
+                SELECT listing,bin_code,item_number,item_name,color_id,condition_code,quantity,position_id
+                FROM brickvault.opening_shipping_lines
+                WHERE order_id=$1 AND parcel_id IS NOT DISTINCT FROM $2
+                ORDER BY bin_code COLLATE "C",listing COLLATE "C",position_id,claim_id
+                """,r=>new ShippingLine(r.GetString(0),r.GetString(1),r.GetString(2),r.GetString(3),r.GetInt32(4),
+                    r.GetString(5),r.GetInt32(6),r.GetGuid(7),""),ct,id,Uuid(parcel));
+        }
         const string pick = """
             SELECT inventory_id::text,bin_code,item_number,item_name,color_id,condition,quantity,position_id,variant_details
             FROM brickvault.fulfillment_pick_plan WHERE order_id=$1 ORDER BY bin_code,inventory_id,position_id
@@ -95,22 +131,23 @@ internal sealed partial class FulfillmentShipping(NpgsqlDataSource db)
         await using var tx=await c.BeginTransactionAsync(ct);
         await Migration.CheckWithin(c,tx,ct);
         if(await CommandJournal.Replay(c,tx,cmd.CommandId,digest,ct) is {} replay) return replay;
-        await Lock(c,tx,ct);
+        var opening=await LockShipping(c,tx,order,ct);
         FulfillmentDestination? dest=null;
         FulfillmentParcel? parcel=null;
         if(cmd.Kind=="packing")
         {
             dest=await Destination(c,tx,order,cmd.ExpectedRevision,cmd.ExpectedAddressReviewId,ct);
-            parcel=await CurrentParcel(c,tx,order,cmd.ParcelId!.Value,cmd.ExpectedPackVersion!.Value,ct);
+            parcel=await CurrentParcel(c,tx,order,cmd.ParcelId!.Value,cmd.ExpectedPackVersion!.Value,opening,ct);
         }
         else
         {
             await using var revision=Query(c,tx,"SELECT revision FROM brickvault.fulfillment_order_queue WHERE order_id=$1 AND contents_trusted",order);
             if(await revision.ExecuteScalarAsync(ct) is not int v || v!=cmd.ExpectedRevision) throw Stale();
         }
-        var lines=await Lines(c,tx,order,cmd.ParcelId,ct);
-        if(lines.Count==0 || (cmd.Kind=="pick" && PickBasis(lines)!=cmd.ExpectedPickBasis)) throw Stale();
-        var html=FulfillmentPrint.Render(cmd.Kind,cmd.OrderId,cmd.ExpectedRevision,cmd.Format,cmd.CommandId,parcel,dest,lines,null);
+        var lines=await Lines(c,tx,order,cmd.ParcelId,opening,ct);
+        if(lines.Count==0 || (parcel is not null && lines.Sum(line => (long)line.Quantity) != parcel.PackedQuantity) ||
+            (cmd.Kind=="pick" && PickBasis(lines)!=cmd.ExpectedPickBasis)) throw Stale();
+        var html=FulfillmentPrint.Render(cmd.Kind,cmd.OrderId,cmd.ExpectedRevision,cmd.Format,cmd.CommandId,parcel,dest,lines,null,opening);
         await InsertDoc(c,tx,cmd.CommandId,cmd.Kind,order,cmd.ExpectedRevision,dest?.ReviewId,parcel,null,cmd.Format,html,ct);
         return await Finish(c,tx,cmd.CommandId,correlation,"fulfillment-document",digest,ct);
     }
@@ -121,9 +158,9 @@ internal sealed partial class FulfillmentShipping(NpgsqlDataSource db)
         if(dest.Revision!=version || dest.ReviewId!=review) throw Stale();
         return dest;
     }
-    private static async Task<FulfillmentParcel> CurrentParcel(NpgsqlConnection c,NpgsqlTransaction tx,long id,Guid parcel,int version,CancellationToken ct)
+    private static async Task<FulfillmentParcel> CurrentParcel(NpgsqlConnection c,NpgsqlTransaction tx,long id,Guid parcel,int version,bool opening,CancellationToken ct)
     {
-        var row=(await Parcels(c,tx,id,parcel,ct)).SingleOrDefault();
+        var row=(await Parcels(c,tx,id,parcel,opening,ct)).SingleOrDefault();
         if(row is null || row.PackVersion!=version || row.PackedQuantity<=0 || row.HandoffEventId.HasValue) throw Stale();
         return row;
     }
@@ -136,7 +173,8 @@ internal sealed partial class FulfillmentShipping(NpgsqlDataSource db)
             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
             """,command,kind,order,revision,Uuid(review),Uuid(parcel?.Id),Nullable(NpgsqlDbType.Integer,parcel?.PackVersion),
                 Uuid(postage),format,html,SHA256.HashData(html));
-        await insert.ExecuteNonQueryAsync(ct);
+        try { await insert.ExecuteNonQueryAsync(ct); }
+        catch (PostgresException ex) when (ex.ConstraintName == "opening_shipping_stale") { throw Stale(); }
     }
     private static async Task<Receipt> Finish(NpgsqlConnection c,NpgsqlTransaction tx,Guid id,Guid correlation,string kind,byte[] hash,CancellationToken ct)
     {

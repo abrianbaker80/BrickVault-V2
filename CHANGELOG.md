@@ -2,6 +2,8 @@
 
 ## M8 migration rehearsals
 
+- The [shipping rehearsal](docs/verification/m8-offline-migration.md#prepare-documents-for-opening-parcels) now covers migrated parcels. Workbench issues pick lists and packing slips, requires tracking for each postage record and flags earlier documents after a parcel or destination changes. Original copies remain available for reprint.
+
 - Workbench can [pack reserved opening stock and inspect unpacked pieces](docs/verification/m8-offline-migration.md#pack-and-inspect-opening-parcels) in the isolated rehearsal. The order screen separates loose pieces from parcel contents and recovers a saved pack after a lost reply. Packing preserves exact costs and reservations. Carrier handoff for this stock remains unavailable.
 
 - The [private movement comparison](docs/verification/m8-offline-migration.md#trace-a-quantity-difference) identifies each unexplained lot or bin change and the packing deductions used to calculate it. The operator summary links to the exact comparison without including its source identifiers.
