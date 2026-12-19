@@ -6,7 +6,7 @@ const stockScopes = {
   offers: ['Sale offers', 'One row per offer with its draft price, backed quantity and latest confirmed simulator price.'],
   'offer-backing': ['Offer backing', 'One row per contributing position. Use the offer ID to trace a pooled offer to each purchase and receipt.'],
   'receipt-layers': ['Receipt layers', 'One row per original or derived receipt, including unplaced stock, custody, net shipments, remaining item cost and assigned freight or discounts.'],
-  positions: ['Bin positions', 'One row per occupied position with physical quantity, reservations, holds and cost coverage.'],
+  positions: ['Bin positions', 'One row per occupied position, with receipt or opening origin, in-bin reservations, holds and cost coverage.'],
 } as const
 const scope = ref<keyof typeof stockScopes>('offers')
 const today = new Date().toISOString().slice(0, 10)

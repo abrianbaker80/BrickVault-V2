@@ -673,6 +673,11 @@ class Instance:
                         FROM PUBLIC, bv_api, bv_worker;
                     GRANT SELECT ON brickvault.financial_order_handoffs, brickvault.financial_order_custody TO bv_api;
                 END IF;
+                IF (SELECT max(version) FROM brickvault.schema_version) >= 52 THEN
+                    REVOKE ALL ON brickvault.financial_opening_inventory, brickvault.financial_opening_controls
+                        FROM PUBLIC, bv_api, bv_worker;
+                    GRANT SELECT ON brickvault.financial_opening_inventory, brickvault.financial_opening_controls TO bv_api;
+                END IF;
             END $grants$;
             COMMIT;
         """,

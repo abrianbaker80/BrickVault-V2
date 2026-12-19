@@ -31,7 +31,8 @@ const workstation = /workstation\.spec\.ts$/
 const fulfillmentDispatch = /fulfillment-dispatch-review\.spec\.ts$/
 const fulfillmentDispatchComplete = /fulfillment-dispatch-complete\.spec\.ts$/
 const pricingTests = /pricing\.spec\.ts$/
-const financialTests = /financials\.spec\.ts$/
+const openingFinancials = /opening-financials\.spec\.ts$/
+const financialTests = /(?:^|[\\/])financials\.spec\.ts$/
 const intakeReceiving = /intake-receiving\.spec\.ts$/
 const addPartWorkbench = /(?:add-part-workbench|item-cost)\.spec\.ts$/
 const addPartCamera = /add-part-(?:camera|preview)\.spec\.ts$/
@@ -51,7 +52,7 @@ export default defineConfig({
   timeout: 45_000,
   reporter: 'list',
   projects: process.env.BV_WORKBENCH_SMOKE === '1' ? [{ name: 'smoke', testMatch: smokeTests }] : [
-    { name: 'workbench', testIgnore: [pricingTests, financialTests, intakeReceiving, addPartWorkbench, addPartCamera, catalogVisuals, binLocks, stockNotes, figureRepairs, exportTests, fulfillmentOrders, fulfillmentCustody, openingPicks, openingShipping, fulfillmentShipping, workstation, fulfillmentDispatch, fulfillmentDispatchComplete, setStockTests, observationTests, orderDiscoveryTests, orderRevisionTests, lotOwnershipTests, setLotReadbackTests, customerDemandTests, customerDemandHistoryTests, smokeTests, publicationTests, reconciliationTests] },
+    { name: 'workbench', testIgnore: [pricingTests, financialTests, intakeReceiving, addPartWorkbench, addPartCamera, catalogVisuals, binLocks, stockNotes, figureRepairs, exportTests, fulfillmentOrders, fulfillmentCustody, openingPicks, openingShipping, openingFinancials, fulfillmentShipping, workstation, fulfillmentDispatch, fulfillmentDispatchComplete, setStockTests, observationTests, orderDiscoveryTests, orderRevisionTests, lotOwnershipTests, setLotReadbackTests, customerDemandTests, customerDemandHistoryTests, smokeTests, publicationTests, reconciliationTests] },
     { name: 'bin-locks', testMatch: binLocks },
     { name: 'figure-repairs', testMatch: figureRepairs },
     { name: 'stock-notes', testMatch: stockNotes },
@@ -61,6 +62,7 @@ export default defineConfig({
     { name: 'intake-receiving', testMatch: intakeReceiving },
     { name: 'pricing', testMatch: pricingTests },
     { name: 'financials', testMatch: financialTests },
+    { name: 'opening-financials', testMatch: openingFinancials },
     { name: 'management-exports', testMatch: exportTests },
     { name: 'fulfillment-orders', testMatch: fulfillmentOrders },
     { name: 'fulfillment-custody', testMatch: fulfillmentCustody },

@@ -128,6 +128,7 @@ SCHEMA_FACTS[48] = SCHEMA_FACTS[47]  # Documents share a register across both pa
 SCHEMA_FACTS[49] = SCHEMA_FACTS[48] + ("opening_handoffs",)
 SCHEMA_FACTS[50] = SCHEMA_FACTS[49]  # Both origins use the same simulator dispatch journal.
 SCHEMA_FACTS[51] = SCHEMA_FACTS[50]  # Order financials project existing immutable custody and postage.
+SCHEMA_FACTS[52] = SCHEMA_FACTS[51]  # The opening valuation only reads admitted positions and custody.
 
 
 # Only the stopped-copy upgrade uses these column introductions to reconstruct

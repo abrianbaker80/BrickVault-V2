@@ -1,4 +1,4 @@
-"""Choose the conservative backout rehearsal branch for a disposable schema-51 lab.
+"""Choose the conservative backout rehearsal branch for a disposable schema-52 lab.
 
 The caller must quiesce the fixture and independently account for the simulator,
 physical custody and outstanding V1 work. Two snapshots cannot detect unrecorded
@@ -24,7 +24,7 @@ finally:
 
 
 # Qualify each schema explicitly before admitting its recovery ledger.
-SCHEMA = 51
+SCHEMA = 52
 TABLES = SCHEMA_FACTS[SCHEMA]
 TRANSIENT = ("sessions", "worker_health")
 

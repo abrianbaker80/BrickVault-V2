@@ -32,6 +32,15 @@ internal sealed record FinancialInventoryPosition(
     decimal? UnallocatedTransformAdjustment, bool LandedCoverageComplete, Guid? SourceDeliveryId, decimal? RecordedItemCostMinor,
     string ItemCostPrecision, Guid BasisRootDeliveryId, int KnownBasisQuantity);
 
+internal sealed record FinancialOpeningPosition(
+    Guid RunId, Guid PositionId, Guid LocationId, string BinCode, string InventoryId, string ItemNumber,
+    int ColorId, string Condition, string Currency, int OriginalQuantity, int OpenQuantity, int ShippedQuantity,
+    int BuildQuantity, int CustomerQuantity, int UnclaimedQuantity, decimal UnitCost, decimal OriginalItemCost,
+    decimal RemainingItemCost, decimal ShippedItemCost, int BinQuantity)
+{
+    internal long ReservedInBin => (long)BinQuantity - BuildQuantity - UnclaimedQuantity;
+}
+
 internal sealed record FinancialEstimate(string Currency, decimal? AskingValue, int Quantity, int UnverifiedQuantity);
 internal sealed record FinancialOrderContext(string OrderId, int Revision, bool HandedOff);
 internal sealed record FinancialAllocationReceipt(Guid DeliveryId, string Reference, int Quantity);
@@ -43,7 +52,8 @@ internal sealed record FinancialReport(
     DateOnly From, DateOnly Through, DateTime AsOf, IReadOnlyList<FinancialFact> Facts,
     IReadOnlyList<FinancialOrderTotal> OrderTotals, IReadOnlyList<FinancialLayerTotal> PurchaseTotals,
     IReadOnlyList<FinancialLayerTotal> BatchTotals, IReadOnlyList<FinancialCurrencyTotal> Totals,
-    IReadOnlyList<FinancialInventoryPosition> Inventory, IReadOnlyList<FinancialEstimate> Estimates,
+    IReadOnlyList<FinancialInventoryPosition> Inventory, IReadOnlyList<FinancialOpeningPosition> OpeningInventory,
+    IReadOnlyList<FinancialEstimate> Estimates,
     IReadOnlyList<FinancialOrderContext> Orders, IReadOnlyList<FinancialInvoiceCandidate> InvoiceCandidates);
 
 internal sealed record FinancialSettlementCommand(Guid CommandId, string OrderId, int ExpectedRevision, string Kind,

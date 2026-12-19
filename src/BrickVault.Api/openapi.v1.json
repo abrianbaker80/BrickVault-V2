@@ -10106,6 +10106,7 @@
               {
                 "type": "string",
                 "enum": [
+                  "opening-declaration",
                   "verified",
                   "legacy-compatible",
                   "invariant-zero",
@@ -10436,6 +10437,113 @@
         ],
         "additionalProperties": false
       },
+      "FinancialOpeningPosition": {
+        "type": "object",
+        "properties": {
+          "runId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "positionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "locationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "binCode": {
+            "type": "string"
+          },
+          "inventoryId": {
+            "type": "string"
+          },
+          "itemNumber": {
+            "type": "string"
+          },
+          "colorId": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "condition": {
+            "type": "string",
+            "enum": [
+              "N",
+              "U"
+            ]
+          },
+          "currency": {
+            "type": "string"
+          },
+          "originalQuantity": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "openQuantity": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "shippedQuantity": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "buildQuantity": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "customerQuantity": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "unclaimedQuantity": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "unitCost": {
+            "type": "string",
+            "pattern": "^-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?$"
+          },
+          "originalItemCost": {
+            "type": "string",
+            "pattern": "^-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?$"
+          },
+          "remainingItemCost": {
+            "type": "string",
+            "pattern": "^-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?$"
+          },
+          "binQuantity": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "shippedItemCost": {
+            "type": "string",
+            "pattern": "^-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?$"
+          }
+        },
+        "required": [
+          "runId",
+          "positionId",
+          "locationId",
+          "binCode",
+          "inventoryId",
+          "itemNumber",
+          "colorId",
+          "condition",
+          "currency",
+          "originalQuantity",
+          "openQuantity",
+          "shippedQuantity",
+          "buildQuantity",
+          "customerQuantity",
+          "unclaimedQuantity",
+          "unitCost",
+          "originalItemCost",
+          "remainingItemCost",
+          "binQuantity",
+          "shippedItemCost"
+        ],
+        "additionalProperties": false
+      },
       "FinancialInventoryPosition": {
         "type": "object",
         "properties": {
@@ -10654,6 +10762,12 @@
               "$ref": "#/components/schemas/FinancialInventoryPosition"
             }
           },
+          "openingInventory": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FinancialOpeningPosition"
+            }
+          },
           "estimates": {
             "type": "array",
             "items": {
@@ -10683,6 +10797,7 @@
           "batchTotals",
           "totals",
           "inventory",
+          "openingInventory",
           "estimates",
           "orders",
           "invoiceCandidates"

@@ -59,6 +59,10 @@ class RoutingTests(unittest.TestCase):
         self.assertEqual(ci.classify([ci.Change("docs/verification/codex-native-fixture.md")]), ci.Route("routine"))
         self.assertEqual(ci.classify([ci.Change("docs/verification/fixture.py")]), ci.Route("routine"))
 
+    def test_opening_valuation_uses_the_installed_financial_workflow(self):
+        self.assertEqual(ci.classify([ci.Change("src/workbench/src/OpeningValuation.vue")]),
+                         ci.Route("focused", ("financials",)))
+
     def test_only_mapped_modified_screens_use_focused_coverage(self):
         changes = [ci.Change(READBACK), ci.Change(OBSERVATIONS), ci.Change("docs/update.md")]
         self.assertEqual(ci.classify(changes), FOCUSED)

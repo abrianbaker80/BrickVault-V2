@@ -108,6 +108,8 @@ def qualify_exports(instance,browser,run_tests):
     offers = {r["offer_id"]:r for r in download(client,"offers")}
     sources = download(client,"offer-backing")
     positions = {r["position_id"]:r for r in download(client,"positions")}
+    assert all(r["origin"] == "receipt" and r["opening_run_id"] == r["opening_inventory_id"] == ""
+               for r in positions.values())
     layers = {r["delivery_id"]:r for r in download(client,"receipt-layers")}
     pooled = receipt["entityId"]
     assert set(offers)=={pooled,loose_offer}

@@ -101,6 +101,7 @@ def run_project(lab, project, port, browser, run_tests, *, include_recovery=Fals
         qualify_financial_reports(lab, port, browser, run_tests, include_recovery=include_recovery)
         qualify_coupon_confirmation(lab, port, browser)
         qualify_receipt_precision(lab, port, browser)
+        opening_workbench("verify_opening_financials_workbench.py")
         return
     if project == "fulfillment-orders":
         from verify_fulfillment_orders import qualify_fulfillment_orders

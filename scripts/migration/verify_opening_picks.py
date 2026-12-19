@@ -2,6 +2,7 @@
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from decimal import Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
@@ -18,9 +19,11 @@ from verify_opening_stock import rejects, settle_setup
 
 from verify_add_part import ADD_PART, CAPACITY, bin_with_capacity
 from verify_bin_locks import LOCKS, lock
+from verify_financial_reports import day, report
 from verify_fulfillment_custody import after_admission_busy, discovery_was_busy
 from verify_intake_receiving import item
 from verify_location_registry import detail
+from verify_management_exports import download
 
 
 ROUTE = "fulfillment/opening-picks"
@@ -113,11 +116,46 @@ def submit(client, body, expected=200):
     return client.call(ROUTE, "POST", body, expected=expected, headers=CAPACITY)
 
 
+def check_position_export(owner, pick, expected):
+    """Compare (bin units, buyer reservations in bin, build holds) with the two reviewed positions."""
+    today = day()
+    positions = report(owner, today, today)["openingInventory"]
+    by_bin = {p["binCode"]: p for p in positions}
+    require(len(positions) == len(by_bin) == len(expected) and by_bin.keys() == expected.keys())
+    require(by_bin[pick["binCode"]]["positionId"] == pick["positionId"])
+    for code, (units, _, _) in expected.items():
+        require(by_bin[code]["binQuantity"] == units and by_bin[code]["runId"] == pick["runId"])
+
+    # Empty positions still have valuation history but never produce a bin CSV detail.
+    rows = download(owner, "positions")
+    require(sorted(r["location_code"] for r in rows) == sorted(k for k, v in expected.items() if v[0]))
+    for row in rows:
+        code = row["location_code"]
+        position = by_bin[code]
+        units, reserved, held = expected[code]
+        require((row["origin"], row["opening_run_id"], row["opening_inventory_id"]) ==
+                ("opening", pick["runId"], "999"))
+        require((row["position_id"], row["location_id"]) == (position["positionId"], position["locationId"]))
+        require(all(row[key] == "" for key in ("purchase_id", "purchase_reference", "delivery_id", "delivery_reference",
+                                               "origin_placement_id", "known_landed_adjustment_minor",
+                                               "landed_coverage_complete")))
+        require((row["currency"], row["item_cost_precision"]) == ("USD", "opening-declaration"))
+        require(int(row["bin_units"]) == int(row["known_basis_units"]) == units)
+        require(Decimal(row["known_item_basis_minor"]) == Decimal("0.1") * units)
+        require((int(row["buyer_reserved_in_bins"]), int(row["build_hold_units"])) == (reserved, held))
+        require(row["offer_backed_units"] == row["quarantined_units"] == "0")
+
+
 def verify(lab):
     def sql(query):
         return lab.sql(query, lab.database, "bv_migrator")
 
     owner, path, a, part, pick = setup(lab)
+
+    def check_bins(reserved):
+        # A-01 also has a build hold. The other bin holds one unclaimed piece.
+        check_position_export(owner, pick, {"A-01": (reserved+1, reserved, 1), "A-02": (1, 0, 0)})
+
     Browser(lab).call(path, expected=401)
     owner.call(path, headers={"X-Workspace-Id": str(uuid4())}, expected=409)
     submit(owner, pick, 409)
@@ -127,6 +165,7 @@ def verify(lab):
     source, = owner.call(path)["sources"]
     require((source["reserved"], source["pickable"], source["inTote"], source["unitCostUsd"]) == (3, 3, 0, "0.001"))
     require(source["status"] == "ready")
+    check_bins(3)
     route = "fulfillment/orders"
     queue = owner.call(route + "?filter=ready")
     require(queue["counts"]["ready"] == 1 and queue["counts"]["shortage"] == queue["counts"]["review"] == 0)
@@ -153,6 +192,7 @@ def verify(lab):
     require(owner.call("fulfillment/orders/501/custody")["opening"] == placed)
     require(owner.call("fulfillment/commands/" + pick["commandId"]) == one)
     require(placed["events"][0]["costUsd"] == "0.002" and placed["sources"][0]["pickable"] == 1)
+    check_bins(1)
     stop(lab)
     start(lab)
     owner = signed_in(Browser, lab)
@@ -178,6 +218,7 @@ def verify(lab):
     partial = owner.call(path)
     require([e["remainingInTote"] for e in partial["events"]] == [1, 0])
     require(partial["events"][1]["costUsd"] == "0.001")
+    check_bins(2)
     # Spend the returned slot again. Two different scans target one version.
     with ThreadPoolExecutor(2) as pool:
         replies = list(pool.map(lambda client: submit(client, fresh(pick, expectedVersion=2), (200, 409)),
@@ -192,6 +233,7 @@ def verify(lab):
     require(sql("""SELECT sum(quantity),sum(cost_minor)=0.300,range_agg(slots)
                    FROM brickvault.opening_pick_balances""") == "3|t|{[1,4)}")
     require(sql("SELECT sum(build_units) FROM brickvault.opening_position_custody") == "1")
+    check_bins(0)
 
     # Cancellation stops new picks. Only inspected, original tote slots can
     # return to the bin, and the reservation remains until a separate release.
@@ -199,9 +241,11 @@ def verify(lab):
     changed = owner.call(path)
     require(owner.call(route + "/501")["order"]["nextAction"] == "opening-inspect")
     require(changed["orderRevision"] == 2 and changed["sources"][0]["status"] == "review")
+    check_bins(0)
     require(submit(owner, fresh(put, expectedVersion=3), 409)["code"] == "opening_pick_stale")
     require(submit(owner, fresh(pick, expectedVersion=3, expectedOrderRevision=2), 409)["code"] == "opening_pick_review")
     submit(owner, fresh(put, expectedVersion=3, expectedOrderRevision=2))
+    check_bins(1)
     submit(owner, fresh(put, expectedVersion=4, expectedOrderRevision=2), 409)
     last = fresh(put, expectedVersion=4, expectedOrderRevision=2, pickId=winner["entityId"], quantity=2)
     require(submit(owner, last) == submit(owner, last))
@@ -210,6 +254,7 @@ def verify(lab):
     row, = final["sources"]
     require((row["reserved"], row["inTote"], row["pickable"]) == (3, 0, 0))
     require(detail(owner, a)["bin"]["physicalQuantity"] == 4)
+    check_bins(3)
     require(sql("SELECT count(*) FROM brickvault.opening_pick_balances") == "0")
     require(sql("""SELECT count(*),sum(CASE WHEN action='pick' THEN cost_minor ELSE -cost_minor END)=0
                    FROM brickvault.opening_pick_events JOIN brickvault.audit USING(command_id)""") == "5|t")
@@ -246,17 +291,22 @@ def verify(lab):
 
 
 def empty_bin(lab):
-    owner, path, a, _, pick = setup(lab, hold=False)
+    owner, path, a, _, pick = setup(lab, hold=False, split=True)
     sale(lab)
-    first = submit(owner, dict(pick, quantity=3))
+    first = submit(owner, pick)
+    other = owner.call(path)["sources"][1]
+    check_position_export(owner, pick, {"A-01": (0, 0, 0), "A-02": (1, 1, 0)})
+    submit(owner, fresh(pick, expectedVersion=1, quantity=1, claimId=other["claimId"],
+                        positionId=other["positionId"], binCode=other["binCode"]))
+    check_position_export(owner, pick, {"A-01": (0, 0, 0), "A-02": (0, 0, 0)})
     measured = detail(owner, a)["bin"]
     require((measured["positionCount"], measured["physicalQuantity"]) == (0, 0))
     require(owner.call(f"receiving/bins/{a}", expected=409)["code"] == "opening_stock_in_scope")
     owner.call("locations/archives", "POST", dict(commandId=str(uuid4()), locationId=a, expectedRevision=2,
                confirmedLabel="A-01", reason="Retire an emptied shelf", expectedPhysicalQuantity=0, expectedPositionCount=0))
-    put = fresh(pick, action="inspect-return", quantity=3, expectedVersion=1, pickId=first["entityId"])
+    put = fresh(pick, action="inspect-return", expectedVersion=2, pickId=first["entityId"])
     require(submit(owner, put, 409)["code"] == "location_destination_archived")
-    require(owner.call(path)["sources"][0]["inTote"] == 3)
+    require([s["inTote"] for s in owner.call(path)["sources"]] == [2, 1])
 
 
 def reject_mismatch(lab):

@@ -19,6 +19,7 @@ from verify_bin_locks import LOCKS, lock
 from verify_intake_receiving import item, purchase
 from verify_intake_stations import unique_id
 from verify_location_registry import detail
+from verify_management_exports import download
 from verify_receiving import post
 
 
@@ -132,9 +133,17 @@ def verify(lab):
     require([r["location"]["id"] for r in bins] == [a, spare])
     require((bins[0]["matchingQuantity"], bins[0]["physicalQuantity"], bins[0]["remainingQuantity"]) == (4, 4, 2))
     for path in ("inventory/positions", f"receiving/bins/{a}", f"receiving/bins/{a}/movements",
-                 f"receiving/bins/{a}/counts", f"financial-exports/positions?workspaceId={owner.lineage}",
-                 "financials?from=2026-01-01&through=2026-01-02"):
+                 f"receiving/bins/{a}/counts"):
         require(owner.call(path, expected=409)["code"] == "opening_stock_in_scope")
+    # Valuation covers only the admitted positions, including held stock.
+    report_path = "financials?from=2026-01-01&through=2026-01-02"
+    opening = owner.call(report_path)
+    rows = opening["openingInventory"]
+    require(len(rows) == 3 and not opening["inventory"] and not opening["estimates"])
+    require({r["positionId"] for r in rows} == {str(r["position_id"]) for r in first["positions"]})
+    require([sum(p[key] for p in rows) for key in
+             ("buildQuantity", "customerQuantity", "unclaimedQuantity", "shippedQuantity")] == [1, 1, 3, 0])
+    require(sum(Decimal(p["remainingItemCost"]) for p in rows) == Decimal("0.005"))
     request = dict(previewId=unique_id(), scope="matching", positionIds=[], q=None, itemType=None, locationId=a)
     require(owner.call("inventory/recounts/previews", "POST", request, expected=409)["code"] == "opening_stock_in_scope")
     require(owner.call(f"receiving/bins/{spare}")["complete"])
@@ -143,6 +152,19 @@ def verify(lab):
     refusal = save(owner, intake, expected=409)
     require(refusal["code"] == "location_capacity_exceeded" and refusal["capacity"]["remainingQuantity"] == 2)
     saved = save(owner, dict(intake, quantity=2))
+    report = owner.call(report_path)
+    receipt, = report["inventory"]
+    require((receipt["purchaseId"], receipt["openQuantity"]) == (saved["purchaseId"], 2))
+    require(report["openingInventory"] == rows)
+    exported = download(owner, "positions")
+    require(len(exported) == 4 and all(r["catalog_details_available"] == "true" for r in exported))
+    native, = [r for r in exported if r["origin"] == "receipt"]
+    require(native["purchase_id"] == saved["purchaseId"] and native["bin_units"] == "2")
+    require(native["opening_run_id"] == native["opening_inventory_id"] == "")
+    migrated = [r for r in exported if r["origin"] == "opening"]
+    require({r["position_id"] for r in migrated} == {r["positionId"] for r in rows})
+    require(sum(Decimal(r["known_item_basis_minor"]) for r in migrated) == Decimal("0.5"))
+    require(sum(int(r["bin_units"]) for r in exported if r["location_id"] == a) == 6)
     # Reopen the same count by either saved identifier, without first knowing
     # its position. A workspace-wide or bin-wide count is still incomplete.
     sent, count = post(owner, "receiving/counts", saved["purchaseRevision"], purchaseId=saved["purchaseId"],
@@ -164,6 +186,34 @@ def verify(lab):
     admit(lab, run, reviewed)
     require(sql("SELECT origin,sum(quantity) FROM brickvault.physical_stock_positions GROUP BY origin ORDER BY origin")
             == "opening|5\nreceipt|2")
+
+    require([{k: v for k, v in r.items() if k != "snapshot_utc"} for r in download(owner, "positions")] ==
+            [{k: v for k, v in r.items() if k != "snapshot_utc"} for r in exported])
+    owner.call("catalog", "POST", dict(commandId=unique_id(), id=part, expectedRevision=1, itemType="part",
+               itemNumber="Fiction-1", variant=None, name="Training plate", colorId=2, colorState="known",
+               condition="used", completeness="complete", source="Fictional intake catalog",
+               license="restricted", mapping="confirmed"), expected=(200, 201))
+    redacted = download(owner, "positions")
+    require(len(redacted) == 4 and all(r["catalog_id"] == part and r["catalog_details_available"] == "false"
+                                      for r in redacted))
+    require(all(r["item_number"] == r["condition"] == r["color_id"] == "" for r in redacted))
+    csv_path = f"financial-exports/positions?workspaceId={owner.lineage}"
+
+    # Simulate a projection dropping a row or misstating cost in this disposable
+    # database. A partial report must not be presented as the complete valuation.
+    sql("""ALTER VIEW brickvault.financial_opening_inventory RENAME TO complete_inventory;
+           CREATE VIEW brickvault.financial_opening_inventory AS
+               SELECT * FROM brickvault.complete_inventory ORDER BY position_id LIMIT 2;
+           GRANT SELECT ON brickvault.financial_opening_inventory TO bv_api""")
+    require(owner.call(report_path, expected=409)["code"] == "opening_valuation_incomplete")
+    require(owner.call(csv_path, expected=409)["code"] == "opening_valuation_incomplete")
+    sql("""CREATE OR REPLACE VIEW brickvault.financial_opening_inventory AS
+           SELECT run_id,position_id,location_id,code,listing,item_number,color_id,condition_code,currency,
+                  quantity,on_hand,shipped,build_units,customer_units,unclaimed_units,unit_cost,recorded_cost,
+                  on_hand_cost+0.001 AS on_hand_cost,shipped_cost
+           FROM brickvault.complete_inventory""")
+    require(owner.call(report_path, expected=409)["code"] == "opening_valuation_incomplete")
+    require(owner.call(csv_path, expected=409)["code"] == "opening_valuation_incomplete")
 
 
 def race(lab):

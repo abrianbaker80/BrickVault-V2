@@ -855,7 +855,7 @@ def migration_test(s):
     require(s.sql("""SELECT max(version),to_regclass('brickvault.financial_order_handoffs') IS NULL
                      FROM brickvault.schema_version""", db) == "50|t", "Interrupted order financials left partial views.")
     s.sql("DROP TABLE brickvault.financial_order_custody", db, "bv_migrator")
-    s.migrate(db)
+    s.migrate(db, to=51)
     money_access = """
         SELECT count(*) FILTER (WHERE has_table_privilege('bv_api',v,'SELECT')),
                count(*) FILTER (WHERE has_table_privilege('bv_worker',v,'SELECT,INSERT,UPDATE,DELETE')
@@ -868,6 +868,25 @@ def migration_test(s):
     require(s.sql(money_access, db) == "2|2", "Financial grant fixture is incomplete.")
     s.grants(db)
     require(s.sql(money_access, db) == "2|0", "Restored order financials access differs from the API contract.")
+
+    s.sql("CREATE TABLE brickvault.financial_opening_controls(test boolean)", db, "bv_migrator")
+    expected_failure(lambda: s.migrate(db))
+    require(s.sql("""SELECT max(version),to_regclass('brickvault.financial_opening_inventory') IS NULL
+                     FROM brickvault.schema_version""", db) == "51|t", "Interrupted valuation left partial views.")
+    s.sql("DROP TABLE brickvault.financial_opening_controls", db, "bv_migrator")
+    s.migrate(db)
+    valuation_access = """
+        SELECT count(*) FILTER (WHERE has_table_privilege('bv_api',v,'SELECT')),
+               count(*) FILTER (WHERE has_table_privilege('bv_worker',v,'SELECT,INSERT,UPDATE,DELETE')
+                   OR has_table_privilege('bv_api',v,'INSERT,UPDATE,DELETE'))
+        FROM unnest(ARRAY['brickvault.financial_opening_inventory','brickvault.financial_opening_controls']) v
+    """
+    require(s.sql(valuation_access, db) == "0|0", "Opening valuation exposed restricted access.")
+    s.sql("""GRANT ALL ON brickvault.financial_opening_inventory, brickvault.financial_opening_controls
+             TO PUBLIC, bv_api, bv_worker""", db, "bv_migrator")
+    require(s.sql(valuation_access, db) == "2|2", "Opening valuation grant fixture is incomplete.")
+    s.grants(db)
+    require(s.sql(valuation_access, db) == "2|0", "Opening valuation must be API read-only.")
     require(
         s.sql(inspect, db, "bv_api") == expected,
         "Retried upgrade lost the original record.",
