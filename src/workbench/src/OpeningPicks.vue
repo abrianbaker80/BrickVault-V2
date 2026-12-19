@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, shallowRef, watch } from 'vue'
 import type { components } from './schema'
+import { time } from './presentation'
 
 type Page = components['schemas']['OpeningPickPage']
 type Source = Page['sources'][number]
@@ -11,7 +12,6 @@ type Target =
   | { action: 'pick'; pick?: undefined; pack?: undefined }
   | { action: 'inspect-return' | 'pack'; pick: PickEvent; pack?: undefined }
   | { action: 'unpack'; pick: PickEvent; pack: PickEvent }
-type Parcel = { id: string; label: string; tote: string; quantity: number }
 type PickBalance = { pick: PickEvent; packs: PickEvent[]; packed: number; returned: number }
 
 const titles = { pick: 'Pick units', 'inspect-return': 'Inspect return', pack: 'Pack units', unpack: 'Inspect and unpack' }
@@ -31,17 +31,13 @@ const limit = computed(() => Math.min(1_000_000, selected.value?.pack?.remaining
 function allocation(row: Source | PickEvent) {
   return row.claimId + '.' + row.positionId
 }
-const custody = computed(() => {
-  const parcels = new Map<string, Parcel>()
+const pickBalances = computed(() => {
+  const onHand = new Set(props.page.parcels.filter(p => !p.handoffId && p.quantity > 0).map(p => p.id))
   const active = new Map<string, PickEvent[]>()
   const groups = new Map<string, PickBalance[]>()
-  // Only original pack events carry current parcel balances. Keep empty parcels for reuse.
+  // Shipped parcels retain their original manifest. Only on-hand packs may be unpacked.
   for (const pack of props.page.events) {
-    if (pack.action !== 'pack' || !pack.parcelId || !pack.parcelLabel || !pack.pickId) continue
-    const parcel = parcels.get(pack.parcelId) ??
-      { id: pack.parcelId, label: pack.parcelLabel, tote: pack.toteCode, quantity: 0 }
-    parcel.quantity += pack.remainingInParcel
-    parcels.set(parcel.id, parcel)
+    if (pack.action !== 'pack' || !pack.parcelId || !onHand.has(pack.parcelId) || !pack.pickId) continue
     if (pack.remainingInParcel > 0) {
       const contents = active.get(pack.pickId) ?? []
       contents.push(pack)
@@ -54,12 +50,12 @@ const custody = computed(() => {
     const packs = active.get(event.id) ?? []
     const packed = packs.reduce((count, pack) => count + pack.remainingInParcel, 0)
     const group = groups.get(key) ?? []
-    group.push({ pick: event, packs, packed, returned: event.quantity - event.remainingInTote - packed })
+    group.push({ pick: event, packs, packed, returned: event.quantity - event.remainingInTote - packed - event.shipped })
     groups.set(key, group)
   }
-  return { groups, parcels: [...parcels.values()] }
+  return groups
 })
-const destinations = computed(() => custody.value.parcels.filter(parcel => parcel.tote === selected.value?.pick?.toteCode))
+const destinations = computed(() => props.page.parcels.filter(p => !p.handoffId && p.toteCode === selected.value?.pick?.toteCode))
 
 // A refresh must never carry the operator's observations into a new order or version.
 watch([() => props.page, () => props.disabled], () => {
@@ -85,7 +81,7 @@ function confirm(event: Event, source: Source) {
   if (disabled || !page.orderRevision || selected.value?.source !== source || !page.sources.includes(source)) return
   const { action, pick, pack } = selected.value
   if ((action === 'pick' || action === 'pack') && source.status !== 'ready') return
-  if (pick && !custody.value.groups.get(allocation(source))?.some(row =>
+  if (pick && !pickBalances.value.get(allocation(source))?.some(row =>
     row.pick === pick && (!pack || row.packs.includes(pack)))) return
 
   const form = event.currentTarget as HTMLFormElement
@@ -125,7 +121,7 @@ function confirm(event: Event, source: Source) {
       return invalid('parcelLabel', 'Enter a parcel label without outer spaces or control characters.')
     let parcelId: string | null = null
     if (action === 'pack' && destination.value === 'new') {
-      if (custody.value.parcels.some(parcel => parcel.label.toUpperCase() === parcelLabel.toUpperCase()))
+      if (page.parcels.some(parcel => parcel.label.toUpperCase() === parcelLabel.toUpperCase()))
         return invalid('parcelLabel', 'That label already exists. Select its parcel or use a new label.')
     } else {
       const parcel = destinations.value.find(p => p.id === (pack ? pack.parcelId : destination.value))
@@ -145,29 +141,33 @@ function confirm(event: Event, source: Source) {
 <template>
   <section class="panel opening" aria-label="Opening stock">
     <header class="panel-head"><h2>Opening stock</h2><span>Sealed rehearsal</span></header>
-    <p class="note">Pieces in totes and parcels stay reserved. Inspected returns remain unavailable for sale.</p>
-    <div v-if="custody.parcels.length" class="parcels" role="group" aria-label="Opening parcels">
-      <p v-for="parcel in custody.parcels" :key="parcel.id">
-        <strong>Parcel {{ parcel.label }}</strong> · Tote {{ parcel.tote }} · {{ parcel.quantity }} packed<span v-if="!parcel.quantity"> · Empty</span>
+    <p class="note">Pieces stay reserved until carrier handoff. Inspected returns remain unavailable for sale.</p>
+    <div v-if="page.parcels.length" class="parcels" role="group" aria-label="Opening parcels">
+      <p v-for="parcel in page.parcels" :key="parcel.id">
+        <strong>Parcel {{ parcel.label }}</strong> · Tote {{ parcel.toteCode }} ·
+        <template v-if="parcel.handoffId">{{ parcel.quantity }} shipped
+          <time v-if="parcel.handedOffAt" :datetime="parcel.handedOffAt"> · {{ time(parcel.handedOffAt) }}</time>
+        </template>
+        <template v-else>{{ parcel.quantity }} packed<span v-if="!parcel.quantity"> · Empty</span></template>
       </p>
     </div>
     <article v-for="source in page.sources" :key="allocation(source)">
       <div class="row">
         <div>
           <h3>Bin {{ source.binCode }} · Item {{ source.itemNumber }} · Color {{ source.colorId }} · {{ source.condition === 'N' ? 'New' : 'Used' }}</h3>
-          <p>{{ source.reserved }} reserved · <strong>{{ source.pickable }} available to pick</strong> · {{ source.inTote }} in tote · {{ source.packed }} packed · ${{ source.unitCostUsd }} per piece</p>
+          <p>{{ source.reserved }} reserved · <strong>{{ source.pickable }} available to pick</strong> · {{ source.inTote }} in tote · {{ source.packed }} packed<span v-if="source.shipped"> · {{ source.shipped }} shipped</span> · ${{ source.unitCostUsd }} per piece</p>
         </div>
         <button v-if="source.status === 'ready' && page.orderRevision && source.pickable" type="button"
           :disabled="disabled || !!selected" @click="open($event, source, { action: 'pick' })">Pick units</button>
       </div>
-      <p v-if="source.status === 'review' || !page.orderRevision" class="warning">
+      <p v-if="source.reserved && (source.status === 'review' || !page.orderRevision)" class="warning">
         Picking and packing paused. Review the order and its reservation.
         <span v-if="source.packed">Inspect and unpack into the original tote before returning pieces to the bin.</span>
       </p>
-      <div class="pick" v-for="{ pick, packs, packed, returned } in custody.groups.get(allocation(source))" :key="pick.id">
+      <div class="pick" v-for="{ pick, packs, packed, returned } in pickBalances.get(allocation(source))" :key="pick.id">
         <div class="row">
           <p><strong>Tote {{ pick.toteCode }}</strong> · Pick {{ pick.version }} · {{ pick.remainingInTote }} of {{ pick.quantity }} still in tote
-            <span v-if="packed"> · {{ packed }} packed</span><span v-if="returned"> · {{ returned }} returned</span>
+            <span v-if="packed"> · {{ packed }} packed</span><span v-if="pick.shipped"> · {{ pick.shipped }} shipped</span><span v-if="returned"> · {{ returned }} returned</span>
           </p>
           <div v-if="pick.remainingInTote > 0 && page.orderRevision" class="actions">
             <button v-if="source.status === 'ready'" type="button" :disabled="disabled || !!selected"

@@ -7386,6 +7386,63 @@
         ]
       }
     },
+    "/api/v1/fulfillment/opening-handoffs": {
+      "post": {
+        "operationId": "recordOpeningHandoff",
+        "description": "Record one verified parcel against its current rehearsal postage and release only the shipped reservations. No marketplace writes.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpeningHandoffReceipt"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpeningHandoffCommand"
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/fulfillment/opening-packs": {
       "post": {
         "operationId": "recordOpeningPack",
@@ -25694,7 +25751,8 @@
           "reserved",
           "inBin",
           "inTote",
-          "packed"
+          "packed",
+          "shipped"
         ],
         "properties": {
           "inventoryId": {
@@ -25702,7 +25760,7 @@
           },
           "reserved": {
             "type": "integer",
-            "minimum": 1
+            "minimum": 0
           },
           "inBin": {
             "type": "integer",
@@ -25713,6 +25771,10 @@
             "minimum": 0
           },
           "packed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "shipped": {
             "type": "integer",
             "minimum": 0
           }
@@ -26282,7 +26344,9 @@
           "pickLines",
           "parcels",
           "documents",
-          "nextBefore"
+          "nextBefore",
+          "openingVersion",
+          "openingParcels"
         ],
         "properties": {
           "orderId": {
@@ -26345,6 +26409,16 @@
               "null"
             ],
             "format": "uuid"
+          },
+          "openingVersion": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "openingParcels": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OpeningParcel"
+            }
           }
         },
         "additionalProperties": false
@@ -27050,7 +27124,8 @@
           "version",
           "sources",
           "events",
-          "remoteOrder"
+          "remoteOrder",
+          "parcels"
         ],
         "properties": {
           "runId": {
@@ -27087,6 +27162,12 @@
           "remoteOrder": {
             "type": "string",
             "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "parcels": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OpeningParcel"
+            }
           }
         },
         "additionalProperties": false
@@ -27107,7 +27188,8 @@
           "pickable",
           "unitCostUsd",
           "status",
-          "packed"
+          "packed",
+          "shipped"
         ],
         "properties": {
           "claimId": {
@@ -27148,7 +27230,7 @@
           "reserved": {
             "type": "integer",
             "format": "int32",
-            "minimum": 1,
+            "minimum": 0,
             "description": "Total reserved across bins, loose tote pieces and parcels."
           },
           "inTote": {
@@ -27177,6 +27259,10 @@
             "type": "integer",
             "format": "int32",
             "minimum": 0
+          },
+          "shipped": {
+            "type": "integer",
+            "minimum": 0
           }
         },
         "additionalProperties": false
@@ -27202,7 +27288,8 @@
           "parcelId",
           "parcelLabel",
           "packId",
-          "remainingInParcel"
+          "remainingInParcel",
+          "shipped"
         ],
         "properties": {
           "id": {
@@ -27311,6 +27398,10 @@
             "type": "integer",
             "format": "int32",
             "minimum": 0
+          },
+          "shipped": {
+            "type": "integer",
+            "minimum": 0
           }
         },
         "additionalProperties": false,
@@ -27416,6 +27507,227 @@
             }
           }
         ]
+      },
+      "OpeningParcel": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "toteCode": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "packVersion": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          },
+          "quantity": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "itemCostUsd": {
+            "type": "string"
+          },
+          "documentId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "carrier": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "trackingNumber": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "handoffId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "handedOffAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "evidence": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "handoffVersion": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "toteCode",
+          "packVersion",
+          "quantity",
+          "itemCostUsd",
+          "documentId",
+          "carrier",
+          "trackingNumber",
+          "handoffId",
+          "handedOffAt",
+          "evidence",
+          "handoffVersion"
+        ],
+        "additionalProperties": false
+      },
+      "OpeningHandoffCommand": {
+        "type": "object",
+        "properties": {
+          "commandId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "orderId": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "expectedOrderRevision": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          },
+          "expectedVersion": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          },
+          "expectedPackVersion": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          },
+          "expectedAddressReviewId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "parcelId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "documentId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "confirmedOrder": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "parcelLabel": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "toteCode": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "trackingNumber": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 150
+          },
+          "quantity": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          },
+          "evidence": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          },
+          "handoffConfirmed": {
+            "type": "boolean",
+            "const": true
+          }
+        },
+        "required": [
+          "commandId",
+          "orderId",
+          "expectedOrderRevision",
+          "expectedVersion",
+          "expectedPackVersion",
+          "expectedAddressReviewId",
+          "parcelId",
+          "documentId",
+          "confirmedOrder",
+          "parcelLabel",
+          "toteCode",
+          "trackingNumber",
+          "quantity",
+          "evidence",
+          "handoffConfirmed"
+        ],
+        "additionalProperties": false
+      },
+      "OpeningHandoffReceipt": {
+        "type": "object",
+        "properties": {
+          "commandId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "entityId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          },
+          "kind": {
+            "type": "string",
+            "const": "fulfillment-opening-handoff"
+          },
+          "correlationId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "commandId",
+          "entityId",
+          "revision",
+          "kind",
+          "correlationId"
+        ],
+        "additionalProperties": false
       },
       "OpeningPackCommand": {
         "type": "object",

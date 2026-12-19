@@ -2,6 +2,8 @@
 
 ## M8 migration rehearsals
 
+- Workbench can [record carrier handoff for a migrated parcel](docs/verification/m8-offline-migration.md#verify-handoff-of-opening-parcels) in a fictional rehearsal. The receipt preserves the tracking number and exact item cost. Only the shipped pieces leave stock and their reservation. A lost reply can be recovered without a second deduction. Marketplace updates remain disabled.
+
 - The [shipping rehearsal](docs/verification/m8-offline-migration.md#prepare-documents-for-opening-parcels) now covers migrated parcels. Workbench issues pick lists and packing slips, requires tracking for each postage record and flags earlier documents after a parcel or destination changes. Original copies remain available for reprint.
 
 - Workbench can [pack reserved opening stock and inspect unpacked pieces](docs/verification/m8-offline-migration.md#pack-and-inspect-opening-parcels) in the isolated rehearsal. The order screen separates loose pieces from parcel contents and recovers a saved pack after a lost reply. Packing preserves exact costs and reservations. Carrier handoff for this stock remains unavailable.

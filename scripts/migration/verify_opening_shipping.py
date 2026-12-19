@@ -149,7 +149,10 @@ def verify(lab):
         # duplicate purchase references, byte-exact PDF downloads and retries.
         tracking = prepare_parcel(owner, 501, box)
         purchases[box] = verify_files(owner, shipping(owner, boxes), box, count, tracking, files)
-    require(purchases[a] != purchases[b] and owner.call(path) == packed)
+    current = owner.call(path)
+    require(purchases[a] != purchases[b] and current == dict(packed, parcels=current["parcels"]))
+    require(current["parcels"] == owner.call(SHIPPING)["openingParcels"])
+    require(all(p["documentId"] and p["trackingNumber"] and p["handoffId"] is None for p in current["parcels"]))
     owner.call(POSTAGE, "POST", confirm_postage(evidence(page, b), purchases[a]), expected=409)
     handoff = dict(commandId=str(uuid4()), expectedVersion=owner.call(ORDER + "/custody")["version"],
                    expectedOrderRevision=1, action="handoff", parcelId=a, parcelLabel="BOX-A", toteCode="ONE",

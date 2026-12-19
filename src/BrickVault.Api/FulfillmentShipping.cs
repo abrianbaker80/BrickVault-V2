@@ -27,6 +27,14 @@ internal sealed partial class FulfillmentShipping(NpgsqlDataSource db)
             """, r => (Revision:r.GetInt32(0), State:r.GetString(1), Review:Optional<Guid>(r,2), Eligible:r.GetBoolean(3)), ct, id)).SingleOrDefault();
         if (context.Revision == 0) throw new Fault(404,"fulfillment_order_unknown","The order has no accepted revision.");
         var opening = await OpeningReady(c, tx, id, ct);
+        var version = 0;
+        List<OpeningParcel> history = [];
+        if (opening.HasValue)
+        {
+            await using var seq = Query(c, tx, "SELECT coalesce(max(version),0) FROM brickvault.opening_custody_versions WHERE remote_order=$1", id);
+            version = (int)(await seq.ExecuteScalarAsync(ct))!;
+            if (version > 0) history = await OpeningPicks.ParcelHistory(c, tx, id, ct);
+        }
         var eligible = context.Eligible && opening is not false;
         List<ShippingLine> lines = opening is false ? [] : await Lines(c, tx, id, null, opening.HasValue, ct);
         var parcels = await Parcels(c, tx, id, null, opening.HasValue, ct);
@@ -44,7 +52,7 @@ internal sealed partial class FulfillmentShipping(NpgsqlDataSource db)
                 StringOrNull(r,11),Optional<decimal>(r,12),StringOrNull(r,13),StringOrNull(r,14),r.GetBoolean(15),Optional<Guid>(r,16)), ct,id,Uuid(before));
         var destination = eligible ? (await FulfillmentOrders.ShippingDestination(c,tx,id,ct)).Address : null;
         await tx.CommitAsync(ct);
-        return new(orderId,context.Revision,context.State,context.Review,eligible,opening.HasValue,destination,PickBasis(lines),lines,parcels,
+        return new(orderId,context.Revision,context.State,context.Review,eligible,opening.HasValue,version,history,destination,PickBasis(lines),lines,parcels,
             docs.Take(25).ToArray(),docs.Count>25?docs[24].Id:null);
     }
 
@@ -81,7 +89,7 @@ internal sealed partial class FulfillmentShipping(NpgsqlDataSource db)
 
     private static Task<List<FulfillmentParcel>> Parcels(NpgsqlConnection c,NpgsqlTransaction tx,long id,Guid? parcel,bool opening,CancellationToken ct) =>
         Rows(c,tx,opening ? """
-            SELECT id,label,tote_code,pack_version,packed_quantity,NULL::uuid
+            SELECT id,label,tote_code,pack_version,coalesce(shipped,packed_quantity),handoff_id
             FROM brickvault.opening_shipping_parcels
             WHERE order_id=$1 AND ($2::uuid IS NULL OR id=$2) ORDER BY label,id
             """ : """

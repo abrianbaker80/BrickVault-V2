@@ -30,7 +30,7 @@ def balances(client, path, *, version, loose, packed, available, ready=True):
     require(client.call(ORDER + "/custody")["opening"] == page)
     order = client.call(ORDER)
     require(order["openingReservations"] == [dict(inventoryId="999", reserved=3, inBin=3-loose-packed,
-                                                   inTote=loose, packed=packed)])
+                                                   inTote=loose, packed=packed, shipped=0)])
     if not ready:
         action = "opening-unpack" if packed else "opening-inspect" if loose else "opening-review"
         require(order["order"]["nextAction"] == action and order["order"]["review"])

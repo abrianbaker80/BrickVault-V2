@@ -344,7 +344,7 @@ Run `python -B scripts/migration/verify_opening_parcels.py` after the build. Eac
 4. In a second order rehearsal, pack picks from two bins into one parcel. Retire an emptied bin. Unpacking to the tote remains possible, but the retired bin refuses the return. After cancellation, stop packing, inspect each parcel back into the same tote and check the bin separately before returning anything. Keep all pieces reserved. Check **Opening reservations** on the order after cancellation, unpacking and the inspected return. An amended line cannot inherit the original reservation by lot number alone.
 5. Verify that packing creates no carrier handoff, settlement, postage or publication. A fully packed order stays in review. Keep the original snapshot, decisions and custody events together even after reversing every movement.
 
-These exercises cover admitted parts and current simulator orders. Mixed origins, pre-existing picks, handoff from an opening, cancellation release, profit and live transition remain open.
+These exercises cover admitted parts and current simulator orders. Check handoff separately after preparing the shipping records.
 
 ### Prepare documents for opening parcels
 
@@ -355,7 +355,19 @@ Run `python -B scripts/migration/verify_opening_shipping.py` after building Work
 3. Download the saved packing slips and carrier labels. Empty and refill one parcel. Its version changes even when the final count is identical. Reject the old version. Reuse an existing purchase only after verifying the same parcel, service, label and current destination. Correct the address and check the historical copy warning. The original documents must still reprint byte for byte after restarting.
 4. Cancel the simulator order. Refuse new documents and postage. Verify unchanged reservations, costs, settlements and stock. [Schema 48](../../src/BrickVault.Api/Migrations/048_opening_shipping.sql) preserves references to the original parcel journal for every document and postage purchase. The receipt handoff path cannot accept a migrated parcel.
 
-Recording a purchase stores evidence only. This exercise buys no postage, operates no printer and sends no tracking, status or buyer notification. Handoff and sale recognition for opening stock remain open.
+A postage record alone leaves stock and reservations unchanged. This exercise buys no postage, operates no printer and sends no tracking, status or buyer notification.
+
+### Verify handoff of opening parcels
+
+Run `python -B scripts/migration/verify_opening_handoff.py` against the local build. The [schema 49 journal](../../src/BrickVault.Api/Migrations/049_opening_handoff.sql) links each carrier receipt to one parcel and its current postage document. The event shares an order version with picking and packing. Inspect the same workflow in the fictional Firefox exercise above.
+
+1. In **Shipping**, choose a parcel with tracked postage. Correct the destination. **Review carrier handoff** must disappear until the postage has been checked against the new address. A document from another parcel or an earlier packing version cannot stand in for the current one.
+2. Review the order, tote, parcel label, tracking and total pieces. Enter the fictional carrier receipt and confirm collection. Reject a mismatched scan, an unchecked confirmation or a partial count. Race two requests at the same version. Exactly one handoff may succeed. After a lost reply, reload, check the saved command and compare its receipt with the timeline. A previously closed command must stay closed.
+3. In the three-piece example, ship two pieces at $0.001 each. Check **Opening reservations**. One order unit stays reserved. The separate build hold remains intact. In `opening_current_stock`, on-hand quantity and customer claims each fall by two. Compare the $0.002 shipped cost to the original pack slots in `opening_handoff_lines`. Bin occupancy already fell at pick time and must stay unchanged at handoff.
+4. Complete the second parcel. Reopen the order after a restart. Verify both tracking numbers, original documents, carrier receipts and the combined $0.003 item cost. An identical retry must return the original receipt. Reject unpacking, repacking, a new document or a second handoff against a shipped parcel. Cancel the fully shipped order. Both the order and custody screens must request reconciliation and show zero reservations. Retain both carrier receipts.
+5. Repeat with one parcel drawn from two bins. Cancel the order after that parcel ships. Refuse handoff of the second parcel, inspect the remaining piece back into its tote and return it to its bin. Keep it reserved for review. Preserve both source positions of the first shipment and the entire journal for recovery.
+
+This rehearsal leaves the simulator order in marketplace review. It creates no dispatch steps, sale settlement or publication. Marketplace confirmation, profit recognition, mixed origins, pre-existing picks, cancellation release and live transition remain open.
 
 ### Check larger fictional openings
 
@@ -434,7 +446,7 @@ Reject an altered archive, a changed starting balance, the source cluster or an 
 | A buyer ordered one set while V2 was offline. The V2 ledger remained unchanged. | Catch up the missing order in the target. Keep 14 on hand, one reserved and 13 sellable. |
 | V2 reserved two sets after an amendment, shipped the parcel and lost the status reply. A new buyer ordered another set after V2 stopped. | Preserve V2 as soon as the first reservation exists. Keep the uncertain send blocked until confirmed. Reject stale filed status. Preserve the original two-unit shipment and reserve the new buyer's unit in the same bin. Keep 12 on hand, one reserved and 11 sellable. |
 
-The [boundary check](../../scripts/migration/effect_boundary.py) compares schema 48 recovery tables in read-only transactions. Both captures must have zero opening stock admissions and zero opening pick events. An unchanged admission or a fully reversed pick or pack still requires preservation. Only sessions and worker health are transient. An unexpected table, incomplete evidence, a different database lineage, changed rows, possible sends or outstanding work rules out the clean path. Even a new recorded read conservatively selects preservation. Matching samples cannot exclude intervening activity or physical work outside the ledger.
+The [boundary check](../../scripts/migration/effect_boundary.py) compares schema 49 recovery tables in read-only transactions. Both captures must have zero opening stock admissions, movement events and handoffs. An unchanged admission or a fully reversed pick or pack still requires preservation. Only sessions and worker health are transient. An unexpected table, incomplete evidence, a different database lineage, changed rows, possible sends or outstanding work rules out the clean path. Even a new recorded read conservatively selects preservation. Matching samples cannot exclude intervening activity or physical work outside the ledger.
 
 The shipment case covers only the recorded scans, order revisions, demand and fulfillment of this one parcel. Stop if another business stream changes, a required count differs or a send is unresolved. Check each custody command against its receipt and recheck the frozen database against the evidence collected before stopping. Keep the full V2 ledger intact even after a successful comparison.
 

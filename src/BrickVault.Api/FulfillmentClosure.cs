@@ -10,7 +10,7 @@ internal sealed partial class FulfillmentShipping
         var order = Order(cmd.OrderId);
         if (cmd.CommandId == Guid.Empty || !Text(cmd.Reason, 500) || cmd.ClientDigest is null ||
             !Regex.IsMatch(cmd.ClientDigest, "\\A[a-f0-9]{64}\\z") ||
-            cmd.OriginalKind is not ("fulfillment-custody" or "fulfillment-opening-pick" or "fulfillment-opening-pack" or "fulfillment-document" or "fulfillment-address" or
+            cmd.OriginalKind is not ("fulfillment-custody" or "fulfillment-opening-pick" or "fulfillment-opening-pack" or "fulfillment-opening-handoff" or "fulfillment-document" or "fulfillment-address" or
                 "fulfillment-postage" or "fulfillment-dispatch" or "fulfillment-refund" or "financial-settlement"))
             throw Fault.Invalid();
 

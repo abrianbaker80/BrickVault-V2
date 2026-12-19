@@ -1,4 +1,4 @@
-"""Choose the conservative backout rehearsal branch for a disposable schema-48 lab.
+"""Choose the conservative backout rehearsal branch for a disposable schema-49 lab.
 
 The caller must quiesce the fixture and independently account for the simulator,
 physical custody and outstanding V1 work. Two snapshots cannot detect unrecorded
@@ -24,7 +24,7 @@ finally:
 
 
 # Qualify each schema explicitly before admitting its recovery ledger.
-SCHEMA = 48
+SCHEMA = 49
 TABLES = SCHEMA_FACTS[SCHEMA]
 TRANSIENT = ("sessions", "worker_health")
 
@@ -54,6 +54,7 @@ GATES = {
     # An admission or pick is a business effect even if both samples match.
     "opening_stock_admissions": "opening_stock_admissions",
     "opening_pick_events": "opening_pick_events",
+    "opening_handoffs": "opening_handoffs",
     "write_calls": "sim_marketplace_calls WHERE is_read IS NOT TRUE",
     "pending_calls": """sim_marketplace_calls c LEFT JOIN brickvault.sim_marketplace_call_outcomes o
                         ON o.call_id=c.id WHERE o.call_id IS NULL""",
@@ -160,6 +161,7 @@ def _valid(data):
             and data["schema_ok"] is True and facts["schema_version"][0] == SCHEMA
             and facts["opening_stock_admissions"][0] == gates["opening_stock_admissions"]
             and facts["opening_pick_events"][0] == gates["opening_pick_events"]
+            and facts["opening_handoffs"][0] == gates["opening_handoffs"]
             and all(type(count) is int and count >= 0 for count in gates.values()))
 
 

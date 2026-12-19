@@ -23,6 +23,7 @@ watch(() => props.dispatch.steps, (current,previous) => {
   }
 })
 function step(id:string, expectedVersion:number, action:string) {
+  if (props.openingStock || !props.enabled) return
   emit('save','dispatch-reviews','dispatch',{orderId:props.orderId,stepId:id,expectedVersion,expectedBasis:props.dispatch.steps.find(s=>s.id===id)?.reviewBasis,action,reason:reasons.value[id]?.trim()})
 }
 function record() {
@@ -34,7 +35,7 @@ function record() {
 </script>
 <template>
   <section class="panel" aria-label="Marketplace dispatch"><h2>Marketplace dispatch</h2>
-    <p v-if="openingStock">Carrier handoff is unavailable for opening stock. Tracking stays in Workbench.</p>
+    <p v-if="openingStock">Tracking stays in Workbench. This rehearsal sends no marketplace updates or buyer messages.</p>
     <p v-else-if="!dispatch.steps.length">After carrier handoff, Workbench sends tracking to BrickLink. Once all parcels have shipped, it confirms the order status and sends the buyer one Drive Thru email.</p>
     <ol class="stages"><li v-for="s in orderedSteps" :key="s.id"><strong>{{ stageNames[s.kind] }} · {{ human(s.state) }}</strong>
       <p v-if="s.kind === 'tracking'">Parcel tracking {{ s.trackingNumber }}</p>
@@ -44,7 +45,7 @@ function record() {
       <p v-if="s.kind === 'drive-thru' && s.observedDriveThru === true">BrickLink marked Drive Thru as sent.</p>
       <p v-else-if="s.notice === 'provider_accepted'">BrickLink accepted the request. Waiting for its sent confirmation.</p>
       <p v-else-if="s.notice === 'outcome_unknown'">The send result is unknown. Check the store’s sent record before taking further action.</p>
-      <div v-if="s.state === 'review' || s.state === 'rejected'">
+      <div v-if="!openingStock && (s.state === 'review' || s.state === 'rejected')">
         <label>Reason for this {{ s.kind }} decision<input v-model="reasons[s.id]" maxlength="500"></label>
         <fieldset :disabled="!enabled || !reasons[s.id]?.trim()">
           <button @click="step(s.id,s.version,'inspect')">Read current store evidence</button>

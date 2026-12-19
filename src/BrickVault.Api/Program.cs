@@ -269,6 +269,8 @@ try
     });
     fulfillmentReads.MapGet("/opening-picks/{runId:guid}/{orderId:guid}",
         (Guid runId, Guid orderId, CancellationToken ct) => openingPicks.Get(runId, orderId, ct));
+    api.MapPost("/fulfillment/opening-handoffs", (HttpContext c, CancellationToken ct) =>
+        Save<OpeningHandoffCommand>(c, openingPicks.Handoff, ct));
     api.MapPost("/fulfillment/opening-packs", (HttpContext c, CancellationToken ct) =>
         Save<OpeningPackCommand>(c, openingPicks.Pack, ct));
     api.MapPost("/fulfillment/opening-picks", (HttpContext c, CancellationToken ct) =>

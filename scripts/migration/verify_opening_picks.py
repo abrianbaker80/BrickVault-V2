@@ -261,7 +261,7 @@ def reject_mismatch(lab):
     require(owner.call(path)["sources"][0]["pickable"] == 0)
     changed = owner.call("fulfillment/orders/501")
     require(changed["order"]["nextAction"] == "opening-review")
-    require(changed["openingReservations"] == [dict(inventoryId="999", reserved=3, inBin=3, inTote=0, packed=0)])
+    require(changed["openingReservations"] == [dict(inventoryId="999", reserved=3, inBin=3, inTote=0, packed=0, shipped=0)])
     line, = changed["lines"]
     require(line["colorId"] == 3 and line["reserved"] == 0)
     require(submit(owner, pick, 409)["code"] == "opening_pick_review")

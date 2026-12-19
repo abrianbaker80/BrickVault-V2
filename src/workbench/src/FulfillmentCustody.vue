@@ -24,11 +24,16 @@ const canPickPack = computed(() => page.value?.current && !detail.value?.order.p
 const route = computed(() => '#fulfillment/' + props.orderId)
 // A concurrent scan can change custody without changing the order revision.
 const custodyAction = computed(() => {
-  const sources = page.value?.opening?.sources
-  if (!sources?.length) return detail.value?.order.nextAction ?? ''
+  const opening = page.value?.opening
+  if (!opening?.sources.length) return detail.value?.order.nextAction ?? ''
+  const { sources, parcels } = opening
+  if (sources.every(s => s.shipped > 0 && !s.reserved))
+    return sources.every(s => s.status === 'ready') ? 'opening-shipped' : 'opening-reconcile'
   if (sources.every(s => s.status === 'ready')) {
     if (sources.some(s => s.pickable)) return 'opening-pick'
-    return sources.some(s => s.inTote) ? 'opening-pack' : 'opening-packed'
+    if (sources.some(s => s.inTote)) return 'opening-pack'
+    return parcels.some(p => !p.handoffId && p.quantity && p.documentId && p.trackingNumber)
+      ? 'opening-handoff' : 'opening-packed'
   }
   if (sources.some(s => s.packed)) return 'opening-unpack'
   return sources.some(s => s.inTote) ? 'opening-inspect' : 'opening-review'
@@ -156,7 +161,7 @@ function confirmed(id: string) {
           <h3>{{ p.label }} · {{ p.handoffEventId ? 'Handed to carrier' : 'On hand' }}</h3>
           <p>Tote {{ p.toteCode }} · {{ p.packedQuantity }} {{ p.handoffEventId ? 'on the handoff manifest' : 'packed on hand' }} · Pack version {{ p.packVersion }}</p>
           <div class="buttons"><a :href="route+'/shipping'">Shipping documents and postage</a>
-            <button v-if="!p.handoffEventId && p.packedQuantity && !selected" :disabled="!canWrite || !canPickPack"
+            <button v-if="!page.opening && !p.handoffEventId && p.packedQuantity && !selected" :disabled="!canWrite || !canPickPack"
               @click="selected={action:'handoff',parcel:p}">Record carrier handoff</button></div>
         </article>
       </section>

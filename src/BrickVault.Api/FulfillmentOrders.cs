@@ -22,6 +22,12 @@ internal sealed class FulfillmentOrders(NpgsqlDataSource db)
                    CASE WHEN o.ready THEN 0 ELSE q.shortage END shortage,
                    CASE WHEN o.ready AND o.remaining THEN 'opening-pick'
                         WHEN o.ready AND o.loose THEN 'opening-pack'
+                        WHEN o.shipped AND NOT (o.remaining OR o.loose OR o.packed)
+                            THEN CASE WHEN o.ready THEN 'opening-shipped' ELSE 'opening-reconcile' END
+                        WHEN o.ready AND o.packed AND EXISTS (
+                            SELECT FROM brickvault.opening_parcel_details p WHERE p.remote_order=q.order_id
+                                AND p.handoff_id IS NULL AND p.document_id IS NOT NULL
+                        ) THEN 'opening-handoff'
                         WHEN o.ready THEN 'opening-packed'
                         WHEN o.packed THEN 'opening-unpack'
                         WHEN o.loose THEN 'opening-inspect'
@@ -32,7 +38,7 @@ internal sealed class FulfillmentOrders(NpgsqlDataSource db)
             FROM brickvault.fulfillment_work_queue q
             LEFT JOIN (
                 SELECT remote_order,bool_and(ready) ready,bool_or(in_bin>0) remaining,
-                       bool_or(loose>0) loose,bool_or(packed>0) packed
+                       bool_or(loose>0) loose,bool_or(packed>0) packed,bool_or(shipped>0) shipped
                 FROM brickvault.opening_pack_sources GROUP BY remote_order
             ) o ON o.remote_order=q.order_id
         ) queue
@@ -151,11 +157,11 @@ internal sealed class FulfillmentOrders(NpgsqlDataSource db)
         // Keep original claims visible even when the latest order has different lines or was cancelled.
         List<OpeningReservation> opening = action.StartsWith("opening-", StringComparison.Ordinal)
             ? await Rows(connection, tx, """
-                SELECT listing,sum(reserved)::integer,sum(in_bin)::integer,sum(loose)::integer,sum(packed)::integer
+                SELECT listing,sum(reserved)::integer,sum(in_bin)::integer,sum(loose)::integer,sum(packed)::integer,sum(shipped)::integer
                 FROM brickvault.opening_pack_sources WHERE remote_order=$1 GROUP BY listing ORDER BY listing
-                """, r => new OpeningReservation(r.GetString(0), r.GetInt32(1), r.GetInt32(2), r.GetInt32(3), r.GetInt32(4)), token, id)
+                """, r => new OpeningReservation(r.GetString(0), r.GetInt32(1), r.GetInt32(2), r.GetInt32(3), r.GetInt32(4), r.GetInt32(5)), token, id)
             : [];
-        var matched = action is "opening-pick" or "opening-pack" or "opening-packed";
+        var matched = action is "opening-pick" or "opening-pack" or "opening-packed" or "opening-handoff" or "opening-shipped";
         var lines = await Lines(connection, tx, id, revision, matched ? opening : [], token);
         var (events, next) = await Timeline(connection, tx, id, before, token);
         await tx.CommitAsync(token);
@@ -217,6 +223,9 @@ internal sealed class FulfillmentOrders(NpgsqlDataSource db)
                 UNION ALL
                 SELECT id,'custody',order_revision,'opening-' || action,recorded_at,NULL,NULL
                 FROM brickvault.opening_pick_history WHERE remote_order=$1
+                UNION ALL
+                SELECT handoff_id,'custody',order_revision,'opening-handoff',handed_off_at,NULL,evidence
+                FROM brickvault.opening_parcel_details WHERE remote_order=$1 AND handoff_id IS NOT NULL
                 UNION ALL
                 SELECT id,'document',revision,kind,issued_at,NULL,NULL FROM brickvault.fulfillment_shipping_documents WHERE order_id=$1
                 UNION ALL

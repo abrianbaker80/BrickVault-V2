@@ -125,6 +125,7 @@ SCHEMA_FACTS[45] = SCHEMA_FACTS[44] + ("opening_stock_admissions",)
 SCHEMA_FACTS[46] = SCHEMA_FACTS[45] + ("opening_pick_events",)
 SCHEMA_FACTS[47] = SCHEMA_FACTS[46]  # Packing extends the existing custody journal.
 SCHEMA_FACTS[48] = SCHEMA_FACTS[47]  # Documents share a register across both parcel origins.
+SCHEMA_FACTS[49] = SCHEMA_FACTS[48] + ("opening_handoffs",)
 
 
 # Only the stopped-copy upgrade uses these column introductions to reconstruct

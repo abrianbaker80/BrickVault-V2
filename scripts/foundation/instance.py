@@ -649,6 +649,18 @@ class Instance:
                     GRANT SELECT ON brickvault.opening_shipping_orders, brickvault.opening_shipping_parcels,
                         brickvault.opening_shipping_lines TO bv_api;
                 END IF;
+                IF (SELECT max(version) FROM brickvault.schema_version) >= 49 THEN
+                    REVOKE ALL ON brickvault.opening_handoffs, brickvault.opening_custody_versions,
+                        brickvault.opening_net_packs, brickvault.opening_handoff_lines, brickvault.opening_current_stock,
+                        brickvault.opening_parcel_details FROM PUBLIC, bv_api, bv_worker;
+                    REVOKE ALL ON FUNCTION brickvault.protect_opening_handoff(), brickvault.require_opening_handoff_receipt(),
+                        brickvault.post_opening_handoff(uuid,uuid,bigint,integer,integer,integer,uuid,uuid,uuid,text,text,text,integer,text,boolean)
+                        FROM PUBLIC, bv_api, bv_worker;
+                    GRANT SELECT ON brickvault.opening_parcel_details, brickvault.opening_custody_versions TO bv_api;
+                    GRANT EXECUTE ON FUNCTION
+                        brickvault.post_opening_handoff(uuid,uuid,bigint,integer,integer,integer,uuid,uuid,uuid,text,text,text,integer,text,boolean)
+                        TO bv_api;
+                END IF;
             END $grants$;
             COMMIT;
         """,

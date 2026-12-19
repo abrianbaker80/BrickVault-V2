@@ -75,15 +75,15 @@ internal sealed record OpeningPackCommand
 
 internal sealed record OpeningPickSource(Guid ClaimId, Guid PositionId, Guid LocationId, Guid CatalogId,
     string BinCode, string ItemNumber, string Condition, int ColorId, int Reserved, int InTote, int Pickable,
-    string UnitCostUsd, string Status, int Packed);
+    string UnitCostUsd, string Status, int Packed, int Shipped);
 internal sealed record OpeningPickEvent(Guid Id, Guid CommandId, Guid ClaimId, Guid PositionId, Guid? PickId,
     int Version, int OrderRevision, string Action, string BinCode, string ToteCode, string Condition, int Quantity,
     int RemainingInTote, string CostUsd, DateTime RecordedAt, Guid? ParcelId, string? ParcelLabel,
-    Guid? PackId, int RemainingInParcel);
+    Guid? PackId, int RemainingInParcel, int Shipped);
 internal sealed record OpeningPickPage(Guid RunId, Guid OrderId, string RemoteOrder, int OrderRevision, int Version,
-    IReadOnlyList<OpeningPickSource> Sources, IReadOnlyList<OpeningPickEvent> Events);
+    IReadOnlyList<OpeningPickSource> Sources, IReadOnlyList<OpeningPickEvent> Events, IReadOnlyList<OpeningParcel> Parcels);
 
-internal sealed class OpeningPicks(NpgsqlDataSource db)
+internal sealed partial class OpeningPicks(NpgsqlDataSource db)
 {
     private const string Kind = "fulfillment-opening-pick";
 
@@ -122,26 +122,30 @@ internal sealed class OpeningPicks(NpgsqlDataSource db)
     {
         var claims = await Rows(connection, tx, """
             SELECT order_revision,claim_id,position_id,location_id,catalog_id,bin_code,item_number,condition_code,
-                   color_id,reserved,loose,CASE WHEN ready THEN in_bin ELSE 0 END,unit_cost_minor,ready,packed,order_number
+                   color_id,reserved,loose,CASE WHEN ready THEN in_bin ELSE 0 END,unit_cost_minor,ready,packed,order_number,shipped
             FROM brickvault.opening_pack_sources WHERE run_id=$1 AND order_id=$2
             ORDER BY bin_code COLLATE "C",listing COLLATE "C",position_id,claim_id
             """, r => (Revision: r.GetInt32(0), RemoteOrder: r.GetString(15), Source: new OpeningPickSource(r.GetGuid(1), r.GetGuid(2), r.GetGuid(3),
                 r.GetGuid(4), r.GetString(5), r.GetString(6), r.GetString(7), r.GetInt32(8), r.GetInt32(9),
-                r.GetInt32(10), r.GetInt32(11), Dollars(r.GetDecimal(12)), r.GetBoolean(13) ? "ready" : "review", r.GetInt32(14))),
+                r.GetInt32(10), r.GetInt32(11), Dollars(r.GetDecimal(12)), r.GetBoolean(13) ? "ready" : "review", r.GetInt32(14), r.GetInt32(16))),
             ct, runId, orderId);
         if (claims.Count == 0)
             throw new Fault(404, "unknown_opening_order", "No admitted customer allocations were found for this order.");
         var events = await Rows(connection, tx, """
             SELECT id,command_id,claim_id,position_id,pick_id,version,order_revision,action,bin_code,tote_code,
                    observed_condition,quantity,remaining_in_tote,cost_minor,recorded_at,
-                   parcel_id,parcel_label,pack_id,remaining_in_parcel
+                   parcel_id,parcel_label,pack_id,remaining_in_parcel,shipped
             FROM brickvault.opening_pick_history WHERE run_id=$1 AND order_id=$2 ORDER BY version
             """, r => new OpeningPickEvent(r.GetGuid(0), r.GetGuid(1), r.GetGuid(2), r.GetGuid(3), Optional<Guid>(r, 4),
                 r.GetInt32(5), r.GetInt32(6), r.GetString(7), r.GetString(8), r.GetString(9), r.GetString(10),
                 r.GetInt32(11), r.GetInt32(12), Dollars(r.GetDecimal(13)), r.GetDateTime(14), Optional<Guid>(r, 15),
-                r.IsDBNull(16) ? null : r.GetString(16), Optional<Guid>(r, 17), r.GetInt32(18)), ct, runId, orderId);
-        return new(runId, orderId, claims[0].RemoteOrder, claims[0].Revision, events.LastOrDefault()?.Version ?? 0,
-            claims.Select(row => row.Source).ToList(), events);
+                r.IsDBNull(16) ? null : r.GetString(16), Optional<Guid>(r, 17), r.GetInt32(18), r.GetInt32(19)), ct, runId, orderId);
+        List<OpeningParcel> parcels = events.Any(e => e.ParcelId.HasValue) &&
+            OrderRevisions.ParseOrderId(claims[0].RemoteOrder, out var remote)
+            ? await ParcelHistory(connection, tx, remote, ct) : [];
+        var version = Math.Max(events.LastOrDefault()?.Version ?? 0, parcels.Max(p => p.HandoffVersion) ?? 0);
+        return new(runId, orderId, claims[0].RemoteOrder, claims[0].Revision, version,
+            claims.Select(row => row.Source).ToList(), events, parcels);
     }
 
     internal Task<Receipt> Save(OpeningPickCommand cmd, Guid correlationId, CancellationToken ct)
@@ -183,6 +187,10 @@ internal sealed class OpeningPicks(NpgsqlDataSource db)
             await CommandJournal.Append(connection, tx, receipt, digest, null, ct);
             await tx.CommitAsync(ct);
             return receipt;
+        }
+        catch (PostgresException e) when (e.ConstraintName is "opening_handoff_stale" or "opening_handoff_identity")
+        {
+            throw new Fault(409, e.ConstraintName!, "Refresh shipping and check the current parcel, contents and tracking number.");
         }
         catch (PostgresException e) when (e.ConstraintName is "opening_parcel_conflict" or "opening_parcel_labels")
         {
