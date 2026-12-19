@@ -117,6 +117,24 @@ Importer `m8-offline-3` retains valid endpoints and counters even on a malformed
 
 Run `python -B -m unittest discover -s scripts/migration -p test_delta.py` and the SQL and ledger checks below. The fictional reload changes a completed update into a deletion under the same queue key. Verify the review even though there is no net stock change and both records carry completion evidence. The ledger check reads back the action, targets, counter, result and acknowledgement flags.
 
+### Compare recorded asking prices
+
+```powershell
+$asks = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString())
+python -B scripts/migration/rehearse.py example "$asks.first.json"
+python -B scripts/migration/rehearse.py example --changed-asks "$asks.second.json"
+python -B scripts/migration/rehearse.py compare "$asks.first.json" "$asks.second.json" "$asks.diff.json"
+python -B scripts/migration/rehearse.py reconcile "$asks.first.json" "$asks.second.json" "$asks.report.json"
+```
+
+Both reports exit 2. The part moves from 4.0000 to 4.0001 with no price history. The set with its box and instructions moves from 9.0000 to 9.5000 with one history entry. The other set stays at 9.0000. The two revised prices need review. Stock, paid amounts and costs stay the same.
+
+Check `asking_prices.rows` in the comparison and `changes.asking_prices` in the operator report. The [price comparison](../../scripts/migration/asking_prices.py) counts all lots and keeps the details for changes and history. It compares decimal amounts and preserves the original strings. A missing ask differs from zero. The paid currency describes the purchase amount only. The selling currency remains unknown.
+
+1. Compare the recorded `price_per_unit` for each continuing lot. Keep both sides of a reused key separate. Inspect changed listing bindings before associating an old price with a new lot.
+2. Check the local `price_history` records by their own identifiers. A record reassigned to a different lot affects both lots but counts once in the history totals. Review missing targets, timestamps before lot creation, ambiguous ordering, gaps and discrepancies with the last recorded price. Entries outside the possible lifetime of the lot stay visible but cannot supply a previous or latest price. Equal local timestamps cannot establish sequence. Recorded times carry no offset.
+3. V1 can change the selling price without writing a price history row. Deleting a lot can remove its history. A missing record alone cannot establish a failed update. A recommendation or matching history cannot establish what a buyer saw. Verify marketplace prices separately before relying on them.
+
 ### Compare Awaiting Parts
 
 ```powershell

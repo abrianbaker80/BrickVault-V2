@@ -4,6 +4,7 @@ from collections import Counter, defaultdict
 from datetime import datetime
 from decimal import Decimal
 
+from asking_prices import compare_asks
 from deletion_trace import attach_deletion_evidence
 from effects import ACKS, QUEUE, STEPS
 from figure_custody import figure_custody
@@ -279,6 +280,10 @@ def compare_snapshots(earlier, later, *, earlier_options=None, later_options=Non
     for name, totals in (("lots", stock), ("placements", bins)):
         if totals["unresolved_keys"]:
             issues["unexplained_" + name] = totals["unresolved_keys"]
+    asks = compare_asks(before, after, changed["inventory_items"],
+                        datetime.fromisoformat(left["captured_at"]), datetime.fromisoformat(right["captured_at"]))
+    if asks["controls"]["review_lots"]:
+        issues["asking_prices"] = asks["controls"]["review_lots"]
     figures = figure_custody((earlier, later), (before, after), identify,
                              datetime.fromisoformat(left["captured_at"]), changed["inventory_items"])
     if figures["controls"]["review_figures"]:
@@ -287,4 +292,4 @@ def compare_snapshots(earlier, later, *, earlier_options=None, later_options=Non
                 inputs=[h["input_sha256"] for h in headers], streams=streams,
                 lots=stock, placements=bins, lot_evidence_changes=evidence,
                 listing_binding_changes=bindings, operation_evidence_changes=operations,
-                packing_history=packing, figure_custody=figures, review=dict(issues))
+                packing_history=packing, figure_custody=figures, asking_prices=asks, review=dict(issues))

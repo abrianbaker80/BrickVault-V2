@@ -152,12 +152,55 @@ class DeltaTests(TestCase):
         later = delta_example()
         rows = later["sources"]["inventory_items"]["rows"]
         rows[0].update(cost_per_unit="1.232", date_added="2026-01-01 10:00:00.000000")
-        rows[1].update(price_paid="2", price_per_unit="12.34")
+        rows[1].update(price_paid="2", price_per_unit="9")
         result = compare_snapshots(raw(example()), raw(updated(later, "inventory_items")))
         self.assertEqual(result["review"], {})
         self.assertEqual(result["lot_evidence_changes"], [])
         self.assertEqual(result["streams"]["inventory_items"]["changed"], 2)
         self.assertEqual(result["lots"]["new_packed_units"], 1)
+
+    def test_changed_selling_price_requires_review_separately_from_paid_and_cost_fields(self):
+        later = delta_example()
+        rows = later["sources"]["inventory_items"]["rows"]
+        rows[0].update(cost_per_unit="1.232", date_added="2026-01-01 10:00:00.000000")
+        rows[1].update(price_paid="2", price_per_unit="12.34")
+        result = compare_snapshots(raw(example()), raw(updated(later, "inventory_items")))
+        self.assertEqual(result["review"], {"asking_prices": 1})
+        self.assertEqual(result["lot_evidence_changes"], [])
+        self.assertEqual(result["streams"]["inventory_items"]["changed"], 2)
+        self.assertEqual(result["lots"]["new_packed_units"], 1)
+        row, = result["asking_prices"]["rows"]
+        self.assertEqual(row["transition"], "changed")
+        self.assertEqual(row["earlier"]["price_per_unit"], "9.0000")
+        self.assertEqual(row["later"]["price_per_unit"], "12.34")
+
+    def test_command_compares_asks_with_and_without_history(self):
+        with TemporaryDirectory() as tmp, redirect_stdout(StringIO()):
+            a, b, diff, report = (str(Path(tmp) / name) for name in ("a", "b", "diff", "report"))
+            self.assertEqual(rehearse.main(["example", a]), 0)
+            self.assertEqual(rehearse.main(["example", "--changed-asks", b]), 0)
+            self.assertEqual(rehearse.main(["compare", a, b, diff]), 2)
+            self.assertEqual(rehearse.main(["reconcile", a, b, report]), 2)
+            detail = decode(Path(diff).read_bytes())
+            summary = decode(Path(report).read_bytes())
+        asks = detail["asking_prices"]
+        self.assertEqual(detail["review"], {"asking_prices": 2})
+        self.assertEqual(asks["controls"], summary["changes"]["asking_prices"])
+        self.assertEqual(asks["controls"]["transitions"], {"changed": 2, "unchanged": 1})
+        self.assertEqual(asks["controls"]["history_transitions"], {"added": 1})
+        self.assertEqual(detail["lot_evidence_changes"], [])
+        self.assertEqual(detail["lots"]["unresolved_keys"], 0)
+        identify = identity(example()["installation"])
+        indexed = {row["lot"]: row for row in asks["rows"]}
+        part = indexed[identify("inventory_items", 11)]["later"]
+        boxed = indexed[identify("inventory_items", 12)]["later"]
+        self.assertEqual((part["price_per_unit"], part["history"]), ("4.0001", []))
+        self.assertEqual(boxed["price_per_unit"], "9.5000")
+        self.assertEqual(boxed["history"][0]["source"], identify("price_history", 81))
+        self.assertNotIn(identify("inventory_items", 11), encode(summary))
+        self.assertNotIn("9.5000", encode(summary))
+        self.assertIsNone(asks["currency"])
+        self.assertFalse(asks["posting_allowed"] or asks["publish_allowed"])
 
     def test_opposing_changes_and_unknown_to_zero_survive_unchanged_store_totals(self):
         earlier, later = example(), delta_example()

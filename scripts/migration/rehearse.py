@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 import sys
 
-from examples import deletion_example, delta_example, example, listing_example, packing_example
+from examples import changed_asks_example, deletion_example, delta_example, example, listing_example, packing_example
 from snapshot import encode, rehearse
 from values import require
 
@@ -36,6 +36,7 @@ def main(argv=None):
     cases.add_argument("--listings", action="store_true")
     cases.add_argument("--purchases", action="store_true")
     cases.add_argument("--deletions", action="store_true")
+    cases.add_argument("--changed-asks", action="store_true", help="revised selling prices with sparse history")
     cases.add_argument("--figures", action="store_true", help="two held units sharing an intake")
     cases.add_argument("--figures-later", action="store_true", help="one repair and a new arrival")
     cases.add_argument("--packing", action="store_true", help="earlier capture of historical packing")
@@ -65,7 +66,9 @@ def main(argv=None):
         target = external(args.output)
         require(not target.exists())
         if args.command == "example":
-            if args.figures or args.figures_later:
+            if args.changed_asks:
+                result = changed_asks_example()
+            elif args.figures or args.figures_later:
                 from figure_example import figure_example
                 result = figure_example(later=args.figures_later)
             elif args.packing or args.packing_later:

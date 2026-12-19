@@ -35,13 +35,14 @@ def _captures():
         # unit cost and move another listing to a new key without changing stock.
         sql("CREATE DATABASE brickvault_restore_reloaded TEMPLATE brickvault_restore_later;")
         require(sql("\\connect brickvault_restore_reloaded\n"
-                    "UPDATE inventory_items SET cost_per_unit=NULL WHERE inventory_id=11 RETURNING 11;"
+                    "UPDATE inventory_items SET cost_per_unit=NULL,price_per_unit=4.0001 WHERE inventory_id=11 RETURNING 11;"
+                    "UPDATE price_history SET old_price=3.7499 WHERE price_history_id=81 RETURNING 81;"
                     "UPDATE inventory_items SET inventory_id=14, price_paid=NULL WHERE inventory_id=12 RETURNING 14;"
                     "UPDATE inventory_locations SET inventory_id=14 WHERE inventory_id=12 RETURNING 33;"
                     "UPDATE sync_queue SET operation='DELETE', "
                     "dispatch_attempt=dispatch_attempt || '{\"operation\":\"DELETE\"}'::jsonb "
                     "WHERE queue_id=10 RETURNING 10;"
-                    ).split() == [b"11", b"14", b"33", b"10"])
+                    ).split() == [b"11", b"81", b"14", b"33", b"10"])
         captures = []
         counts = base["row_counts"]
         bags, repair = prepare_figures(sql, template, counts)
@@ -87,6 +88,8 @@ def _compare(earlier, later):
     require(report["streams"]["client_workbench"]["retained"] == 1)
     require(set(report["review"]) == {"earlier_exceptions", "later_exceptions",
                                       "earlier_fenced_lines", "later_fenced_lines", "figure_custody"})
+    require(report["asking_prices"]["controls"]["review_lots"] == 0)
+    require(report["asking_prices"]["controls"]["history_transitions"] == {"unchanged": 1})
     require(report["review"]["figure_custody"] == 1)
     figures = report["figure_custody"]["controls"]
     require(figures["transitions"] == {"unchanged_hold": 1})
@@ -101,6 +104,16 @@ def _check_reload(later, reloaded):
     require(report["lots"]["before"] == report["lots"]["after"] == 5)
     require(report["lots"]["new_packed_units"] == report["placements"]["new_packed_units"] == 0)
     require(report["review"]["changed_cost_per_unit"] == report["review"]["changed_listing_bindings"] == 1)
+    asks = report["asking_prices"]
+    require(report["review"]["asking_prices"] == 1 and asks["currency"] is None)
+    require(asks["controls"]["transitions"] == {"changed": 1, "unchanged": 1, "added": 1, "removed": 1})
+    require(asks["controls"]["history_transitions"] == {"changed": 1})
+    row, = (r for r in asks["rows"] if r["lot"] == identify("inventory_items", 11))
+    require(row["earlier"]["price_per_unit"] == "4.0000" and row["later"]["price_per_unit"] == "4.0001")
+    history, = row["later"]["history"]
+    require(history["source"] == identify("price_history", 81) and history["changed_fields"] == ["old_price"])
+    require(history["old_price"] == "3.7499" and history["new_price"] == "4.0000")
+    require(not asks["publish_allowed"] and not asks["posting_allowed"])
     operation, = report["operation_evidence_changes"]
     require(report["review"]["changed_sync_queue"] == 1 and operation["source"] == identify("sync_queue", 10))
     require(operation["changed_fields"] == ["queued_action", "action"])
@@ -265,4 +278,4 @@ def verify_pair(lab, reject_write):
             require(result == _apply(lab, db, opening_plan(data, **options)))
         _check_persisted(lab, db, index, options)
     print("Paired SQL captures verified in separate V2 ledgers. Both commands and uncertain tracking remained "
-          "fenced. The later receipt and shipment caused no second debit. A separate reload exposed lost costs and changed listing keys.")
+          "fenced. The later receipt and shipment caused no second debit. A separate reload exposed lost costs, changed listing keys and an edited asking price history.")

@@ -141,6 +141,28 @@ def listing_example():
     return bundle
 
 
+def changed_asks_example():
+    """Two revised asking prices. Only one has a matching history entry."""
+    bundle = example()
+    bundle.update(snapshot=uid(165), captured_at="2026-01-04T10:00:00Z",
+                  database_sha256=digest("price example database"), archive_sha256=digest("price example archive"))
+    sources = bundle["sources"]
+    prices = {11: "4.0001", 12: "9.5000"}
+    for lot in sources["inventory_items"]["rows"]:
+        key = lot["inventory_id"]
+        if key in prices:
+            lot["price_per_unit"] = prices[key]
+    expected = bundle["controls"]["money"]["lot_cost_and_price"]
+    expected["11"] = ["1.2320", "4.0001"]
+    expected["12"] = [None, "9.5000"]
+    sources["price_history"]["rows"].append(dict(price_history_id=81, inventory_id=12, old_price="9.0000",
+                                                  new_price="9.5000", changed_at="2026-01-03T10:00:00"))
+    for name in ("inventory_items", "price_history"):
+        rows = sources[name]["rows"]
+        sources[name].update(count=len(rows), checksum=digest(rows))
+    return bundle
+
+
 def delta_example(*, wrong_bin=False):
     """A later capture after one shipment, optionally debited from the wrong bin."""
     bundle = example()
