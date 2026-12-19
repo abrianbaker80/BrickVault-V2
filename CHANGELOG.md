@@ -2,6 +2,8 @@
 
 ## M8 migration rehearsals
 
+- Workbench can [pack reserved opening stock and inspect unpacked pieces](docs/verification/m8-offline-migration.md#pack-and-inspect-opening-parcels) in the isolated rehearsal. The order screen separates loose pieces from parcel contents and recovers a saved pack after a lost reply. Packing preserves exact costs and reservations. Carrier handoff for this stock remains unavailable.
+
 - The [private movement comparison](docs/verification/m8-offline-migration.md#trace-a-quantity-difference) identifies each unexplained lot or bin change and the packing deductions used to calculate it. The operator summary links to the exact comparison without including its source identifiers.
 
 - Workbench can [pick reserved opening parts and inspect returns](docs/verification/m8-offline-migration.md#pick-and-inspect-opening-stock) in the isolated rehearsal. The order screen shows exact movement costs and recovers a saved pick after a lost reply. Both receipt and opening picks share one tote per order. Cancellation blocks new picks and preserves the reservation.

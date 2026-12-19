@@ -21,15 +21,19 @@ internal sealed class FulfillmentOrders(NpgsqlDataSource db)
                    q.terms,q.original_address,q.approved_address,q.review_id,q.contents_trusted,q.short_pick,
                    CASE WHEN o.ready THEN 0 ELSE q.shortage END shortage,
                    CASE WHEN o.ready AND o.remaining THEN 'opening-pick'
-                        WHEN o.ready THEN 'opening-totes'
-                        WHEN o.in_tote THEN 'opening-inspect'
+                        WHEN o.ready AND o.loose THEN 'opening-pack'
+                        WHEN o.ready THEN 'opening-packed'
+                        WHEN o.packed THEN 'opening-unpack'
+                        WHEN o.loose THEN 'opening-inspect'
+                        WHEN o.ready IS FALSE THEN 'opening-review'
                         ELSE q.work_action END work_action,
-                   CASE WHEN o.ready THEN o.remaining WHEN o.in_tote THEN false ELSE q.work_ready END work_ready,
-                   CASE WHEN o.ready THEN NOT o.remaining WHEN o.in_tote THEN true ELSE q.work_review END work_review
+                   CASE WHEN o.ready THEN o.remaining OR o.loose WHEN o.ready IS FALSE THEN false ELSE q.work_ready END work_ready,
+                   CASE WHEN o.ready THEN NOT (o.remaining OR o.loose) WHEN o.ready IS FALSE THEN true ELSE q.work_review END work_review
             FROM brickvault.fulfillment_work_queue q
             LEFT JOIN (
-                SELECT remote_order,bool_and(ready) ready,bool_or(in_tote<reserved) remaining,bool_or(in_tote>0) in_tote
-                FROM brickvault.opening_pick_sources GROUP BY remote_order
+                SELECT remote_order,bool_and(ready) ready,bool_or(in_bin>0) remaining,
+                       bool_or(loose>0) loose,bool_or(packed>0) packed
+                FROM brickvault.opening_pack_sources GROUP BY remote_order
             ) o ON o.remote_order=q.order_id
         ) queue
         """;
@@ -143,23 +147,29 @@ internal sealed class FulfillmentOrders(NpgsqlDataSource db)
             SELECT command_id,revision,action,address,reason,recorded_at FROM brickvault.fulfillment_address_reviews WHERE command_id=$1
             """, r => new FulfillmentAddressReview(r.GetGuid(0), r.GetInt32(1), r.GetString(2), Json<FulfillmentAddress>(r, 3)!,
                 r.GetString(4), r.GetDateTime(5)), token, reviewId)).Single() : null;
-        var lines = await Lines(connection, tx, id, revision, snapshot.Order.NextAction, token);
+        var action = snapshot.Order.NextAction;
+        // Keep original claims visible even when the latest order has different lines or was cancelled.
+        List<OpeningReservation> opening = action.StartsWith("opening-", StringComparison.Ordinal)
+            ? await Rows(connection, tx, """
+                SELECT listing,sum(reserved)::integer,sum(in_bin)::integer,sum(loose)::integer,sum(packed)::integer
+                FROM brickvault.opening_pack_sources WHERE remote_order=$1 GROUP BY listing ORDER BY listing
+                """, r => new OpeningReservation(r.GetString(0), r.GetInt32(1), r.GetInt32(2), r.GetInt32(3), r.GetInt32(4)), token, id)
+            : [];
+        var matched = action is "opening-pick" or "opening-pack" or "opening-packed";
+        var lines = await Lines(connection, tx, id, revision, matched ? opening : [], token);
         var (events, next) = await Timeline(connection, tx, id, before, token);
         await tx.CommitAsync(token);
-        return new(snapshot.Order, snapshot.Terms, snapshot.Original, snapshot.Effective, currentReview, revision?.Cost, lines, events, next);
+        return new(snapshot.Order, snapshot.Terms, snapshot.Original, snapshot.Effective, currentReview, revision?.Cost, lines, opening, events, next);
     }
 
     private static async Task<IReadOnlyList<FulfillmentOrderLine>> Lines(NpgsqlConnection connection, NpgsqlTransaction tx,
-        long orderId, OrderRevision? revision, string action, CancellationToken token)
+        long orderId, OrderRevision? revision, IReadOnlyList<OpeningReservation> matched, CancellationToken token)
     {
         var open = await Rows(connection, tx, """
             SELECT inventory_id,allocated,shortfall,reason FROM brickvault.fulfillment_line_obligations WHERE order_id=$1
             """, r => (Id:r.GetInt64(0).ToString(CultureInfo.InvariantCulture), Reserved:r.GetInt32(1), Short:r.GetInt32(2), Reason:Text(r,3)), token, orderId);
-        if (action is "opening-pick" or "opening-totes")
-            open = await Rows(connection, tx, """
-                SELECT listing,sum(reserved)::integer FROM brickvault.opening_pick_sources
-                WHERE remote_order=$1 AND ready GROUP BY listing
-                """, r => (Id:r.GetString(0), Reserved:r.GetInt32(1), Short:0, Reason:(string?)null), token, orderId);
+        if (matched.Count > 0)
+            open = matched.Select(r => (Id:r.InventoryId, r.Reserved, Short:0, Reason:(string?)null)).ToList();
         var byLot = open.ToDictionary(r => r.Id);
         var sources = (await Rows(connection, tx, """
             SELECT b.inventory_id,p.id,p.purchase_id,origin.delivery_id,p.location_id,p.location_code,b.quantity

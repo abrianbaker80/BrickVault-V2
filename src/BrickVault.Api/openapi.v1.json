@@ -7386,6 +7386,63 @@
         ]
       }
     },
+    "/api/v1/fulfillment/opening-packs": {
+      "post": {
+        "operationId": "recordOpeningPack",
+        "description": "Verify loose stock into a named rehearsal parcel or inspect and return it to the original tote. Uses the same version as picking and never confirms handoff.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpeningPackReceipt"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpeningPackCommand"
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/fulfillment/opening-picks": {
       "post": {
         "operationId": "recordOpeningPick",
@@ -25630,6 +25687,38 @@
         },
         "additionalProperties": false
       },
+      "OpeningReservation": {
+        "type": "object",
+        "required": [
+          "inventoryId",
+          "reserved",
+          "inBin",
+          "inTote",
+          "packed"
+        ],
+        "properties": {
+          "inventoryId": {
+            "type": "string"
+          },
+          "reserved": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "inBin": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "inTote": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "packed": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
       "FulfillmentOrderDetail": {
         "type": "object",
         "required": [
@@ -25640,6 +25729,7 @@
           "addressReview",
           "cost",
           "lines",
+          "openingReservations",
           "timeline",
           "nextEventBefore"
         ],
@@ -25701,6 +25791,12 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/FulfillmentOrderLine"
+            }
+          },
+          "openingReservations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OpeningReservation"
             }
           },
           "timeline": {
@@ -26941,7 +27037,8 @@
           "orderRevision",
           "version",
           "sources",
-          "events"
+          "events",
+          "remoteOrder"
         ],
         "properties": {
           "runId": {
@@ -26974,6 +27071,10 @@
             "items": {
               "$ref": "#/components/schemas/OpeningPickEvent"
             }
+          },
+          "remoteOrder": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
           }
         },
         "additionalProperties": false
@@ -26993,7 +27094,8 @@
           "inTote",
           "pickable",
           "unitCostUsd",
-          "status"
+          "status",
+          "packed"
         ],
         "properties": {
           "claimId": {
@@ -27035,12 +27137,13 @@
             "type": "integer",
             "format": "int32",
             "minimum": 1,
-            "description": "Total reserved pieces, including pieces already in the tote."
+            "description": "Total reserved across bins, loose tote pieces and parcels."
           },
           "inTote": {
             "type": "integer",
             "format": "int32",
-            "minimum": 0
+            "minimum": 0,
+            "description": "Loose pieces in the tote, excluding packed stock."
           },
           "pickable": {
             "type": "integer",
@@ -27057,6 +27160,11 @@
               "ready",
               "review"
             ]
+          },
+          "packed": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
           }
         },
         "additionalProperties": false
@@ -27078,7 +27186,11 @@
           "quantity",
           "remainingInTote",
           "costUsd",
-          "recordedAt"
+          "recordedAt",
+          "parcelId",
+          "parcelLabel",
+          "packId",
+          "remainingInParcel"
         ],
         "properties": {
           "id": {
@@ -27103,7 +27215,7 @@
               "null"
             ],
             "format": "uuid",
-            "description": "Send null for a pick and the original pick event ID for an inspected return."
+            "description": "Original pick for a bin return, pack or unpack."
           },
           "version": {
             "type": "integer",
@@ -27119,7 +27231,9 @@
             "type": "string",
             "enum": [
               "pick",
-              "inspect-return"
+              "inspect-return",
+              "pack",
+              "unpack"
             ]
           },
           "binCode": {
@@ -27149,7 +27263,7 @@
             "type": "integer",
             "format": "int32",
             "minimum": 0,
-            "description": "Outstanding quantity for this pick. Return events report zero."
+            "description": "Loose quantity remaining from this pick. Zero on other events."
           },
           "costUsd": {
             "type": "string",
@@ -27158,6 +27272,33 @@
           "recordedAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "parcelId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "parcelLabel": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "packId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "remainingInParcel": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
           }
         },
         "additionalProperties": false,
@@ -27185,7 +27326,264 @@
               "const": 0
             }
           }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "action": {
+                  "enum": [
+                    "pack",
+                    "unpack"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "parcelId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "parcelLabel": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "parcelId": {
+                  "type": "null"
+                },
+                "parcelLabel": {
+                  "type": "null"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "action": {
+                  "const": "unpack"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "packId": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "packId": {
+                  "type": "null"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "action": {
+                  "const": "pack"
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "remainingInParcel": {
+                  "const": 0
+                }
+              }
+            }
+          }
+        ]
+      },
+      "OpeningPackCommand": {
+        "type": "object",
+        "required": [
+          "runId",
+          "orderId",
+          "claimId",
+          "positionId",
+          "commandId",
+          "expectedOrderRevision",
+          "expectedVersion",
+          "action",
+          "itemNumber",
+          "colorId",
+          "toteCode",
+          "condition",
+          "quantity",
+          "pickId",
+          "confirmedOrder",
+          "packId",
+          "parcelId",
+          "parcelLabel"
+        ],
+        "properties": {
+          "runId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "orderId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "claimId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "positionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "commandId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "expectedOrderRevision": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          },
+          "expectedVersion": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "pack",
+              "unpack"
+            ]
+          },
+          "itemNumber": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "colorId": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "toteCode": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "condition": {
+            "type": "string",
+            "enum": [
+              "U",
+              "N"
+            ]
+          },
+          "quantity": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1,
+            "maximum": 1000000
+          },
+          "pickId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "confirmedOrder": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "packId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Original packing event on unpack."
+          },
+          "parcelId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Null creates a parcel on pack. Its first pack event ID identifies the parcel."
+          },
+          "parcelLabel": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          }
+        },
+        "additionalProperties": false,
+        "if": {
+          "properties": {
+            "action": {
+              "const": "pack"
+            }
+          }
+        },
+        "then": {
+          "properties": {
+            "packId": {
+              "type": "null"
+            }
+          }
+        },
+        "else": {
+          "properties": {
+            "packId": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "parcelId": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
         }
+      },
+      "OpeningPackReceipt": {
+        "type": "object",
+        "properties": {
+          "commandId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "entityId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          },
+          "kind": {
+            "type": "string",
+            "const": "fulfillment-opening-pack"
+          },
+          "correlationId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "commandId",
+          "entityId",
+          "revision",
+          "kind",
+          "correlationId"
+        ],
+        "additionalProperties": false
       },
       "OpeningPickCommand": {
         "type": "object",

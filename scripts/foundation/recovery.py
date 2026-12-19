@@ -123,11 +123,13 @@ SCHEMA_FACTS[43] = SCHEMA_FACTS[42]  # Custody views derive from the sealed open
 SCHEMA_FACTS[44] = SCHEMA_FACTS[43]  # Fulfillment basis uses existing receipt and opening facts.
 SCHEMA_FACTS[45] = SCHEMA_FACTS[44] + ("opening_stock_admissions",)
 SCHEMA_FACTS[46] = SCHEMA_FACTS[45] + ("opening_pick_events",)
+SCHEMA_FACTS[47] = SCHEMA_FACTS[46]  # Packing extends the existing custody journal.
 
 
 # Only the stopped-copy upgrade uses these column introductions to reconstruct
 # the historical row shape. Backups and restores sign every current column.
 ADDED_COLUMNS = {
+    47: {"opening_pick_events": ("parcel_id", "parcel_label", "pack_id")},
     41: {"deliveries": ("item_cost_extra_digits",)},
     38: {
         "deliveries": ("figure_grade", "buyer_note", "private_note"),

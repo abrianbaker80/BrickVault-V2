@@ -105,7 +105,8 @@ def run_project(lab, project, port, browser, run_tests, *, include_recovery=Fals
         import sys
         from instance import NO_WINDOW
         check = Path(__file__).resolve().parents[1] / "migration" / "verify_opening_picks.py"
-        subprocess.run([sys.executable, "-B", check, "--workbench"], check=True, creationflags=NO_WINDOW)
+        subprocess.run([sys.executable, "-B", check, "--workbench"], check=True,
+                       stdout=sys.stdout, stderr=sys.stderr, creationflags=NO_WINDOW)
         return
     if project == "fulfillment-shipping":
         from verify_fulfillment_shipping import qualify_shipping_workbench

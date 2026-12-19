@@ -3,12 +3,12 @@
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
-from effect_boundary import GATES, SHIPMENT_DELTAS, TABLES, assess, capture, check_shipment
+from effect_boundary import GATES, SCHEMA, SHIPMENT_DELTAS, TABLES, assess, capture, check_shipment
 from snapshot import encode
 
 
 def sample(timestamp):
-    counts = {"schema_version": 46, "fulfillment_bin_revisions": 0, "purchases": 2,
+    counts = {"schema_version": 47, "fulfillment_bin_revisions": 0, "purchases": 2,
               "opening_stock_admissions": 0, "opening_pick_events": 0}
     return {"captured_us": timestamp, "schema_ok": True, "lineage": "a" * 64,
             "purchases": {"sold": [4, "d" * 64], "other": [4, "e" * 64]}, "bin_revisions": [],
@@ -120,6 +120,14 @@ class EffectBoundaryTests(TestCase):
                 self.check_preserved(before, sample(2))
                 self.check_preserved(sample(1), after)
 
+    def test_matching_outdated_or_future_schemas_require_preservation(self):
+        for version in (*range(41, SCHEMA), SCHEMA + 1):
+            with self.subTest(version=version):
+                before, after = sample(1), sample(2)
+                for data in (before, after):
+                    data["facts"]["schema_version"] = [version, "e" * 64]
+                self.check_preserved(before, after)
+
     def test_matching_incomplete_samples_do_not_count_as_agreement(self):
         for mutate in (
                 lambda data: data.update(schema_ok=False),
@@ -130,12 +138,6 @@ class EffectBoundaryTests(TestCase):
                 lambda data: data["gates"].pop("opening_stock_admissions"),
                 lambda data: data["facts"].pop("opening_pick_events"),
                 lambda data: data["gates"].pop("opening_pick_events"),
-                lambda data: data["facts"].update(schema_version=[41, "e" * 64]),
-                lambda data: data["facts"].update(schema_version=[42, "e" * 64]),
-                lambda data: data["facts"].update(schema_version=[43, "e" * 64]),
-                lambda data: data["facts"].update(schema_version=[44, "e" * 64]),
-                lambda data: data["facts"].update(schema_version=[45, "e" * 64]),
-                lambda data: data["facts"].update(schema_version=[47, "e" * 64]),
                 lambda data: data["facts"].update(offers=[1, "bad"]),
                 lambda data: data["gates"].pop("pending_writes"),
                 lambda data: data["gates"].update(write_calls=False)):
@@ -158,7 +160,7 @@ class EffectBoundaryTests(TestCase):
         lab.sql.assert_called_once()
         self.assertEqual(lab.sql.call_args.kwargs, {"role": "bv_migrator"})
         self.assertIn("REPEATABLE READ READ ONLY", lab.sql.call_args.args[0])
-        self.assertIn("generate_series(1,46)", lab.sql.call_args.args[0])
+        self.assertIn("generate_series(1,47)", lab.sql.call_args.args[0])
         self.assertIn("FROM brickvault.opening_cost_declarations t", lab.sql.call_args.args[0])
         self.assertNotIn("opening_cost_layers", TABLES)
         self.assertNotIn("opening_cost_balances", TABLES)

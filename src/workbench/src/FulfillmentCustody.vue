@@ -22,6 +22,17 @@ const canWrite = computed(() => props.enabled && !error.value && !loading.value 
 const canPickPack = computed(() => page.value?.current && !detail.value?.order.pickup &&
   ['PENDING','UPDATED','PROCESSING','READY','PAID'].includes(page.value.providerStatus))
 const route = computed(() => '#fulfillment/' + props.orderId)
+// A concurrent scan can change custody without changing the order revision.
+const custodyAction = computed(() => {
+  const sources = page.value?.opening?.sources
+  if (!sources?.length) return detail.value?.order.nextAction ?? ''
+  if (sources.every(s => s.status === 'ready')) {
+    if (sources.some(s => s.pickable)) return 'opening-pick'
+    return sources.some(s => s.inTote) ? 'opening-pack' : 'opening-packed'
+  }
+  if (sources.some(s => s.packed)) return 'opening-unpack'
+  return sources.some(s => s.inTote) ? 'opening-inspect' : 'opening-review'
+})
 const totalRemaining = computed(() => page.value?.sources.reduce((total, row) => total+row.quantity,0) ?? 0)
 
 watch([() => props.workspaceId, () => props.orderId], () => {
@@ -66,6 +77,16 @@ async function saveOpening(command: Omit<components['schemas']['OpeningPickComma
   finally { ++refresh.value }
 }
 
+async function saveParcel(command: Omit<components['schemas']['OpeningPackCommand'], 'commandId'>) {
+  if (!canWrite.value || !page.value?.opening) return
+  try {
+    const saved = await submit('fulfillment/opening-packs', 'fulfillment-opening-pack', command)
+    message.value = command.action === 'pack' ? 'Packed and still reserved.' : 'Returned to the tote and still reserved.'
+    message.value += ' Receipt ' + saved.commandId
+  } catch (e) { message.value = explain(e); emit('failure', e) }
+  finally { ++refresh.value }
+}
+
 function confirmed(id: string) {
   message.value = 'Saved receipt confirmed. ' + id
   selected.value = undefined
@@ -84,18 +105,14 @@ function confirmed(id: string) {
       <section class="panel" aria-label="Order custody">
         <header class="panel-head"><h2>Order {{ orderId }} custody</h2><span>{{ page.providerStatus }}</span></header>
         <div class="body">
-          <strong v-if="page.opening?.sources.every(source => source.status === 'ready')">
-            {{ page.opening.sources.some(source => source.pickable) ? 'Pick reserved opening stock' : 'All reserved pieces are in totes' }}
-          </strong>
-          <strong v-else-if="page.opening?.sources.some(source => source.inTote)">Inspect pieces in totes before returning them</strong>
-          <strong v-else>{{ actionLabels[detail.order.nextAction] ?? detail.order.nextAction }}</strong>
+          <strong>{{ actionLabels[custodyAction] ?? custodyAction }}</strong>
           <p v-if="page.opening">Order revision {{ page.orderRevision }} · Opening custody version {{ page.opening.version }}</p>
           <p v-else>{{ totalRemaining }} reserved in bins · Order revision {{ page.orderRevision }} · Custody version {{ page.version }}</p>
           <p v-if="detail.order.pickup" class="warning">Local pickup requires operator review.</p>
           <p v-if="!page.current" class="warning">Review the current order contents and buyer reservations before picking or packing.</p>
         </div>
       </section>
-      <OpeningPicks v-if="page.opening" :page="page.opening" :disabled="!canWrite || !!selected" @confirm="saveOpening" />
+      <OpeningPicks v-if="page.opening" :page="page.opening" :disabled="!canWrite || !!selected" @confirm="saveOpening" @parcel="saveParcel" />
       <FulfillmentCustodyForm v-if="selected && !pending" :key="selected.action" :page="page" :target="selected" :disabled="!canWrite"
         @cancel="selected=undefined" @confirm="save" />
       <section v-if="!page.opening || page.sources.length" class="panel" aria-label="Pick by bin">

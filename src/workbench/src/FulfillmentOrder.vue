@@ -22,6 +22,8 @@ const base = shallowRef<{ revision: number; reviewId: string | null }>()
 const needsReview = computed(() => data.value?.order.addressState === 'missing' || data.value?.order.addressState === 'changed')
 const current = computed(() => data.value && base.value && base.value.revision===data.value.order.revision &&
   base.value.reviewId === (data.value.addressReview?.commandId ?? null))
+const matchedOpening = computed(() => data.value &&
+  ['opening-pick', 'opening-pack', 'opening-packed'].includes(data.value.order.nextAction))
 const custody = computed(() => '#fulfillment/' + props.orderId + '/custody')
 const shipping = computed(() => '#fulfillment/' + props.orderId + '/shipping')
 
@@ -137,12 +139,22 @@ async function save() {
 
         </div>
       </section>
+      <section v-if="data.openingReservations.length" class="panel" aria-label="Opening reservations">
+        <header class="panel-head"><h2>Opening reservations</h2></header>
+        <div class="body">
+          <p v-if="!matchedOpening" class="warning">These pieces remain reserved separately. Review them before any release.</p>
+          <p v-for="row in data.openingReservations" :key="row.inventoryId">
+            Lot {{ row.inventoryId }} · {{ row.reserved }} reserved · {{ row.inBin }} in bins · {{ row.inTote }} in tote · {{ row.packed }} packed
+          </p>
+        </div>
+      </section>
       <section class="panel" aria-label="Order lines">
         <header class="panel-head"><h2>Order lines</h2><a v-if="data.order.revision" :href="'#order-discovery/'+orderId+'/customer-demand'">Buyer reservations</a></header>
         <p v-if="!data.lines.length" class="empty">{{ data.order.revision ? 'No lines in the accepted order.' : 'Awaiting accepted order contents.' }}</p>
         <article v-for="line in data.lines" :key="line.inventoryId" class="body line">
           <h3>{{ line.itemNumber || 'Historical lot' }} · Lot {{ line.inventoryId }}</h3>
-          <p v-if="['opening-pick', 'opening-totes'].includes(data.order.nextAction)">{{ line.quantity }} ordered · {{ line.reserved }} reserved across bins and totes</p>
+          <p v-if="matchedOpening">{{ line.quantity }} ordered · {{ line.reserved }} reserved across bins, totes and parcels</p>
+          <p v-else-if="data.openingReservations.length">{{ line.quantity }} ordered · {{ line.reserved }} reserved from receipts · {{ line.shortfall }} unbacked</p>
           <p v-else>{{ line.quantity }} ordered · {{ line.reserved }} reserved in bins · {{ line.shortfall }} unbacked</p>
           <p>Color {{ line.colorId ?? 'unknown' }} · {{ line.condition==='N' ? 'New' : line.condition==='U' ? 'Used' : 'Condition unknown' }} · {{ line.unitPrice ?? 'Unknown price' }} {{ line.currencyCode }}</p>
           <p v-if="line.itemType === 'SET'">Set completeness · {{ line.completeness==='C' ? 'Complete' : line.completeness==='B' ? 'Incomplete' : line.completeness ?? 'Unknown' }}</p>

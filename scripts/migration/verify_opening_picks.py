@@ -180,8 +180,8 @@ def verify(lab):
     winner, = [r for r in replies if r.get("revision") == 3]
     require(len([r for r in replies if r.get("code") == "opening_pick_stale"]) == 1)
     require(detail(owner, a)["bin"]["physicalQuantity"] == 1)
-    review = owner.call(route + "?filter=review")
-    require(review["orders"][0]["nextAction"] == "opening-totes" and review["counts"]["ready"] == 0)
+    ready = owner.call(route + "?filter=ready")
+    require(ready["orders"][0]["nextAction"] == "opening-pack" and ready["counts"]["ready"] == 1)
     history = owner.call(route + "/501")["timeline"]
     require(sum(e["kind"] == "custody" for e in history) == 3)
     require(sql("""SELECT sum(quantity),sum(cost_minor)=0.300,range_agg(slots)
@@ -242,6 +242,11 @@ def reject_mismatch(lab):
     owner, path, _, _, pick = setup(lab)
     sale(lab, color=3)
     require(owner.call(path)["sources"][0]["pickable"] == 0)
+    changed = owner.call("fulfillment/orders/501")
+    require(changed["order"]["nextAction"] == "opening-review")
+    require(changed["openingReservations"] == [dict(inventoryId="999", reserved=3, inBin=3, inTote=0, packed=0)])
+    line, = changed["lines"]
+    require(line["colorId"] == 3 and line["reserved"] == 0)
     require(submit(owner, pick, 409)["code"] == "opening_pick_review")
     sale(lab, 2)
     require(submit(owner, fresh(pick, expectedOrderRevision=2), 409)["code"] == "opening_pick_review")
@@ -320,13 +325,29 @@ def split_totes(lab):
 def workbench(lab):
     from verify import run_workbench_tests
 
-    owner, path, a, _, _ = setup(lab)
+    from unittest.mock import patch
+
+    owner, path, a, _, pick = setup(lab)
     sale(lab)
     run_workbench_tests(lab, "opening-picks")
     page = owner.call(path)
-    require([entry["action"] for entry in page["events"]] == ["pick", "inspect-return"])
+    require([entry["action"] for entry in page["events"]] == ["pick", "inspect-return", "pack", "unpack"])
+    require(page["sources"][0]["packed"] == 0 and page["events"][2]["remainingInParcel"] == 0)
     require(page["sources"][0]["inTote"] == 1 and page["sources"][0]["pickable"] == 2)
     require(detail(owner, a)["bin"]["physicalQuantity"] == 3)
+
+    # Cancel a repacked piece and inspect both transitions in Workbench.
+    repack = fresh(pick, expectedVersion=4, action="pack", confirmedOrder="501", quantity=1,
+                   pickId=page["events"][0]["id"], packId=None, toteCode="BIN-TEST",
+                   parcelId=page["events"][2]["parcelId"], parcelLabel="BOX-A")
+    del repack["binCode"]
+    owner.call("fulfillment/opening-packs", "POST", repack)
+    sale(lab, 2, status="CANCELLED")
+    with patch.dict("os.environ", {"BV_OPENING_CANCELLED": "1"}):
+        run_workbench_tests(lab, "opening-picks")
+    page = owner.call(path)
+    require([event["action"] for event in page["events"][4:]] == ["pack", "unpack", "inspect-return"])
+    require(detail(owner, a)["bin"]["physicalQuantity"] == 4 and page["sources"][0]["reserved"] == 3)
 
 
 if __name__ == "__main__":

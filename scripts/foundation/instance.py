@@ -631,6 +631,17 @@ class Instance:
                         brickvault.post_opening_pick(uuid,uuid,uuid,uuid,uuid,uuid,integer,integer,text,text,text,text,integer,uuid,text,integer)
                         TO bv_api;
                 END IF;
+                IF (SELECT max(version) FROM brickvault.schema_version) >= 47 THEN
+                    REVOKE ALL ON brickvault.opening_parcel_balances, brickvault.opening_loose_balances,
+                        brickvault.opening_pack_sources FROM PUBLIC, bv_api, bv_worker;
+                    REVOKE ALL ON FUNCTION brickvault.guard_receipt_parcel_label(),
+                        brickvault.post_opening_pack(uuid,uuid,uuid,uuid,uuid,uuid,integer,integer,text,bigint,text,text,integer,text,integer,uuid,uuid,uuid,text)
+                        FROM PUBLIC, bv_api, bv_worker;
+                    GRANT SELECT ON brickvault.opening_pack_sources TO bv_api;
+                    GRANT EXECUTE ON FUNCTION
+                        brickvault.post_opening_pack(uuid,uuid,uuid,uuid,uuid,uuid,integer,integer,text,bigint,text,text,integer,text,integer,uuid,uuid,uuid,text)
+                        TO bv_api;
+                END IF;
             END $grants$;
             COMMIT;
         """,

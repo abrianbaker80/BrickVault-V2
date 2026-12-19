@@ -143,6 +143,8 @@ internal sealed partial class FulfillmentCustody(NpgsqlDataSource db)
         catch(PostgresException e) when(e.ConstraintName=="location_capacity_exceeded") {throw LocationCapacities.Rejection(e);}
         catch(PostgresException e) when(e.ConstraintName is "fulfillment_bin" or "location_destination_archived")
         {throw Blocked("Scan the selected active return bin. Choose another verified bin if this one was archived.");}
+        catch(PostgresException e) when(e.ConstraintName=="opening_parcel_conflict")
+        {throw Blocked("This label is assigned to an opening parcel. Choose another label.");}
         catch(PostgresException e) when(e.ConstraintName=="fulfillment_movement_source")
         {throw Blocked("This source's remaining custody changed. Review the current stock and order before continuing.");}
         catch(PostgresException e) when(e.ConstraintName=="current_postage_required")

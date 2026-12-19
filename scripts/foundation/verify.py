@@ -685,7 +685,7 @@ def migration_test(s):
             and s.sql(positions, db) == prior_positions and s.sql(inspect, db) == expected,
             "Interrupted opening pick upgrade changed the prior database.")
     s.sql("DROP TABLE brickvault.opening_pick_history", db, "bv_migrator")
-    s.migrate(db)
+    s.migrate(db, to=46)
     require(s.sql(positions, db) != prior_positions
             and s.sql("SELECT count(*) FROM brickvault.opening_pick_events", db) == "0",
             "Opening pick upgrade did not replace stock positions with an empty event history.")
@@ -730,6 +730,41 @@ def migration_test(s):
     s.grants(db)
     require(s.sql(pick_access, db) == "0|0|0|f|t|t" and s.sql(stock_access, db) == "0|0|0",
             "Restored opening pick access differs from the API contract.")
+
+    post_pack = "brickvault.post_opening_pack(uuid,uuid,uuid,uuid,uuid,uuid,integer,integer,text,bigint,text,text,integer,text,integer,uuid,uuid,uuid,text)"
+    outside = "SELECT pg_get_viewdef('brickvault.opening_pick_balances'::regclass)"
+    previous = s.sql(outside, db)
+    s.sql("CREATE TABLE brickvault.opening_pack_sources(test boolean)", db, "bv_migrator")
+    expected_failure(lambda: s.migrate(db))
+    require(s.sql("SELECT max(version) FROM brickvault.schema_version", db) == "46"
+            and s.sql(outside, db) == previous
+            and s.sql("""SELECT to_regclass('brickvault.opening_parcel_balances') IS NULL
+                    AND NOT EXISTS(SELECT FROM pg_attribute
+                        WHERE attrelid='brickvault.opening_pick_events'::regclass AND attname='parcel_id')""", db) == "t",
+            "Interrupted parcel upgrade changed pick custody.")
+    s.sql("DROP TABLE brickvault.opening_pack_sources", db, "bv_migrator")
+    s.migrate(db)
+    require(previous != s.sql(outside, db), "Packing did not separate bin returns from parcel movements.")
+    pack_access = f"""
+        SELECT has_function_privilege('bv_worker','{post_pack}','EXECUTE'),
+               has_function_privilege('bv_api','{post_pack}','EXECUTE'),
+               has_table_privilege('bv_api','brickvault.opening_pack_sources','SELECT'),
+               has_table_privilege('bv_worker','brickvault.opening_pack_sources','SELECT'),
+               (SELECT count(*) FROM unnest(ARRAY['bv_worker','bv_api']::name[]) a
+                WHERE has_function_privilege(a,'brickvault.guard_receipt_parcel_label()','EXECUTE')
+                   OR has_table_privilege(a,'brickvault.opening_loose_balances','SELECT')
+                   OR has_table_privilege(a,'brickvault.opening_parcel_balances','SELECT')
+                   OR has_table_privilege(a,'brickvault.opening_pack_sources','INSERT,UPDATE,DELETE'))
+    """
+    require(s.sql(pack_access, db) == "f|f|f|f|0", "Opening parcel upgrade exposed restricted access.")
+    s.sql(f"""GRANT ALL ON brickvault.opening_pack_sources, brickvault.opening_loose_balances,
+              brickvault.opening_parcel_balances TO PUBLIC, bv_api, bv_worker;
+              GRANT EXECUTE ON FUNCTION brickvault.guard_receipt_parcel_label(), {post_pack} TO PUBLIC""",
+          db, "bv_migrator")
+    require(s.sql(pack_access, db) == "t|t|t|t|2", "Parcel grant fixture is incomplete.")
+    s.grants(db)
+    require(s.sql(pack_access, db) == "f|t|t|f|0" and s.sql(pick_access, db) == "0|0|0|f|t|t",
+            "Restored parcel access differs from the API contract.")
     require(
         s.sql(inspect, db, "bv_api") == expected,
         "Retried upgrade lost the original record.",
