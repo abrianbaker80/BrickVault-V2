@@ -14,7 +14,7 @@ from verify_batch import (Browser, collect, isolated_instance, order_documents, 
                           running_simulator, scan, signed_in, SimulatedOrders, start, stop)
 from verify_opening_cost import _terms
 from verify_opening_custody import example, opening_plan, snapshot
-from verify_opening_stock import rejects
+from verify_opening_stock import rejects, settle_setup
 
 from verify_add_part import ADD_PART, CAPACITY, bin_with_capacity
 from verify_bin_locks import LOCKS, lock
@@ -97,6 +97,7 @@ def setup(lab, *, hold=True, split=False, prior_attempt=False):
     request = dict(commandId=str(uuid4()), runId=run, orderId=order, claimId=source["claimId"],
                    positionId=source["positionId"], expectedOrderRevision=1, expectedVersion=0, action="pick",
                    binCode="A-01", toteCode="ONE", condition="U", itemNumber="Fiction-1", colorId=2, quantity=2, pickId=None)
+    settle_setup(owner)
     return owner, path, a, part, request
 
 

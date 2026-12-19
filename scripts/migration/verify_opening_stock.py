@@ -13,6 +13,7 @@ from verify_batch import Browser, isolated_instance, probe_listener, signed_in, 
 from verify_opening_cost import _terms
 from verify_opening_custody import example, opening_plan, snapshot
 
+from verify import poll
 from verify_add_part import ADD_PART, base_request, bin_with_capacity, save
 from verify_bin_locks import LOCKS, lock
 from verify_intake_receiving import item, purchase
@@ -57,6 +58,13 @@ def insert(run_id, digest, change=""):
     """
 
 
+def settle_setup(owner):
+    # Reference commands enqueue durable work. Its acknowledgement and processing
+    # receipt are ledger changes, so finish setup before comparing two samples.
+    state = poll(lambda: owner.call("diagnostics"), lambda d: d["pendingJobs"] == 0)
+    require(state["blockedJobs"] == 0 and state["completedJobs"] > 0)
+
+
 def verify(lab):
     def sql(query):
         return lab.sql(query, lab.database, "bv_migrator")
@@ -96,12 +104,15 @@ def verify(lab):
     second = preview(lab, run)
     reviewed = second["reviewed_sha256"]
     require(reviewed != first["reviewed_sha256"])
+    settle_setup(owner)
     before = capture(lab)
+    require(before["gates"]["active_jobs"] == 0)
     with ThreadPoolExecutor(2) as pool:
         list(pool.map(lambda _: admit(lab, run, reviewed), range(2)))
     after = capture(lab)
     require(before["gates"]["opening_stock_admissions"] == 0 and after["gates"]["opening_stock_admissions"] == 1)
-    require(assess(before, after)["branch"] == "preserve")
+    admission = assess(before, after)
+    require(admission["branch"] == "preserve" and admission["changed"] == ["opening_stock_admissions"])
     require(assess(after, capture(lab))["reasons"] == ["baseline_not_clear", "current_not_clear"])
     require(sql("SELECT count(*) FROM brickvault.opening_stock_admissions") == "1")
     for action in ("UPDATE brickvault.opening_stock_admissions SET positions=positions",
