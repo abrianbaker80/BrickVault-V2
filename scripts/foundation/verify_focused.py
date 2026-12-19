@@ -116,6 +116,7 @@ def run_project(lab, project, port, browser, run_tests, *, include_recovery=Fals
         from verify_fulfillment_shipping import qualify_shipping_workbench
         qualify_shipping_workbench(lab, port, browser, run_tests, include_recovery=include_recovery)
         opening_workbench("verify_opening_shipping_workbench.py")
+        opening_workbench("verify_opening_freeze.py", "--workbench")
         return
     if project == "workstation":
         from verify_workstation import qualify_workstation

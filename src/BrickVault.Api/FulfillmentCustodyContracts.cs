@@ -41,7 +41,7 @@ internal sealed record FulfillmentCost(Guid EventId,Guid PickId,Guid PositionId,
 internal sealed record FulfillmentAmendment(string InventoryId,int ExcessQuantity);
 internal sealed record FulfillmentRestockReview(string InventoryId,int OrderRevision,string Cause,Guid RequestId,Guid ObservationId,
     string State,DateTime? ObservedAt,string? RemoteScope,int? ObservedQuantity,int BackedQuantity);
-internal sealed record FulfillmentCustodyPage(string OrderId,int OrderRevision,int Version,string ProviderStatus,bool Current,
+internal sealed record FulfillmentCustodyPage(string OrderId,int OrderRevision,int Version,string ProviderStatus,bool Current,bool MissingOpeningClaim,
     IReadOnlyList<FulfillmentPickSource> Sources,IReadOnlyList<FulfillmentBalance> Balances,
     IReadOnlyList<FulfillmentParcel> Parcels,IReadOnlyList<FulfillmentHistory> Events,IReadOnlyList<FulfillmentCost> Costs,IReadOnlyList<FulfillmentRestockReview> RestockReviews,
     IReadOnlyList<FulfillmentAmendment> Amendments,

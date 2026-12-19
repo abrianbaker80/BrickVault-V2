@@ -19,7 +19,7 @@ const conditionNames: Record<string,string> = { N:'New', U:'Used', damaged:'Dama
 const journal = useFulfillmentCommand(props)
 const { submit, pending, busy, storageError } = journal
 const canWrite = computed(() => props.enabled && !error.value && !loading.value && !busy.value && !storageError.value && !pending.value)
-const canPickPack = computed(() => page.value?.current && !detail.value?.order.pickup &&
+const canPickPack = computed(() => page.value?.current && !page.value.missingOpeningClaim && !page.value.opening && !detail.value?.order.pickup &&
   ['PENDING','UPDATED','PROCESSING','READY','PAID'].includes(page.value.providerStatus))
 const route = computed(() => '#fulfillment/' + props.orderId)
 // A concurrent scan can change custody without changing the order revision.
@@ -115,7 +115,8 @@ function confirmed(id: string) {
           <p v-if="page.opening">Order revision {{ page.orderRevision }} · Opening custody version {{ page.opening.version }}</p>
           <p v-else>{{ totalRemaining }} reserved in bins · Order revision {{ page.orderRevision }} · Custody version {{ page.version }}</p>
           <p v-if="detail.order.pickup" class="warning">Local pickup requires operator review.</p>
-          <p v-if="!page.current" class="warning">Review the current order contents and buyer reservations before picking or packing.</p>
+          <p v-if="page.missingOpeningClaim" class="warning" role="status">Picking, packing and carrier handoff are on hold. This order includes an opening lot without a matching reservation. Review the order before moving any pieces.</p>
+          <p v-else-if="!page.current" class="warning">Review the current order contents and buyer reservations before picking or packing.</p>
         </div>
       </section>
       <OpeningPicks v-if="page.opening" :page="page.opening" :disabled="!canWrite || !!selected" @confirm="saveOpening" @parcel="saveParcel" />

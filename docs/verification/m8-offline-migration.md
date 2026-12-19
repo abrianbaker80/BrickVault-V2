@@ -419,6 +419,21 @@ The [volume exercise](../../scripts/migration/verify_volume.py) runs inside `ver
 
 Use the recorded timings to compare the same fictional workload. Translation and comparison exclude database setup. The database timings include application, replay and checks. The exercise measures offline ledger work only. It cannot establish the duration of a production freeze or qualify a live cutover.
 
+### Review sales received during the freeze
+
+After building the release, run `python -B scripts/migration/verify_opening_freeze.py` in the disposable environment. Add `--workbench` for the desktop and narrow-screen shipping checks. The [rehearsal](../../scripts/migration/verify_opening_freeze.py) uses fictional orders and loopback simulators with publishing disabled.
+
+1. Admit five pieces at $0.001 each. Three are reserved for one buyer, one is held for a build and one is unclaimed. Stop the service. Increase the order from three to four pieces, file a second sale for one and reduce the observed listing from three to one.
+2. Restart, read both filed and unfiled orders, collect their contents and observe the listing again. Repeat after another restart. Replay the saved collection receipts before the second fresh read. Both orders must need review. The first keeps its three reservations. The second has no claim on the opening stock.
+3. Open **Shipping** on each order. Check that the new sale explains the missing reservation and the revised order permits only saved copies. Neither page supplies a destination or a new pick list. Requests for new documents and postage must fail. Check the bin CSV and Profitability still account for five pieces and $0.005. Keep the build hold intact.
+4. Preserve the changed ledger. Leave publication disabled. Reconcile both buyers against actual quantities and review the shortage with the operator before releasing any hold. The observation alone cannot assign a piece or authorize shipment.
+5. As a separate control, issue a pick list for an ordinary receipt in the same workspace. Add an opening lot on the next revision. The old receipt and exact printed copy must remain available. New shipping work must be blocked even when the opening lot is the second line.
+6. Prepare a mixed order before admitting the opening lot. Pack the receipt item and record tracked postage. Admit the opening lot, then attempt to hand the parcel to a carrier. The command must fail without reducing stock or queuing dispatch. Verify replay of the earlier receipts, then cancel and inspect the return to its original bin.
+
+The hosted [migration workflow](../../.github/workflows/m8-migration.yml) runs the ledger and fulfillment checks on separate disposable runners. Both must pass for the offline check to succeed.
+
+This checks detection, preservation and the shipping restriction. Assigning the outstanding demand, resolving the shortage and proving exclusive control of the live store remain separate steps.
+
 ### Check opening orders at volume
 
 After building the release, run `python -B scripts/migration/verify_opening_queue_volume.py` for the [larger order check](../../scripts/migration/verify_opening_queue_volume.py). Use the same 2,000 admitted positions and 60 paid orders as the valuation exercise. Ship the first parcel with tracking and keep the simulator publisher disabled. Check 118 customer reservations still on hand, one order awaiting dispatch and 59 still requiring picks.

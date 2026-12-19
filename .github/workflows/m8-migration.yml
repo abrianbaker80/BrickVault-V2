@@ -22,7 +22,7 @@ on:
 permissions:
   contents: read
 jobs:
-  offline:
+  ledgers:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -45,21 +45,52 @@ jobs:
         run: python -B scripts/migration/verify_ledger.py
       - name: Verify opening stock
         run: python -B scripts/migration/verify_opening_stock.py
-      - name: Verify opening picks
-        run: python -B scripts/migration/verify_opening_picks.py
-      - name: Verify opening parcels
-        run: python -B scripts/migration/verify_opening_parcels.py
-      - name: Verify opening shipping records
-        run: python -B scripts/migration/verify_opening_shipping.py
-      - name: Verify opening parcel handoffs
-        run: python -B scripts/migration/verify_opening_handoff.py
-      - name: Confirm tracking, shipment and one buyer notice for opening orders in the simulator
-        run: python -B scripts/migration/verify_opening_dispatch.py
-      - name: Reconcile order financial exports against opening handoffs
-        run: python -B scripts/migration/verify_opening_financials.py
       - name: Reconcile fictional outage orders and handoff receipts across restarts
         run: python -B scripts/migration/verify_catchup.py
       - name: Resume paid orders against the sealed fictional openings
         run: python -B scripts/migration/verify_batch.py
       - name: Rehearse exclusive simulator writes and recovery after a lost reply
         run: python -B scripts/migration/verify_fence.py
+
+  fulfillment:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Install pinned foundation tools and build the embedded database migrations
+        run: |
+          python -B scripts/foundation/setup.py
+          .tools/dotnet/dotnet restore src/BrickVault.Api --locked-mode
+          .tools/dotnet/dotnet publish src/BrickVault.Api -c Release --no-restore -o .tools/foundation/release
+      - name: Verify opening picks
+        run: python -B scripts/migration/verify_opening_picks.py
+      - name: Verify opening parcels
+        run: python -B scripts/migration/verify_opening_parcels.py
+      - name: Verify opening shipping records
+        run: python -B scripts/migration/verify_opening_shipping.py
+      - name: Check new and revised orders received during the migration freeze
+        run: python -B scripts/migration/verify_opening_freeze.py
+      - name: Verify opening parcel handoffs
+        run: python -B scripts/migration/verify_opening_handoff.py
+      - name: Confirm tracking, shipment and one buyer notice for opening orders in the simulator
+        run: python -B scripts/migration/verify_opening_dispatch.py
+      - name: Reconcile order financial exports against opening handoffs
+        run: python -B scripts/migration/verify_opening_financials.py
+
+  # Keep the existing check dependent on every rehearsal, including failures and skips.
+  offline:
+    needs: [ledgers, fulfillment]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 1
+    steps:
+      - name: Require both migration jobs
+        env:
+          LEDGERS: ${{ needs.ledgers.result }}
+          FULFILLMENT: ${{ needs.fulfillment.result }}
+        run: test "$LEDGERS" = success && test "$FULFILLMENT" = success

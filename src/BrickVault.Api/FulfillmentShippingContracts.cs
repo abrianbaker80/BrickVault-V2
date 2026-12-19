@@ -18,7 +18,7 @@ internal sealed record ShippingDocumentRow(Guid Id, string Kind, string Format, 
 internal sealed record ShippingLine(string LotId, string Bin, string Item, string Name, int Color, string Condition, int Quantity,
     Guid PositionId, string VariantDetails);
 internal sealed record FulfillmentShippingPage(string OrderId, int Revision, string AddressState, Guid? AddressReviewId,
-    bool ShippingEligible, bool OpeningStock, int OpeningVersion, IReadOnlyList<OpeningParcel> OpeningParcels,
+    bool ShippingEligible, bool OpeningStock, bool MissingOpeningClaim, int OpeningVersion, IReadOnlyList<OpeningParcel> OpeningParcels,
     FulfillmentAddress? Destination, string PickBasis, IReadOnlyList<ShippingLine> PickLines, IReadOnlyList<FulfillmentParcel> Parcels,
     IReadOnlyList<ShippingDocumentRow> Documents, Guid? NextBefore);
 internal sealed record ShippingFile(byte[] Bytes, string Type, string? DownloadName);

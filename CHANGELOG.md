@@ -2,6 +2,8 @@
 
 ## M8 migration rehearsals
 
+- Workbench [holds shipping for a new sale against migrated stock](docs/verification/m8-offline-migration.md#review-sales-received-during-the-freeze) when the order has no matching opening reservation. The hold also covers carrier handoff for parcels prepared before migration. Existing pick lists remain available as historical copies.
+
 - Workbench [checks opening orders](docs/verification/m8-offline-migration.md#check-opening-orders-at-volume) against the latest observations without repeatedly expanding the full inventory for each reservation.
 - [Profitability](docs/verification/m8-offline-migration.md#value-admitted-opening-inventory) shows admitted opening stock by bin and lot. Check remaining and shipped costs at the declared rate, then follow unmatched sales and charges to their evidence. The Bin positions CSV distinguishes receipt and opening stock and excludes units already picked.
 - The [order financial CSV](docs/verification/m8-offline-migration.md#reconcile-opening-order-financials) includes handoffs from migrated inventory. It counts postage once per parcel, preserves exact item costs and leaves realized profit blank when the evidence is incomplete.

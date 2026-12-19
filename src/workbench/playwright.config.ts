@@ -24,6 +24,7 @@ const customerDemandHistoryTests = /customer-demand-history\.spec\.ts$/
 const customerDemandTests = /customer-demand\.spec\.ts$/
 const fulfillmentOrders = /fulfillment-orders\.spec\.ts$/
 const openingPicks = /opening-picks\.spec\.ts$/
+const openingFreeze = /opening-freeze\.spec\.ts$/
 const openingShipping = /opening-shipping\.spec\.ts$/
 const fulfillmentCustody = /fulfillment-custody\.spec\.ts$/
 const fulfillmentShipping = /fulfillment-shipping\.spec\.ts$/
@@ -52,7 +53,7 @@ export default defineConfig({
   timeout: 45_000,
   reporter: 'list',
   projects: process.env.BV_WORKBENCH_SMOKE === '1' ? [{ name: 'smoke', testMatch: smokeTests }] : [
-    { name: 'workbench', testIgnore: [pricingTests, financialTests, intakeReceiving, addPartWorkbench, addPartCamera, catalogVisuals, binLocks, stockNotes, figureRepairs, exportTests, fulfillmentOrders, fulfillmentCustody, openingPicks, openingShipping, openingFinancials, fulfillmentShipping, workstation, fulfillmentDispatch, fulfillmentDispatchComplete, setStockTests, observationTests, orderDiscoveryTests, orderRevisionTests, lotOwnershipTests, setLotReadbackTests, customerDemandTests, customerDemandHistoryTests, smokeTests, publicationTests, reconciliationTests] },
+    { name: 'workbench', testIgnore: [pricingTests, financialTests, intakeReceiving, addPartWorkbench, addPartCamera, catalogVisuals, binLocks, stockNotes, figureRepairs, exportTests, fulfillmentOrders, fulfillmentCustody, openingPicks, openingShipping, openingFreeze, openingFinancials, fulfillmentShipping, workstation, fulfillmentDispatch, fulfillmentDispatchComplete, setStockTests, observationTests, orderDiscoveryTests, orderRevisionTests, lotOwnershipTests, setLotReadbackTests, customerDemandTests, customerDemandHistoryTests, smokeTests, publicationTests, reconciliationTests] },
     { name: 'bin-locks', testMatch: binLocks },
     { name: 'figure-repairs', testMatch: figureRepairs },
     { name: 'stock-notes', testMatch: stockNotes },
@@ -68,6 +69,7 @@ export default defineConfig({
     { name: 'fulfillment-custody', testMatch: fulfillmentCustody },
     { name: 'opening-picks', testMatch: openingPicks },
     { name: 'opening-shipping', testMatch: openingShipping },
+    { name: 'opening-freeze', testMatch: openingFreeze },
     { name: 'fulfillment-shipping', testMatch: fulfillmentShipping },
     { name: 'workstation', testMatch: workstation },
     { name: 'fulfillment-dispatch-review', testMatch: fulfillmentDispatch },

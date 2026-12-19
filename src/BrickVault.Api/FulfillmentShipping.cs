@@ -26,7 +26,8 @@ internal sealed partial class FulfillmentShipping(NpgsqlDataSource db)
             FROM brickvault.fulfillment_order_queue WHERE order_id=$1 AND revision IS NOT NULL
             """, r => (Revision:r.GetInt32(0), State:r.GetString(1), Review:Optional<Guid>(r,2), Eligible:r.GetBoolean(3)), ct, id)).SingleOrDefault();
         if (context.Revision == 0) throw new Fault(404,"fulfillment_order_unknown","The order has no accepted revision.");
-        var opening = await OpeningReady(c, tx, id, ct);
+        var scope = await OpeningPicks.Scope(c, tx, id, ct);
+        var opening = scope.OpeningReady;
         var version = 0;
         List<OpeningParcel> history = [];
         if (opening.HasValue)
@@ -35,8 +36,8 @@ internal sealed partial class FulfillmentShipping(NpgsqlDataSource db)
             version = (int)(await seq.ExecuteScalarAsync(ct))!;
             if (version > 0) history = await OpeningPicks.ParcelHistory(c, tx, id, ct);
         }
-        var eligible = context.Eligible && opening is not false;
-        List<ShippingLine> lines = opening is false ? [] : await Lines(c, tx, id, null, opening.HasValue, ct);
+        var eligible = context.Eligible && !scope.Blocked;
+        List<ShippingLine> lines = scope.Blocked ? [] : await Lines(c, tx, id, null, opening.HasValue, ct);
         var parcels = await Parcels(c, tx, id, null, opening.HasValue, ct);
         if (before.HasValue && !(await Rows(c,tx,"SELECT 1 FROM brickvault.fulfillment_shipping_documents WHERE order_id=$1 AND id=$2",r=>r.GetInt32(0),ct,id,before.Value)).Any())
             throw new Fault(400,"invalid_shipping_cursor","This cursor does not belong to the order.");
@@ -52,7 +53,7 @@ internal sealed partial class FulfillmentShipping(NpgsqlDataSource db)
                 StringOrNull(r,11),Optional<decimal>(r,12),StringOrNull(r,13),StringOrNull(r,14),r.GetBoolean(15),Optional<Guid>(r,16)), ct,id,Uuid(before));
         var destination = eligible ? (await FulfillmentOrders.ShippingDestination(c,tx,id,ct)).Address : null;
         await tx.CommitAsync(ct);
-        return new(orderId,context.Revision,context.State,context.Review,eligible,opening.HasValue,version,history,destination,PickBasis(lines),lines,parcels,
+        return new(orderId,context.Revision,context.State,context.Review,eligible,opening.HasValue,scope.MissingOpeningClaim,version,history,destination,PickBasis(lines),lines,parcels,
             docs.Take(25).ToArray(),docs.Count>25?docs[24].Id:null);
     }
 
@@ -68,23 +69,15 @@ internal sealed partial class FulfillmentShipping(NpgsqlDataSource db)
 
     private static string? StringOrNull(NpgsqlDataReader r,int i) => r.IsDBNull(i)?null:r.GetString(i);
     private static string PickBasis(List<ShippingLine> lines) => Convert.ToHexString(Hash("pick-plan",lines));
-    // Null identifies ordinary receipt stock. A changed or cancelled opening must
-    // remain visible for reprints without falling through to receipt shipping.
-    private static async Task<bool?> OpeningReady(NpgsqlConnection c, NpgsqlTransaction tx, long id, CancellationToken ct)
-    {
-        if (!await OpeningPicks.Admitted(c, tx, ct)) return null;
-        await using var read = Query(c, tx, "SELECT ready FROM brickvault.opening_shipping_orders WHERE order_id=$1", id);
-        return (bool?)await read.ExecuteScalarAsync(ct);
-    }
-
     private static async Task<bool> LockShipping(NpgsqlConnection c, NpgsqlTransaction tx, long order, CancellationToken ct)
     {
+        await OpeningPicks.LockAdmission(c, tx, ct);
         await Lock(c, tx, ct);
         await using var guard = Query(c, tx, "SELECT pg_advisory_xact_lock(471139,66)");
         await guard.ExecuteNonQueryAsync(ct);
-        var opening = await OpeningReady(c, tx, order, ct);
-        if (opening is false) throw Stale();
-        return opening.HasValue;
+        var scope = await OpeningPicks.Scope(c, tx, order, ct);
+        if (scope.Blocked) throw Stale();
+        return scope.OpeningReady.HasValue;
     }
 
     private static Task<List<FulfillmentParcel>> Parcels(NpgsqlConnection c,NpgsqlTransaction tx,long id,Guid? parcel,bool opening,CancellationToken ct) =>

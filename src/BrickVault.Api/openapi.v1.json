@@ -26454,6 +26454,7 @@
           "addressReviewId",
           "shippingEligible",
           "openingStock",
+          "missingOpeningClaim",
           "destination",
           "pickBasis",
           "pickLines",
@@ -26480,6 +26481,9 @@
               "null"
             ],
             "format": "uuid"
+          },
+          "missingOpeningClaim": {
+            "type": "boolean"
           },
           "openingStock": {
             "type": "boolean"
@@ -28188,6 +28192,7 @@
           "version",
           "providerStatus",
           "current",
+          "missingOpeningClaim",
           "sources",
           "balances",
           "parcels",
@@ -28213,6 +28218,9 @@
             "type": "string"
           },
           "current": {
+            "type": "boolean"
+          },
+          "missingOpeningClaim": {
             "type": "boolean"
           },
           "sources": {

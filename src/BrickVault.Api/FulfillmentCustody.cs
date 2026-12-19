@@ -72,7 +72,8 @@ internal sealed partial class FulfillmentCustody(NpgsqlDataSource db)
         var amendments=await Rows(c,tx,"SELECT inventory_id,excess_quantity FROM brickvault.fulfillment_amendment_excess WHERE order_id=$1 ORDER BY inventory_id",
             r=>new FulfillmentAmendment(Decimal(r.GetInt64(0)),r.GetInt32(1)),token,id);
         var opening = await OpeningPicks.ForOrder(c, tx, id, token);
-        return new(orderId,order.Revision,order.Version,order.Status,order.Trusted,sources,balances,parcels,events,costs,reviews,amendments,opening);
+        var missingClaim = opening is null && await OpeningPicks.ReferencesAdmittedLot(c, tx, id, token);
+        return new(orderId,order.Revision,order.Version,order.Status,order.Trusted,missingClaim,sources,balances,parcels,events,costs,reviews,amendments,opening);
     }
 
     // The original accepted order line preserves the identity confirmed at pick even if catalog terms change later.
@@ -109,6 +110,8 @@ internal sealed partial class FulfillmentCustody(NpgsqlDataSource db)
         await using var tx=await c.BeginTransactionAsync(token);
         await Migration.CheckWithin(c,tx,token);
         if(await CommandJournal.Replay(c,tx,cmd.CommandId,digest,token) is {} replay) return replay;
+        var forward = cmd.Action is "pick" or "short" or "substitution" or "pack" or "handoff";
+        if (forward) await OpeningPicks.LockAdmission(c, tx, token);
         await using(var guard=Query(c,tx,"SELECT pg_advisory_xact_lock(471139,65)")) await guard.ExecuteNonQueryAsync(token);
         var order=await Order(c,tx,id,token);
         if(order.Revision!=cmd.ExpectedOrderRevision || order.Version!=cmd.ExpectedVersion) throw Stale();
@@ -118,8 +121,11 @@ internal sealed partial class FulfillmentCustody(NpgsqlDataSource db)
               SELECT FROM brickvault.fulfillment_movements m JOIN brickvault.placement_positions pos ON pos.id=m.position_id
               WHERE m.order_id=$1 AND pos.purchase_id=p.id) ORDER BY p.id FOR UPDATE
             """,id)) await guard.ExecuteNonQueryAsync(token);
-        if(cmd.Action is "pick" or "short" or "substitution" or "pack" or "handoff")
+        if (forward)
         {
+            var scope = await OpeningPicks.Scope(c, tx, id, token);
+            if (scope.MissingOpeningClaim || scope.OpeningReady.HasValue)
+                throw Blocked("Review the order's opening reservations before moving receipt stock or recording handoff.");
             await using var pickup=Query(c,tx,"SELECT pickup OR nullif(trim(shipping_method),'') IS NULL FROM brickvault.fulfillment_order_queue WHERE order_id=$1 AND revision=$2",id,order.Revision);
             if(await pickup.ExecuteScalarAsync(token) is not false) throw Blocked("Review this order's shipping method before proceeding. Pickup orders require separate handling.");
         }

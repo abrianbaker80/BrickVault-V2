@@ -103,6 +103,42 @@ internal sealed partial class OpeningPicks(NpgsqlDataSource db)
         return await exists.ExecuteScalarAsync(ct) is not null;
     }
 
+    // Serialize forward commands with a one-time admission. Check the
+    // roster in a separate statement after the exclusive writer commits.
+    internal static async Task LockAdmission(NpgsqlConnection c, NpgsqlTransaction tx, CancellationToken ct)
+    {
+        await using var guard = Query(c, tx, "SELECT pg_advisory_xact_lock_shared(471139,145)");
+        await guard.ExecuteNonQueryAsync(ct);
+    }
+
+    // Only a proven claim can select opening parcels. A sale observed after
+    // admission can name a reviewed lot without having any physical claim.
+    // Keep existing receipt history visible but block new shipping activity.
+    internal readonly record struct OrderScope(bool? OpeningReady, bool MissingOpeningClaim)
+    {
+        internal bool Blocked => OpeningReady is false || MissingOpeningClaim;
+    }
+
+    internal static async Task<OrderScope> Scope(NpgsqlConnection c, NpgsqlTransaction tx, long id, CancellationToken ct)
+    {
+        if (!await Admitted(c, tx, ct)) return default;
+        await using var read = Query(c, tx, "SELECT ready FROM brickvault.opening_shipping_orders WHERE order_id=$1", id);
+        if (await read.ExecuteScalarAsync(ct) is bool ready) return new(ready, false);
+        return new(null, await ReferencesAdmittedLot(c, tx, id, ct));
+    }
+
+    internal static async Task<bool> ReferencesAdmittedLot(NpgsqlConnection c, NpgsqlTransaction tx, long id, CancellationToken ct)
+    {
+        await using var missing = Query(c, tx, """
+            SELECT 1 FROM brickvault.fulfillment_order_queue q
+            JOIN brickvault.sim_order_revisions r ON (r.order_id,r.revision)=(q.order_id,q.revision)
+            CROSS JOIN LATERAL jsonb_array_elements(r.evidence->'lines') line
+            JOIN brickvault.opening_stock_scopes s ON s.listing=line->>'inventoryId'
+            WHERE q.order_id=$1 LIMIT 1
+            """, id);
+        return await missing.ExecuteScalarAsync(ct) is not null;
+    }
+
     // Read both origins in the order's existing repeatable-read transaction.
     internal static async Task<OpeningPickPage?> ForOrder(NpgsqlConnection connection, NpgsqlTransaction tx,
         long remoteOrder, CancellationToken ct)
