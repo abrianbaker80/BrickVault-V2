@@ -379,7 +379,18 @@ After building Workbench, run `python -B scripts/migration/verify_opening_dispat
 4. In a separate instance, put an unfamiliar tracking value on the store readback. Require review and zero writes. If a second parcel is still packed, leave its pieces reserved while reviewing the first tracking number. If two tracking numbers match, check the parcel labels beside them. A later Shipped observation without the local status request cannot close the order.
 5. Reconcile original positions, claims, pack slots, carrier receipts, postage and current cost after publication. The two shipments cost $0.003 together. One build piece stays in its bin. There must be no second stock deduction, synthetic purchase or sale settlement.
 
-The simulator checks the approved [parcel and tracking rules](../architecture/DECISIONS.md). Actual provider tracking format and length, profit recognition for migrated shipments, mixed origins, pre-existing picks, cancellation release and live transition remain open.
+The simulator checks the approved [parcel and tracking rules](../architecture/DECISIONS.md). Actual provider tracking format and length, purchase attribution, mixed origins, pre-existing picks, cancellation release and live transition remain open.
+
+### Reconcile opening order financials
+
+Build Workbench, then run `python -B scripts/migration/verify_opening_financials.py` in the isolated rehearsal. Use **Data exports** and choose **Order financials** for the same inclusive UTC dates. Compare the detail rows, known totals and missing counts independently by currency. The [order projections](../../src/BrickVault.Api/Migrations/051_opening_order_financials.sql) include earlier local-only handoffs and newly dispatched ones. Only the carrier receipt establishes the shipment date.
+
+1. Pack two pieces from different bins in one parcel and the last piece in a second. Enter tracking and postage for each parcel. Before handoff there is no sale or postage expense in the export.
+2. Hand over the first parcel. At $4 per piece with a declared cost of $0.001, expect $8 merchandise, $0.002 cost of goods and a single $4.875 postage expense. The export shows costs as negative amounts. The unshipped piece is still reserved. Order-level terms remain incomplete.
+3. Hand over the last parcel. Verify $12 merchandise, $0.003 cost of goods, $9.750 postage and $2.247 known contribution. Record $1.03 marketplace fees, $0.25 payment fees and a no-refund decision. With verified zero shipping and coupon and a $12 gross amount, expect $0.967 profit before settlement rounding. Repeat with an incomplete header. The known amounts still reconcile and realized profit stays blank.
+4. Restart, retry the saved commands, then cancel the order. Keep each original cost and sale on its own date. A cancellation is neither a physical return nor a refund receipt. Check that an adjacent date range with no activity has no detail rows.
+
+Keep the opening position and its unit slots separate from supplier receipts. Merchandise without a purchase link cannot be attributed to a purchase. The order CSV does not establish a historical purchase price or a complete workspace valuation. The full Profitability report remains restricted while inventory and purchase-level coverage is incomplete.
 
 ### Check larger fictional openings
 
@@ -458,7 +469,7 @@ Reject an altered archive, a changed starting balance, the source cluster or an 
 | A buyer ordered one set while V2 was offline. The V2 ledger remained unchanged. | Catch up the missing order in the target. Keep 14 on hand, one reserved and 13 sellable. |
 | V2 reserved two sets after an amendment, shipped the parcel and lost the status reply. A new buyer ordered another set after V2 stopped. | Preserve V2 as soon as the first reservation exists. Keep the uncertain send blocked until confirmed. Reject stale filed status. Preserve the original two-unit shipment and reserve the new buyer's unit in the same bin. Keep 12 on hand, one reserved and 11 sellable. |
 
-The [boundary check](../../scripts/migration/effect_boundary.py) compares schema 50 recovery tables in read-only transactions. Both captures must have zero opening stock admissions, movement events and handoffs. An unchanged admission or a fully reversed pick or pack still requires preservation. Only sessions and worker health are transient. An unexpected table, incomplete evidence, a different database lineage, changed rows, possible sends or outstanding work rules out the clean path. Even a new recorded read conservatively selects preservation. Matching samples cannot exclude intervening activity or physical work outside the ledger.
+The [boundary check](../../scripts/migration/effect_boundary.py) compares schema 51 recovery tables in read-only transactions. Both captures must have zero opening stock admissions, movement events and handoffs. An unchanged admission or a fully reversed pick or pack still requires preservation. Only sessions and worker health are transient. An unexpected table, incomplete evidence, a different database lineage, changed rows, possible sends or outstanding work rules out the clean path. Even a new recorded read conservatively selects preservation. Matching samples cannot exclude intervening activity or physical work outside the ledger.
 
 The shipment case covers only the recorded scans, order revisions, demand and fulfillment of this one parcel. Stop if another business stream changes, a required count differs or a send is unresolved. Check each custody command against its receipt and recheck the frozen database against the evidence collected before stopping. Keep the full V2 ledger intact even after a successful comparison.
 

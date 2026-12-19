@@ -16,6 +16,7 @@ on:
       - 'src/BrickVault.Api/Migrations/048_opening_shipping.sql'
       - 'src/BrickVault.Api/Migrations/049_opening_handoff.sql'
       - 'src/BrickVault.Api/Migrations/050_opening_dispatch.sql'
+      - 'src/BrickVault.Api/Migrations/051_opening_order_financials.sql'
 permissions:
   contents: read
 jobs:
@@ -52,6 +53,8 @@ jobs:
         run: python -B scripts/migration/verify_opening_handoff.py
       - name: Confirm tracking, shipment and one buyer notice for opening orders in the simulator
         run: python -B scripts/migration/verify_opening_dispatch.py
+      - name: Reconcile order financial exports against opening handoffs
+        run: python -B scripts/migration/verify_opening_financials.py
       - name: Reconcile fictional outage orders and handoff receipts across restarts
         run: python -B scripts/migration/verify_catchup.py
       - name: Resume paid orders against the sealed fictional openings

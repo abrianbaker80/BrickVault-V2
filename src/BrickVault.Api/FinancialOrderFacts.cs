@@ -14,7 +14,7 @@ internal sealed partial class FinancialReports
         """;
 
     private const string CustodySource = """
-        FROM brickvault.financial_custody m
+        FROM brickvault.financial_order_custody m
         JOIN brickvault.sim_order_revisions r ON r.order_id=m.order_id AND r.revision=m.order_revision
         LEFT JOIN LATERAL (SELECT line FROM jsonb_array_elements(r.evidence->'lines') line
             WHERE line->>'inventoryId'=m.inventory_id::text) matched ON m.shipped
@@ -30,11 +30,15 @@ internal sealed partial class FinancialReports
         var fact = new FinancialFact(shipped ? "cost-of-goods" : "cost-of-goods-return", "realized",
             r.GetDateTime(10), shipped ? "carrier-handoff" : "physical-return", currency,
             (shipped ? -1 : 1) * Receipt(Optional<decimal>(r,14), currency),
-            r.GetGuid(0), String(r,17) == "fifo"
-                ? "Mixed-bin FIFO receipt assignment · "+String(r,18) : "Identified receipt layer and assigned original slots",
+            r.GetGuid(0), String(r,17) switch
+            {
+                "opening" => "Declared opening unit cost and original pack slots",
+                "fifo" => "Mixed-bin FIFO receipt assignment · "+String(r,18),
+                _ => "Identified receipt layer and assigned original slots"
+            },
             OrderId: Id(r.GetInt64(1)),
-            OrderRevision: r.GetInt32(2), PurchaseId: r.GetGuid(3), DeliveryId: r.GetGuid(4),
-            PositionId: r.GetGuid(5), ParcelId: r.GetGuid(6), InventoryId: Id(r.GetInt64(7)), OfferId: r.GetGuid(8),
+            OrderRevision: r.GetInt32(2), PurchaseId: Optional<Guid>(r,3), DeliveryId: Optional<Guid>(r,4),
+            PositionId: r.GetGuid(5), ParcelId: r.GetGuid(6), InventoryId: Id(r.GetInt64(7)), OfferId: Optional<Guid>(r,8),
             Quantity: quantity, Slots: r.GetString(12), RecordedMinor: Optional<decimal>(r,19), AmountPrecision: r.GetString(20));
         var price = Parse(String(r,15));
         var sellingCurrency = String(r,16);
@@ -76,11 +80,10 @@ internal sealed partial class FinancialReports
                 r.GetGuid(7), Id(r.GetInt64(8)), r.GetGuid(9), Slots: r.GetString(12)), token, start, end));
         facts.AddRange(await Rows(c, tx, """
             SELECT e.id,e.order_id,e.order_revision,e.recorded_at,e.parcel_id,p.id,p.currency,p.actual_cost
-            FROM brickvault.fulfillment_events e
-            LEFT JOIN brickvault.fulfillment_handoff_shipping h ON h.handoff_id=e.id
-            LEFT JOIN brickvault.fulfillment_shipping_documents d ON d.id=h.document_id
+            FROM brickvault.financial_order_handoffs e
+            LEFT JOIN brickvault.fulfillment_shipping_documents d ON d.id=e.document_id
             LEFT JOIN brickvault.fulfillment_postage p ON p.id=d.postage_id
-            WHERE e.kind='handoff' AND e.recorded_at >= $1 AND e.recorded_at < $2
+            WHERE e.recorded_at >= $1 AND e.recorded_at < $2
             """, r => new FinancialFact("postage", "realized", r.GetDateTime(3), "carrier-handoff", String(r,6),
                 -Optional<decimal>(r,7), Optional<Guid>(r,5) ?? r.GetGuid(0), "Carrier purchase attached to handed parcel",
                 OrderId: Id(r.GetInt64(1)), OrderRevision: r.GetInt32(2), ParcelId: r.GetGuid(4)), token, start, end));
@@ -122,7 +125,7 @@ internal sealed partial class FinancialReports
         var events = await Rows(c, tx, """
             SELECT e.id,e.order_id,e.order_revision,e.recorded_at,r.evidence->'cost',comparison.revenue::text,comparison.prices_known,
                 settlement.observations
-            FROM brickvault.fulfillment_events e
+            FROM brickvault.financial_order_handoffs e
             JOIN brickvault.sim_order_revisions r ON r.order_id=e.order_id AND r.revision=e.order_revision
             CROSS JOIN LATERAL (
                 WITH lines AS (
@@ -130,7 +133,7 @@ internal sealed partial class FinancialReports
                     FROM jsonb_array_elements(r.evidence->'lines') line
                 ), moves AS (
                     SELECT m.inventory_id,m.quantity,observed.line
-                    FROM brickvault.financial_custody m
+                    FROM brickvault.financial_order_custody m
                     JOIN brickvault.sim_order_revisions used ON used.order_id=m.order_id AND used.revision=m.order_revision
                     LEFT JOIN LATERAL(SELECT line FROM jsonb_array_elements(used.evidence->'lines') line
                         WHERE line->>'inventoryId'=m.inventory_id::text) observed ON true
@@ -157,7 +160,7 @@ internal sealed partial class FinancialReports
                         WHERE (witnessed.evidence->'cost'->>terms.key)::numeric
                             IS DISTINCT FROM (r.evidence->'cost'->>terms.key)::numeric)
             ) settlement
-            WHERE e.kind='handoff' AND e.recorded_at<$1 AND e.order_id=ANY($2) AND comparison.complete
+            WHERE e.recorded_at<$1 AND e.order_id=ANY($2) AND comparison.complete
             ORDER BY e.order_id,e.revision
             """, r => new Commercial(r.GetGuid(0), r.GetInt64(1), r.GetInt32(2), r.GetDateTime(3),
                 JsonSerializer.Deserialize<OrderCost>(r.GetString(4),Json)!, Parse(String(r,5)), r.GetBoolean(6),

@@ -12,9 +12,9 @@ internal sealed partial class FinancialReports
     private static Task<List<FinancialCoverage>> Coverage(NpgsqlConnection c, NpgsqlTransaction tx, long[] orders,
         DateTime end, CancellationToken token) => Rows(c, tx, """
         WITH operating AS (
-            SELECT order_id,currency::text FROM brickvault.financial_custody WHERE order_id=ANY($1) AND recorded_at<$2
+            SELECT order_id,currency::text FROM brickvault.financial_order_custody WHERE order_id=ANY($1) AND recorded_at<$2
             UNION SELECT m.order_id,line->>'currencyCode'
-                FROM brickvault.financial_custody m
+                FROM brickvault.financial_order_custody m
                 JOIN brickvault.sim_order_revisions r ON r.order_id=m.order_id AND r.revision=m.order_revision
                 LEFT JOIN LATERAL(SELECT line FROM jsonb_array_elements(r.evidence->'lines') line
                     WHERE line->>'inventoryId'=m.inventory_id::text) observed ON true
@@ -23,10 +23,9 @@ internal sealed partial class FinancialReports
                 WHERE i.order_id=ANY($1) AND i.effective_date<($2 AT TIME ZONE 'UTC')::date AND i.kind<>'pass-through'
             UNION SELECT i.order_id,i.currency FROM brickvault.fulfillment_refund_reviews i
                 WHERE i.order_id=ANY($1) AND i.recorded_at<$2 AND i.status='observed'
-            UNION SELECT h.order_id,p.currency FROM brickvault.fulfillment_handoff_shipping h
-                JOIN brickvault.fulfillment_events e ON e.id=h.handoff_id
+            UNION SELECT h.order_id,p.currency FROM brickvault.financial_order_handoffs h
                 JOIN brickvault.fulfillment_shipping_documents d ON d.id=h.document_id
-                JOIN brickvault.fulfillment_postage p ON p.id=d.postage_id WHERE h.order_id=ANY($1) AND e.recorded_at<$2
+                JOIN brickvault.fulfillment_postage p ON p.id=d.postage_id WHERE h.order_id=ANY($1) AND h.recorded_at<$2
         ), currencies AS (
             SELECT order_id,currency FROM operating
             UNION SELECT i.order_id,i.currency FROM brickvault.financial_settlement_entries i
@@ -39,8 +38,8 @@ internal sealed partial class FinancialReports
                 AND i.kind='payment-fee' AND i.effective_date<($2 AT TIME ZONE 'UTC')::date),
             (SELECT status FROM brickvault.fulfillment_refund_reviews i WHERE i.order_id=currencies.order_id
                 AND i.recorded_at<$2 ORDER BY i.sequence_no DESC LIMIT 1),
-            EXISTS(SELECT FROM brickvault.financial_custody m WHERE m.order_id=currencies.order_id AND m.shipped AND m.recorded_at<$2),
-            EXISTS(SELECT FROM brickvault.financial_custody m
+            EXISTS(SELECT FROM brickvault.financial_order_custody m WHERE m.order_id=currencies.order_id AND m.shipped AND m.recorded_at<$2),
+            EXISTS(SELECT FROM brickvault.financial_order_custody m
                 WHERE m.order_id=currencies.order_id AND m.currency=currencies.currency AND m.recorded_at<$2
                 AND (m.item_cost_minor IS NULL OR EXISTS(
                     SELECT FROM brickvault.financial_invoice_components i
@@ -125,7 +124,7 @@ internal sealed partial class FinancialReports
             Known(group.Select(r=>r.KnownRefund)), Known(group.Select(r=>r.KnownCostOfGoods)), Known(group.Select(r=>r.KnownPassThrough)),
             Known(group.Select(r=>r.KnownContribution)), group.Count(r=>r.Missing.Count>0))).ToList();
 
-    private sealed record Weight(Guid PurchaseId, decimal Amount);
+    private sealed record Weight(Guid? PurchaseId, decimal Amount);
     private static async Task<List<FinancialFact>> AllocateShared(NpgsqlConnection c, NpgsqlTransaction tx,
         List<FinancialFact> facts,List<FinancialFact> commercial,long[] ids,DateTime end,CancellationToken token)
     {
@@ -146,7 +145,9 @@ internal sealed partial class FinancialReports
                 time<=(fact.MerchandiseThrough ?? fact.OccurredAt);
             var lines = byOrder[fact.OrderId].Where(line=>Available(line.OccurredAt)).ToArray();
             var proof = reconciliations[fact.OrderId].FirstOrDefault(row=>Available(row.OccurredAt));
-            var weights = lines.Where(line => line.Amount > 0).GroupBy(line => line.PurchaseId!.Value)
+            // Opening lines have no supplier purchase. Keep their share in the denominator
+            // so a known purchase never inherits the unlinked part of a fee or discount.
+            var weights = lines.Where(line => line.Amount > 0).GroupBy(line => line.PurchaseId)
                 .Select(group => new Weight(group.Key, group.Sum(line => line.Amount!.Value)))
                 .OrderBy(weight=>weight.PurchaseId).ToArray();
             if (fact.Currency is null || proof is null || proof.Currency!=fact.Currency || proof.Amount!=0 ||
@@ -167,8 +168,10 @@ internal sealed partial class FinancialReports
             }
             for (var index=0; index<weights.Length; index++)
             {
-                result.Add(fact with { Basis="allocated", PurchaseId=weights[index].PurchaseId, Amount=amounts[index],
-                    Evidence=$"Share of same-currency merchandise reconciled at {proof.OccurredAt:O}",
+                var purchase = weights[index].PurchaseId;
+                result.Add(fact with { Basis=purchase.HasValue ? "allocated" : "unallocated", PurchaseId=purchase, Amount=amounts[index],
+                    Evidence=purchase.HasValue ? $"Share of same-currency merchandise reconciled at {proof.OccurredAt:O}"
+                        : "Merchandise has no linked supplier purchase",
                     ExternalReference=fact.ExternalReference ?? fact.EvidenceId.ToString() });
             }
         }

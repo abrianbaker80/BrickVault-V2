@@ -829,7 +829,7 @@ def migration_test(s):
                                      'fulfillment_handoff_shipping_parcel_id_fkey')""", db) == "2",
             "Interrupted dispatch upgrade changed handoff references.")
     s.sql("DROP TABLE brickvault.opening_dispatch_status", db, "bv_migrator")
-    s.migrate(db)
+    s.migrate(db, to=50)
     dispatch_access = """
         SELECT count(*) FILTER (WHERE has_table_privilege('bv_api',v,'SELECT')),
                count(*) FILTER (WHERE has_table_privilege('bv_worker',v,'SELECT')
@@ -849,6 +849,25 @@ def migration_test(s):
     require(s.sql(dispatch_access, db) == "3|3", "Dispatch grant fixture is incomplete.")
     s.grants(db)
     require(s.sql(dispatch_access, db) == "1|0", "Restored opening dispatch access differs from the API contract.")
+
+    s.sql("CREATE TABLE brickvault.financial_order_custody(test boolean)", db, "bv_migrator")
+    expected_failure(lambda: s.migrate(db))
+    require(s.sql("""SELECT max(version),to_regclass('brickvault.financial_order_handoffs') IS NULL
+                     FROM brickvault.schema_version""", db) == "50|t", "Interrupted order financials left partial views.")
+    s.sql("DROP TABLE brickvault.financial_order_custody", db, "bv_migrator")
+    s.migrate(db)
+    money_access = """
+        SELECT count(*) FILTER (WHERE has_table_privilege('bv_api',v,'SELECT')),
+               count(*) FILTER (WHERE has_table_privilege('bv_worker',v,'SELECT,INSERT,UPDATE,DELETE')
+                   OR has_table_privilege('bv_api',v,'INSERT,UPDATE,DELETE'))
+        FROM unnest(ARRAY['brickvault.financial_order_handoffs','brickvault.financial_order_custody']) v
+    """
+    require(s.sql(money_access, db) == "0|0", "Financial upgrade exposed restricted access.")
+    s.sql("""GRANT ALL ON brickvault.financial_order_handoffs, brickvault.financial_order_custody
+             TO PUBLIC, bv_api, bv_worker""", db, "bv_migrator")
+    require(s.sql(money_access, db) == "2|2", "Financial grant fixture is incomplete.")
+    s.grants(db)
+    require(s.sql(money_access, db) == "2|0", "Restored order financials access differs from the API contract.")
     require(
         s.sql(inspect, db, "bv_api") == expected,
         "Retried upgrade lost the original record.",

@@ -27,7 +27,7 @@ ROUTE = "fulfillment/opening-picks"
 
 
 def sale(lab, version=1, *, status="PAID", color=2, method="Sample parcel", quantity=3,
-         payment="Received", currency="USD", subtotal=None):
+         payment="Received", currency="USD", subtotal=None, complete_terms=False):
     header, lines = order_documents(501)
     for doc in (header, lines):
         doc["meta"].update(simulator_batch_count=1, simulator_revision=version)
@@ -35,6 +35,9 @@ def sale(lab, version=1, *, status="PAID", color=2, method="Sample parcel", quan
     header["data"]["shipping"]["method"] = method
     header["data"]["payment"]["status"] = payment
     header["data"]["cost"]["subtotal"] = subtotal or f"{4*quantity}.0000"
+    if complete_terms:
+        header["data"]["cost"].update(shipping="0.0000", coupon="0.0000",
+                                      grand_total=header["data"]["cost"]["subtotal"])
     lines["data"] = [[dict(inventory_id=999, item={"type": "PART", "no": "Fiction-1"}, color_id=color,
                             new_or_used="U", quantity=quantity, description="Training", unit_price="4.0000",
                             currency_code=currency)]]

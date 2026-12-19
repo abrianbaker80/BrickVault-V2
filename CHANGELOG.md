@@ -2,6 +2,8 @@
 
 ## M8 migration rehearsals
 
+- The [order financial CSV](docs/verification/m8-offline-migration.md#reconcile-opening-order-financials) includes handoffs from migrated inventory. It counts postage once per parcel, preserves exact item costs and leaves realized profit blank when the evidence is incomplete.
+
 - New [opening shipments](docs/verification/m8-offline-migration.md#confirm-opening-shipments-in-the-simulator) use the existing simulator publisher. Workbench keeps a tracking receipt for each parcel and checks the status and a single Drive Thru for the order. An earlier local-only handoff keeps the entire order out of automatic dispatch.
 
 - Workbench can [record carrier handoff for a migrated parcel](docs/verification/m8-offline-migration.md#verify-handoff-of-opening-parcels) in a fictional rehearsal. The receipt preserves the tracking number and exact item cost. Only the shipped pieces leave stock and their reservation. A lost reply can be recovered without a second deduction. This exercise keeps the publisher disabled.
