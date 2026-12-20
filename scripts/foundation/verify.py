@@ -906,6 +906,7 @@ def migration_test(s):
                   db) == "t", "Opening queue replacement changed view access.")
     opening_count_upgrade(s, db)
     opening_recount_upgrade(s, db)
+    opening_demand_upgrade(s, db)
     require(
         s.sql(inspect, db, "bv_api") == expected,
         "Retried upgrade lost the original record.",
@@ -999,7 +1000,7 @@ def opening_recount_upgrade(s, db):
             s.sql("SELECT pg_get_viewdef('brickvault.recount_task_states'::regclass)", db) == before,
             "Interrupted opening recount upgrade changed the earlier queue.")
     s.sql("DROP TABLE brickvault.opening_recount_resolutions", db, "bv_migrator")
-    s.migrate(db)
+    s.migrate(db, to=55)
     s.grants(db)
     require(s.sql("""SELECT max(version),
                         (SELECT count(*) FROM brickvault.opening_recount_targets),
@@ -1017,6 +1018,39 @@ def opening_recount_upgrade(s, db):
                           'brickvault.guard_opening_recount_targets()','brickvault.protect_opening_recount()',
                           'brickvault.resolve_opening_recount()']) fn""", db) == "t",
             "Recount resolution belongs only to the guarded observation and movement path.")
+
+
+def opening_demand_upgrade(s, db):
+    proof = "brickvault.opening_demand_proof"
+    s.sql(f"CREATE TABLE {proof}(conflict boolean)", db, "bv_migrator")
+    expected_failure(lambda: s.migrate(db))
+    require(s.sql(f"""SELECT max(version),(SELECT relkind FROM pg_class WHERE oid='{proof}'::regclass)
+                      FROM brickvault.schema_version""", db) == "55|r",
+            "Interrupted demand proof upgrade changed the prior schema.")
+    s.sql(f"DROP TABLE {proof}", db, "bv_migrator")
+    s.migrate(db)
+    require(s.sql(f"""SELECT max(version),
+                         (SELECT string_agg(attname,',' ORDER BY attnum) FROM pg_attribute
+                          WHERE attrelid='{proof}'::regclass AND attnum>0 AND NOT attisdropped)
+                      FROM brickvault.schema_version""", db) ==
+            "56|run_id,claim_id,position_id,order_id,prior_attempt,matched,unit_price,ordered",
+            "Demand proof retry must expose only the reviewed fields.")
+    access = f"""
+        WITH apps AS (SELECT unnest(ARRAY['bv_api','bv_worker']::name[]) AS app)
+        SELECT has_table_privilege('bv_api','{proof}','SELECT'),
+               has_any_column_privilege('bv_worker','{proof}','SELECT'),
+               bool_or(has_table_privilege(app,'{proof}','INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
+                       OR has_any_column_privilege(app,'{proof}','INSERT,UPDATE,REFERENCES')),
+               bool_or(has_any_column_privilege(app,relation,'SELECT,INSERT,UPDATE,REFERENCES'))
+        FROM apps CROSS JOIN unnest(ARRAY['brickvault.opening_sources','brickvault.opening_lines',
+            'brickvault.opening_orders','brickvault.opening_claims','brickvault.opening_fulfillment_sources']) relation
+    """
+    require(s.sql(access, db) == "f|f|f|f", "Demand proof exposed restricted access before grants.")
+    s.sql(f"GRANT ALL ON {proof} TO PUBLIC, bv_api, bv_worker", db, "bv_migrator")
+    require(s.sql(access, db) == "t|t|t|f", "Demand proof grant fixture is incomplete.")
+    s.grants(db)
+    require(s.sql(access, db) == "t|f|f|f" and s.sql(f"SELECT count(*) FROM {proof}", db, "bv_api") == "0",
+            "Demand proof must be API read-only and preserve sealed source privacy.")
 
 
 def qualify_staged_upgrade(lab, port, source_version):

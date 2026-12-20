@@ -173,9 +173,15 @@ internal sealed class FulfillmentOrders(NpgsqlDataSource db)
         var matched = action is "opening-pick" or "opening-pack" or "opening-packed" or "opening-handoff"
             or "opening-count-review" or "opening-dispatch" or "opening-sent" or "opening-closed" or "opening-dispatch-review";
         var lines = await Lines(connection, tx, id, revision, matched ? opening : [], token);
+        // Only unresolved lines and opening claims need a shared comparison.
+        // Keep the receipt, reservation and shipping projections unchanged.
+        IReadOnlyList<OpeningDemandReview> demand = !matched && (opening.Count > 0 ||
+            (revision is not null && (lines.Any(l => l.Reason is not null) || !snapshot.Trusted ||
+                action == "await-allocation" || revision.Status is "CANCELLED" or "CANCELED")))
+            ? await OpeningDemandReviews.Read(connection, tx, revision, opening, token) : [];
         var (events, next) = await Timeline(connection, tx, id, before, token);
         await tx.CommitAsync(token);
-        return new(snapshot.Order, snapshot.Terms, snapshot.Original, snapshot.Effective, currentReview, revision?.Cost, lines, opening, events, next);
+        return new(snapshot.Order, snapshot.Terms, snapshot.Original, snapshot.Effective, currentReview, revision?.Cost, lines, opening, events, next, demand);
     }
 
     private static async Task<IReadOnlyList<FulfillmentOrderLine>> Lines(NpgsqlConnection connection, NpgsqlTransaction tx,

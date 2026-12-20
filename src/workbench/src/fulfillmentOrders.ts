@@ -44,6 +44,44 @@ export async function readQueue(workspace: string, filter: QueueFilter, before?:
       (result.nextBefore && result.nextBefore !== result.orders.at(-1)?.orderId)) throw new ContractFailure()
   return result
 }
+function checkOpeningDemand(detail: OrderDetail) {
+  const seen = new Set<string>()
+  for (const review of detail.openingDemandReviews) {
+    const { orders, positions, blockers, incrementalQuantity, eligibleUnclaimedQuantity, shortfall } = review
+    const current = orders.find(row => row.orderId === detail.order.orderId)
+    if (seen.has(review.inventoryId) || !current ||
+        new Set(orders.map(row => row.orderId)).size !== orders.length ||
+        new Set(positions.map(row => row.positionId)).size !== positions.length ||
+        [...orders, ...positions].some(row => row.blockers.some(reason => !blockers.includes(reason)))) throw new ContractFailure()
+    seen.add(review.inventoryId)
+    for (const row of orders) {
+      if (row.blockers.length) {
+        if (row.incrementalQuantity != null) throw new ContractFailure()
+      } else if (row.requestedQuantity == null || row.revision == null || row.requestedQuantity < row.protectedQuantity ||
+          row.incrementalQuantity !== row.requestedQuantity - row.protectedQuantity) throw new ContractFailure()
+    }
+    if (positions.some(p => p.binQuantity !== p.protectedQuantity + p.buildQuantity + p.unclaimedQuantity))
+      throw new ContractFailure()
+
+    const totals = [incrementalQuantity, eligibleUnclaimedQuantity, shortfall]
+    if (blockers.some(reason => reason !== 'count-shortage' && reason !== 'archived-bin')) {
+      if (totals.some(n => n != null)) throw new ContractFailure()
+      continue
+    }
+    // A blocked bin can be excluded without losing corroboration of the order.
+    if (!positions.length || orders.some(row => row.blockers.length) ||
+        blockers.some(reason => !positions.some(p => p.blockers.includes(reason))) ||
+        current.revision !== detail.order.revision ||
+        current.requestedQuantity !== detail.lines.find(line => line.inventoryId === review.inventoryId)?.quantity ||
+        current.protectedQuantity !== (detail.openingReservations.find(row => row.inventoryId === review.inventoryId)?.reserved ?? 0))
+      throw new ContractFailure()
+    const requested = orders.reduce((n, row) => n + row.incrementalQuantity!, 0)
+    const eligible = positions.reduce((n, p) => n + (p.blockers.length ? 0 : p.unclaimedQuantity), 0)
+    if (incrementalQuantity !== requested || eligibleUnclaimedQuantity !== eligible ||
+        shortfall !== Math.max(0, requested - eligible)) throw new ContractFailure()
+  }
+}
+
 export async function readOrder(workspace: string, orderId: string, before?: string) {
   const query = before ? '?' + new URLSearchParams({ before }) : ''
   const result = await read('fulfillment/orders/' + encodeURIComponent(orderId) + query, valid.FulfillmentOrderDetail,
@@ -52,5 +90,6 @@ export async function readOrder(workspace: string, orderId: string, before?: str
       new Set(result.openingReservations.map(row => row.inventoryId)).size !== result.openingReservations.length ||
       result.openingReservations.some(row => row.inBin + row.inTote + row.packed !== row.reserved) ||
       new Set(result.lines.map(line => line.inventoryId)).size !== result.lines.length) throw new ContractFailure()
+  checkOpeningDemand(result)
   return result
 }

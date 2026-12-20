@@ -462,7 +462,7 @@ Use the recorded timings to compare the same fictional workload. Translation and
 
 ### Review sales received during the freeze
 
-After building the release, run `python -B scripts/migration/verify_opening_freeze.py` in the disposable environment. Add `--workbench` for the desktop and narrow-screen shipping checks. The [rehearsal](../../scripts/migration/verify_opening_freeze.py) uses fictional orders and loopback simulators with publishing disabled.
+After building the release, run `python -B scripts/migration/verify_opening_freeze.py` in the disposable environment. Add `--workbench` for the desktop and narrow-screen order and shipping checks. The [rehearsal](../../scripts/migration/verify_opening_freeze.py) uses fictional orders and loopback simulators with publishing disabled.
 
 1. Admit five pieces at $0.001 each. Three are reserved for one buyer, one is held for a build and one is unclaimed. Stop the service. Increase the order from three to four pieces, file a second sale for one and reduce the observed listing from three to one.
 2. Restart, read both filed and unfiled orders, collect their contents and observe the listing again. Repeat after another restart. Replay the saved collection receipts before the second fresh read. Both orders must need review. The first keeps its three reservations. The second has no claim on the opening stock.
@@ -471,9 +471,24 @@ After building the release, run `python -B scripts/migration/verify_opening_free
 5. As a separate control, issue a pick list for an ordinary receipt in the same workspace. Add an opening lot on the next revision. The old receipt and exact printed copy must remain available. New shipping work must be blocked even when the opening lot is the second line.
 6. Prepare a mixed order before admitting the opening lot. Pack the receipt item and record tracked postage. Admit the opening lot, then attempt to hand the parcel to a carrier. The command must fail without reducing stock or queuing dispatch. Verify replay of the earlier receipts, then cancel and inspect the return to its original bin.
 
+#### Compare buyers and bins
+
+Open **Orders** and select either affected order. In **Opening stock demand**, follow the other order’s link. Both views should show the same listing, including after a restart.
+
+| Order | Requested | Protected | Additional pieces needed |
+| --- | ---: | ---: | ---: |
+| 501 | 4 | 3 | 1 |
+| 502 | 1 | 0 | 1 |
+
+A-01 has four pieces. Three are reserved and one belongs to a build. A-02 has one unclaimed piece. Even if it is used, the listing is one piece short. The observed marketplace quantity never supplies stock. No buyer receives the piece by being collected first.
+
+Before the amendment, the one extra request would fit. After the amendment, flag a shortage in A-02. Its recorded piece must remain visible and excluded from eligible supply until an exact recount and explicit closure. Recheck that both orders agree. A missing or conflicting observation, changed item or mixed receipt order requires review. An unknown shortfall must never appear as zero.
+
+[Schema 56](../../src/BrickVault.Api/Migrations/056_opening_demand_proof.sql) checks the original order, listing, price and quantity behind each protected claim. A recorded fulfillment attempt, even a completed one, requires reconciliation. A new order read and listing which agree on a different price cannot override the original. Buyers awaiting their first order read stay visible without a link to an unavailable page.
+
 The hosted [migration workflow](../../.github/workflows/m8-migration.yml) runs the ledger and fulfillment checks on separate disposable runners. Both must pass for the offline check to succeed.
 
-This checks detection, preservation and the shipping restriction. Assigning the outstanding demand, resolving the shortage and proving exclusive control of the live store remain separate steps.
+This checks detection, shared demand, preservation and the shipping restriction. Assigning the outstanding demand, resolving the shortage and proving exclusive control of the live store remain separate steps.
 
 ### Check opening orders at volume
 
@@ -552,7 +567,7 @@ Reject an altered archive, a changed starting balance, the source cluster or an 
 | A buyer ordered one set while V2 was offline. The V2 ledger remained unchanged. | Catch up the missing order in the target. Keep 14 on hand, one reserved and 13 sellable. |
 | V2 reserved two sets after an amendment, shipped the parcel and lost the status reply. A new buyer ordered another set after V2 stopped. | Preserve V2 as soon as the first reservation exists. Keep the uncertain send blocked until confirmed. Reject stale filed status. Preserve the original two-unit shipment and reserve the new buyer's unit in the same bin. Keep 12 on hand, one reserved and 11 sellable. |
 
-The [boundary check](../../scripts/migration/effect_boundary.py) compares schema 55 recovery tables in read-only transactions. Both captures must have zero opening stock admissions, recount targets and resolutions, count events, movement events and handoffs. An unchanged admission or a fully reversed pick or pack still requires preservation. Only sessions and worker health are transient. An unexpected table, incomplete evidence, a different database lineage, changed rows, possible sends or outstanding work rules out the clean path. Even a new recorded read conservatively selects preservation. Matching samples cannot exclude intervening activity or physical work outside the ledger.
+The [boundary check](../../scripts/migration/effect_boundary.py) compares schema 56 recovery tables in read-only transactions. Both captures must have zero opening stock admissions, recount targets and resolutions, count events, movement events and handoffs. An unchanged admission or a fully reversed pick or pack still requires preservation. Only sessions and worker health are transient. An unexpected table, incomplete evidence, a different database lineage, changed rows, possible sends or outstanding work rules out the clean path. Even a new recorded read conservatively selects preservation. Matching samples cannot exclude intervening activity or physical work outside the ledger.
 
 The shipment case covers only the recorded scans, order revisions, demand and fulfillment of this one parcel. Stop if another business stream changes, a required count differs or a send is unresolved. Check each custody command against its receipt and recheck the frozen database against the evidence collected before stopping. Keep the full V2 ledger intact even after a successful comparison.
 

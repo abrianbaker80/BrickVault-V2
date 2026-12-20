@@ -2,6 +2,8 @@
 
 ## M8 migration rehearsals
 
+- In Orders, [review competing requests](docs/verification/m8-offline-migration.md#review-sales-received-during-the-freeze) for the same opening listing. Compare each buyer’s request and reservations with the stock in each bin. Workbench shows how many pieces would still be missing if all eligible unclaimed pieces were used. No order is given priority.
+
 - [Queue a mixed recount](docs/verification/m8-offline-migration.md#queue-a-mixed-recount) for selected positions or every match in Inventory. The receipt links each completed task to its first count. An emptied position stays closed even if pieces return.
 
 - The [migration review sheet](docs/verification/m8-operator-rehearsal.md#review-changes-between-captures) now flags operations, lots and listing assignments found in only one capture. Review these records even when the stock totals agree.

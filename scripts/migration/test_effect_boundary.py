@@ -8,7 +8,7 @@ from snapshot import encode
 
 
 def sample(timestamp):
-    counts = {"schema_version": 55, "fulfillment_bin_revisions": 0, "purchases": 2,
+    counts = {"schema_version": 56, "fulfillment_bin_revisions": 0, "purchases": 2,
               "opening_stock_admissions": 0, "opening_pick_events": 0, "opening_handoffs": 0,
               "opening_count_events": 0, "opening_recount_targets": 0, "opening_recount_resolutions": 0}
     return {"captured_us": timestamp, "schema_ok": True, "lineage": "a" * 64,
@@ -181,7 +181,7 @@ class EffectBoundaryTests(TestCase):
         lab.sql.assert_called_once()
         self.assertEqual(lab.sql.call_args.kwargs, {"role": "bv_migrator"})
         self.assertIn("REPEATABLE READ READ ONLY", lab.sql.call_args.args[0])
-        self.assertIn("generate_series(1,55)", lab.sql.call_args.args[0])
+        self.assertIn("generate_series(1,56)", lab.sql.call_args.args[0])
         self.assertIn("FROM brickvault.opening_cost_declarations t", lab.sql.call_args.args[0])
         self.assertNotIn("opening_cost_layers", TABLES)
         self.assertNotIn("opening_cost_balances", TABLES)
@@ -196,7 +196,7 @@ class EffectBoundaryTests(TestCase):
         self.assertIn("FROM brickvault.opening_count_events t", lab.sql.call_args.args[0])
         self.assertIn("'opening_count_events',(SELECT count(*) FROM brickvault.opening_count_events)", lab.sql.call_args.args[0])
         for view in ("opening_pick_sources", "opening_pick_balances", "opening_stock_scopes", "opening_pick_history",
-                     "opening_count_history", "opening_count_state", "opening_count_shortages"):
+                     "opening_count_history", "opening_count_state", "opening_count_shortages", "opening_demand_proof"):
             self.assertNotIn(view, TABLES)
         self.assertNotIn(lab.database, encode(baseline))
         self.assertNotIn(lab.config["id"], encode(baseline))

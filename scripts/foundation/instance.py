@@ -699,6 +699,10 @@ class Instance:
                         FROM PUBLIC, bv_api, bv_worker;
                     GRANT SELECT, INSERT ON brickvault.opening_recount_targets TO bv_api;
                 END IF;
+                IF (SELECT max(version) FROM brickvault.schema_version) >= 56 THEN
+                    REVOKE ALL ON brickvault.opening_demand_proof FROM PUBLIC, bv_api, bv_worker;
+                    GRANT SELECT ON brickvault.opening_demand_proof TO bv_api;
+                END IF;
             END $grants$;
             COMMIT;
         """,

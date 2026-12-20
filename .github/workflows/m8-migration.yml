@@ -21,6 +21,7 @@ on:
       - 'src/BrickVault.Api/Migrations/053_opening_queue_scope.sql'
       - 'src/BrickVault.Api/Migrations/054_opening_counts.sql'
       - 'src/BrickVault.Api/Migrations/055_opening_recounts.sql'
+      - 'src/BrickVault.Api/Migrations/056_opening_demand_proof.sql'
 permissions:
   contents: read
 jobs:

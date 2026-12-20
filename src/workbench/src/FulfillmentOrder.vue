@@ -4,6 +4,7 @@ import { explain } from './api'
 import { actionLabels, addressLabels, readOrder, type OrderDetail, type AddressCommand } from './fulfillmentOrders'
 import { useFulfillmentCommand } from './useFulfillmentCommand'
 import FulfillmentPending from './FulfillmentPending.vue'
+import OpeningDemand from './OpeningDemand.vue'
 import { time } from './presentation'
 
 const props = defineProps<{ workspaceId: string; orderId: string; refreshKey: number; csrf: string; enabled: boolean }>()
@@ -95,7 +96,7 @@ async function save() {
         <header class="panel-head"><h2>Order {{ orderId }}</h2><span>{{ data.order.providerStatus ?? 'Awaiting intake' }}</span></header>
         <div class="body">
           <strong>{{ actionLabels[data.order.nextAction] ?? data.order.nextAction }}</strong>
-          <span v-if="data.order.shortage"> · {{ data.order.shortage }} unbacked</span>
+          <span v-if="data.order.shortage && !data.openingDemandReviews.length"> · {{ data.order.shortage }} unbacked</span>
           <p v-if="data.order.pickup">Local pickup requires operator review.</p>
           <nav aria-label="Order workflows">
             <a :href="'#order-discovery/' + orderId">Source order revisions</a>
@@ -104,6 +105,8 @@ async function save() {
           </nav>
         </div>
       </section>
+      <OpeningDemand v-if="!reading && !error && data.openingDemandReviews.length"
+        :reviews="data.openingDemandReviews" :order-id="orderId" />
       <section v-if="data.order.revision" class="panel" aria-label="Shipping and payment">
         <header class="panel-head"><h2>Shipping and payment</h2><span>{{ addressLabels[data.order.addressState] }}</span></header>
         <div class="body">
@@ -157,6 +160,7 @@ async function save() {
         <article v-for="line in data.lines" :key="line.inventoryId" class="body line">
           <h3>{{ line.itemNumber || 'Historical lot' }} · Lot {{ line.inventoryId }}</h3>
           <p v-if="matchedOpening">{{ line.quantity }} ordered · {{ line.reserved }} reserved across bins, totes and parcels</p>
+          <p v-else-if="data.openingDemandReviews.some(review => review.inventoryId === line.inventoryId)">{{ line.quantity }} ordered · See opening stock demand for shared coverage</p>
           <p v-else-if="data.openingReservations.length">{{ line.quantity }} ordered · {{ line.reserved }} reserved from receipts · {{ line.shortfall }} unbacked</p>
           <p v-else>{{ line.quantity }} ordered · {{ line.reserved }} reserved in bins · {{ line.shortfall }} unbacked</p>
           <p>Color {{ line.colorId ?? 'unknown' }} · {{ line.condition==='N' ? 'New' : line.condition==='U' ? 'Used' : 'Condition unknown' }} · {{ line.unitPrice ?? 'Unknown price' }} {{ line.currencyCode }}</p>

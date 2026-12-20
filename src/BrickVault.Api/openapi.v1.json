@@ -26552,6 +26552,211 @@
         },
         "additionalProperties": false
       },
+      "OpeningDemandOrder": {
+        "type": "object",
+        "required": [
+          "orderId",
+          "revision",
+          "requestedQuantity",
+          "protectedQuantity",
+          "incrementalQuantity",
+          "blockers"
+        ],
+        "properties": {
+          "orderId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "revision": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "requestedQuantity": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "protectedQuantity": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "incrementalQuantity": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "blockers": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "enum": [
+                "untrusted-order",
+                "stale-order",
+                "cancelled",
+                "mixed-order",
+                "identity-changed",
+                "terms-changed",
+                "prior-custody",
+                "claims-incomplete",
+                "archived-bin",
+                "count-shortage",
+                "valuation-incomplete",
+                "pickup",
+                "untrusted-listing"
+              ]
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "OpeningDemandPosition": {
+        "type": "object",
+        "required": [
+          "positionId",
+          "locationId",
+          "binCode",
+          "binQuantity",
+          "protectedQuantity",
+          "buildQuantity",
+          "unclaimedQuantity",
+          "blockers"
+        ],
+        "properties": {
+          "positionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "locationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "binCode": {
+            "type": "string",
+            "minLength": 1
+          },
+          "binQuantity": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "protectedQuantity": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "buildQuantity": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "unclaimedQuantity": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "blockers": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "enum": [
+                "untrusted-order",
+                "stale-order",
+                "cancelled",
+                "mixed-order",
+                "identity-changed",
+                "terms-changed",
+                "prior-custody",
+                "claims-incomplete",
+                "archived-bin",
+                "count-shortage",
+                "valuation-incomplete",
+                "pickup",
+                "untrusted-listing"
+              ]
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "OpeningDemandReview": {
+        "type": "object",
+        "required": [
+          "inventoryId",
+          "orders",
+          "positions",
+          "incrementalQuantity",
+          "eligibleUnclaimedQuantity",
+          "shortfall",
+          "blockers"
+        ],
+        "properties": {
+          "inventoryId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "orders": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OpeningDemandOrder"
+            }
+          },
+          "positions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OpeningDemandPosition"
+            }
+          },
+          "incrementalQuantity": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "eligibleUnclaimedQuantity": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "shortfall": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "blockers": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "enum": [
+                "untrusted-order",
+                "stale-order",
+                "cancelled",
+                "mixed-order",
+                "identity-changed",
+                "terms-changed",
+                "prior-custody",
+                "claims-incomplete",
+                "archived-bin",
+                "count-shortage",
+                "valuation-incomplete",
+                "pickup",
+                "untrusted-listing"
+              ]
+            }
+          }
+        },
+        "additionalProperties": false
+      },
       "FulfillmentOrderDetail": {
         "type": "object",
         "required": [
@@ -26563,6 +26768,7 @@
           "cost",
           "lines",
           "openingReservations",
+          "openingDemandReviews",
           "timeline",
           "nextEventBefore"
         ],
@@ -26624,6 +26830,12 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/FulfillmentOrderLine"
+            }
+          },
+          "openingDemandReviews": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OpeningDemandReview"
             }
           },
           "openingReservations": {

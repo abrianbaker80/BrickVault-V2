@@ -24,13 +24,13 @@ def opening_line(units):
                 unit_price="4.0000", currency_code="USD")
 
 
-def record(orders, number, revision, units, *, filed):
+def record(orders, number, revision, units, *, filed, price=4):
     header, items = order_documents(number)
     for document in (header, items):
         document["meta"].update(simulator_batch_count=1, simulator_revision=revision)
     header["data"].update(unique_count=1, total_count=units)
-    header["data"]["cost"]["subtotal"] = f"{4 * units}.0000"
-    items["data"] = [[opening_line(units)]]
+    header["data"]["cost"]["subtotal"] = f"{price * units}.0000"
+    items["data"] = [[dict(opening_line(units), unit_price=f"{price}.0000")]]
     orders.set_documents(number, header, items)
     orders.record(number, filed=filed)
 
@@ -89,6 +89,72 @@ def stock(owner, pick):
     require([sum(r[k] for r in rows) for k in ("openQuantity", "customerQuantity", "buildQuantity",
                                                "unclaimedQuantity", "shippedQuantity")] == [5, 3, 1, 1, 0])
     require(sum(Decimal(r["remainingItemCost"]) for r in rows) == Decimal("0.005"))
+
+
+def demand(owner, number):
+    review, = owner.call(f"{QUEUE}/{number}")["openingDemandReviews"]
+    require(review["inventoryId"] == "999")
+    return review
+
+
+def shared_demand(lab, owner):
+    before = capture(lab)
+    view = demand(owner, 501)
+    require(view == demand(owner, 502))
+    require(not view["blockers"])
+    require((view["incrementalQuantity"], view["eligibleUnclaimedQuantity"], view["shortfall"]) == (2, 1, 1))
+    require([(r["orderId"], r["revision"], r["requestedQuantity"], r["protectedQuantity"],
+              r["incrementalQuantity"], r["blockers"]) for r in view["orders"]] ==
+            [("501", 2, 4, 3, 1, []), ("502", 1, 1, 0, 1, [])])
+    require([(p["binCode"], p["binQuantity"], p["protectedQuantity"], p["buildQuantity"],
+              p["unclaimedQuantity"], p["blockers"]) for p in view["positions"]] ==
+            [("A-01", 4, 3, 1, 0, []), ("A-02", 1, 0, 0, 1, [])])
+    require(len({p["positionId"] for p in view["positions"]}) == 2)
+    after = capture(lab)
+    for key in ("facts", "gates", "purchases", "bin_revisions"):
+        require(before[key] == after[key])
+    return view
+
+
+def check_count_hold(owner, original):
+    from verify_opening_counts import closure, history, observation, post
+
+    route = history(original["positions"][1])
+    post(owner, observation(owner.call(route), 0))
+    blocked = demand(owner, 501)
+    require(blocked == demand(owner, 502))
+    require(blocked["positions"][1]["blockers"] == ["count-shortage"])
+    require(blocked["positions"][1]["unclaimedQuantity"] == 1)
+    require(blocked["eligibleUnclaimedQuantity"] == 0 and "count-shortage" in blocked["blockers"])
+    post(owner, observation(owner.call(route), 1))
+    require(demand(owner, 502) == blocked)
+    post(owner, closure(owner.call(route)))
+    require(demand(owner, 501) == original)
+
+
+def check_listing(lab, owner, market, port, original):
+    # A high provider balance is not a second stock source.
+    with market.lock:
+        market.lots[999]["quantity"] = 80
+    listing(lab, owner, market, port, 80)
+    require(demand(owner, 502) == original)
+
+    for change, blocker in (({"description": "Different condition note"}, "terms-changed"),
+                            ({"color_id": 3}, "identity-changed")):
+        with market.lock:
+            market.lots[999].update(description="Training", color_id=2)
+            market.lots[999].update(change)
+        offset = len(market.requests)
+        result = observe(lab, port, str(uuid4()))
+        market.check_reads(offset)
+        require(result["status"] == "complete")
+        blocked = demand(owner, 502)
+        require(blocked == demand(owner, 501) and blocker in blocked["blockers"])
+        require(blocked["shortfall"] is None and blocked["eligibleUnclaimedQuantity"] is None)
+    with market.lock:
+        market.lots[999].update(description="Training", color_id=2, quantity=1)
+    listing(lab, owner, market, port, 1)
+    require(demand(owner, 501) == original)
 
 
 def review(owner, path, pick):
@@ -152,6 +218,7 @@ def receipt_revision(lab, owner, orders, port):
         return owner.call(QUEUE + "/71049/shipping")
 
     normal = shipping(1)
+    require(owner.call(QUEUE + "/71049")["openingDemandReviews"] == [])
     require(normal["shippingEligible"] and normal["destination"] and normal["pickLines"])
     require(not normal["missingOpeningClaim"] and not normal["openingStock"])
     command = dict(commandId=str(uuid4()), orderId="71049", expectedRevision=1, kind="pick", format="Letter",
@@ -170,6 +237,9 @@ def receipt_revision(lab, owner, orders, port):
     items["data"][0].append(opening_line(1))
     orders.set_documents(71049, header, items)
     changed = shipping(2)
+    mixed = demand(owner, 71049)
+    require("mixed-order" in mixed["blockers"] and mixed["shortfall"] is None)
+    require(demand(owner, 501) == mixed)
     require(changed["missingOpeningClaim"] and not changed["openingStock"])
     require(not changed["shippingEligible"] and not changed["destination"] and not changed["pickLines"])
     require([r["id"] for r in changed["documents"]] == [receipt["entityId"]])
@@ -305,6 +375,39 @@ def prepared_receipt(lab, workbench):
     print("Prepared receipt handoff blocked after admission. Saved documents, command replay and inspected recovery verified.")
 
 
+def sealed_claim(lab, prior_attempt):
+    # Neither a past fulfillment attempt nor a changed price can be cleared by
+    # two new simulator reads that agree with each other.
+    owner, path, _, _, pick = setup(lab, prior_attempt=prior_attempt)
+    orders = SimulatedOrders()
+    orders.filed.clear()
+    price = 4 if prior_attempt else 5
+    record(orders, 501, 1, 3, filed=False, price=price)
+    record(orders, 502, 1, 1, filed=True, price=price)
+    market = Market()
+    lot = provider_lot(999, "Fiction-1", "Fictional plate", "Training", 1, f"{price}.0000", "Y")
+    lot["item"]["type"] = "PART"
+    lot.update(provider_scope="Y", color_id=2, completeness=None)
+    market.lots = {999: lot}
+    with running_simulator(orders) as port, simulator(market) as inventory_port:
+        discover(lab, owner, orders, port, filed=True)
+        require(observe(lab, inventory_port, str(uuid4()))["status"] == "complete")
+        market.check_reads(0)
+        read_order(lab, owner, orders, port, 502, 1, 1, "accepted")
+        pending = demand(owner, 502)
+        original, other = pending["orders"]
+        require(original["orderId"] == "501" and original["revision"] is None and
+                original["protectedQuantity"] == 3 and other["orderId"] == "502")
+        require("untrusted-order" in original["blockers"] and pending["shortfall"] is None)
+        read_order(lab, owner, orders, port, 501, 1, 3, "accepted")
+        view = demand(owner, 501)
+        require(view == demand(owner, 502))
+        require(("prior-custody" if prior_attempt else "terms-changed") in view["orders"][0]["blockers"])
+        require(all(view[k] is None for k in ("shortfall", "incrementalQuantity", "eligibleUnclaimedQuantity")))
+        require(owner.call(path)["sources"][0]["pickable"] == 0)
+        stock(owner, pick)
+
+
 def verify(lab, workbench):
     owner, path, _, _, pick = setup(lab)
     orders = SimulatedOrders()
@@ -332,6 +435,7 @@ def verify(lab, workbench):
 
         started = monotonic()
         accepted = {}
+        shared = None
         for status in ("accepted", "unchanged"):
             start(lab)
             owner = signed_in(Browser, lab)
@@ -346,8 +450,14 @@ def verify(lab, workbench):
                 receipt = read_order(lab, owner, orders, port, number, revision, units, status)
                 if status == "accepted":
                     accepted[number] = receipt
+                    if number == 502:
+                        single = demand(owner, 502)
+                        require((single["incrementalQuantity"], single["eligibleUnclaimedQuantity"], single["shortfall"]) == (1, 1, 0))
             sweeps.add(listing(lab, owner, market, inventory_port, 1))
             review(owner, path, pick)
+            fresh_view = shared_demand(lab, owner)
+            require(shared is None or fresh_view == shared)
+            shared = fresh_view
             if status == "accepted":
                 stop(lab)
                 require(not running(lab))
@@ -365,14 +475,17 @@ def verify(lab, workbench):
             require(all(frame["gates"][k] == 0 for k in ("opening_pick_events", "opening_handoffs", "opening_count_events",
                                                          "publisher", "publications", "dispatches", "write_calls")))
         elapsed = monotonic() - started
+        if workbench:
+            from verify import run_workbench_tests
+            run_workbench_tests(lab, "opening-freeze")
+        check_count_hold(owner, shared)
+        check_listing(lab, owner, market, inventory_port, shared)
         receipt_revision(lab, owner, orders, port)
         require(all(method == "GET" and peer == "127.0.0.1" for method, _, peer in orders.requests))
         print(f"Fictional catch-up checked across two restarts in {elapsed:.2f}s. "
               "Five units requested, three reserved, one held for a build and one unclaimed. "
               "Both orders require review. Preserve the ledger. Zero simulator writes.", flush=True)
-    if workbench:
-        from verify import run_workbench_tests
-        run_workbench_tests(lab, "opening-freeze")
+        print("Shared opening demand verified against protected claims, build holds and count shortages.", flush=True)
 
 
 if __name__ == "__main__":
@@ -384,3 +497,8 @@ if __name__ == "__main__":
             verify(instance, args.workbench)
         with isolated_instance(Path(root), "prepared-receipt", local_port(probe_listener)) as instance:
             prepared_receipt(instance, args.workbench)
+        for prior in (False, True):
+            label = "past-attempt" if prior else "price-mismatch"
+            with isolated_instance(Path(root), label, local_port(probe_listener)) as instance:
+                sealed_claim(instance, prior)
+        print("Original order prices and earlier fulfillment attempts kept conflicting demand in review.", flush=True)
