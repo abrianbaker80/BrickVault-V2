@@ -145,12 +145,16 @@ def competing_requests(sql):
 
     grants = race(lambda j: j.grant(store, 0, "legacy", LEGACY))
     winner, = [grant for grant in grants if grant is not None]
-    assert sorted(race(lambda j: j.admit(winner, LEGACY))) == [False, True]
+    admissions = race(lambda j: j.admit(winner, LEGACY))
+    assert sorted(admissions) == [False, True]
     assert Journal(sql).freeze(winner)
-    assert Journal(sql).history()[0]["state"] == "sending"
+    pending, = Journal(sql).history()
+    assert pending["state"] == "sending" and pending["frozen"]
     assert Journal(sql).grant(store, 1, "v2", CREATE) is None
     assert not Journal(sql).admit(winner, LEGACY)
     print("Two competing grants and admissions each had one winner. An unfinished send blocked failover.", flush=True)
+    return dict(grants=sum(g is not None for g in grants), admissions=sum(admissions),
+                state=pending["state"], frozen=pending["frozen"])
 
 
 def exercise(stack, sql, instance):
@@ -258,8 +262,10 @@ def exercise(stack, sql, instance):
     closed = settle(client, intent)
     assert closed["attemptId"] == lost["attemptId"]
     operator(instance, "disable-publication")
-    assert publication_status(instance)["status"] == "disabled"
-    assert row_signatures(instance, instance.database, STOCK) == stable
+    publisher = publication_status(instance)["status"]
+    assert publisher == "disabled"
+    final = row_signatures(instance, instance.database, STOCK)
+    assert final == stable
     stop(instance)
     blocked(change, "legacy", LEGACY)
     expected[key]["quantity"] += 1
@@ -274,24 +280,41 @@ def exercise(stack, sql, instance):
     assert journal.freeze(returned)
     expected[READBACK_SOLD_LOT]["quantity"] += 1
     review(journal, returned, new, expected, 4)
-    assert writes(store) == [LEGACY, CREATE, adjust, LEGACY]
-    assert [(r["issuer"], r["frozen"], r["state"], r["outcome"]) for r in journal.history()] == [
+    sent = writes(store)
+    assert sent == [LEGACY, CREATE, adjust, LEGACY]
+    history = journal.history()
+    assert [(r["issuer"], r["frozen"], r["state"], r["outcome"]) for r in history] == [
         ("legacy", True, "ready", None), ("v2", True, "ready", None), ("legacy", True, "verified", "acknowledged"),
         ("v2", True, "verified", "acknowledged"), ("v2", True, "verified", "unknown"),
         ("legacy", True, "verified", "acknowledged")]
+    assert all(row["store"] == identity for row in history)
+    assert store.received_writes == len(sent) and store.pending_writes == 0
+    requests = [digest(action) for action in sent]
+    assert requests == [row["request"] for row in history if row["state"] == "verified"]
     print("Fictional return verified. Four authorized writes. All six listeners frozen.", flush=True)
+    # Retain the ordered decisions and review digests without listener nonces or store identifiers.
+    fields = ("generation", "issuer", "request", "frozen", "state", "outcome", "proof")
+    return dict(history=[{key: row[key] for key in fields} for row in history],
+                stock_before_sha256=digest(stable), stock_after_sha256=digest(final), publisher=publisher,
+                writes=requests, received_writes=store.received_writes, pending_writes=store.pending_writes,
+                frozen_issuers=sum(row["frozen"] for row in history))
 
 
 def verify():
-    if not __debug__ or len(sys.argv) != 1:
+    if not __debug__:
         raise SystemExit("Run the fictional rehearsal with assertions enabled and no arguments.")
+    started = monotonic()
     with disposable(PG_BIN) as sql:
-        competing_requests(sql)
+        race = competing_requests(sql)
     with TemporaryDirectory(prefix="bv-issuer-") as directory, disposable(PG_BIN) as sql:
         with isolated_instance(Path(directory), "handover", local_port(probe_listener)) as instance:
             with ExitStack() as stack:
-                exercise(stack, sql, instance)
+                receipt = exercise(stack, sql, instance)
+    return dict(receipt, race=race, elapsed_us=round((monotonic() - started) * 1_000_000))
 
 
 if __name__ == "__main__":
-    verify()
+    if len(sys.argv) != 1:
+        raise SystemExit("Run the fictional rehearsal with assertions enabled and no arguments.")
+    from recovery_rehearsal import _handover
+    _handover(verify())

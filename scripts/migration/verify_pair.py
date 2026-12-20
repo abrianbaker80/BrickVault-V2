@@ -354,11 +354,61 @@ def _check_persisted(lab, db, index, options, data, register):
     ])
 
 
+def _qualify(earlier, later):
+    from case_decisions import decision_template
+    from count_sheet import count_sheet
+    from hashlib import sha256
+    from opening_costs import OpeningDecision, proposed_decision
+    from physical_evidence import physical_worksheet
+    from qualification import qualify_pair
+    from qualification_sheet import qualification_sheet
+
+    # These values belong only to the two generated database fixtures.
+    release = "a" * 40
+    plan = opening_plan(later[0], **later[1])
+    terms = proposed_decision(plan, scope="all_listed", unit_cost="0.001")
+    cost = OpeningDecision(data=terms, expected_sha256=sha256(terms).hexdigest())
+    sheet = physical_worksheet(plan, release=release)
+    at = "2026-01-03T11:00:00Z"
+    observations = [dict(sheet[0], witness_id=uid(450), evidence_id=uid(451), observed_at=at, counted_units=0)]
+    options = dict(release=release, opening_cost=cost, observations=observations, decisions=[], as_of=at)
+    expect_rejection(lambda: qualify_pair(later, earlier, **options))
+    expect_rejection(lambda: qualify_pair(earlier, earlier, **options))
+    result = qualify_pair(earlier, later, **options)
+    summary, book = result["summary"], result["register"]
+    require(summary["outcome"] == "hold" and summary["cutover_allowed"] is False)
+    require(summary["archive_tables_checked"] == len(decode(later[0])["archive_roots"]))
+    require(summary["case_count"] == summary["decision_counts"]["pending"] == len(book["cases"]) > 0)
+    require(decision_template(book, book["cases"][0]["case_id"], release=release)["register_sha256"]
+            == result["decisions"]["register_sha256"])
+    require("opening_cost" not in result["ledgers"]["earlier"])
+    require(result["ledgers"]["later"]["opening_cost"]["decision_sha256"] == cost.expected_sha256)
+    require(summary["physical_controls"]["counted_positions"] == 1 and
+            summary["physical_controls"]["unknown_units"] > 0)
+    require(result["worksheet"] == sheet and digest(summary) == result["evidence_sha256"])
+    html = count_sheet(sheet, release=release, plan_sha256=summary["scope"]["plans"][1])
+    require(all(html.count(row["position_id"]) == 1 for row in sheet))
+    review = qualification_sheet(result, expected_sha256=result["evidence_sha256"])
+    require("Cutover on hold" in review and "1 of 4 positions" in review and
+            "USD 0.005" in review and "example.invalid" not in review)
+    require(all(row["case_id"] in review for row in book["cases"]))
+    expect_rejection(lambda: qualification_sheet(result, expected_sha256="0" * 64))
+    for key in summary["artifact_sha256"]:
+        expect_rejection(lambda: qualification_sheet(result | {key: None}, expected_sha256=result["evidence_sha256"]))
+    for side in ("earlier", "later"):
+        require(result["ledgers"][side]["independent_databases"] == 2)
+        for stream in ("client_inventory", "client_workbench"):
+            item, = [r for r in result["operations"][side] if r["stream"] == stream]
+            require(item["disposition"] == "fenced")
+    print("Paired qualification reconciled four ledgers, pending decisions and a partial bin count.")
+
+
 def verify_pair(lab, reject_write):
     earlier, later, reloaded, bags, repair = _captures()
     verify_figures(lab, bags, repair)
     register = _compare(earlier, later)
     _check_reload(later, reloaded)
+    _qualify(earlier, later)
     pair = (earlier, later)
     for index, (data, options) in enumerate(pair):
         db = ("bv_m2_opening_earlier", "bv_m2_opening_later")[index]

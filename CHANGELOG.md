@@ -2,6 +2,8 @@
 
 ## M8 migration rehearsals
 
+- [Reconcile a verified pair](docs/verification/m8-operator-rehearsal.md#reconcile-a-verified-pair) against four disposable databases. Print blind count sheets, compare missing and extra stock by bin and retain the history of reviewed exceptions. [Recovery measurements](docs/verification/m8-offline-migration.md#retain-recovery-measurements) cover both fictional return paths and the simulated publisher handover.
+
 - [Reserve unclaimed opening stock](docs/verification/m8-offline-migration.md#reserve-unclaimed-opening-stock) for a new paid order after two matching collection passes. Workbench shows the buyer, bin and quantity before confirmation and recovers a saved receipt if the connection drops. Competing claims and later order changes stay on hold.
 
 - In Orders, [review competing requests](docs/verification/m8-offline-migration.md#review-sales-received-during-the-freeze) for the same opening listing. Compare each buyer’s request and reservations with the stock in each bin. Workbench shows how many pieces would still be missing if all eligible unclaimed pieces were used. No order is given priority.

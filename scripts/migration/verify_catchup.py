@@ -192,8 +192,8 @@ def exercise(instance, inventory, inventory_port, orders, order_port):
     orders.set_documents(READBACK_ORDER, *sale(ordered_at))
     inventory.set_readback_state("sale")
     alternate = monotonic()
-    rehearse_return(instance, baseline, inventory, inventory_port, initial_lots, ordered_at, archive,
-                    order_port=order_port)
+    catch_up = rehearse_return(instance, baseline, inventory, inventory_port, initial_lots, ordered_at, archive,
+                               order_port=order_port)
     alternate_elapsed = monotonic() - alternate
     orders.set_available(filed=False, available=False)
     start(instance)
@@ -263,7 +263,8 @@ def exercise(instance, inventory, inventory_port, orders, order_port):
     inventory.set_readback_state("sale")
     full_read(instance, inventory, inventory_port, client, bindings, sold=1, partial=True)
     clean_passes(instance, client, orders, order_port, inventory, inventory_port, bindings, accepted, stable, 1)
-    print(f"Filing change, manual edit, partial coverage and two clean passes took {monotonic() - second:.2f}s. "
+    filing_elapsed = monotonic() - second
+    print(f"Filing change, manual edit, partial coverage and two clean passes took {filing_elapsed:.2f}s. "
           "One reservation remained against the original position.", flush=True)
     amended, after = amend(instance, client, inventory, orders, order_port, bindings, ordered_at, stable)
     clean_passes(instance, client, orders, order_port, inventory, inventory_port, bindings, amended, after, 2)
@@ -289,8 +290,12 @@ def exercise(instance, inventory, inventory_port, orders, order_port):
     proof = shipment_proof(client, bindings[SOLD], tracking)
     stop(instance)
     assert not running(instance)
-    rehearse_return(instance, baseline, inventory, inventory_port, initial_lots, ordered_at, archive,
-                    proof=proof, attested=attested)
+    preserve = rehearse_return(instance, baseline, inventory, inventory_port, initial_lots, ordered_at, archive,
+                               proof=proof, attested=attested)
+    return dict(catch_up=catch_up, preserve=preserve,
+                restart_us=round((restarted - frozen - alternate_elapsed) * 1_000_000),
+                reservation_us=round((reserved - restarted) * 1_000_000),
+                filing_us=round(filing_elapsed * 1_000_000))
 
 
 def verify():
@@ -302,11 +307,13 @@ def verify():
     with TemporaryDirectory(prefix="bv-m8-catchup-") as directory:
         with simulator(inventory) as inventory_port, running_simulator(orders) as order_port:
             with isolated_instance(Path(directory), "catchup", local_port(probe_listener)) as instance:
-                exercise(instance, inventory, inventory_port, orders, order_port)
+                receipt = exercise(instance, inventory, inventory_port, orders, order_port)
     assert all(method == "GET" and peer == "127.0.0.1" for method, _, peer in orders.requests)
+    return receipt
 
 
 if __name__ == "__main__":
     if len(sys.argv) != 1:
         raise SystemExit("The fictional rehearsal takes no arguments.")
-    verify()
+    from recovery_rehearsal import _returns
+    _returns(verify())

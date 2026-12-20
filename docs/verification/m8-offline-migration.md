@@ -529,6 +529,8 @@ The measured interval starts before V2 restarts after the simulated sales and en
 
 ## Follow two snapshots into V2
 
+The [integrated qualification](m8-operator-rehearsal.md#reconcile-a-verified-pair) also compares each capture with two fresh V2 databases and an exact retry. It checks the source, plan, order obligations, per-position custody, request classifications, exception counts and the later cost declaration. The fictional exercise records one witnessed zero, keeps the other positions unverified and rejects a different packet fingerprint or changed evidence file.
+
 The ledger check above also runs the [paired rehearsal](../../scripts/migration/verify_pair.py). Two fictional PostgreSQL databases share a schema and an installation. Capture both through isolated read-only sessions with independent manifests, matching workstation evidence and the same two pending commands. Reject swapped workstation evidence. Compare the inputs, then open each in a separate V2 database. Check the sealed rows after commit and retry both imports. Attempting to replace the first ledger with the second must fail and leave the first intact.
 
 | Evidence | Earlier snapshot | Later snapshot |
@@ -614,6 +616,17 @@ One fictional store accepts requests only through six loopback listeners. A sepa
 | Return to the legacy client. | Reject every old listener. Confirm one final change and refuse a duplicate. Verify exactly four writes at the store, with all six permissions frozen at the end. |
 
 The legacy client sends fictional HTTP requests. It does not run the V1 application or its scheduled publishers. A listener represents an issuer in this test. A port does not authenticate a real process. The exercise cannot prove network isolation, credential control, an exhaustive inventory of actual writers or a production handover. Keep those checks open and leave V1 as the sole live publisher.
+
+### Retain recovery measurements
+
+After building the foundation, run the following from the V2 root with assertions enabled. Replace the commit only when the installed build corresponds to another verified release.
+
+```powershell
+$release = git rev-parse HEAD
+python -B -c "import sys; sys.path.insert(0,'scripts/migration'); from recovery_rehearsal import rehearse_recovery; from snapshot import encode; print(encode(rehearse_recovery(release=sys.argv[1])))" $release
+```
+
+The final line contains the [fictional recovery record](../../scripts/migration/recovery_rehearsal.py). Compare restart, reservation, filing, database restore and full return times separately. Times use microseconds. For each branch check the same baseline and archive, unchanged frozen ledger and request history, the distinct reconstructed target and zero pending writes. The separate handover checks the one winning issuer, four permitted simulator writes and six frozen permissions. The lost reply remains unattributed. The hosted catch-up and handover steps check the same evidence individually. These measurements cannot prove recovery of an actual V1 installation, satisfaction of the owner's downtime objective or exclusion of a real publisher.
 
 ## Register and fingerprints
 

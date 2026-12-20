@@ -92,6 +92,34 @@ To practice, use the same compare, reconcile and review commands above with fict
 
 Only paired restricted version 4 captures establish archive coverage. The fictional command examples show this check as unavailable. Inspect the comparison flags and remaining evidence even when the list is empty. Keep every case pending until the owner and reviewer document its impact, containment, evidence and follow-up separately. A changed report produces new case IDs. Preserve the previous record.
 
+## Reconcile a verified pair
+
+The [qualification library](../../scripts/migration/qualification.py) takes both original `(data, options)` results from the [isolated reader](m8-offline-migration.md#restricted-snapshot-boundary). The coordinator obtains the specific archive authorization and verifies the release, capture pins, workstation copies, archive and access restrictions first. Keep every output in the private evidence directory. Never include the packet, count sheets, evidence links or real totals in a GitHub issue.
+
+The following calls run in the restricted coordinator process with the migration modules on its import path. `release` is the verified full V2 commit and `as_of` is an independently checked timestamp with a UTC offset. Supply the approved `OpeningDecision` for the later capture. Keep it bound to its original input and plan. Omitting it leaves the cost decision open.
+
+```python
+from qualification import qualify_pair
+from count_sheet import count_sheet
+from qualification_sheet import qualification_sheet
+
+packet = qualify_pair(earlier, later, release=release, as_of=as_of,
+                      observations=[], decisions=[], opening_cost=declaration)
+pin = packet["evidence_sha256"]
+review = qualification_sheet(packet, expected_sha256=pin)
+counts = count_sheet(packet["worksheet"], release=release,
+                     plan_sha256=packet["summary"]["scope"]["plans"][1])
+```
+
+1. Independently retain the returned pin and a fingerprint of the full original packet, including run times. Protect the packet and both HTML files as private evidence. Check the retained pin again when reopening the review. The stable evidence pin covers every component except elapsed times. Verify the full packet fingerprint for time comparisons. A matching fingerprint alone cannot verify a person's identity.
+2. Check the two readbacks and retry for each snapshot. Review the exact operation index for each side, including fenced requests, against the retained source keys and dispositions. One request may appear in both observations. Never add these totals together. Earlier version 3 projections can reproduce the recorded opening. Only version 4 captures can establish the comparison of archived records. An unavailable comparison stays open.
+3. Give the operator the blank bin sheet during an independently verified stationary stock window. Record the local date, time, UTC offset and initials beside each count. Enter zero only after checking an empty bin. Preserve the original sheet. Return only completed worksheet rows as `observations`, with nonnegative `counted_units`, the offset timestamp `observed_at`, a unique UUID `evidence_id` and the verified operator's UUID `witness_id`. Use `physical_found` from [physical evidence](../../scripts/migration/physical_evidence.py) for a known lot found in another known bin. Record unidentified stock separately and keep it out of availability. If a piece moved between capture and count, reconcile the movement and obtain a consistent new observation first.
+4. Inspect count differences by position. A shortage never cancels a surplus elsewhere. Picked, unplaced and disputed quantities retain separate uncertainty. The packet cannot establish that a bin stayed still, that a witness actually checked it or that a listing is no longer exposed.
+5. Use [decision_template](../../scripts/migration/case_decisions.py) with the regenerated `packet["register"]`, exact `case_id` and release to prepare one entry. Complete the fields below, independently verify every evidence reference and keep the original signed record. Supply the full history as `decisions` on the next run. Use the last saved `record_sha256` for that case as `prior_sha256` on the next template. Check the retained history before adding a revision. Keep superseded packets and evidence. A changed capture, register or release requires fresh review.
+6. An absent entry stays pending. A recorded decision requires an explicit owner acknowledgement, a reviewer independent of the operator, a rationale, evidence, a containment check and a dated follow-up. Unknown or unsafe exposure stays pending. A resolved or restricted decision needs measured unit and money impact, currency and verified exposure. Use `accepted_restricted` only for explicit acceptance within a verified restriction. When a recheck or follow-up becomes due the decision expires. Regenerate the review at the decision time. A recorded status cannot activate a listing or release stock.
+
+All outcomes retain the cutover hold, even if every count and disposition is present. The reviewer must separately confirm the private evidence and the [operating checks](#review-the-private-evidence). The owner retains the release decision.
+
 ## Review the private evidence
 
 The coordinator prepares the evidence. The operator confirms physical facts. The independent reviewer checks both captures and the resulting decisions. The owner decides exceptions and any change of authority. Keep names, source keys, amounts, receipts and evidence links in the restricted record.
