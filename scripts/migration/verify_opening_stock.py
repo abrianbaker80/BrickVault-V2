@@ -12,6 +12,7 @@ from opening_stock import admit, preview
 from values import require
 from verify_batch import Browser, isolated_instance, probe_listener, signed_in, start, stop
 from verify_opening_cost import _terms
+from verify_opening_register import REGISTER, verify_pages, verify_register
 from verify_opening_custody import example, opening_plan, snapshot
 
 from verify import poll
@@ -178,7 +179,9 @@ def verify(lab, *, workbench=False):
     require(owner.call("inventory/recounts/previews", "POST", request, expected=409)["code"] == "opening_stock_in_scope")
     require(owner.call(f"receiving/bins/{spare}")["complete"])
     require(owner.call(f"inventory/positions?locationId={spare}")["complete"])
-    intake = base_request(part, purchase(owner, "Independent test receipt", 3), a, "A-01")
+    # Keep generated delivery references from randomly matching listing numbers in text searches.
+    intake = dict(base_request(part, purchase(owner, "Independent test receipt", 3), a, "A-01"),
+                  reference="Training carton")
     refusal = save(owner, intake, expected=409)
     require(refusal["code"] == "location_capacity_exceeded" and refusal["capacity"]["remainingQuantity"] == 2)
     saved = save(owner, dict(intake, quantity=2))
@@ -187,6 +190,8 @@ def verify(lab, *, workbench=False):
     require((receipt["purchaseId"], receipt["openQuantity"]) == (saved["purchaseId"], 2))
     require(report["openingInventory"] == rows)
     check_bin(owner, a, rows, 6, saved)
+    Browser(lab).call(REGISTER, expected=401)
+    verify_register(owner, rows, saved, a, b, spare, part, other)
     if workbench:
         from verify import run_workbench_tests
         settle_setup(owner)
@@ -233,6 +238,8 @@ def verify(lab, *, workbench=False):
                itemNumber="Fiction-1", variant=None, name="Training plate", colorId=2, colorState="known",
                condition="used", completeness="complete", source="Fictional intake catalog",
                license="restricted", mapping="confirmed"), expected=(200, 201))
+    verify_pages(owner, rows, saved, q="Fiction-1")
+    require(owner.call(REGISTER + "&q=Training%20plate")["opening"]["matchingPositions"] == 0)
     redacted = download(owner, "positions")
     require(len(redacted) == 4 and all(r["catalog_id"] == part and r["catalog_details_available"] == "false"
                                       for r in redacted))
@@ -247,6 +254,7 @@ def verify(lab, *, workbench=False):
            GRANT SELECT ON brickvault.financial_opening_inventory TO bv_api""")
     require(owner.call(report_path, expected=409)["code"] == "opening_valuation_incomplete")
     require(owner.call(csv_path, expected=409)["code"] == "opening_valuation_incomplete")
+    require(owner.call(REGISTER + "&q=absent", expected=409)["code"] == "opening_valuation_incomplete")
     sql("""CREATE OR REPLACE VIEW brickvault.financial_opening_inventory AS
            SELECT run_id,position_id,location_id,code,listing,item_number,color_id,condition_code,currency,
                   quantity,on_hand,shipped,build_units,customer_units,unclaimed_units,unit_cost,recorded_cost,
@@ -254,6 +262,7 @@ def verify(lab, *, workbench=False):
            FROM brickvault.complete_inventory""")
     require(owner.call(report_path, expected=409)["code"] == "opening_valuation_incomplete")
     require(owner.call(csv_path, expected=409)["code"] == "opening_valuation_incomplete")
+    require(owner.call(REGISTER + "&limit=1", expected=409)["code"] == "opening_valuation_incomplete")
     for path in (f"receiving/bins/{a}", f"receiving/bins/{a}/movements"):
         require(owner.call(path + "?opening=true", expected=409)["code"] == "opening_valuation_incomplete")
 
@@ -308,5 +317,6 @@ if __name__ == "__main__":
     if args.workbench:
         print("Mixed receipt and opening bin inspection verified in Workbench.")
     else:
+        print("Mixed inventory search reconciled receipt and opening pages.")
         print("Mixed bin positions matched opening valuation and independent receipt quantities.")
         print("Reviewed opening stock, protected custody, mixed capacity and archive confirmed.")

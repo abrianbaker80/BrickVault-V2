@@ -4,12 +4,14 @@ import { api, ContractFailure, explain } from './api'
 import type { RecountPreviewPage, RecountPreviewRequest, StockQuery, TransferControls } from './api'
 import RecountTarget from './RecountTarget.vue'
 
-const props = defineProps<{ selected: string[]; filter: StockQuery; csrf: string; controls: TransferControls; connected: boolean }>()
+const props = defineProps<{ selected: string[]; selectedOnly: boolean; filter: StockQuery; csrf: string; controls: TransferControls; connected: boolean }>()
 const emit = defineEmits<{ close: []; failure: [reason: unknown] }>()
 const dialog = ref<HTMLDialogElement>()
 const heading = ref<HTMLElement>()
 const retry = ref<HTMLButtonElement>()
-const mode = ref<'selected' | 'matching'>(props.selected.length ? 'selected' : 'matching')
+// A later partial refresh must not widen the scope of an existing preview.
+const restrictMatching = ref(props.selectedOnly)
+const mode = ref<'selected' | 'matching'>(props.selected.length || restrictMatching.value ? 'selected' : 'matching')
 const hasFilters = Boolean(props.filter.q || props.filter.itemType || props.filter.locationId)
 function scope(): RecountPreviewRequest {
   const matched = mode.value === 'matching'
@@ -27,15 +29,22 @@ const busy = ref(false)
 const submitting = ref(false)
 const feedback = ref('')
 const partial = ref(false)
-const writable = computed(() => props.controls.enabled && props.connected && !busy.value && !error.value &&
+const allowed = computed(() => input.value.scope === 'selected' ? input.value.positionIds.length > 0 : !restrictMatching.value)
+const writable = computed(() => allowed.value && props.controls.enabled && props.connected && !busy.value && !error.value &&
   !partial.value && !submitting.value && !!page.value?.complete && page.value.total > 0)
+watch(() => props.selectedOnly, required => {
+  if (!required) return
+  restrictMatching.value = true
+  mode.value = 'selected'
+})
 watch(mode, () => {
   input.value = scope()
   confirmed.value = requested.value = ['']
   page.value = undefined
+  partial.value = false
   feedback.value = ''
 })
-watch(() => [input.value, requested.value, attempt.value, props.connected] as const, async ([body,cursors,,online],_,cleanup) => {
+watch(() => [input.value, requested.value, attempt.value, props.connected && allowed.value] as const, async ([body,cursors,,online],_,cleanup) => {
   let active = true
   cleanup(() => { active=false })
   busy.value=online
@@ -93,8 +102,9 @@ async function confirm() {
   <dialog ref="dialog" aria-labelledby="preview-title" @cancel.prevent="!submitting && dismiss()">
     <header class="panel-head"><h2 id="preview-title">Preview recount</h2><button class="close" aria-label="Close recount preview" :disabled="submitting" @click="dismiss">×</button></header>
     <div class="form-body">
-      <label>Action scope<select v-model="mode" :disabled="submitting"><option value="selected" :disabled="!selected.length">Selected positions</option>
-        <option value="matching">{{ hasFilters ? 'All matching positions' : 'Entire active inventory' }}</option></select></label>
+      <label>Action scope<select v-model="mode" :disabled="submitting || restrictMatching"><option value="selected" :disabled="!selected.length">Selected positions</option>
+        <option value="matching" :disabled="restrictMatching">{{ hasFilters ? 'All matching positions' : 'Entire active inventory' }}</option></select></label>
+      <p v-if="restrictMatching" role="status">Only selected receipt positions can be recounted in this scope.<template v-if="!selected.length"> Close the preview and select a receipt position.</template></p>
       <p v-if="mode === 'matching' && hasFilters">{{ [filter.q,filter.itemType,filter.locationId ? 'Selected bin' : ''].filter(Boolean).join(' · ') }} · Includes every matching page.</p>
       <p v-if="error || partial || !connected" role="status" class="warning">{{ error || (partial ? 'Partial preview.' : 'The workspace is disconnected.') }}
         A complete preview is required to queue a recount.</p>

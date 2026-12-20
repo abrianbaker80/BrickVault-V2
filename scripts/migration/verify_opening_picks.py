@@ -15,6 +15,7 @@ from verify_batch import (Browser, collect, isolated_instance, order_documents, 
                           running_simulator, scan, signed_in, SimulatedOrders, start, stop)
 from verify_opening_cost import _terms
 from verify_opening_custody import example, opening_plan, snapshot
+from verify_opening_register import verify_pages
 from verify_opening_stock import rejects, settle_setup
 
 from verify_add_part import ADD_PART, CAPACITY, bin_with_capacity
@@ -123,8 +124,16 @@ def check_position_export(owner, pick, expected):
     by_bin = {p["binCode"]: p for p in positions}
     require(len(positions) == len(by_bin) == len(expected) and by_bin.keys() == expected.keys())
     require(by_bin[pick["binCode"]]["positionId"] == pick["positionId"])
+    verify_pages(owner, [p for p in positions if p["binQuantity"]], limit=1)
     for code, (units, _, _) in expected.items():
         position = by_bin[code]
+        if not units:
+            verify_pages(owner, [], locationId=position["locationId"])
+            key = position["positionId"]
+            for term in (key, key.replace("-", "").upper(), "{" + key + "}", "(" + key.upper() + ")"):
+                verify_pages(owner, [position], q=term)
+            verify_pages(owner, [], q=key[:-1])
+            verify_pages(owner, [position], positionId=position["positionId"])
         require(position["binQuantity"] == units and position["runId"] == pick["runId"])
         result = owner.call("receiving/bins/" + position["locationId"] + "/movements?opening=true")
         require(result["complete"] and result["physicalOnHand"] == units and not result["positions"])

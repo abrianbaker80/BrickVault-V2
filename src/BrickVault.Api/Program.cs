@@ -498,8 +498,11 @@ try
         (Guid locationId, Guid positionId, Guid postingId, Guid? recoveryId, Guid? commandId, string? after, int? limit, CancellationToken ct) =>
             recoverLoss.Evidence(locationId, positionId, postingId, recoveryId, commandId, after, limit ?? 25, ct)).WithSetDetails();
     api.MapGet("/inventory/positions", (string? q, string? itemType, Guid? locationId, Guid? positionId, Guid? after, int? limit,
-        bool? quarantine, CancellationToken ct) =>
-        inventory.Search(q, itemType, locationId, positionId, after, limit ?? 25, ct, quarantine == true)).WithSetDetails();
+        bool? quarantine, bool? opening, HttpContext c, CancellationToken ct) =>
+    {
+        if (opening == true) ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
+        return inventory.Search(q, itemType, locationId, positionId, after, limit ?? 25, ct, quarantine == true, opening == true);
+    }).WithSetDetails();
     api.MapGet("/inventory/positions/{positionId:guid}/movements", (Guid positionId, Guid? after, int? limit, CancellationToken ct) =>
         inventory.History(positionId, after, limit ?? 25, ct));
     api.MapGet("/inventory/positions/{positionId:guid}/timeline",

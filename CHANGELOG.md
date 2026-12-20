@@ -2,6 +2,8 @@
 
 ## M8 migration rehearsals
 
+- [Inventory search](docs/verification/m8-offline-migration.md#search-mixed-inventory) now finds admitted opening parts and new receipts on the same page. Inspect a listing’s holds, bin quantity, shipped pieces and declared unit cost. Select individual receipt positions to recount them in a mixed bin.
+
 - Workbench [bin inspection](docs/verification/m8-offline-migration.md#inspect-mixed-bins) shows new receipts alongside admitted opening stock. It separates pieces in the bin from pieces in totes, parcels and handed-off shipments. Opening reservations and build holds remain protected.
 
 - The [offline review sheet](docs/verification/m8-operator-rehearsal.md#review-individual-discrepancies) separates bin and lot differences, exceptions, affected order lines and archive changes. Each case links to its evidence and stays pending for review.

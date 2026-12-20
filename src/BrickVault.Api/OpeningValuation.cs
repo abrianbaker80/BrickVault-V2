@@ -5,50 +5,74 @@ using static BrickVault.Api.Database;
 
 namespace BrickVault.Api;
 
-// Stream the same reconciled positions to Profitability, bin details and the
-// bin CSV. Only the CSV needs the revision-matched, export-permitted catalog fields.
+// Profitability, bin details, the register and the position CSV use the same
+// reconciliation. Only the register applies a search to the validated scope.
 internal sealed record OpeningValuation(FinancialOpeningPosition Position, Guid CatalogId, int CatalogRevision,
-    string? ExportCompleteness)
+    string? ExportCompleteness, bool MatchesSearch)
 {
     internal static async IAsyncEnumerable<OpeningValuation> Read(NpgsqlConnection connection, NpgsqlTransaction tx,
-        [EnumeratorCancellation] CancellationToken token, Guid? locationId = null)
+        [EnumeratorCancellation] CancellationToken token, Guid? locationId = null, Guid? positionId = null,
+        string? registerSearch = null)
     {
-        // Bin details already checked the local admission roster. Other readers
-        // can skip the valuation entirely if no opening was admitted.
-        if (locationId is null)
+        object[] Scope() => [Nullable(NpgsqlDbType.Uuid, locationId), Nullable(NpgsqlDbType.Uuid, positionId)];
+        if (registerSearch is null)
         {
-            await using var present = Query(connection, tx, "SELECT 1 FROM brickvault.opening_stock_scopes LIMIT 1");
+            await using var present = Query(connection, tx, """
+                SELECT 1 FROM brickvault.opening_stock_scopes
+                WHERE ($1::uuid IS NULL OR location_id=$1) AND ($2::uuid IS NULL OR position_id=$2) LIMIT 1
+                """, Scope());
             if (await present.ExecuteScalarAsync(token) is null) yield break;
         }
-        // Check the declaration, net tote and parcel contents, and committed
-        // handoffs. Scope each input before the full joins so a missing row on
-        // either side still fails. A fully emptied position has no physical row.
+        // Check the frozen roster independently of the valuation and custody
+        // controls. Even an emptied position with no physical row must match.
+        // Text and pagination must never filter away a reconciliation failure.
+        // Empty positions are visible only for an exact ID. Match the same
+        // four UUID spellings as Workbench, excluding .NET's hex initializer.
+        Guid? exact = registerSearch is not null && Guid.TryParse(registerSearch, out var id) &&
+            (registerSearch.Equals(id.ToString("D"), StringComparison.OrdinalIgnoreCase) ||
+             registerSearch.Equals(id.ToString("N"), StringComparison.OrdinalIgnoreCase) ||
+             registerSearch.Equals(id.ToString("B"), StringComparison.OrdinalIgnoreCase) ||
+             registerSearch.Equals(id.ToString("P"), StringComparison.OrdinalIgnoreCase)) ? id : null;
         await using var command = Query(connection, tx, """
-            WITH scope AS MATERIALIZED (SELECT * FROM brickvault.financial_opening_controls
-                WHERE $1::uuid IS NULL OR location_id=$1),
+            WITH roster AS MATERIALIZED (SELECT * FROM brickvault.opening_stock_scopes
+                WHERE ($1::uuid IS NULL OR location_id=$1) AND ($2::uuid IS NULL OR position_id=$2)),
+            scope AS MATERIALIZED (SELECT * FROM brickvault.financial_opening_controls
+                WHERE ($1::uuid IS NULL OR location_id=$1) AND ($2::uuid IS NULL OR position_id=$2)),
             stock AS MATERIALIZED (SELECT * FROM brickvault.financial_opening_inventory
-                WHERE $1::uuid IS NULL OR location_id=$1),
+                WHERE ($1::uuid IS NULL OR location_id=$1) AND ($2::uuid IS NULL OR position_id=$2)),
             bins AS MATERIALIZED (SELECT * FROM brickvault.physical_stock_positions
-                WHERE origin='opening' AND ($1::uuid IS NULL OR location_id=$1))
+                WHERE origin='opening' AND ($1::uuid IS NULL OR location_id=$1) AND ($2::uuid IS NULL OR position_id=$2))
             SELECT v.run_id,v.position_id,v.location_id,v.code,v.listing,v.item_number,v.color_id,v.condition_code,
                    v.currency,v.quantity,v.on_hand,v.shipped,v.build_units,v.customer_units,v.unclaimed_units,
                    v.unit_cost,v.recorded_cost,v.on_hand_cost,v.shipped_cost,coalesce(b.quantity,0),
                    s.catalog_id,s.catalog_revision,c.completeness,
-                   s.position_id IS NOT NULL AND v.position_id IS NOT NULL AND
-                   count(*) OVER (PARTITION BY s.run_id,s.position_id)=1 AND
+                   a.position_id IS NOT NULL AND s.position_id IS NOT NULL AND v.position_id IS NOT NULL AND
+                   count(*) OVER (PARTITION BY s.position_id)=1 AND
+                   (a.location_id,a.catalog_id,a.catalog_revision,a.listing,a.quantity,a.item_number,a.color_id,a.condition_code,l.code)=
+                       (s.location_id,s.catalog_id,s.catalog_revision,s.listing,s.quantity,s.item_number,s.color_id,s.condition_code,v.code) AND
+                   ($3::text IS NULL OR NOT EXISTS (SELECT FROM brickvault.placement_positions p WHERE p.id=s.position_id)) AND
                    (s.currency,s.unit_cost,s.recorded_cost,s.build_units,s.unclaimed_units,s.shipped)=
                        (v.currency,v.unit_cost,v.recorded_cost,v.build_units,v.unclaimed_units,v.shipped) AND
                    s.shipped_minor=v.shipped_cost*100 AND s.customer_units-s.shipped=v.customer_units AND
                    v.on_hand-s.in_custody=coalesce(b.quantity,0) AND
                    (b.position_id IS NULL OR (b.location_id,b.catalog_id,b.catalog_revision)=
-                       (s.location_id,s.catalog_id,s.catalog_revision)) AS matched
+                       (s.location_id,s.catalog_id,s.catalog_revision)) AS matched,
+                   ($3 IS NULL OR ((b.quantity>0 OR s.position_id=$2 OR s.position_id=$4::uuid)
+                       AND ($3='' OR s.position_id=$4 OR s.catalog_id=$4
+                            OR strpos(lower(s.item_number),lower($3))>0 OR strpos(lower(c.name),lower($3))>0
+                            OR strpos('part',lower($3))>0 OR strpos(lower(l.code),lower($3))>0
+                            OR strpos(s.listing,$3)>0 OR l.id=(
+                                SELECT location_id FROM brickvault.location_labels
+                                WHERE label_key=upper($3 COLLATE "C") COLLATE "default")))) IS TRUE AS matches_search
             FROM scope s FULL JOIN stock v
                 USING (run_id,position_id,location_id,listing,quantity,item_number,color_id,condition_code)
             FULL JOIN bins b ON b.position_id=s.position_id
+            FULL JOIN roster a ON a.run_id=s.run_id AND a.position_id=s.position_id
+            LEFT JOIN brickvault.locations l ON l.id=a.location_id
             LEFT JOIN brickvault.catalog c ON c.id=s.catalog_id AND c.revision=s.catalog_revision
                 AND c.license IN ('operator-owned','permitted')
-            ORDER BY v.code,v.item_number,v.listing,v.position_id
-            """, Nullable(NpgsqlDbType.Uuid, locationId));
+            ORDER BY CASE WHEN $3 IS NOT NULL THEN v.position_id END,v.code,v.item_number,v.listing,v.position_id
+            """, [.. Scope(), Nullable(NpgsqlDbType.Text, registerSearch), Nullable(NpgsqlDbType.Uuid, exact)]);
         await using var r = await command.ExecuteReaderAsync(token);
         while (await r.ReadAsync(token))
         {
@@ -66,7 +90,7 @@ internal sealed record OpeningValuation(FinancialOpeningPosition Position, Guid 
                 p.RemainingItemCost != p.OpenQuantity * p.UnitCost ||
                 p.ShippedItemCost != p.ShippedQuantity * p.UnitCost)
                 throw Incomplete();
-            yield return new(p, r.GetGuid(20), r.GetInt32(21), r.IsDBNull(22) ? null : r.GetString(22));
+            yield return new(p, r.GetGuid(20), r.GetInt32(21), r.IsDBNull(22) ? null : r.GetString(22), r.GetBoolean(24));
         }
     }
 

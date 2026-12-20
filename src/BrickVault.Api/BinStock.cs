@@ -89,28 +89,13 @@ internal sealed class BinStock(NpgsqlDataSource db)
     private static async Task<List<FinancialOpeningPosition>?> ReadOpening(NpgsqlConnection connection,
         NpgsqlTransaction tx, LocationRow location, CancellationToken token)
     {
-        // Admission survives a full pick or shipment. Check membership against
-        // that frozen roster independently of the current physical occupancy.
-        var admitted = await Rows(connection, tx, """
-            SELECT run_id,position_id,catalog_id,catalog_revision,quantity,listing,item_number,color_id,condition_code
-            FROM brickvault.opening_stock_scopes WHERE location_id=$1
-            """, r => (r.GetGuid(0), r.GetGuid(1), r.GetGuid(2), r.GetInt32(3), r.GetInt32(4),
-                r.GetString(5), r.GetString(6), r.GetInt32(7), r.GetString(8)), token, location.Id);
-        if (admitted.Count == 0) return null;
-
-        var pending = admitted.ToHashSet();
-        if (pending.Count != admitted.Count) throw OpeningValuation.Incomplete();
-        var positions = new List<FinancialOpeningPosition>(admitted.Count);
+        List<FinancialOpeningPosition>? positions = null;
         await foreach (var row in OpeningValuation.Read(connection, tx, token, location.Id))
         {
-            var p = row.Position;
-            if (p.LocationId != location.Id || p.BinCode != location.Code ||
-                !pending.Remove((p.RunId, p.PositionId, row.CatalogId, row.CatalogRevision, p.OriginalQuantity,
-                    p.InventoryId, p.ItemNumber, p.ColorId, p.Condition)))
+            if (row.Position.LocationId != location.Id || row.Position.BinCode != location.Code)
                 throw OpeningValuation.Incomplete();
-            positions.Add(p);
+            (positions ??= []).Add(row.Position);
         }
-        if (pending.Count != 0) throw OpeningValuation.Incomplete();
         return positions;
     }
 

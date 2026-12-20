@@ -1,4 +1,5 @@
 using System.Data;
+using System.Text.Json.Serialization;
 using Npgsql;
 using NpgsqlTypes;
 using static BrickVault.Api.Database;
@@ -7,7 +8,8 @@ namespace BrickVault.Api;
 
 internal sealed record StockRegisterRow(BinStockLayer Layer, Guid OriginPlacementId, LocationRow Location);
 internal sealed record StockRegisterPage(string Scope, DateTime AsOf, bool Complete, long MatchingPositions,
-    long MatchingUnits, Guid? NextAfter, IReadOnlyList<StockRegisterRow> Rows);
+    long MatchingUnits, Guid? NextAfter, IReadOnlyList<StockRegisterRow> Rows,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] OpeningRegisterPage? Opening = null);
 
 internal sealed record PositionMovement(Guid Id, Guid SourcePlacementId, Guid DestinationPlacementId,
     string SourceLocationCode, string DestinationLocationCode, int Quantity, string Reason, DateTime OccurredAt);
@@ -65,7 +67,7 @@ internal sealed class StockRegister(NpgsqlDataSource db)
     }
 
     public async Task<StockRegisterPage> Search(string? query, string? itemType, Guid? locationId,
-        Guid? positionId, Guid? after, int limit, CancellationToken ct, bool quarantine = false)
+        Guid? positionId, Guid? after, int limit, CancellationToken ct, bool quarantine = false, bool opening = false)
     {
         if (limit is < 1 or > 100) throw new Fault(400, "invalid_stock_search", "Choose a page size from 1 to 100.");
         object[] Parameters() => Filters(query, itemType, locationId, positionId);
@@ -75,20 +77,29 @@ internal sealed class StockRegister(NpgsqlDataSource db)
             await mode.ExecuteNonQueryAsync(ct);
         await Migration.CheckWithin(connection, tx, ct);
 
-        if (itemType is null or "part")
+        var includesParts = itemType is null or "part";
+        if (includesParts && !opening)
             await RequireReceiptScope(connection, tx, ct, locationId, positionId);
         var totals = await Rows(connection, tx, "SELECT transaction_timestamp(),count(*),coalesce(sum(p.quantity),0) " + Filtered,
             r => (AsOf: r.GetDateTime(0), Count: r.GetInt64(1), Units: r.GetInt64(2)), ct, Parameters());
         var rows = await Rows(connection, tx, "SELECT " + PositionRows.RegisterSelect + " " + Filtered +
             " AND ($6::uuid IS NULL OR p.id>$6) ORDER BY p.id LIMIT $7", r => PositionRows.ReadRegister(r, quarantine),
             ct, [.. Parameters(), Nullable(NpgsqlDbType.Uuid, after), limit + 1]);
+        var total = totals.Single();
+        if (includesParts && opening)
+        {
+            var admitted = await OpeningRegisterPage.Read(connection, tx, query?.Trim() ?? "", locationId, positionId,
+                after, limit, ct);
+            if (admitted is not null)
+                return admitted.Merge(total.AsOf, total.Count, total.Units, rows, limit);
+        }
+
         Guid? next = null;
         if (rows.Count > limit)
         {
             rows.RemoveAt(limit);
             next = rows[^1].Layer.PlacementId;
         }
-        var total = totals.Single();
         return new StockRegisterPage("inventory-positions", total.AsOf, true, total.Count, total.Units, next, rows);
     }
 

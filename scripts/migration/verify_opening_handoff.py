@@ -6,6 +6,7 @@ from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 from verify_opening_parcels import assess, rejects
+from verify_opening_register import verify_pages
 from verify_opening_shipping import (Browser, DOCUMENTS, ORDER, POSTAGE, SHIPPING, capture, command,
                                      confirm_postage, detail, evidence, fresh, isolated_instance, local_port,
                                      parcel, prepare_parcel, probe_listener, protected, require, sale, setup,
@@ -144,6 +145,7 @@ def verify(lab):
     opening_position, = mixed["openingInventory"]
     require(mixed["physicalOnHand"] == opening_position["binQuantity"] == opening_position["buildQuantity"] == 1)
     require(opening_position["customerQuantity"] == mixed["freeToBackQuantity"] == 0)
+    verify_pages(owner, [opening_position], locationId=bin_id)
     require(opening_position["shippedQuantity"] == 3 and opening_position["shippedItemCost"] == "0.003")
     require(sql("""SELECT on_hand,customer_units,build_units,unclaimed_units,shipped,on_hand_cost=0.001,shipped_cost=0.003
                    FROM brickvault.opening_current_stock WHERE shipped>0""") == "1|0|1|0|3|t|t")

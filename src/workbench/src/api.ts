@@ -63,7 +63,7 @@ export type PositionTimelinePage = Schema['StockPositionTimeline']
 export type TimelineEvent = Schema['StockPositionTimelineEvent']
 export type ReceiptLot = Schema['StockReceiptLot']
 export type StockPosition = Schema['StockRegisterRow']
-export type StockQuery = NonNullable<operations['searchStockPositions']['parameters']['query']>
+export type StockQuery = Omit<NonNullable<operations['searchStockPositions']['parameters']['query']>, 'opening'>
 export type BinTransferSnapshot = Schema['BinTransferSnapshot']
 export type CountSnapshot = Schema['BinCountSnapshot']
 export type CountPosition = Schema['CountPosition']
@@ -276,18 +276,18 @@ function openingMills(value: string) {
   if (!/^(?:0|[1-9]\d{0,15})(?:\.\d{1,3}0*)?$/.test(value)) throw new ContractFailure()
   return scaledMinor(value)
 }
+const emptyId = '00000000-0000-0000-0000-000000000000'
+function checkPosition(positions: Set<string>, positionId: string) {
+  const key = positionId.toLowerCase()
+  if (!uuid.test(key) || key === emptyId || positions.has(key)) throw new ContractFailure()
+  positions.add(key)
+}
 function verifyBinStock(page: BinTransferSnapshot, id: string, supported: boolean) {
-  const emptyId = '00000000-0000-0000-0000-000000000000'
   if (page.location.id !== id || id === emptyId || page.openingInventory?.length === 0) throw new ContractFailure()
   const positions = new Set<string>()
-  function checkPosition(positionId: string) {
-    const key = positionId.toLowerCase()
-    if (!uuid.test(key) || key === emptyId || positions.has(key)) throw new ContractFailure()
-    positions.add(key)
-  }
   let physical = 0, backed = 0, unbacked = 0, available = 0
   for (const { layer, backing } of page.positions) {
-    checkPosition(layer.placementId)
+    checkPosition(positions, layer.placementId)
     verifyPositionContents(layer, supported)
     if (layer.currentCatalog.id !== layer.catalogId || layer.quantity !== layer.backedQuantity + layer.unbackedQuantity ||
         layer.freeToBackQuantity + (layer.quarantinedQuantity ?? 0) > layer.unbackedQuantity ||
@@ -298,15 +298,22 @@ function verifyBinStock(page: BinTransferSnapshot, id: string, supported: boolea
     unbacked += layer.unbackedQuantity
     available += layer.freeToBackQuantity
   }
-  // One admitted snapshot has a single declared rate. Only units still in
-  // this bin add to occupancy. No opening units contribute to offer backing.
-  const opening = page.openingInventory ?? []
+  physical += verifyOpeningRows(page.openingInventory ?? [], positions, id, page.location.code)
+  if (physical !== page.physicalOnHand || backed !== page.backedQuantity ||
+      unbacked !== page.unbackedQuantity || available !== page.freeToBackQuantity) throw new ContractFailure()
+}
+function verifyOpeningRows(opening: Schema['FinancialOpeningPosition'][], positions: Set<string>,
+                           locationId?: string, binCode?: string) {
+  // One admitted snapshot has a single declared rate. Picked and packed
+  // pieces remain reserved but do not count toward bin occupancy.
+  let physical = 0
   const rate = opening.length ? openingMills(opening[0].unitCost) : 0n
   for (const row of opening) {
-    checkPosition(row.positionId)
+    checkPosition(positions, row.positionId)
     const { originalQuantity, openQuantity, binQuantity, shippedQuantity, buildQuantity, customerQuantity, unclaimedQuantity } = row
     if (!uuid.test(row.runId) || row.runId === emptyId || row.runId !== opening[0].runId ||
-        row.locationId !== id || row.binCode !== page.location.code || !row.itemNumber.trim() ||
+        !uuid.test(row.locationId) || row.locationId === emptyId || !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,47}$/.test(row.binCode) ||
+        (locationId && row.locationId !== locationId) || (binCode && row.binCode !== binCode) || !row.itemNumber.trim() ||
         !/^[1-9]\d{0,18}$/.test(row.inventoryId) || BigInt(row.inventoryId) > 9223372036854775807n ||
         [row.colorId, originalQuantity, openQuantity, binQuantity, shippedQuantity, buildQuantity, customerQuantity, unclaimedQuantity]
           .some(n => !Number.isInteger(n) || n < 0 || n > 2147483647) ||
@@ -319,8 +326,55 @@ function verifyBinStock(page: BinTransferSnapshot, id: string, supported: boolea
         openingMills(row.shippedItemCost) !== rate * BigInt(shippedQuantity)) throw new ContractFailure()
     physical += binQuantity
   }
-  if (physical !== page.physicalOnHand || backed !== page.backedQuantity ||
-      unbacked !== page.unbackedQuantity || available !== page.freeToBackQuantity) throw new ContractFailure()
+  return physical
+}
+function verifyRegister(page: StockPage, query: StockQuery) {
+  const opening = page.opening?.rows ?? []
+  if (page.opening && query.itemType && query.itemType !== 'part') throw new ContractFailure()
+  const positions = new Set<string>()
+  const bins = new Map<string, string>()
+  let receiptUnits = 0
+  for (const { layer, location } of page.rows) {
+    checkPosition(positions, layer.placementId)
+    if ((query.locationId && query.locationId !== location.id) ||
+        (query.itemType && query.itemType !== layer.currentCatalog.itemType) ||
+        (bins.has(location.id) && bins.get(location.id) !== location.code)) throw new ContractFailure()
+    bins.set(location.id, location.code)
+    receiptUnits += layer.quantity
+  }
+  const openingUnits = verifyOpeningRows(opening, positions, query.locationId)
+  const term = query.q?.trim().toLowerCase()
+  for (const row of opening) {
+    const id = row.positionId
+    const exact = term === id || term === id.replaceAll('-', '') || term === '{' + id + '}' || term === '(' + id + ')'
+    if ((bins.has(row.locationId) && bins.get(row.locationId) !== row.binCode) ||
+        (!row.binQuantity && !exact && query.positionId !== id)) throw new ContractFailure()
+    bins.set(row.locationId, row.binCode)
+  }
+  // The two arrays are subsequences of one page, with one cursor and limit.
+  let last = ''
+  for (const ids of [page.rows.map(row => row.layer.placementId), opening.map(row => row.positionId)]) {
+    let prior = query.after ?? ''
+    for (const id of ids) {
+      if (id !== id.toLowerCase() || id <= prior) throw new ContractFailure()
+      prior = id
+      if (id > last) last = id
+    }
+  }
+  const limit = query.limit ?? 25
+  if (positions.size > limit || (page.nextAfter !== null && (page.nextAfter !== last || positions.size !== limit)))
+    throw new ContractFailure()
+  if (!page.complete) return
+  const allShown = !query.after && !page.nextAfter
+  function checkTotals(total: number, units: number, shown: number, inBins: number) {
+    if (!Number.isSafeInteger(total) || !Number.isSafeInteger(units) || total < shown || units < inBins ||
+        (total === shown && units !== inBins) || (allShown && total !== shown)) throw new ContractFailure()
+  }
+  const count = page.opening?.matchingPositions ?? 0, units = page.opening?.matchingUnits ?? 0
+  checkTotals(count, units, opening.length, openingUnits)
+  checkTotals(page.matchingPositions - count, page.matchingUnits - units, page.rows.length, receiptUnits)
+  if (!Number.isSafeInteger(page.matchingPositions) || !Number.isSafeInteger(page.matchingUnits) ||
+      (page.nextAfter && page.matchingPositions <= positions.size)) throw new ContractFailure()
 }
 function recountCursor(after: string) {
   const params = new URLSearchParams({limit: '25'})
@@ -736,14 +790,18 @@ export const api = {
       throw new ContractFailure()
     return workspace
   },
-  async positions(query: StockQuery) {
+  async positions(query: StockQuery, workspaceId?: string) {
     const params = new URLSearchParams({ quarantine: 'true' })
     for (const [key, value] of Object.entries(query))
       if (value !== undefined && value !== '') params.set(key, String(value))
-    const response = await request('inventory/positions?' + params)
+    if (workspaceId !== undefined) params.set('opening', 'true')
+    const response = await request('inventory/positions?' + params,
+      workspaceId !== undefined ? { headers: { 'X-Workspace-Id': workspaceId } } : {})
     const page = await validatedBody(response, valid.StockRegisterPage)
     const supported = capability(response, 'X-BrickVault-Set-Contents')
     for (const {layer} of page.rows) verifyPositionContents(layer, supported)
+    if (workspaceId !== undefined) verifyRegister(page, query)
+    else if (page.opening) throw new ContractFailure()
     return page
   },
   positionMovements(id: string, after: string) {
