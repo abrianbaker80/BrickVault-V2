@@ -1,5 +1,6 @@
 """Exercise opening admissions against the actual Workbench API in an empty lab."""
 
+import argparse
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
 from pathlib import Path
@@ -66,7 +67,32 @@ def settle_setup(owner):
     require(state["blockedJobs"] == 0 and state["completedJobs"] > 0)
 
 
-def verify(lab):
+def check_bin(owner, location, positions, quantity, receipt=None):
+    opening = [p for p in positions if p["locationId"] == location]
+    require(opening and sum(p["binQuantity"] for p in opening) + (2 if receipt else 0) == quantity)
+    for suffix, name in (("", "layers"), ("/movements", "positions")):
+        path = f"receiving/bins/{location}{suffix}"
+        require(owner.call(path, expected=409)["code"] == "opening_stock_in_scope")
+        require(owner.call(path + "?opening=false", expected=409)["code"] == "opening_stock_in_scope")
+        path += "?opening=true&quarantine=true"
+        require(owner.call(path, headers={"X-Workspace-Id": unique_id()}, expected=409)["code"] == "workspace_mismatch")
+        result = owner.call(path)
+        require(result["complete"] and result["location"]["id"] == location)
+        require(result["physicalOnHand"] == quantity and result["openingInventory"] == opening)
+        require(result["backedQuantity"] == 0 and result["unbackedQuantity"] == (2 if receipt else 0))
+        require(result["freeToBackQuantity"] == (2 if receipt else 0))
+        if receipt:
+            row, = result[name]
+            layer = row["layer"] if suffix else row
+            require(layer["quantity"] == 2 and layer["placementId"] == receipt["placementId"])
+            require(layer["receiptItemCostMinor"] is None)
+        else:
+            require(not result[name])
+        if suffix:
+            require(not result["movements"])
+
+
+def verify(lab, *, workbench=False):
     def sql(query):
         return lab.sql(query, lab.database, "bv_migrator")
 
@@ -144,6 +170,10 @@ def verify(lab):
     require([sum(p[key] for p in rows) for key in
              ("buildQuantity", "customerQuantity", "unclaimedQuantity", "shippedQuantity")] == [1, 1, 3, 0])
     require(sum(Decimal(p["remainingItemCost"]) for p in rows) == Decimal("0.005"))
+    check_bin(owner, a, rows, 4)
+    check_bin(owner, b, rows, 1)
+    require("openingInventory" not in owner.call(f"receiving/bins/{spare}/movements?opening=true"))
+    Browser(lab).call(f"receiving/bins/{a}/movements?opening=true", expected=401)
     request = dict(previewId=unique_id(), scope="matching", positionIds=[], q=None, itemType=None, locationId=a)
     require(owner.call("inventory/recounts/previews", "POST", request, expected=409)["code"] == "opening_stock_in_scope")
     require(owner.call(f"receiving/bins/{spare}")["complete"])
@@ -156,6 +186,15 @@ def verify(lab):
     receipt, = report["inventory"]
     require((receipt["purchaseId"], receipt["openQuantity"]) == (saved["purchaseId"], 2))
     require(report["openingInventory"] == rows)
+    check_bin(owner, a, rows, 6, saved)
+    if workbench:
+        from verify import run_workbench_tests
+        settle_setup(owner)
+        before = capture(lab)
+        run_workbench_tests(lab, "opening-bins")
+        require(assess(before, capture(lab))["reasons"] == ["baseline_not_clear", "current_not_clear"])
+        check_bin(owner, a, rows, 6, saved)
+        return
     exported = download(owner, "positions")
     require(len(exported) == 4 and all(r["catalog_details_available"] == "true" for r in exported))
     native, = [r for r in exported if r["origin"] == "receipt"]
@@ -187,6 +226,7 @@ def verify(lab):
     require(sql("SELECT origin,sum(quantity) FROM brickvault.physical_stock_positions GROUP BY origin ORDER BY origin")
             == "opening|5\nreceipt|2")
 
+    check_bin(owner, a, rows, 6, saved)
     require([{k: v for k, v in r.items() if k != "snapshot_utc"} for r in download(owner, "positions")] ==
             [{k: v for k, v in r.items() if k != "snapshot_utc"} for r in exported])
     owner.call("catalog", "POST", dict(commandId=unique_id(), id=part, expectedRevision=1, itemType="part",
@@ -214,6 +254,8 @@ def verify(lab):
            FROM brickvault.complete_inventory""")
     require(owner.call(report_path, expected=409)["code"] == "opening_valuation_incomplete")
     require(owner.call(csv_path, expected=409)["code"] == "opening_valuation_incomplete")
+    for path in (f"receiving/bins/{a}", f"receiving/bins/{a}/movements"):
+        require(owner.call(path + "?opening=true", expected=409)["code"] == "opening_valuation_incomplete")
 
 
 def race(lab):
@@ -254,9 +296,17 @@ def race(lab):
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--workbench", action="store_true")
+    args = parser.parse_args()
     with TemporaryDirectory(prefix="bv-m8-stock-") as root:
         with isolated_instance(Path(root), "admission", local_port(probe_listener)) as instance:
-            verify(instance)
-        with isolated_instance(Path(root), "concurrent", local_port(probe_listener)) as peer:
-            race(peer)
-    print("Reviewed opening stock, protected custody, mixed capacity and archive confirmed.")
+            verify(instance, workbench=args.workbench)
+        if not args.workbench:
+            with isolated_instance(Path(root), "concurrent", local_port(probe_listener)) as peer:
+                race(peer)
+    if args.workbench:
+        print("Mixed receipt and opening bin inspection verified in Workbench.")
+    else:
+        print("Mixed bin positions matched opening valuation and independent receipt quantities.")
+        print("Reviewed opening stock, protected custody, mixed capacity and archive confirmed.")

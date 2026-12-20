@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace BrickVault.Api;
 
 internal sealed record FinancialFact(
@@ -35,8 +37,11 @@ internal sealed record FinancialInventoryPosition(
 internal sealed record FinancialOpeningPosition(
     Guid RunId, Guid PositionId, Guid LocationId, string BinCode, string InventoryId, string ItemNumber,
     int ColorId, string Condition, string Currency, int OriginalQuantity, int OpenQuantity, int ShippedQuantity,
-    int BuildQuantity, int CustomerQuantity, int UnclaimedQuantity, decimal UnitCost, decimal OriginalItemCost,
-    decimal RemainingItemCost, decimal ShippedItemCost, int BinQuantity)
+    int BuildQuantity, int CustomerQuantity, int UnclaimedQuantity,
+    [property: JsonNumberHandling(JsonNumberHandling.WriteAsString)] decimal UnitCost,
+    [property: JsonNumberHandling(JsonNumberHandling.WriteAsString)] decimal OriginalItemCost,
+    [property: JsonNumberHandling(JsonNumberHandling.WriteAsString)] decimal RemainingItemCost,
+    [property: JsonNumberHandling(JsonNumberHandling.WriteAsString)] decimal ShippedItemCost, int BinQuantity)
 {
     internal long ReservedInBin => (long)BinQuantity - BuildQuantity - UnclaimedQuantity;
 }

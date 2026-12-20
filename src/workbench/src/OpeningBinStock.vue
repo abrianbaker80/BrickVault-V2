@@ -1,0 +1,49 @@
+<script setup lang="ts">
+import { computed } from 'vue'
+import type { components } from './schema'
+import { displayFinancialAmount } from './financialAmounts'
+
+type Position = components['schemas']['FinancialOpeningPosition']
+const props = defineProps<{ positions: Position[]; physical: number }>()
+const units = computed(() => props.positions.reduce((total, row) => total + row.binQuantity, 0))
+</script>
+
+<template>
+  <section class="opening-bin" aria-label="Opening stock">
+    <dl class="details">
+      <dt>Total in bin</dt><dd>{{ physical }}</dd>
+      <dt>Opening units</dt><dd>{{ units }}</dd>
+      <dt>Receipt units</dt><dd>{{ physical - units }}</dd>
+    </dl>
+    <header><h4>Opening stock</h4><span class="tag">Read only</span></header>
+    <p class="note">Opening pieces cannot back new offers here. Pieces in totes or parcels stay reserved outside the bin.</p>
+    <ul class="receipt-lines" aria-label="Opening positions in this bin">
+      <li v-for="row in positions" :key="row.positionId">
+        <div class="receipt-line-head">
+          <strong>{{ row.itemNumber }}</strong>
+          <span>{{ row.binQuantity }} in bin</span>
+        </div>
+        <p>Listing {{ row.inventoryId }} · {{ row.condition === 'N' ? 'New' : 'Used' }} · Color {{ row.colorId }}</p>
+        <p>{{ row.buildQuantity }} on build hold · {{ row.binQuantity - row.buildQuantity - row.unclaimedQuantity }} reserved in bin · {{ row.unclaimedQuantity }} unclaimed</p>
+        <small>{{ row.openQuantity - row.binQuantity }} in totes or parcels · {{ row.shippedQuantity }} shipped</small>
+        <small>Declared unit cost {{ displayFinancialAmount(row.unitCost, row.currency) }}</small>
+        <details>
+          <summary>Opening position details</summary>
+          <small>Position {{ row.positionId }}</small>
+          <small>Run {{ row.runId }}</small>
+          <small>Original quantity {{ row.originalQuantity }} · Declared cost {{ displayFinancialAmount(row.originalItemCost, row.currency) }}</small>
+        </details>
+      </li>
+    </ul>
+  </section>
+</template>
+
+<style scoped>
+header, .receipt-line-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; justify-content: space-between }
+header { padding: 0 16px }
+h4 { margin: 0; font-size: 14px }
+.note { margin: 8px 16px 12px; color: var(--muted); font-size: 13px }
+li p, li small { margin-top: 4px }
+details { margin-top: 8px }
+summary { cursor: pointer }
+</style>

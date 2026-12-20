@@ -2,6 +2,8 @@
 
 ## M8 migration rehearsals
 
+- Workbench [bin inspection](docs/verification/m8-offline-migration.md#inspect-mixed-bins) shows new receipts alongside admitted opening stock. It separates pieces in the bin from pieces in totes, parcels and handed-off shipments. Opening reservations and build holds remain protected.
+
 - The [offline review sheet](docs/verification/m8-operator-rehearsal.md#review-individual-discrepancies) separates bin and lot differences, exceptions, affected order lines and archive changes. Each case links to its evidence and stays pending for review.
 
 - The [migration report](docs/verification/m8-offline-migration.md#verify-archived-records-by-original-key) now flags changes that leave table counts and projected fields unchanged. Reviewers can trace a record across two restricted captures by its original key without exporting its contents.

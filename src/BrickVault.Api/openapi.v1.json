@@ -1789,6 +1789,16 @@
       "get": {
         "operationId": "getBinStock",
         "responses": {
+          "409": {
+            "description": "An opening position requires opening=true, the workspace does not match or the bin could not be reconciled.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "200": {
             "description": "Success",
             "content": {
@@ -1842,6 +1852,12 @@
         "description": "Read all placements in one registered location, across purchases. Current reference fields may differ from the catalog revision recorded at putaway.",
         "parameters": [
           {
+            "$ref": "#/components/parameters/BinOpening"
+          },
+          {
+            "$ref": "#/components/parameters/BinWorkspace"
+          },
+          {
             "name": "locationId",
             "in": "path",
             "required": true,
@@ -1868,6 +1884,16 @@
       "get": {
         "operationId": "getBinTransfers",
         "responses": {
+          "409": {
+            "description": "An opening position requires opening=true, the workspace does not match or the bin could not be reconciled.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "200": {
             "description": "Success",
             "content": {
@@ -1918,8 +1944,14 @@
             }
           }
         },
-        "description": "Read current physical positions and the historical incoming and outgoing transfer events for one registered bin.",
+        "description": "Read current stock in one registered bin. Transfer positions and their movement history cover only receipt stock.",
         "parameters": [
+          {
+            "$ref": "#/components/parameters/BinOpening"
+          },
+          {
+            "$ref": "#/components/parameters/BinWorkspace"
+          },
           {
             "name": "locationId",
             "in": "path",
@@ -14993,6 +15025,14 @@
       "BinStockSnapshot": {
         "type": "object",
         "properties": {
+          "openingInventory": {
+            "description": "Read-only admitted positions, including emptied positions. Only binQuantity contributes to physicalOnHand. All backing quantities apply to receipt positions alone.",
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/components/schemas/FinancialOpeningPosition"
+            }
+          },
           "scope": {
             "type": "string",
             "const": "bin-stock"
@@ -15369,6 +15409,14 @@
       "BinTransferSnapshot": {
         "type": "object",
         "properties": {
+          "openingInventory": {
+            "description": "Read-only admitted positions, including emptied positions. Only binQuantity contributes to physicalOnHand. All backing quantities apply to receipt positions alone.",
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/components/schemas/FinancialOpeningPosition"
+            }
+          },
           "scope": {
             "type": "string",
             "const": "bin-transfers"
@@ -28805,6 +28853,19 @@
       }
     },
     "parameters": {
+      "BinOpening": {
+        "name": "opening",
+        "in": "query",
+        "schema": { "type": "boolean", "default": false },
+        "description": "Include openingInventory when this bin has admitted opening stock, even when all pieces have left the bin. A receipt-only request for such a bin returns opening_stock_in_scope."
+      },
+      "BinWorkspace": {
+        "name": "X-Workspace-Id",
+        "in": "header",
+        "required": false,
+        "schema": { "type": "string", "format": "uuid" },
+        "description": "Required when opening=true. Supply the workspace UUID from the signed-in session."
+      },
       "ReceiptPrecision": {"name":"X-BrickVault-Receipt-Precision","in":"header","required":false,"schema":{"type":"string","enum":["1"]},"description":"Send with X-BrickVault-Price-Scale: 1 to request original receipt integers and their precision evidence."},
       "BinLockErrors": {
         "in": "header",

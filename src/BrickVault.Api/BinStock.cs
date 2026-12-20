@@ -6,18 +6,23 @@ namespace BrickVault.Api;
 
 internal sealed class BinStock(NpgsqlDataSource db)
 {
-    public async Task<BinStockSnapshot> Snapshot(Guid locationId, CancellationToken token, bool quarantine = false)
+    private const long MaxExactCount = 9_007_199_254_740_991;
+
+    public async Task<BinStockSnapshot> Snapshot(Guid locationId, CancellationToken token, bool quarantine = false,
+        bool opening = false)
     {
-        var bin = await Read(locationId, includeMovements: false, token, quarantine);
+        var bin = await Read(locationId, includeMovements: false, token, quarantine, opening);
         return new BinStockSnapshot("bin-stock", bin.AsOf, bin.Complete, bin.Location,
             bin.PhysicalOnHand, bin.BackedQuantity, bin.UnbackedQuantity, bin.FreeToBackQuantity,
-            bin.Positions.Select(p => p.Layer).ToList());
+            bin.Positions.Select(p => p.Layer).ToList(), bin.OpeningInventory);
     }
 
-    public Task<BinTransferSnapshot> Movements(Guid locationId, CancellationToken token, bool quarantine = false) =>
-        Read(locationId, includeMovements: true, token, quarantine);
+    public Task<BinTransferSnapshot> Movements(Guid locationId, CancellationToken token, bool quarantine = false,
+        bool opening = false) =>
+        Read(locationId, includeMovements: true, token, quarantine, opening);
 
-    private async Task<BinTransferSnapshot> Read(Guid locationId, bool includeMovements, CancellationToken token, bool quarantine)
+    private async Task<BinTransferSnapshot> Read(Guid locationId, bool includeMovements, CancellationToken token,
+        bool quarantine, bool opening)
     {
         await using var connection = await db.OpenConnectionAsync(token);
         await using var tx = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
@@ -25,7 +30,7 @@ internal sealed class BinStock(NpgsqlDataSource db)
             await readOnly.ExecuteNonQueryAsync(token);
         await Migration.CheckWithin(connection, tx, token);
 
-        await StockRegister.RequireReceiptScope(connection, tx, token, locationId);
+        if (!opening) await StockRegister.RequireReceiptScope(connection, tx, token, locationId);
         await using var clock = Query(connection, tx, "SELECT transaction_timestamp()");
         var asOf = (DateTime)(await clock.ExecuteScalarAsync(token))!;
         var locations = await Rows(connection, tx, """
@@ -61,10 +66,52 @@ internal sealed class BinStock(NpgsqlDataSource db)
             movements = await History(connection, tx, locationId, token);
         }
 
-        return new BinTransferSnapshot("bin-transfers", asOf, true, location,
-            layers.Sum(r => (long)r.Layer.Quantity), layers.Sum(r => (long)r.Layer.BackedQuantity),
-            layers.Sum(r => (long)r.Layer.UnbackedQuantity), layers.Sum(r => (long)r.Layer.FreeToBackQuantity),
-            layers, movements);
+        var inventory = opening ? await ReadOpening(connection, tx, location, token) : null;
+        // Picked and packed units remain on hand, but no longer occupy this bin.
+        // Only receipt positions contribute to backing and transfer choices.
+        var physical = layers.Sum(r => (long)r.Layer.Quantity) + (inventory?.Sum(p => (long)p.BinQuantity) ?? 0);
+        if (opening)
+        {
+            var occupied = layers.Count + (inventory?.LongCount(p => p.BinQuantity > 0) ?? 0);
+            await using var registry = Query(connection, tx, """
+                SELECT physical_quantity=$2 AND position_count=$3 FROM brickvault.location_physical_stock($1)
+                """, locationId, physical, occupied);
+            if (physical is < 0 or > MaxExactCount || await registry.ExecuteScalarAsync(token) is not true ||
+                layers.Any(row => row.Layer.BackedQuantity < 0 || row.Layer.UnbackedQuantity < 0 ||
+                    row.Layer.FreeToBackQuantity < 0 || row.Layer.FreeToBackQuantity > row.Layer.UnbackedQuantity))
+                throw OpeningValuation.Incomplete();
+        }
+        return new BinTransferSnapshot("bin-transfers", asOf, true, location, physical,
+            layers.Sum(r => (long)r.Layer.BackedQuantity), layers.Sum(r => (long)r.Layer.UnbackedQuantity),
+            layers.Sum(r => (long)r.Layer.FreeToBackQuantity), layers, movements, inventory);
+    }
+
+    private static async Task<List<FinancialOpeningPosition>?> ReadOpening(NpgsqlConnection connection,
+        NpgsqlTransaction tx, LocationRow location, CancellationToken token)
+    {
+        // Admission survives a full pick or shipment. Check membership against
+        // that frozen roster independently of the current physical occupancy.
+        var admitted = await Rows(connection, tx, """
+            SELECT run_id,position_id,catalog_id,catalog_revision,quantity,listing,item_number,color_id,condition_code
+            FROM brickvault.opening_stock_scopes WHERE location_id=$1
+            """, r => (r.GetGuid(0), r.GetGuid(1), r.GetGuid(2), r.GetInt32(3), r.GetInt32(4),
+                r.GetString(5), r.GetString(6), r.GetInt32(7), r.GetString(8)), token, location.Id);
+        if (admitted.Count == 0) return null;
+
+        var pending = admitted.ToHashSet();
+        if (pending.Count != admitted.Count) throw OpeningValuation.Incomplete();
+        var positions = new List<FinancialOpeningPosition>(admitted.Count);
+        await foreach (var row in OpeningValuation.Read(connection, tx, token, location.Id))
+        {
+            var p = row.Position;
+            if (p.LocationId != location.Id || p.BinCode != location.Code ||
+                !pending.Remove((p.RunId, p.PositionId, row.CatalogId, row.CatalogRevision, p.OriginalQuantity,
+                    p.InventoryId, p.ItemNumber, p.ColorId, p.Condition)))
+                throw OpeningValuation.Incomplete();
+            positions.Add(p);
+        }
+        if (pending.Count != 0) throw OpeningValuation.Incomplete();
+        return positions;
     }
 
     private static TransferBackingChoice ReadChoice(NpgsqlDataReader r) =>

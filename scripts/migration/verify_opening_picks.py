@@ -124,7 +124,12 @@ def check_position_export(owner, pick, expected):
     require(len(positions) == len(by_bin) == len(expected) and by_bin.keys() == expected.keys())
     require(by_bin[pick["binCode"]]["positionId"] == pick["positionId"])
     for code, (units, _, _) in expected.items():
-        require(by_bin[code]["binQuantity"] == units and by_bin[code]["runId"] == pick["runId"])
+        position = by_bin[code]
+        require(position["binQuantity"] == units and position["runId"] == pick["runId"])
+        result = owner.call("receiving/bins/" + position["locationId"] + "/movements?opening=true")
+        require(result["complete"] and result["physicalOnHand"] == units and not result["positions"])
+        require(result["openingInventory"] == [position] and result["freeToBackQuantity"] == 0)
+        require(units - position["unclaimedQuantity"] - position["buildQuantity"] == expected[code][1])
 
     # Empty positions still have valuation history but never produce a bin CSV detail.
     rows = download(owner, "positions")

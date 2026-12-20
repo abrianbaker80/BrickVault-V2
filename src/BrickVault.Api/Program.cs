@@ -520,8 +520,11 @@ try
             quarantines.Evidence(positionId, receiptId, commandId, ct, recoveries == true, partOuts == true));
     api.MapPost("/inventory/quarantines", (HttpContext c, CancellationToken ct) => Save<StockQuarantineCommand>(c, quarantines.Save, ct));
     api.MapPost("/inventory/quarantine-releases", (HttpContext c, CancellationToken ct) => Save<StockQuarantineReleaseCommand>(c, quarantines.Save, ct));
-    api.MapGet("/receiving/bins/{locationId:guid}", (Guid locationId, bool? quarantine, CancellationToken ct) =>
-        bins.Snapshot(locationId, ct, quarantine == true)).WithSetDetails();
+    api.MapGet("/receiving/bins/{locationId:guid}", (Guid locationId, bool? quarantine, bool? opening, HttpContext c, CancellationToken ct) =>
+    {
+        if (opening == true) ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
+        return bins.Snapshot(locationId, ct, quarantine == true, opening == true);
+    }).WithSetDetails();
     api.MapGet("/inventory/positions/{positionId:guid}/draft-backing", (HttpContext c, Guid positionId, string? after, int? limit, bool? quarantine, CancellationToken ct) =>
         draftBacking.Snapshot(positionId, after, limit ?? 25, ct, quarantine == true, PooledOffers.Supported(c.Request))).WithSetDetails().WithPoolProof().WithOfferPrices().WithBuyerStock();
     api.MapGet("/inventory/positions/{positionId:guid}/draft-backing/{offerId:guid}/history",
@@ -534,7 +537,11 @@ try
     api.MapPost("/inventory/draft-backing-withdrawals", (HttpContext c, CancellationToken ct) =>
         Save<DraftBackingWithdrawalCommand>(c, draftBacking.Save, ct));
     api.MapGet("/receiving/bins/{locationId:guid}/movements",
-        (Guid locationId, bool? quarantine, CancellationToken ct) => bins.Movements(locationId, ct, quarantine == true)).WithSetDetails().WithOfferPrices();
+        (Guid locationId, bool? quarantine, bool? opening, HttpContext c, CancellationToken ct) =>
+        {
+            if (opening == true) ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
+            return bins.Movements(locationId, ct, quarantine == true, opening == true);
+        }).WithSetDetails().WithOfferPrices();
     api.MapPost("/receiving/transfers", (HttpContext c, CancellationToken ct) =>
         Save<TransferCommand>(c, transfers.Save, ct, TransferCommand.MaxRequestBodyBytes));
     api.MapPost("/receiving/purchases", (HttpContext c, CancellationToken ct) => Save<PurchaseCommand>(c,

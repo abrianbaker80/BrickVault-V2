@@ -270,6 +270,58 @@ function verifyPositionContents(layer: StockPosition['layer'], supported: boolea
   if ((layer.setContents && (!supported || (sameIdentity && !set))) ||
       (set && !layer.setContents && layer.freeToBackQuantity > 0)) throw new ContractFailure()
 }
+function openingMills(value: string) {
+  // Opening costs are declared in USD to the thousandth. Allow insignificant
+  // trailing zeroes without rounding a finer amount into the declaration.
+  if (!/^(?:0|[1-9]\d{0,15})(?:\.\d{1,3}0*)?$/.test(value)) throw new ContractFailure()
+  return scaledMinor(value)
+}
+function verifyBinStock(page: BinTransferSnapshot, id: string, supported: boolean) {
+  const emptyId = '00000000-0000-0000-0000-000000000000'
+  if (page.location.id !== id || id === emptyId || page.openingInventory?.length === 0) throw new ContractFailure()
+  const positions = new Set<string>()
+  function checkPosition(positionId: string) {
+    const key = positionId.toLowerCase()
+    if (!uuid.test(key) || key === emptyId || positions.has(key)) throw new ContractFailure()
+    positions.add(key)
+  }
+  let physical = 0, backed = 0, unbacked = 0, available = 0
+  for (const { layer, backing } of page.positions) {
+    checkPosition(layer.placementId)
+    verifyPositionContents(layer, supported)
+    if (layer.currentCatalog.id !== layer.catalogId || layer.quantity !== layer.backedQuantity + layer.unbackedQuantity ||
+        layer.freeToBackQuantity + (layer.quarantinedQuantity ?? 0) > layer.unbackedQuantity ||
+        backing.reduce((sum, offer) => sum + offer.quantity, 0) !== layer.backedQuantity ||
+        new Set(backing.map(offer => offer.offerId)).size !== backing.length) throw new ContractFailure()
+    physical += layer.quantity
+    backed += layer.backedQuantity
+    unbacked += layer.unbackedQuantity
+    available += layer.freeToBackQuantity
+  }
+  // One admitted snapshot has a single declared rate. Only units still in
+  // this bin add to occupancy. No opening units contribute to offer backing.
+  const opening = page.openingInventory ?? []
+  const rate = opening.length ? openingMills(opening[0].unitCost) : 0n
+  for (const row of opening) {
+    checkPosition(row.positionId)
+    const { originalQuantity, openQuantity, binQuantity, shippedQuantity, buildQuantity, customerQuantity, unclaimedQuantity } = row
+    if (!uuid.test(row.runId) || row.runId === emptyId || row.runId !== opening[0].runId ||
+        row.locationId !== id || row.binCode !== page.location.code || !row.itemNumber.trim() ||
+        !/^[1-9]\d{0,18}$/.test(row.inventoryId) || BigInt(row.inventoryId) > 9223372036854775807n ||
+        [row.colorId, originalQuantity, openQuantity, binQuantity, shippedQuantity, buildQuantity, customerQuantity, unclaimedQuantity]
+          .some(n => !Number.isInteger(n) || n < 0 || n > 2147483647) ||
+        originalQuantity < 1 || originalQuantity !== openQuantity + shippedQuantity ||
+        openQuantity !== buildQuantity + customerQuantity + unclaimedQuantity ||
+        binQuantity > openQuantity || binQuantity < buildQuantity + unclaimedQuantity ||
+        row.currency !== 'USD' || rate < 1n || rate >= 1000000000n || openingMills(row.unitCost) !== rate ||
+        openingMills(row.originalItemCost) !== rate * BigInt(originalQuantity) ||
+        openingMills(row.remainingItemCost) !== rate * BigInt(openQuantity) ||
+        openingMills(row.shippedItemCost) !== rate * BigInt(shippedQuantity)) throw new ContractFailure()
+    physical += binQuantity
+  }
+  if (physical !== page.physicalOnHand || backed !== page.backedQuantity ||
+      unbacked !== page.unbackedQuantity || available !== page.freeToBackQuantity) throw new ContractFailure()
+}
 function recountCursor(after: string) {
   const params = new URLSearchParams({limit: '25'})
   if (after) params.set('after', after)
@@ -1022,13 +1074,11 @@ export const api = {
         ((query.observationId || query.commandId) && result.complete && result.observations.length !== 1)) throw new ContractFailure()
     return result
   },
-  async binTransfers(id: string) {
-    const response = await request('receiving/bins/' + encodeURIComponent(id) + '/movements?quarantine=true')
+  async binTransfers(id: string, workspaceId: string) {
+    const response = await request('receiving/bins/' + encodeURIComponent(id) + '/movements?quarantine=true&opening=true',
+      { headers: { 'X-Workspace-Id': workspaceId } })
     const page = await validatedBody(response, valid.BinTransferSnapshot)
-    const supported = capability(response,'X-BrickVault-Set-Contents')
-    for (const {layer} of page.positions) verifyPositionContents(layer,supported)
-    if (page.complete && page.positions.reduce((sum, row) => sum + row.layer.freeToBackQuantity, 0) !== page.freeToBackQuantity)
-      throw new ContractFailure()
+    verifyBinStock(page, id, capability(response, 'X-BrickVault-Set-Contents'))
     return page
   },
   async receiving() {

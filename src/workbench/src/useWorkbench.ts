@@ -355,7 +355,7 @@ export function useWorkbench(page: Ref<string>) {
           committed = await api.confirmPooledOffer(command, originalSession.csrfToken)
         } else {
           const snapshot = command.kind === 'transfer'
-            ? await api.binTransfers(command.body.sourceLocationId) : await api.workspace(true)
+            ? await api.binTransfers(command.body.sourceLocationId, command.workspaceId) : await api.workspace(true)
           if (!snapshot.complete) throw new Error('Incomplete command history')
           const history = 'movements' in snapshot ? snapshot.movements : snapshot.audit
           committed = history.find(row => row.commandId === command.body.commandId)

@@ -140,6 +140,11 @@ def verify(lab):
     require(not done["shippingEligible"] and not done["pickLines"] and selected(done, a) == sealed)
     require(selected(done, b)["handoffId"] == final["entityId"] and selected(done, b)["itemCostUsd"] == "0.001")
     require(detail(owner, bin_id)["bin"]["physicalQuantity"] == 1)
+    mixed = owner.call(f"receiving/bins/{bin_id}/movements?opening=true")
+    opening_position, = mixed["openingInventory"]
+    require(mixed["physicalOnHand"] == opening_position["binQuantity"] == opening_position["buildQuantity"] == 1)
+    require(opening_position["customerQuantity"] == mixed["freeToBackQuantity"] == 0)
+    require(opening_position["shippedQuantity"] == 3 and opening_position["shippedItemCost"] == "0.003")
     require(sql("""SELECT on_hand,customer_units,build_units,unclaimed_units,shipped,on_hand_cost=0.001,shipped_cost=0.003
                    FROM brickvault.opening_current_stock WHERE shipped>0""") == "1|0|1|0|3|t|t")
     require(sql("""SELECT count(*),sum(quantity),sum(cost_minor)=0.3,NOT brickvault.pick_tote_conflict(502,'one',true)

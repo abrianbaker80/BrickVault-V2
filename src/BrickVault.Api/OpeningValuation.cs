@@ -1,25 +1,35 @@
 using System.Runtime.CompilerServices;
 using Npgsql;
+using NpgsqlTypes;
 using static BrickVault.Api.Database;
 
 namespace BrickVault.Api;
 
-// Stream the same reconciled positions to Profitability and the bin CSV. Only
-// the latter needs the revision-matched, export-permitted catalog fields.
+// Stream the same reconciled positions to Profitability, bin details and the
+// bin CSV. Only the CSV needs the revision-matched, export-permitted catalog fields.
 internal sealed record OpeningValuation(FinancialOpeningPosition Position, Guid CatalogId, int CatalogRevision,
     string? ExportCompleteness)
 {
     internal static async IAsyncEnumerable<OpeningValuation> Read(NpgsqlConnection connection, NpgsqlTransaction tx,
-        [EnumeratorCancellation] CancellationToken token)
+        [EnumeratorCancellation] CancellationToken token, Guid? locationId = null)
     {
-        await using var present = Query(connection, tx, "SELECT 1 FROM brickvault.opening_stock_scopes LIMIT 1");
-        if (await present.ExecuteScalarAsync(token) is null) yield break;
+        // Bin details already checked the local admission roster. Other readers
+        // can skip the valuation entirely if no opening was admitted.
+        if (locationId is null)
+        {
+            await using var present = Query(connection, tx, "SELECT 1 FROM brickvault.opening_stock_scopes LIMIT 1");
+            if (await present.ExecuteScalarAsync(token) is null) yield break;
+        }
         // Check the declaration, net tote and parcel contents, and committed
-        // handoffs. A fully emptied position has no physical bin row.
+        // handoffs. Scope each input before the full joins so a missing row on
+        // either side still fails. A fully emptied position has no physical row.
         await using var command = Query(connection, tx, """
-            WITH scope AS MATERIALIZED (SELECT * FROM brickvault.financial_opening_controls),
-            stock AS MATERIALIZED (SELECT * FROM brickvault.financial_opening_inventory),
-            bins AS MATERIALIZED (SELECT * FROM brickvault.physical_stock_positions WHERE origin='opening')
+            WITH scope AS MATERIALIZED (SELECT * FROM brickvault.financial_opening_controls
+                WHERE $1::uuid IS NULL OR location_id=$1),
+            stock AS MATERIALIZED (SELECT * FROM brickvault.financial_opening_inventory
+                WHERE $1::uuid IS NULL OR location_id=$1),
+            bins AS MATERIALIZED (SELECT * FROM brickvault.physical_stock_positions
+                WHERE origin='opening' AND ($1::uuid IS NULL OR location_id=$1))
             SELECT v.run_id,v.position_id,v.location_id,v.code,v.listing,v.item_number,v.color_id,v.condition_code,
                    v.currency,v.quantity,v.on_hand,v.shipped,v.build_units,v.customer_units,v.unclaimed_units,
                    v.unit_cost,v.recorded_cost,v.on_hand_cost,v.shipped_cost,coalesce(b.quantity,0),
@@ -38,7 +48,7 @@ internal sealed record OpeningValuation(FinancialOpeningPosition Position, Guid 
             LEFT JOIN brickvault.catalog c ON c.id=s.catalog_id AND c.revision=s.catalog_revision
                 AND c.license IN ('operator-owned','permitted')
             ORDER BY v.code,v.item_number,v.listing,v.position_id
-            """);
+            """, Nullable(NpgsqlDbType.Uuid, locationId));
         await using var r = await command.ExecuteReaderAsync(token);
         while (await r.ReadAsync(token))
         {
@@ -47,7 +57,8 @@ internal sealed record OpeningValuation(FinancialOpeningPosition Position, Guid 
                 r.GetString(4),r.GetString(5),r.GetInt32(6),r.GetString(7),r.GetString(8),r.GetInt32(9),
                 r.GetInt32(10),r.GetInt32(11),r.GetInt32(12),r.GetInt32(13),r.GetInt32(14),r.GetDecimal(15),
                 r.GetDecimal(16),r.GetDecimal(17),r.GetDecimal(18),r.GetInt32(19));
-            if (p.ShippedQuantity < 0 || p.BuildQuantity < 0 || p.UnclaimedQuantity < 0 ||
+            if (p.OriginalQuantity <= 0 || p.BinQuantity < 0 || p.ShippedQuantity < 0 || p.BuildQuantity < 0 ||
+                p.CustomerQuantity < 0 || p.UnclaimedQuantity < 0 || p.UnitCost < 0 ||
                 p.BinQuantity > p.OpenQuantity || p.ReservedInBin < 0 ||
                 p.OriginalQuantity != (long)p.OpenQuantity + p.ShippedQuantity ||
                 p.OpenQuantity != (long)p.BuildQuantity + p.CustomerQuantity + p.UnclaimedQuantity ||
@@ -59,7 +70,7 @@ internal sealed record OpeningValuation(FinancialOpeningPosition Position, Guid 
         }
     }
 
-    private static Fault Incomplete() => new(409, "opening_valuation_incomplete",
+    internal static Fault Incomplete() => new(409, "opening_valuation_incomplete",
         "Reconcile the admitted opening positions, custody and declared costs before reporting.");
 
     internal Task WriteBin(ReconciledCsv csv, CancellationToken token)

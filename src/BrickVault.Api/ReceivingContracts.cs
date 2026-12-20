@@ -213,7 +213,8 @@ internal sealed record LossReceivingWorkspace(string Scope, DateTime AsOf, bool 
 
 internal sealed record BinStockSnapshot(string Scope, DateTime AsOf, bool Complete, LocationRow Location,
     long PhysicalOnHand, long BackedQuantity, long UnbackedQuantity, long FreeToBackQuantity,
-    IReadOnlyList<BinStockLayer> Layers);
+    IReadOnlyList<BinStockLayer> Layers,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<FinancialOpeningPosition>? OpeningInventory = null);
 internal sealed record BinStockLayer(Guid PlacementId, Guid PurchaseId, string PurchaseReference, Guid DeliveryId,
     string DeliveryReference, Guid ReceiptCommandId, Guid ReceiptCorrelationId, int ReceiptQuantity,
     decimal? ReceiptItemCostMinor, string Currency, Guid CatalogId, int CatalogRevision, CatalogRow CurrentCatalog,

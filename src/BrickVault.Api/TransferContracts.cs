@@ -79,4 +79,5 @@ internal sealed record TransferMovement(Guid Id, Guid CommandId, Guid Correlatio
     IReadOnlyList<TransferBackingChoice> Backing, DateTime OccurredAt);
 internal sealed record BinTransferSnapshot(string Scope, DateTime AsOf, bool Complete, LocationRow Location,
     long PhysicalOnHand, long BackedQuantity, long UnbackedQuantity, long FreeToBackQuantity,
-    IReadOnlyList<TransferPosition> Positions, IReadOnlyList<TransferMovement> Movements);
+    IReadOnlyList<TransferPosition> Positions, IReadOnlyList<TransferMovement> Movements,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<FinancialOpeningPosition>? OpeningInventory = null);
