@@ -2,6 +2,8 @@
 
 ## M8 migration rehearsals
 
+- [Queue a mixed recount](docs/verification/m8-offline-migration.md#queue-a-mixed-recount) for selected positions or every match in Inventory. The receipt links each completed task to its first count. An emptied position stays closed even if pieces return.
+
 - The [migration review sheet](docs/verification/m8-operator-rehearsal.md#review-changes-between-captures) now flags operations, lots and listing assignments found in only one capture. Review these records even when the stock totals agree.
 
 - In Inventory, [count opening stock](docs/verification/m8-offline-migration.md#count-opening-stock) for one listing in one bin. A shortage pauses new picks from that position until an operator records an exact recount and closes the case. Existing reservations, build holds and item costs stay intact.

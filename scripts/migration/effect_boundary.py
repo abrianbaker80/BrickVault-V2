@@ -1,4 +1,4 @@
-"""Choose the conservative backout rehearsal branch for a disposable schema-54 lab.
+"""Choose the conservative backout rehearsal branch for a disposable schema-55 lab.
 
 The caller must quiesce the fixture and independently account for the simulator,
 physical custody and outstanding V1 work. Two snapshots cannot detect unrecorded
@@ -24,7 +24,7 @@ finally:
 
 
 # Qualify each schema explicitly before admitting its recovery ledger.
-SCHEMA = 54
+SCHEMA = 55
 TABLES = SCHEMA_FACTS[SCHEMA]
 TRANSIENT = ("sessions", "worker_health")
 
@@ -56,6 +56,8 @@ GATES = {
     "opening_pick_events": "opening_pick_events",
     "opening_handoffs": "opening_handoffs",
     "opening_count_events": "opening_count_events",
+    "opening_recount_targets": "opening_recount_targets",
+    "opening_recount_resolutions": "opening_recount_resolutions",
     "write_calls": "sim_marketplace_calls WHERE is_read IS NOT TRUE",
     "pending_calls": """sim_marketplace_calls c LEFT JOIN brickvault.sim_marketplace_call_outcomes o
                         ON o.call_id=c.id WHERE o.call_id IS NULL""",
@@ -164,6 +166,8 @@ def _valid(data):
             and facts["opening_pick_events"][0] == gates["opening_pick_events"]
             and facts["opening_handoffs"][0] == gates["opening_handoffs"]
             and facts["opening_count_events"][0] == gates["opening_count_events"]
+            and facts["opening_recount_targets"][0] == gates["opening_recount_targets"]
+            and facts["opening_recount_resolutions"][0] == gates["opening_recount_resolutions"]
             and all(type(count) is int and count >= 0 for count in gates.values()))
 
 

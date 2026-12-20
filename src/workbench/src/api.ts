@@ -51,6 +51,7 @@ export type Diagnostic = Schema['Diagnostic']
 export type CatalogInput = Omit<Schema['CatalogCommand'], 'commandId' | 'id' | 'expectedRevision'>
 export type LocationInput = Pick<Schema['LocationCommand'], 'code' | 'name'>
 export type RecountPreviewRequest = Schema['RecountPreviewRequest']
+export type RecountSelection = ReadonlyMap<string, Schema['FinancialOpeningPosition'] | null>
 export type RecountTarget = Schema['RecountTarget']
 export type RecountPreviewPage = Schema['RecountPreviewPage']
 export type RecountBatchPage = Schema['RecountBatchPage']
@@ -437,12 +438,53 @@ function recountCursor(after: string) {
   if (after) params.set('after', after)
   return '?' + params
 }
-function checkedPreview(page: RecountPreviewPage, input: RecountPreviewRequest) {
+function verifyRecountTarget(target: RecountTarget) {
+  const { opening, purchaseId, purchaseRevision, purchaseReference, deliveryReference, itemName,
+    locationId, locationCode, locationRevision, catalogRevision, quantity } = target
+  const receiptFields = [purchaseId, purchaseRevision, purchaseReference, deliveryReference]
+  if (!opening && !purchaseId) {
+    // A selection can include an unknown position. It carries no stock facts.
+    if ([...receiptFields, itemName, locationId, locationCode, locationRevision, catalogRevision, quantity]
+      .some(value => value !== null)) throw new ContractFailure()
+    return
+  }
+  if (!itemName?.trim() || !locationId || !uuid.test(locationId) || locationId === emptyId || !locationCode || !validLabel(locationCode) ||
+      !catalogRevision || !locationRevision || quantity === null || quantity > 2147483647) throw new ContractFailure()
+  if (opening) {
+    if (receiptFields.some(value => value !== null) || !uuid.test(opening.runId) || opening.runId === emptyId || itemName !== opening.itemNumber ||
+        !/^[1-9]\d{0,18}$/.test(opening.inventoryId) || BigInt(opening.inventoryId) > 9223372036854775807n ||
+        [opening.countRevision, opening.movementVersion, opening.colorId].some(n => !Number.isInteger(n) || n < 0 || n > 2147483647))
+      throw new ContractFailure()
+  } else if (purchaseId === emptyId || !purchaseRevision || purchaseReference === null || deliveryReference === null)
+    throw new ContractFailure()
+}
+function verifyRecountPage(page: RecountPreviewPage | RecountQueuePage | RecountBatchPage, after: string) {
+  let last = after
+  for (const row of page.rows) {
+    const target = 'target' in row ? row.target : row
+    const id = target.positionId
+    if (!uuid.test(id) || id === emptyId || id !== id.toLowerCase() || id <= last) throw new ContractFailure()
+    last = id
+    verifyRecountTarget(target)
+  }
+  const count = page.rows.length
+  if (count > 25 || (page.nextAfter !== null && (count !== 25 || page.nextAfter !== last))) throw new ContractFailure()
+  if (page.complete && (!Number.isSafeInteger(page.total) || page.total < count ||
+      (page.nextAfter && page.total <= count) || (!after && !page.nextAfter && page.total !== count))) throw new ContractFailure()
+}
+function checkedPreview(page: RecountPreviewPage, input: RecountPreviewRequest, after = '') {
+  verifyRecountPage(page, after)
   if (page.previewId !== input.previewId || page.mode !== input.scope || page.locationId !== input.locationId ||
-      page.q !== input.q || page.itemType !== input.itemType) throw new ContractFailure()
+      page.q !== input.q || page.itemType !== input.itemType ||
+      page.rows.some(row => (row.opening && (!input.includeOpening || (input.itemType && input.itemType !== 'part'))) ||
+        (input.locationId && row.locationId !== input.locationId) || (input.scope === 'matching' && !row.locationId))) throw new ContractFailure()
   if (input.scope === 'selected') {
-    const ids = new Set(input.positionIds)
-    if ((page.complete && page.total !== ids.size) || page.rows.some(row => !ids.has(row.positionId))) throw new ContractFailure()
+    // Frozen selections are ordered by canonical UUID in PostgreSQL, independent of click order.
+    const ids = [...input.positionIds].sort()
+    const start = after ? ids.indexOf(after) + 1 : 0
+    const end = start + page.rows.length
+    if ((after && !start) || page.rows.some((row, i) => row.positionId !== ids[start + i]) ||
+        (page.complete && (page.total !== ids.length || !!page.nextAfter !== (end < ids.length)))) throw new ContractFailure()
   }
   return page
 }
@@ -1014,22 +1056,36 @@ export const api = {
     })
     return checkedPreview(page, input)
   },
-  async recountPreview(input: RecountPreviewRequest, after: string) {
-    const page = await read('inventory/recounts/previews/' + encodeURIComponent(input.previewId) + recountCursor(after), valid.RecountPreviewPage)
-    return checkedPreview(page, input)
+  async recountPreview(workspaceId: string, input: RecountPreviewRequest, after: string) {
+    const page = await read('inventory/recounts/previews/' + encodeURIComponent(input.previewId) + recountCursor(after),
+      valid.RecountPreviewPage, { headers: { 'X-Workspace-Id': workspaceId } })
+    return checkedPreview(page, input, after)
   },
-  async recountBatch(id: string, after = '') {
-    const page = await read('inventory/recounts/batches/' + encodeURIComponent(id) + recountCursor(after), valid.RecountBatchPage)
-    if (page.batchId !== id || page.total !== page.queued + page.changed + page.alreadyQueued + page.unavailable ||
+  async recountBatch(workspaceId: string, id: string, after = '') {
+    const page = await read('inventory/recounts/batches/' + encodeURIComponent(id) + recountCursor(after),
+      valid.RecountBatchPage, { headers: { 'X-Workspace-Id': workspaceId } })
+    verifyRecountPage(page, after)
+    if (page.batchId !== id || id === emptyId || page.total !== page.queued + page.changed + page.alreadyQueued + page.unavailable ||
         page.rows.some(r => (r.outcome === 'queued' && r.queueBatchId !== id) ||
           (r.outcome === 'already-queued' && (!r.queueBatchId || r.queueBatchId === id)) ||
+          r.queueBatchId === emptyId || r.observationId === emptyId || r.observationCommandId === emptyId ||
+          (r.taskState && !r.target.quantity) ||
           (Boolean(r.queueBatchId) !== Boolean(r.taskState)) ||
           ((r.outcome === 'changed' || r.outcome === 'unavailable') && r.taskState !== null) ||
-          (Boolean(r.observationId) !== (r.taskState === 'witnessed')))) throw new ContractFailure()
+          (Boolean(r.observationId) !== (r.taskState === 'witnessed')) ||
+          ((r.observationCommandId !== undefined) !== (!!r.target.opening && r.taskState === 'witnessed'))))
+      throw new ContractFailure()
     return page
   },
-  recountQueue: (after: string) => read('inventory/recounts/queue' + recountCursor(after), valid.RecountQueuePage),
-  recountBatches: (after: string) => read('inventory/recounts/batches' + recountCursor(after), valid.RecountBatchList),
+  async recountQueue(workspaceId: string, after: string) {
+    const page = await read('inventory/recounts/queue' + recountCursor(after), valid.RecountQueuePage,
+      { headers: { 'X-Workspace-Id': workspaceId } })
+    verifyRecountPage(page, after)
+    if (page.rows.some(row => row.batchId === emptyId || !row.target.quantity)) throw new ContractFailure()
+    return page
+  },
+  recountBatches: (workspaceId: string, after: string) => read('inventory/recounts/batches' + recountCursor(after),
+    valid.RecountBatchList, { headers: { 'X-Workspace-Id': workspaceId } }),
   async adjustmentReview(binId: string, positionId: string, caseId: string, after = '') {
     const params = new URLSearchParams({ limit: '25', quarantine:'true', draftEligibility:'true' })
     if (after) params.set('after', after)

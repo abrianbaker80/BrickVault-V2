@@ -254,7 +254,7 @@ export function useWorkbench(page: Ref<string>) {
           }
         } else if (command.kind === 'recount') {
           try {
-            const result = await api.recountBatch(command.body.previewId)
+            const result = await api.recountBatch(command.workspaceId, command.body.previewId)
             if (!result.complete || result.commandId !== command.body.commandId) throw new Error('Recount receipt mismatch')
             committed = result
             recountLink = '#inventory/recounts/' + result.batchId

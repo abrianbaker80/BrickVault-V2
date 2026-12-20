@@ -2,13 +2,21 @@
 import type { components } from './schema'
 import { displayFinancialAmount } from './financialAmounts'
 
-defineProps<{ row: components['schemas']['FinancialOpeningPosition']; countDisabled: boolean }>()
-defineEmits<{ count: [] }>()
+defineProps<{
+  row: components['schemas']['FinancialOpeningPosition']
+  countDisabled: boolean
+  checked: boolean
+  selectionDisabled: boolean
+}>()
+defineEmits<{ count: []; select: [] }>()
 </script>
 
 <template>
   <tr :data-opening-position="row.positionId">
     <td>
+      <label class="recount-check"><input type="checkbox" :checked="checked" :disabled="selectionDisabled"
+        :aria-label="'Select position ' + row.positionId + ' for recount · Opening stock · Listing ' + row.inventoryId + ' · ' + row.itemNumber + ' in ' + row.binCode"
+        @change="$emit('select')" /></label>
       <strong>{{ row.itemNumber }}</strong> <span class="tag">Opening stock</span>
       <small>{{ row.condition === 'N' ? 'New' : 'Used' }} · Color {{ row.colorId }}</small>
       <small class="compact-bin">Bin {{ row.binCode }}</small>

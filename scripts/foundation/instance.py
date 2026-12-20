@@ -691,6 +691,14 @@ class Instance:
                         brickvault.post_opening_count(uuid,uuid,uuid,uuid,uuid,integer,integer,integer,integer,text,text,integer,text,uuid,uuid)
                         TO bv_api;
                 END IF;
+                IF (SELECT max(version) FROM brickvault.schema_version) >= 55 THEN
+                    REVOKE ALL ON brickvault.opening_recount_targets, brickvault.opening_recount_resolutions
+                        FROM PUBLIC, bv_api, bv_worker;
+                    REVOKE ALL ON FUNCTION brickvault.guard_opening_recount_targets(),
+                        brickvault.protect_opening_recount(), brickvault.resolve_opening_recount()
+                        FROM PUBLIC, bv_api, bv_worker;
+                    GRANT SELECT, INSERT ON brickvault.opening_recount_targets TO bv_api;
+                END IF;
             END $grants$;
             COMMIT;
         """,

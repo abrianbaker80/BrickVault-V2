@@ -905,6 +905,7 @@ def migration_test(s):
                      FROM unnest(ARRAY['brickvault.opening_stock_scopes','brickvault.opening_pick_sources']) v""",
                   db) == "t", "Opening queue replacement changed view access.")
     opening_count_upgrade(s, db)
+    opening_recount_upgrade(s, db)
     require(
         s.sql(inspect, db, "bv_api") == expected,
         "Retried upgrade lost the original record.",
@@ -947,7 +948,7 @@ def opening_count_upgrade(s, db):
                      FROM brickvault.schema_version""", db) == "53|t" and s.sql(kinds, db) == prior_kinds,
             "Interrupted opening count upgrade left partial objects or changed the command journal.")
     s.sql(f"DROP FUNCTION {post}", db, "bv_migrator")
-    s.migrate(db)
+    s.migrate(db, to=54)
     require(s.sql(f"""SELECT max(version),(SELECT count(*) FROM brickvault.opening_count_events),
                         (SELECT prosecdef AND 'search_path=pg_catalog'=ANY(proconfig)
                          FROM pg_proc WHERE oid='{post}'::regprocedure)
@@ -986,6 +987,36 @@ def opening_count_upgrade(s, db):
     require(s.sql(access, db) == "2|6|6|t|3|t", "Opening count grant fixture is incomplete.")
     s.grants(db)
     require(s.sql(access, db) == "0|0|0|f|3|t", "Restored count privileges differ from the API contract.")
+
+
+def opening_recount_upgrade(s, db):
+    before = s.sql("SELECT pg_get_viewdef('brickvault.recount_task_states'::regclass)", db)
+    # An incompatible resolution table must leave the original queue intact.
+    s.sql("CREATE TABLE brickvault.opening_recount_resolutions(conflict boolean)", db, "bv_migrator")
+    expected_failure(lambda: s.migrate(db))
+    require(s.sql("""SELECT max(version),to_regclass('brickvault.opening_recount_targets') IS NULL
+                     FROM brickvault.schema_version""", db) == "54|t" and
+            s.sql("SELECT pg_get_viewdef('brickvault.recount_task_states'::regclass)", db) == before,
+            "Interrupted opening recount upgrade changed the earlier queue.")
+    s.sql("DROP TABLE brickvault.opening_recount_resolutions", db, "bv_migrator")
+    s.migrate(db)
+    s.grants(db)
+    require(s.sql("""SELECT max(version),
+                        (SELECT count(*) FROM brickvault.opening_recount_targets),
+                        (SELECT count(*) FROM brickvault.opening_recount_resolutions)
+                     FROM brickvault.schema_version""", db) == "55|0|0",
+            "Opening recount upgrade should not manufacture any tasks.")
+    require(s.sql("""SELECT has_table_privilege('bv_api','brickvault.opening_recount_targets','SELECT')
+                        AND has_table_privilege('bv_api','brickvault.opening_recount_targets','INSERT')
+                        AND NOT has_table_privilege('bv_api','brickvault.opening_recount_targets','UPDATE,DELETE,TRUNCATE')
+                        AND NOT has_table_privilege('bv_worker','brickvault.opening_recount_targets','SELECT,INSERT,UPDATE,DELETE')
+                        AND bool_and(NOT has_table_privilege(app,'brickvault.opening_recount_resolutions',
+                                                            'SELECT,INSERT,UPDATE,DELETE,TRUNCATE')
+                                     AND NOT has_function_privilege(app,fn,'EXECUTE'))
+                     FROM unnest(ARRAY['bv_api','bv_worker']::name[]) app CROSS JOIN unnest(ARRAY[
+                          'brickvault.guard_opening_recount_targets()','brickvault.protect_opening_recount()',
+                          'brickvault.resolve_opening_recount()']) fn""", db) == "t",
+            "Recount resolution belongs only to the guarded observation and movement path.")
 
 
 def qualify_staged_upgrade(lab, port, source_version):

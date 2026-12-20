@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { api, explain } from './api'
-import type { StockPage, StockQuery, TransferControls, Workspace } from './api'
+import type { RecountSelection, StockPage, StockQuery, TransferControls, Workspace } from './api'
 import { label, time } from './presentation'
 import PositionInspector from './PositionInspector.vue'
 import ReceiptLotInspector from './ReceiptLotInspector.vue'
@@ -60,15 +60,20 @@ const openingCountRoute = () => {
 }
 const openingCount = ref(openingCountRoute())
 const recountView = ref(recountRoute())
-const checked = ref(new Set<string>())
-const outsidePage = computed(() => checked.value.size - (result.value?.rows.filter(r => checked.value.has(r.layer.placementId)).length ?? 0))
-const preview = shallowRef<{ selected: string[]; filter: StockQuery; route: string }>()
+const checked = ref(new Map<string, (typeof rows.value)[number]['opening']>())
+const outsidePage = computed(() => checked.value.size - rows.value.filter(row => checked.value.has(row.id)).length)
+const preview = shallowRef<{ selected: RecountSelection; filter: StockQuery; route: string }>()
 const previewButton = ref<HTMLButtonElement>()
 const canPreview = computed(() => props.controls.enabled && result.value?.complete && !lastRead.value &&
-  (checked.value.size > 0 || (!result.value.opening && result.value.matchingPositions > 0)))
+  (checked.value.size > 0 || (result.value.matchingPositions > 0 && (!result.value.opening || result.value.matchingUnits > 0))))
+function toggleSelection(id: string) {
+  if (lastRead.value || !result.value?.complete) return
+  const row = rows.value.find(row => row.id === id)
+  if (row && !checked.value.delete(id)) checked.value.set(id, row.opening)
+}
 function openPreview() {
   if (!canPreview.value) return
-  preview.value = { selected:[...checked.value], filter:{...criteria.value}, route:location.hash }
+  preview.value = { selected:new Map(checked.value), filter:{...criteria.value}, route:location.hash }
 }
 async function closePreview() {
   const issuingRoute = preview.value?.route
@@ -135,6 +140,15 @@ function countOpening(positionId: string) {
 async function closeOpeningCount() {
   const position = openingCount.value?.position
   openingCount.value = undefined
+  const origin = history.state?.recountOrigin
+  if (origin?.workspace === props.controls.workspaceId && origin.count === location.hash &&
+      /^#inventory\/recounts(?:\/[a-f0-9-]{36})?$/.test(origin.route)) {
+    history.replaceState({ ...history.state, recountOrigin: null }, '', origin.route)
+    routeChanged()
+    await nextTick()
+    document.querySelector<HTMLElement>('.recount-work h2')?.focus()
+    return
+  }
   history.replaceState(history.state, '', '#inventory')
   await nextTick()
   const button = host.value?.querySelector<HTMLButtonElement>('[data-opening-position="' + position + '"] button')
@@ -175,6 +189,12 @@ async function close() {
 }
 function routeChanged() {
   openingCount.value = openingCountRoute()
+  if (openingCount.value && recountView.value) {
+    const route = '#inventory/recounts' + (recountView.value === 'queue' ? '' : '/' + recountView.value)
+    history.replaceState({ ...history.state, recountOrigin: {
+      workspace: props.controls.workspaceId, count: location.hash, route
+    } }, '', location.hash)
+  }
   partOut.value = partOutRoute()
   setInspection.value = setInspectionRoute()
   recountView.value = recountRoute()
@@ -218,7 +238,8 @@ onBeforeUnmount(() => {
   <PartOut v-if="partOut" :key="[controls.workspaceId,partOut.source,partOut.receipt].join('/')" :source="partOut.source" :receipt-id="partOut.receipt" :workspace="workspace" :connected="connected" :controls="controls" @failure="emit('failure',$event)" @refresh="emit('refresh')" />
   <SetInspection v-else-if="setInspection" :key="[controls.workspaceId,setInspection.position,setInspection.receipt].join('/')"
     :position="setInspection.position" :receipt-id="setInspection.receipt" :workspace="workspace" :connected="connected" :controls="controls" @failure="emit('failure',$event)" />
-  <RecountWork v-else-if="recountView" :key="recountView" :route="recountView" :as-of="workspace.asOf" :state="connected ? 'ready' : 'unavailable'" @failure="emit('failure',$event)" />
+  <RecountWork v-else-if="recountView" :key="controls.workspaceId + '/' + recountView" :route="recountView"
+    :workspace-id="controls.workspaceId" :as-of="workspace.asOf" :state="connected ? 'ready' : 'unavailable'" @failure="emit('failure',$event)" />
   <template v-else>
   <div class="metrics inventory-metrics" role="group" :aria-label="lastRead ? 'Last received matching totals' : 'Matching inventory totals'">
     <div><span>Matching positions</span><strong>{{ totalsKnown ? result?.matchingPositions : '—' }}</strong>
@@ -253,15 +274,16 @@ onBeforeUnmount(() => {
         <span v-if="checked.size" aria-live="polite">{{ checked.size }} selected · {{ outsidePage }} outside this page</span>
         <button v-if="checked.size" @click="checked.clear()">Clear selection</button>
       </div>
-      <p v-if="result?.opening" class="inventory-note">Count opening stock one position at a time. {{ checked.size ? 'Recounts cover selected receipt positions only.' : 'Select receipt positions to preview a recount.' }}</p>
+      <p v-if="result?.opening" class="inventory-note">Count opening stock one position at a time. A recount can include both opening stock and receipt positions.</p>
       <div v-if="result && rows.length" class="table-wrap">
         <table class="position-table"><caption class="sr">Stock positions</caption>
           <thead><tr><th scope="col">Catalog item</th><th scope="col" class="bin-col">Bin</th><th scope="col" class="receipt-col">{{ result.opening ? 'Source' : 'Receipt' }}</th><th scope="col">Stock</th></tr></thead>
           <tbody><template v-for="{ id, layer, location, opening } in rows" :key="id">
-          <OpeningRegisterRow v-if="opening" :row="opening" :count-disabled="!canCount" @count="countOpening(id)" />
+          <OpeningRegisterRow v-if="opening" :row="opening" :count-disabled="!canCount" @count="countOpening(id)"
+            :checked="checked.has(id)" :selection-disabled="lastRead || !result.complete" @select="toggleSelection(id)" />
           <tr v-else-if="layer && location" :class="{ inspecting: layer.placementId === selected }">
             <td><label class="recount-check"><input type="checkbox" :checked="checked.has(layer.placementId)" :disabled="lastRead || !result.complete"
-              :aria-label="'Select position '+layer.placementId+' for recount · '+layer.currentCatalog.name+' in '+location.code" @change="checked.has(layer.placementId) ? checked.delete(layer.placementId) : checked.add(layer.placementId)" /></label>
+              :aria-label="'Select position '+layer.placementId+' for recount · '+layer.currentCatalog.name+' in '+location.code" @change="toggleSelection(id)" /></label>
               <button class="row-link" :data-position="layer.placementId"
               :aria-label="'Inspect ' + layer.currentCatalog.name + ' in ' + location.code + ', position ' + layer.placementId" :aria-current="layer.placementId === selected || undefined"
               @click="inspect(layer.placementId)"><strong>{{ layer.currentCatalog.name }}</strong>
@@ -304,15 +326,15 @@ onBeforeUnmount(() => {
     :position-id="openingCount.position" :command-id="openingCount.command" :controls="controls"
     :as-of="workspace.asOf" :connected="connected" :register-current="!!result?.complete && !lastRead"
     @close="closeOpeningCount" @failure="emit('failure', $event)" @refresh="emit('refresh')" />
-  <RecountPreview v-if="preview" :selected="preview.selected" :selected-only="!!result?.opening" :filter="preview.filter" :csrf="csrf" :controls="controls" :connected="connected"
+  <RecountPreview v-if="preview" :selected="preview.selected" :filter="preview.filter" :csrf="csrf" :controls="controls" :connected="connected"
     @close="closePreview" @failure="emit('failure',$event)" />
   </template>
 </template>
 <style scoped>
 .recount-actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:4px 16px 12px; font-size:13px }
 .recount-actions a { color:#355340 }
-.recount-check { display:inline-block; vertical-align:top }
-.recount-check input { width:16px; height:16px; margin:8px 4px 4px 0 }
+:deep(.recount-check) { display:inline-block; vertical-align:top }
+:deep(.recount-check input) { width:16px; height:16px; margin:8px 4px 4px 0 }
 .previous-position a { color: #355340 }
 .previous-position { margin: 8px 16px; font-size: 13px }
 .inventory-metrics { grid-template-columns: repeat(2,minmax(0,1fr)) }

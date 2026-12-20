@@ -3636,6 +3636,16 @@
         "operationId": "listRecountBatches",
         "parameters": [
           {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": false,
+            "description": "Supply the original workspace to reject mismatched reads.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
             "in": "query",
             "name": "after",
             "schema": {
@@ -3682,6 +3692,16 @@
       "get": {
         "operationId": "getRecountPreview",
         "parameters": [
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": false,
+            "description": "Required when the page contains an opening target. Supply the original workspace on every page.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
           {
             "in": "path",
             "name": "id",
@@ -3739,6 +3759,16 @@
         "operationId": "getRecountBatch",
         "parameters": [
           {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": false,
+            "description": "Required when the page contains an opening target. Supply the original workspace on every page.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
             "in": "path",
             "name": "id",
             "required": true,
@@ -3794,6 +3824,16 @@
       "get": {
         "operationId": "getRecountQueue",
         "parameters": [
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": false,
+            "description": "Required when the page contains an opening target. Supply the original workspace on every page.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
           {
             "in": "query",
             "name": "after",
@@ -18741,6 +18781,11 @@
       "RecountPreviewRequest": {
         "type": "object",
         "properties": {
+          "includeOpening": {
+            "type": "boolean",
+            "default": false,
+            "description": "Include admitted opening stock in the same frozen inventory scope. An omitted or false flag keeps receipt-only behavior, which refuses a matching scope with admitted opening parts."
+          },
           "previewId": {
             "type": "string",
             "format": "uuid"
@@ -18845,9 +18890,59 @@
         ],
         "additionalProperties": false
       },
+      "OpeningRecountTarget": {
+        "type": "object",
+        "description": "Frozen opening position. The enclosing target carries the bin and physical quantity. Its purchase and delivery fields are null.",
+        "properties": {
+          "runId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "inventoryId": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "itemNumber": {
+            "type": "string",
+            "minLength": 1
+          },
+          "colorId": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "condition": {
+            "type": "string",
+            "enum": [
+              "U",
+              "N"
+            ]
+          },
+          "countRevision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "movementVersion": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "runId",
+          "inventoryId",
+          "itemNumber",
+          "colorId",
+          "condition",
+          "countRevision",
+          "movementVersion"
+        ],
+        "additionalProperties": false
+      },
       "RecountTarget": {
         "type": "object",
         "properties": {
+          "opening": {
+            "$ref": "#/components/schemas/OpeningRecountTarget"
+          },
           "positionId": {
             "type": "string",
             "format": "uuid"
@@ -19016,6 +19111,11 @@
       "RecountResult": {
         "type": "object",
         "properties": {
+          "observationCommandId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The exact count receipt for a witnessed opening task."
+          },
           "taskState": {
             "type": [
               "string",

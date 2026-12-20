@@ -1,22 +1,26 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import { api } from './api'
-import type { RecountBatchList, RecountBatchPage, RecountQueuePage } from './api'
+import type { RecountBatchList, RecountBatchPage, RecountQueuePage, RecountTarget as Target } from './api'
 import { countPositionLink, countReceiptLink } from './countLinks'
 import { time } from './presentation'
 import RecountTarget from './RecountTarget.vue'
 import { usePositionPage, type PositionReadState } from './usePositionPage'
 
-const props=defineProps<{ route:string; asOf:string; state:PositionReadState }>()
+const props=defineProps<{ route:string; workspaceId:string; asOf:string; state:PositionReadState }>()
 const emit=defineEmits<{ failure:[reason:unknown] }>()
 const batch = (id:string) => '#inventory/recounts/'+id
 const title = props.route === 'queue' ? 'Recount queue' : props.route === 'receipts' ? 'Recount receipts' : 'Recount receipt'
 const outcome = {queued:'Queued', changed:'Changed since preview', 'already-queued':'Already queued', unavailable:'Unavailable'}
 const {page,confirmed,requested,attempt,loading,partial,error,heading,retry} =
   usePositionPage<RecountBatchList|RecountBatchPage|RecountQueuePage>(props, after => {
-    if (props.route==='queue') return api.recountQueue(after)
-    if (props.route==='receipts') return api.recountBatches(after)
-    return api.recountBatch(props.route,after)
+    if (props.route==='queue') return api.recountQueue(props.workspaceId,after)
+    if (props.route==='receipts') return api.recountBatches(props.workspaceId,after)
+    return api.recountBatch(props.workspaceId,props.route,after)
   }, reason => emit('failure',reason))
+const current = computed(() => props.state === 'ready' && !loading.value && !partial.value && !error.value && page.value?.complete)
+const openingCount = (target: Target) => '#inventory/opening-count/' + target.positionId
+const count = (target: Target, locationId: string) => target.opening ? openingCount(target) : countPositionLink(locationId, target.positionId)
 </script>
 <template>
   <section class="panel recount-work" role="region" :aria-label="title">
@@ -34,9 +38,10 @@ const {page,confirmed,requested,attempt,loading,partial,error,heading,retry} =
         <details><summary>Receipt identifiers</summary><p>Batch {{ page.batchId }}</p><p>Command {{ page.commandId }}</p><p>Correlation {{ page.correlationId }}</p></details>
         <ul class="receipt-lines" aria-label="Recount outcomes"><li v-for="row in page.rows" :key="row.target.positionId">
           <RecountTarget :target="row.target"/><b>{{ outcome[row.outcome] }}</b>
-          <small v-if="row.taskState==='depleted'">Depleted before witness · This position has no stock left to count.</small>
-          <a v-if="row.taskState==='pending' && row.target.locationId" :href="countPositionLink(row.target.locationId,row.target.positionId)">Record witnessed count</a>
-          <a v-if="row.observationId && row.target.locationId" :href="countReceiptLink(row.target.locationId,row.observationId)">View witnessed count</a>
+          <small v-if="row.taskState==='depleted'">Depleted before witness · This task stays closed even if pieces return.</small>
+          <a v-if="current && row.taskState==='pending' && row.target.locationId" :href="count(row.target,row.target.locationId)">Record witnessed count</a>
+          <a v-if="row.target.opening && row.observationCommandId" :href="openingCount(row.target)+'/'+row.observationCommandId">View witnessed count</a>
+          <a v-else-if="!row.target.opening && row.observationId && row.target.locationId" :href="countReceiptLink(row.target.locationId,row.observationId)">View witnessed count</a>
           <a v-if="row.outcome==='already-queued' && row.queueBatchId" :href="batch(row.queueBatchId)">Original queue receipt</a>
           <a v-if="row.target.purchaseId" :href="'#inventory/'+row.target.positionId">Inspect position timeline</a>
         </li></ul>
@@ -45,8 +50,9 @@ const {page,confirmed,requested,attempt,loading,partial,error,heading,retry} =
         <p class="scope">{{ page.total }} positions awaiting a witnessed count</p>
         <ul class="receipt-lines" aria-label="Queued positions"><li v-for="row in page.rows" :key="row.target.positionId">
           <RecountTarget :target="row.target"/>
-          <a v-if="row.available && row.target.locationId" :href="countPositionLink(row.target.locationId,row.target.positionId)">Record witnessed count</a>
-          <a :href="'#inventory/'+row.target.positionId">Inspect position timeline</a><a :href="batch(row.batchId)">View queue receipt</a>
+          <a v-if="current && row.available && row.target.locationId" :href="count(row.target,row.target.locationId)">Record witnessed count</a>
+          <a v-if="row.target.purchaseId" :href="'#inventory/'+row.target.positionId">Inspect position timeline</a>
+          <a :href="batch(row.batchId)">View queue receipt</a>
         </li></ul>
       </template>
       <ul v-else class="receipt-lines" aria-label="Recount batches"><li v-for="row in page.rows" :key="row.batchId">

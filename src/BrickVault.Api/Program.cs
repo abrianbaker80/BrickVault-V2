@@ -629,11 +629,36 @@ try
         var request = await c.Request.ReadFromJsonAsync<RecountPreviewRequest>(Wire.Json, ct) ?? throw new Fault(400, "invalid_recount", "Choose a recount scope.");
         return await recounts.Freeze(request, ct);
     });
-    recount.MapGet("/previews/{id:guid}", (Guid id, Guid? after, int? limit, CancellationToken ct) => recounts.Preview(id, after, limit ?? 25, ct));
+    static void CheckRecountWorkspace(HttpContext c, bool hasOpening)
+    {
+        if (hasOpening || c.Request.Headers.ContainsKey("X-Workspace-Id"))
+            ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
+    }
+    recount.MapGet("/previews/{id:guid}", async (HttpContext c, Guid id, Guid? after, int? limit, CancellationToken ct) =>
+    {
+        var page = await recounts.Preview(id, after, limit ?? 25, ct);
+        CheckRecountWorkspace(c, page.Rows.Any(row => row.Opening is not null));
+        return page;
+    });
     recount.MapPost("/batches", (HttpContext c, CancellationToken ct) => Save<RecountCommand>(c, recounts.Confirm, ct));
-    recount.MapGet("/batches/{id:guid}", (Guid id, Guid? after, int? limit, CancellationToken ct) => recounts.Batch(id, after, limit ?? 25, ct));
-    recount.MapGet("/batches", (Guid? after, int? limit, CancellationToken ct) => recounts.Batches(after, limit ?? 25, ct));
-    recount.MapGet("/queue", (Guid? after, int? limit, CancellationToken ct) => recounts.Queue(after, limit ?? 25, ct));
+    recount.MapGet("/batches/{id:guid}", async (HttpContext c, Guid id, Guid? after, int? limit, CancellationToken ct) =>
+    {
+        var page = await recounts.Batch(id, after, limit ?? 25, ct);
+        CheckRecountWorkspace(c, page.Rows.Any(row => row.Target.Opening is not null));
+        return page;
+    });
+    recount.MapGet("/batches", async (HttpContext c, Guid? after, int? limit, CancellationToken ct) =>
+    {
+        var page = await recounts.Batches(after, limit ?? 25, ct);
+        CheckRecountWorkspace(c, false);
+        return page;
+    });
+    recount.MapGet("/queue", async (HttpContext c, Guid? after, int? limit, CancellationToken ct) =>
+    {
+        var page = await recounts.Queue(after, limit ?? 25, ct);
+        CheckRecountWorkspace(c, page.Rows.Any(row => row.Target.Opening is not null));
+        return page;
+    });
     api.MapGet("/diagnostics", async (CancellationToken ct) =>
     {
         await using var conn = await db.OpenConnectionAsync(ct);
