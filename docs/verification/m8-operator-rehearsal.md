@@ -23,6 +23,12 @@ foreach ($case in 'shipped', 'wrong-bin') {
     if ($LASTEXITCODE -ne $expected) { throw 'Unexpected movement comparison' }
     python -B $tool reconcile $first $later $report --comparison $comparison
     if ($LASTEXITCODE -ne 2) { throw 'Expected an offline report requiring review' }
+    $register = Join-Path $folder.FullName "$case.register.json"
+    $sheet = Join-Path $folder.FullName "$case.review.html"
+    python -B $tool review-register $first $later $register --comparison $comparison --report $report
+    if ($LASTEXITCODE -ne 2) { throw 'Expected a pending register' }
+    python -B $tool review-register $first $later $sheet --comparison $comparison --report $report --html
+    if ($LASTEXITCODE -ne 2) { throw 'Expected a private review sheet' }
     $record = Get-Content -Raw -LiteralPath $report | ConvertFrom-Json
     $record.changes.placements
     $record.changes.movement_trace
@@ -43,6 +49,23 @@ The [report command](../../scripts/migration/rehearse.py) accepts two original f
 | Operator response | Retain the baseline | Check physical custody and listing evidence | Stop and inspect both positions before any correction |
 
 Each capture has three local listing bindings and no comparable cache rows. A zero count of observed overages cannot establish current availability. In the disputed case the lot balance still matches. The disputed bin cannot cover both the buyer reservation and the build hold. Use the [detailed comparison](m8-offline-migration.md#compare-movement-between-captures) and original placement records to trace the difference. A paid amount with a currency does not establish receipt cost.
+
+## Review individual discrepancies
+
+Open `wrong-bin.review.html` locally or print it. Bin A-01 had two pieces and now has one with no matching packing record. A-02 still has one despite one newly packed piece. Inspect each location separately. The hold exception and affected order line describe consequences of the same discrepancy. These four cases do not imply four lost pieces. The shipped example has no individual cases and still requires the checks below.
+
+Keep both captures, the exact comparison and report, and the private register together. Each run of `review-register` rebuilds both saved results and rejects mismatches, including a different opening cost decision. If the report used a declaration, supply the same `--opening-decision` and `--decision-sha256` to both commands. Use new destinations. The printable view is generated from the same inputs and never imports an edited register. Both formats return 2 on successful creation and 1 on rejected input.
+
+Use the full case ID under **References** in the [decision record](#record-a-decision). Match the capture and plan fingerprints first. The evidence index starts at zero within the relevant list.
+
+| Case | Evidence to inspect |
+| --- | --- |
+| Exception | Earlier or later plan's run exceptions and the indicated source or decision stream |
+| Affected order line | That plan's lines, including custody and the original amount. Verify the currency independently |
+| Lot or bin difference | Comparison movement trace for lots or placements. Later units plus newly packed units minus earlier units gives the signed difference. Preserve an absent observation separately from a recorded zero |
+| Archive change | Report's changed table list. Distinguish excluded content from business records and [inspect the original keys](m8-offline-migration.md#verify-archived-records-by-original-key) privately |
+
+Only paired restricted version 4 captures establish archive coverage. The fictional command examples show this check as unavailable. Inspect the comparison flags and remaining evidence even when the list is empty. Keep every case pending until the owner and reviewer document its impact, containment, evidence and follow-up separately. A changed report produces new case IDs. Preserve the previous record.
 
 ## Review the private evidence
 

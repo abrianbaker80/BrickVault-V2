@@ -25,13 +25,19 @@ class RehearsalParser(argparse.ArgumentParser):
         raise ValueError("invalid rehearsal arguments")
 
 
+def _input(path):
+    source = external(path)
+    require(source.is_file())
+    return source
+
+
 def _cost_options(args):
     path, pin = getattr(args, "opening_decision", None), getattr(args, "decision_sha256", None)
     require((path is None) == (pin is None))
     if path is None:
         return {}
     from opening_costs import OpeningDecision
-    return dict(opening_cost=OpeningDecision(data=external(path).read_bytes(), expected_sha256=pin))
+    return dict(opening_cost=OpeningDecision(data=_input(path).read_bytes(), expected_sha256=pin))
 
 
 def main(argv=None):
@@ -53,7 +59,11 @@ def main(argv=None):
     compare = commands.add_parser("compare", help="reconcile two fictional snapshots by lot and placement")
     reconcile = commands.add_parser("reconcile", help="prepare an offline operator report from two fictional snapshots")
     reconcile.add_argument("--comparison", type=Path, help="require an exact saved compare report from the same inputs")
-    for pair in (compare, reconcile):
+    register = commands.add_parser("review-register", help="list pending cases from two fictional snapshots")
+    register.add_argument("--comparison", required=True, type=Path, help="exact saved compare report")
+    register.add_argument("--report", required=True, type=Path, help="exact saved reconcile report")
+    register.add_argument("--html", action="store_true", help="write the offline review sheet in HTML instead of JSON")
+    for pair in (compare, reconcile, register):
         pair.add_argument("earlier", type=Path)
         pair.add_argument("later", type=Path)
     run = commands.add_parser("run")
@@ -65,14 +75,14 @@ def main(argv=None):
     proposal.add_argument("--scope", required=True, choices=("parts", "all_listed"))
     proposal.add_argument("--unit-cost", required=True, help="USD per opening unit with three decimal places")
     schedule = commands.add_parser("cost-schedule", help="allocate approved opening costs by position")
-    for command in (schedule, ledger, reconcile):
+    for command in (schedule, ledger, reconcile, register):
         command.add_argument("--opening-decision", type=Path, required=command is schedule)
         command.add_argument("--decision-sha256", required=command is schedule)
     for command in (run, ledger, exposure, purchases, deletions, proposal, schedule):
         command.add_argument("source", type=Path)
         command.add_argument("--probe", type=Path)
         command.add_argument("--approved-schema")
-    for command in (sample, run, ledger, compare, reconcile, exposure, purchases, deletions, proposal, schedule):
+    for command in (sample, run, ledger, compare, reconcile, register, exposure, purchases, deletions, proposal, schedule):
         command.add_argument("output", type=Path)
     try:
         args = parser.parse_args(argv)
@@ -82,7 +92,15 @@ def main(argv=None):
     try:
         target = external(args.output)
         require(not target.exists())
+        # Validate all paths before opening even the first member of a pair.
+        pair = args.command in ("compare", "reconcile", "review-register")
+        if pair:
+            first, second = _input(args.earlier), _input(args.later)
+            saved = _input(args.comparison) if getattr(args, "comparison", None) is not None else None
+            if args.command == "review-register":
+                report = _input(args.report)
         cost_options = _cost_options(args)
+        html = args.command == "review-register" and args.html
         if args.command == "example":
             if args.changed_asks:
                 result = changed_asks_example()
@@ -102,17 +120,23 @@ def main(argv=None):
                 result = delta_example(wrong_bin=args.wrong_bin)
             else:
                 result = example(interrupted=args.interrupted)
-        elif args.command in ("compare", "reconcile"):
-            from delta import compare_snapshots
-            from reconciliation import reconciliation_report
-            earlier, later = external(args.earlier), external(args.later)
-            require(earlier.is_file() and later.is_file())
-            report = reconciliation_report if args.command == "reconcile" else compare_snapshots
-            if args.command == "reconcile" and args.comparison is not None:
-                saved = external(args.comparison)
-                require(saved.is_file())
-                cost_options["comparison"] = saved.read_bytes()
-            result = report(earlier.read_bytes(), later.read_bytes(), **cost_options)
+        elif pair:
+            earlier, later = first.read_bytes(), second.read_bytes()
+            if args.command == "compare":
+                from delta import compare_snapshots
+                result = compare_snapshots(earlier, later)
+            elif args.command == "reconcile":
+                from reconciliation import reconciliation_report
+                comparison = saved.read_bytes() if saved is not None else None
+                result = reconciliation_report(earlier, later, comparison=comparison, **cost_options)
+            elif html:
+                from review_sheet import review_sheet
+                data = review_sheet(earlier, later, comparison=saved.read_bytes(),
+                                    report=report.read_bytes(), **cost_options)
+            else:
+                from review_register import review_register
+                result = review_register(earlier, later, comparison=saved.read_bytes(),
+                                         report=report.read_bytes(), **cost_options)
         else:
             source = external(args.source)
             require(source.is_file())
@@ -142,7 +166,8 @@ def main(argv=None):
                     result = cost_report(plan, cost_options["opening_cost"])
             else:
                 result = execute(inputs, **options, **cost_options)
-        data = result if args.command == "cost-proposal" else (encode(result) + "\n").encode("utf-8")
+        if not html:
+            data = result if args.command == "cost-proposal" else (encode(result) + "\n").encode("utf-8")
         with os.fdopen(os.open(target, os.O_CREAT | os.O_EXCL | os.O_WRONLY |
                                getattr(os, "O_BINARY", 0), 0o600), "wb") as output:
             output.write(data)
@@ -151,6 +176,9 @@ def main(argv=None):
             return 2
         if args.command == "reconcile":
             print("Offline report saved. Independent checks required. Opening and publication disabled.")
+            return 2
+        if args.command == "review-register":
+            print("Offline register saved. Review pending. Replay and publication disabled.")
             return 2
         if args.command == "deletions":
             if result["review"]:

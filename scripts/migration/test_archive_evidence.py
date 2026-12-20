@@ -7,9 +7,12 @@ from archive_evidence import _locator, scan, verify_record
 from client_evidence import ClientEvidence
 from client_example import client_example
 from database_audit import audit
+from delta import compare_snapshots
 from examples import example
 from isolated import capture
 from reconciliation import reconciliation_report
+from review_register import review_register
+from review_sheet import review_sheet
 from snapshot import LEGACY_RESTORED, RESTORED, decode, digest, encode, identity, rehearse
 from source_map import CLIENTS
 from test_database_audit import FictionalRestore
@@ -131,3 +134,19 @@ class ArchiveTests(FictionalRestore):
         self.assertFalse(report["publish_allowed"] or report["replay_allowed"])
         self.assertEqual(changes["lots"]["before"], changes["lots"]["after"])
         self.assertNotIn(decode(earlier)["archive_roots"]["orders"], encode(report))
+
+        options = dict(earlier_options=first, later_options=second)
+        comparison = (encode(compare_snapshots(earlier, later, **options)) + "\n").encode()
+        register = review_register(earlier, later, report=(encode(report) + "\n").encode(),
+                                   comparison=comparison, **options)
+        self.assertEqual(register["archive_tables_checked"], len(self.sources))
+        self.assertEqual(register["counts"]["archive"], 4)
+        self.assertEqual([(r["stream"], r["change"]) for r in register["cases"] if r["kind"] == "archive"],
+                         [(r["stream"], r["kind"]) for r in changes["archive_inventory"]["changed"]])
+        self.assertNotIn(decode(earlier)["archive_roots"]["orders"], encode(register))
+        page = review_sheet(earlier, later, report=(encode(report) + "\n").encode(),
+                            comparison=comparison, **options).decode()
+        self.assertNotIn(decode(earlier)["archive_roots"]["orders"], page)
+        self.assertNotIn("Archive not checked", page)
+        self.assertIn("Outside projection", page)
+        self.assertIn("inventory_events", page)

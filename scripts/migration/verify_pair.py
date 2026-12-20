@@ -13,6 +13,8 @@ from ledger import _apply
 from listing_costs import listing_cost_report
 from opening import opening_plan
 from snapshot import decode, digest, encode, identity
+from reconciliation import reconciliation_report
+from review_register import review_register
 from values import require
 from verify_figures import prepare_figures, verify_figures
 from verify_postgres import disposable, expect_rejection
@@ -113,6 +115,16 @@ def _compare(earlier, later):
     require(archive["tables"] == len(decode(before)["archive_roots"]))
     require(archive["changed"] == [dict(stream="inventory_mutation_requests", kind="projected", before=0, after=1),
                                    dict(stream="orders", kind="projected", before=4, after=4)])
+    options = dict(earlier_options=first, later_options=second)
+    comparison = (encode(report) + "\n").encode()
+    summary = reconciliation_report(before, after, comparison=comparison, **options)
+    register = review_register(before, after, comparison=comparison, report=(encode(summary) + "\n").encode(), **options)
+    require(register["outcome"] == "hold" and register["counts"]["archive"] == 2)
+    require(register["counts"]["exception"] == sum(sum(summary[s]["exception_counts"].values())
+                                                   for s in ("earlier", "later")))
+    require([c["side"] for c in register["cases"] if c.get("reason") == "pending_client_request"] ==
+            ["earlier", "earlier", "later", "later"])
+    require(all(c["status"] == "pending" and c["owner"] is None for c in register["cases"]))
     require(report["streams"]["client_workbench"]["retained"] == 1)
     require(set(report["review"]) == {"earlier_exceptions", "later_exceptions",
                                       "earlier_fenced_lines", "later_fenced_lines", "figure_custody"})
@@ -122,6 +134,7 @@ def _compare(earlier, later):
     figures = report["figure_custody"]["controls"]
     require(figures["transitions"] == {"unchanged_hold": 1})
     require(figures["changed_fields"]["intake_receipt"] == 1)
+    return register
 
 
 def _check_reload(later, reloaded):
@@ -175,9 +188,35 @@ def _check_reload(later, reloaded):
     require(result["controls"] == dict(unknown_units=5, excluded_nonpart_units=2, outcomes={"agree": 1}))
 
 
-def _check_persisted(lab, db, index, options, data):
+def _check_register(query, index, register):
+    side = ("earlier", "later")[index]
+    scope = register["scope"]
+    cases = [r for r in register["cases"] if r["side"] == side]
+    require(decode(query("""
+        SELECT json_build_array(input_sha256, plan_sha256) FROM brickvault.opening_runs
+    """)) == [scope["inputs"][index], scope["plans"][index]])
+    require(decode(query("""
+        SELECT json_agg(json_build_array(n - 1, item->>'source', coalesce(s.stream, item->>'stream'),
+                                         item->>'reason') ORDER BY n)
+        FROM brickvault.opening_runs r
+        CROSS JOIN LATERAL jsonb_array_elements(r.exceptions) WITH ORDINALITY e(item, n)
+        LEFT JOIN brickvault.opening_sources s ON s.run_id=r.run_id AND s.source::text=item->>'source'
+    """)) == [[r["index"], r["source"], r["stream"], r["reason"]] for r in cases if r["kind"] == "exception"])
+    # Read the amounts as text so four-place values survive the JSON round trip.
+    require(decode(query("""
+        SELECT json_agg(json_build_array(line_id, order_id, lot, reasons, ordered, reserved, picked, uncovered,
+                                         bridge, historical, line_total::text) ORDER BY line_id)
+        FROM brickvault.opening_lines WHERE jsonb_array_length(reasons)>0
+    """)) == sorted([r["source"], r["order"], r["lot"], r["reasons"], r["ordered"], r["reserved"], r["picked"],
+                     r["uncovered"], r["bridge"], r["historical"], r["line_total"]]
+                    for r in cases if r["kind"] == "line"))
+
+
+def _check_persisted(lab, db, index, options, data, register):
     def query(statement):
         return lab.sql(statement, db, "bv_migrator")
+
+    _check_register(query, index, register)
 
     # Match each candidate to the right historical source and each command
     # to the slot on the retained workstation receipt, using persisted keys.
@@ -289,7 +328,7 @@ def _check_persisted(lab, db, index, options, data):
 def verify_pair(lab, reject_write):
     earlier, later, reloaded, bags, repair = _captures()
     verify_figures(lab, bags, repair)
-    _compare(earlier, later)
+    register = _compare(earlier, later)
     _check_reload(later, reloaded)
     pair = (earlier, later)
     for index, (data, options) in enumerate(pair):
@@ -309,6 +348,7 @@ def verify_pair(lab, reject_write):
             replacement = opening_plan(later, **evidence)
             reject_write(lambda: _apply(lab, db, replacement))
             require(result == _apply(lab, db, opening_plan(data, **options)))
-        _check_persisted(lab, db, index, options, data)
+        _check_persisted(lab, db, index, options, data, register)
+    print("Review register matched both ledgers with separate pending client requests and archive changes.")
     print("Paired SQL captures verified in separate V2 ledgers. Both commands and uncertain tracking remained "
           "fenced. The later receipt and shipment caused no second debit. A separate reload exposed lost costs, changed listing keys and an edited asking price history.")
