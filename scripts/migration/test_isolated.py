@@ -8,7 +8,7 @@ from client_example import client_example
 from examples import example
 from isolated import _project
 from probe import IndividualHistory, read_probe
-from snapshot import RESTORED, FIELDS, digest, encode, rehearse
+from snapshot import LEGACY_RESTORED, FIELDS, digest, encode, rehearse
 from source_map import CLIENTS
 from test_schema_reference import reference_example
 from test_snapshot import rows, update
@@ -35,7 +35,7 @@ class RestoreTests(TestCase):
         reviewed = {"one.sql": [sha]}
         history = IndividualHistory([["one.sql", True, sha]], reviewed)
         sources["schema_migrations"].update(count=1, checksum=history.checksum)
-        bundle.update(format=RESTORED, migration_sha256=history.checksum)
+        bundle.update(format=LEGACY_RESTORED, migration_sha256=history.checksum)
         inputs = client_example(bundle)
 
         def attach_clients():

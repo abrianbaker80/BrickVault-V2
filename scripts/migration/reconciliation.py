@@ -109,6 +109,8 @@ def reconciliation_report(earlier, later, *, earlier_options=None, later_options
         require(sum(max(0, -row["difference"]) for row in rows) == totals["short"])
         controls[name] = len(rows)
     changes["movement_trace"] = dict(**controls, comparison_sha256=sha256(canonical).hexdigest())
+    if "archive_inventory" in delta:
+        changes["archive_inventory"] = delta["archive_inventory"]
     changes["packing_history"] = delta["packing_history"]["controls"]
     changes["figure_custody"] = delta["figure_custody"]["controls"]
     changes["asking_prices"] = delta["asking_prices"]["controls"]

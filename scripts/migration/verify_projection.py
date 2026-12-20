@@ -15,6 +15,7 @@ from purchases import purchase_report
 from snapshot import FIELDS, decode, digest, encode, identity, rehearse
 from source_map import CLIENTS, SOURCES
 from values import require
+from verify_archive_evidence import verify_archive_evidence
 from verify_exposure import verify_exposure
 
 EXPECTED_JOURNALS = {
@@ -299,6 +300,7 @@ def verify_projection(sql):
     inputs = dict(installation=installation, manifest=manifest, reviewed=reviewed,
                   archive_sha256=header["archive_sha256"], reference=schema, clients=clients)
     data, options = capture(read, **inputs)
+    verify_archive_evidence(sql, db, inputs, observer=observer)
     _reject_shared_drift(sql, db, inputs)
     captured = decode(data)
     require(captured["controls"] == fixture["controls"])

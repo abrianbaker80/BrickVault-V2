@@ -38,5 +38,6 @@ def audit(read, *, manifest, reviewed):
                 database_sha256=manifest["sha256"], captured_at=manifest["snapshot_started_at"],
                 migration_sha256=db.history.checksum,
                 schema_sha256=db.schema_sha256,
+                archive_inventory_sha256=digest(db.archive_roots),
                 counts=counts, projected_sha256=projected, placements=_placements(db.sources),
                 money_sha256=digest(controls["money"]), stock=controls["stock"], custody=controls["custody"])

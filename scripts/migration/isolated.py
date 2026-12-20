@@ -9,6 +9,7 @@ from hashlib import sha256
 from pathlib import Path
 import re
 
+from archive_evidence import scan
 from client_evidence import ClientEvidence
 from controls import source_controls
 from observer import guarded
@@ -122,6 +123,7 @@ class Observation:
     schema_sha256: str
     sources: dict
     controls: dict
+    archive_roots: dict
 
 
 def observe(read, *, manifest, reviewed, reference=None):
@@ -144,6 +146,9 @@ def observe(read, *, manifest, reviewed, reference=None):
     counts = {name: source["count"] for name, source in probe["sources"].items()}
     require(encode({"public." + name: n for name, n in counts.items()}) == encode(manifest["row_counts"]))
 
+    # Include retained audit records, omitted columns and unprojected tables
+    # on both sides of the field-level projection and independent controls.
+    roots, _ = scan(query, probe["sources"])
     tables = {name: _projection(query, name, counts[name]) for name in FIELDS if name in counts}
     projected = {name: digest(rows) for name, rows in tables.items()}
     controls = _controls(query)
@@ -154,6 +159,7 @@ def observe(read, *, manifest, reviewed, reference=None):
     for name, checksum in projected.items():
         require(digest(_projection(query, name, counts[name])) == checksum)
     require(IndividualHistory(decode(query(_HISTORY)), reviewed) == history)
+    require(scan(query, probe["sources"])[0] == roots)
     require(query(script).encode() == probe_data)
 
     sources = probe["sources"]
@@ -164,9 +170,8 @@ def observe(read, *, manifest, reviewed, reference=None):
         elif name == "schema_migrations":
             entry["checksum"] = history.checksum
         else:
-            # Reference the verified archive member. Never copy archived row content.
-            entry["checksum"] = digest([manifest["sha256"], name, entry["count"], entry["definition_sha256"]])
-    return Observation(probe_data, history, probe["schema_sha256"], sources, controls)
+            entry["checksum"] = digest(["archive-member-v1", manifest["sha256"], roots[name]])
+    return Observation(probe_data, history, probe["schema_sha256"], sources, controls, roots)
 
 
 def capture(read, *, installation, archive_sha256, manifest, reviewed, clients, reference):
@@ -179,7 +184,8 @@ def capture(read, *, installation, archive_sha256, manifest, reviewed, clients, 
     coverage, journals = clients.projection(header)
     db = observe(read, manifest=manifest, reviewed=reviewed, reference=reference)
     sources = db.sources | journals
-    bundle = dict(format=RESTORED, **header, client_sha256=digest(coverage), migration_sha256=db.history.checksum,
+    bundle = dict(format=RESTORED, **header, archive_roots=db.archive_roots,
+                  client_sha256=digest(coverage), migration_sha256=db.history.checksum,
                   reference_sha256=reference.checksum, probe_sha256=sha256(db.probe_data).hexdigest(),
                   schema_sha256=digest({k: v["definition_sha256"] for k, v in sources.items()}),
                   sources=sources, controls=db.controls)

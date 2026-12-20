@@ -2,6 +2,8 @@
 
 ## M8 migration rehearsals
 
+- The [migration report](docs/verification/m8-offline-migration.md#verify-archived-records-by-original-key) now flags changes that leave table counts and projected fields unchanged. Reviewers can trace a record across two restricted captures by its original key without exporting its contents.
+
 - Workbench [holds shipping for a new sale against migrated stock](docs/verification/m8-offline-migration.md#review-sales-received-during-the-freeze) when the order has no matching opening reservation. The hold also covers carrier handoff for parcels prepared before migration. Existing pick lists remain available as historical copies.
 
 - Workbench [checks opening orders](docs/verification/m8-offline-migration.md#check-opening-orders-at-volume) against the latest observations without repeatedly expanding the full inventory for each reservation.

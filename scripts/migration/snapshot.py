@@ -17,7 +17,8 @@ from values import integer, require, stamp, uuid_string
 
 FORMAT = "brickvault-fictional-v1"
 IMPORTER = "m8-offline-3"
-RESTORED = "brickvault-isolated-individual-history-v3"
+LEGACY_RESTORED = "brickvault-isolated-individual-history-v3"
+RESTORED = "brickvault-isolated-individual-history-v4"
 FIELDS = {**catalog.FIELDS, **stock.FIELDS, **orders.FIELDS, **effects.FIELDS,
           **price_history.FIELDS, **pending.FIELDS}
 UUID_KEYS = {
@@ -96,8 +97,13 @@ def stage(bundle, *, history=None, clients=None, reference=None, probe_data=None
             "migration_sha256", "archive_sha256", "schema_sha256", "sources", "controls"}
     require((history is None) == (clients is None))
     require((history is None) == (reference is None) == (probe_data is None))
-    _keys(bundle, keys if history is None else keys | {"client_sha256", "reference_sha256", "probe_sha256"})
-    require(bundle["format"] == (FORMAT if history is None else RESTORED))
+    require(isinstance(bundle, dict))
+    if history is not None:
+        keys.update(("client_sha256", "reference_sha256", "probe_sha256"))
+        if bundle.get("format") == RESTORED:
+            keys.add("archive_roots")
+    _keys(bundle, keys)
+    require(bundle["format"] in ((FORMAT,) if history is None else (RESTORED, LEGACY_RESTORED)))
     identify = identity(bundle["installation"])
     uuid_string(bundle["snapshot"])
     stamp(bundle["captured_at"], aware=True)
@@ -115,6 +121,14 @@ def stage(bundle, *, history=None, clients=None, reference=None, probe_data=None
         probe = read_probe(probe_data, history=history)
         reference.check(probe, history)
         verify_probe(bundle, probe, reference.schema_sha256)
+        if bundle["format"] == RESTORED:
+            roots = bundle["archive_roots"]
+            _keys(roots, probe["sources"])
+            for name, root in roots.items():
+                fingerprint(root)
+                if name not in FIELDS and name != "schema_migrations":
+                    expected = digest(["archive-member-v1", bundle["database_sha256"], root])
+                    require(sources[name].get("checksum") == expected)
         require(isinstance(clients, ClientEvidence))
         coverage = clients.verify(bundle)
         require(isinstance(history, IndividualHistory) and "schema_baselines" not in sources)
@@ -175,6 +189,10 @@ def stage(bundle, *, history=None, clients=None, reference=None, probe_data=None
                    custody=custody, effects=operations, controls=controls, pricing=pricing, prior_work=prior_work,
                    exceptions=sorted(exceptions, key=encode))
     evidence = {k: v for k, v in bundle.items() if k not in ("sources", "controls")}
+    if bundle["format"] == RESTORED:
+        # Keep the per-table roots in the restricted capture. The ledger
+        # retains the overall digest and database-bound member references.
+        evidence["archive_inventory_sha256"] = digest(evidence.pop("archive_roots"))
     evidence.update(importer=IMPORTER, manifest=manifest, absent=sorted(optional - sources.keys()))
     if shipment_review is not None:
         evidence["shipment_review_sha256"] = shipment_review.expected_sha256

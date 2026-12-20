@@ -1,6 +1,7 @@
 """Fictional responses only. verify_projection exercises the actual SQL guard."""
 
 from collections import Counter
+from hashlib import sha256
 import unittest
 
 from client_evidence import ClientEvidence
@@ -37,6 +38,10 @@ class FictionalRestore(unittest.TestCase):
     def read(self, sql):
         if "json_agg(json_build_array(migration_id" in sql:
             kind, data = "history", encode(self.ledger)
+        elif "bv_archive_rows_v1" in sql:
+            kind = "archive"
+            data = "\n".join(encode([k, v["count"], digest([k, v.get("rows")]) if v["count"]
+                                     else sha256(b"").hexdigest(), 0, None]) for k, v in self.sources.items())
         elif "REPEATABLE READ" in sql:
             kind, data = "probe", self.probe()
         elif "row_to_json(item)" in sql:
@@ -70,6 +75,7 @@ class DatabaseAuditTests(FictionalRestore):
             self.assertNotIn(private, encode(report))
         self.assertEqual(self.calls["probe"], 2)
         self.assertEqual(self.calls["history"], 2)
+        self.assertEqual(self.calls["archive"], 2)
 
     def test_balancing_lot_discrepancies_do_not_cancel(self):
         places = self.sources["inventory_locations"]["rows"]

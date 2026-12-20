@@ -11,7 +11,7 @@ from figure_custody import figure_custody
 from history import CACHE
 from opening import opening_plan
 from packing_history import packing_history
-from snapshot import encode, identity
+from snapshot import RESTORED, decode, encode, identity
 from values import require
 
 
@@ -259,6 +259,25 @@ def _consumption(before, after, changed, uncertain, issues):
     return by_lot, by_place, lot_evidence, place_evidence, earlier, later
 
 
+def _archive_changes(earlier, later, left, right):
+    """Validated capture bytes only. Do not copy fingerprints into the operator report."""
+    first, second = (decode(data)["archive_roots"] for data in (earlier, later))
+    require(first.keys() == second.keys())
+    changes = []
+    for name in sorted(first):
+        if first[name] == second[name]:
+            continue
+        before, after = (side["manifest"][name] for side in (left, right))
+        disposition = before["disposition"]
+        require(disposition == after["disposition"])
+        if disposition == "stage":
+            kind = "projected" if before["checksum"] != after["checksum"] else "outside_projection"
+        else:
+            kind = disposition
+        changes.append(dict(stream=name, kind=kind, before=before["count"], after=after["count"]))
+    return dict(tables=len(first), changed=changes)
+
+
 def compare_snapshots(earlier, later, *, earlier_options=None, later_options=None):
     """Accept original bytes only. Observations cannot authorize a handoff or a stock correction."""
     first = opening_plan(earlier, **(earlier_options or {}))
@@ -276,6 +295,12 @@ def compare_snapshots(earlier, later, *, earlier_options=None, later_options=Non
     streams = _changes(before, after)
     changed = _rebindings(before, after)
     issues = Counter()
+    extra = {}
+    if left["format"] == RESTORED:
+        archive = _archive_changes(earlier, later, left, right)
+        extra["archive_inventory"] = archive
+        issues.update("changed_" + row["kind"] + "_tables" for row in archive["changed"]
+                      if row["kind"] in ("outside_projection", "archive", "decision"))
     old_lots, new_lots = before["inventory_items"], after["inventory_items"]
     identify = identity(left["installation"])
     operations = _operation_evidence_changes(before, after, identify)
@@ -329,7 +354,7 @@ def compare_snapshots(earlier, later, *, earlier_options=None, later_options=Non
                              datetime.fromisoformat(left["captured_at"]), changed["inventory_items"])
     if figures["controls"]["review_figures"]:
         issues["figure_custody"] = figures["controls"]["review_figures"]
-    return dict(mode="net_stock_comparison", publish_allowed=False, promotion_allowed=False,
+    return dict(**extra, mode="net_stock_comparison", publish_allowed=False, promotion_allowed=False,
                 inputs=[h["input_sha256"] for h in headers], plans=[h["plan_sha256"] for h in headers],
                 movement_trace=dict(lots=lot_rows, placements=place_rows), streams=streams,
                 lots=stock, placements=bins, lot_evidence_changes=evidence,

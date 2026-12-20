@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+from archive_evidence import compare_record
 from client_evidence import ClientEvidence
 from client_example import client_example
 from delta import compare_snapshots
@@ -64,7 +65,30 @@ def _captures():
             captures.append(capture(read, installation=installation, manifest=manifest,
                                     archive_sha256=header["archive_sha256"], reviewed=reviewed,
                                     reference=schema, clients=clients))
+        _verify_record_changes(sql, captures)
     return captures
+
+
+def _verify_record_changes(sql, captures):
+    names = ("earlier", "later", "reloaded")
+
+    def compare(index, source, key):
+        before, first = captures[index]
+        after, second = captures[index+1]
+        result = compare_record(before, after, earlier_options=first, later_options=second,
+                                read_earlier=observer(sql, "brickvault_restore_" + names[index]),
+                                read_later=observer(sql, "brickvault_restore_" + names[index+1]),
+                                source=source, key=(key,))
+        require(result["source"] == source and result["inputs"] == [first["capture_sha256"], second["capture_sha256"]])
+        require(not any(result[k] for k in ("replay_allowed", "publish_allowed", "promotion_allowed", "opening_allowed")))
+        return result["status"]
+
+    require(compare(0, "inventory_mutation_requests", uid(1)) == "added")
+    require(compare(0, "orders", "16") == "changed")
+    require(compare(0, "orders", "15") == "unchanged")
+    require(compare(1, "inventory_items", "12") == "removed")
+    expect_rejection(lambda: compare(0, "orders", "98765"))
+    print("Private record comparison verified addition, change, retention and removal by original key.")
 
 
 def _compare(earlier, later):
@@ -85,6 +109,10 @@ def _compare(earlier, later):
         "inventory_mutation_requests": dict(added=1, removed=0, changed=0, retained=0),
         "orders": dict(added=0, removed=0, changed=1, retained=4),
     })
+    archive = report["archive_inventory"]
+    require(archive["tables"] == len(decode(before)["archive_roots"]))
+    require(archive["changed"] == [dict(stream="inventory_mutation_requests", kind="projected", before=0, after=1),
+                                   dict(stream="orders", kind="projected", before=4, after=4)])
     require(report["streams"]["client_workbench"]["retained"] == 1)
     require(set(report["review"]) == {"earlier_exceptions", "later_exceptions",
                                       "earlier_fenced_lines", "later_fenced_lines", "figure_custody"})
@@ -147,7 +175,7 @@ def _check_reload(later, reloaded):
     require(result["controls"] == dict(unknown_units=5, excluded_nonpart_units=2, outcomes={"agree": 1}))
 
 
-def _check_persisted(lab, db, index, options):
+def _check_persisted(lab, db, index, options, data):
     def query(statement):
         return lab.sql(statement, db, "bv_migrator")
 
@@ -178,6 +206,11 @@ def _check_persisted(lab, db, index, options):
                                  'digest',evidence->>'client_sha256','snapshot',snapshot)
         FROM brickvault.opening_runs WHERE NOT publish_allowed
     """))
+    stored = query("""
+        SELECT evidence->>'archive_inventory_sha256' FROM brickvault.opening_runs
+        WHERE NOT publish_allowed AND NOT evidence ? 'archive_roots'
+    """)
+    require(stored == digest(decode(data)["archive_roots"]))
     coverage = header["coverage"]
     reference = options["reference"]
     require(header["reference"] == reference.checksum)
@@ -276,6 +309,6 @@ def verify_pair(lab, reject_write):
             replacement = opening_plan(later, **evidence)
             reject_write(lambda: _apply(lab, db, replacement))
             require(result == _apply(lab, db, opening_plan(data, **options)))
-        _check_persisted(lab, db, index, options)
+        _check_persisted(lab, db, index, options, data)
     print("Paired SQL captures verified in separate V2 ledgers. Both commands and uncertain tracking remained "
           "fenced. The later receipt and shipment caused no second debit. A separate reload exposed lost costs, changed listing keys and an edited asking price history.")
