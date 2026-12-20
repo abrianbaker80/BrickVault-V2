@@ -145,7 +145,21 @@ def verify(lab):
     def sql(query):
         return lab.sql(query, lab.database, "bv_migrator")
 
-    for statement in ("DELETE FROM brickvault.opening_count_events", "TRUNCATE brickvault.opening_count_events",
+    # The resolution foreign key blocks a plain truncate before PostgreSQL
+    # invokes a statement trigger. Check that edge and the trigger separately.
+    require(sql("""
+        DO $check$
+        BEGIN
+            TRUNCATE brickvault.opening_count_events;
+            RAISE EXCEPTION 'A resolution must retain its count witness';
+        EXCEPTION WHEN feature_not_supported THEN
+            NULL;
+        END $check$;
+        SELECT EXISTS (SELECT FROM pg_constraint
+            WHERE contype='f' AND conrelid='brickvault.opening_recount_resolutions'::regclass
+            AND confrelid='brickvault.opening_count_events'::regclass)
+    """) == "t")
+    for statement in ("DELETE FROM brickvault.opening_count_events", "TRUNCATE brickvault.opening_count_events CASCADE",
                       "UPDATE brickvault.opening_count_events SET counted_quantity=0",
                       f"UPDATE brickvault.commands SET revision=1 WHERE command_id='{short['commandId']}'"):
         rejects(sql, statement, "immutable_opening_count")
