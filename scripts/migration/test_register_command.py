@@ -45,6 +45,23 @@ class RegisterCommandTests(TestCase):
         self.command(1, *args)
         self.assertEqual(self.files(), before)
 
+    def test_changed_operation_survives_both_saved_register_formats(self):
+        from examples import delta_example
+        from test_delta import updated
+        later, comparison, report, sheet = (self.root / name for name in ("changed", "pair", "summary", "view"))
+        second = delta_example()
+        second["sources"]["sync_queue"]["rows"][0].update(operation="DELETE", attempt_operation="DELETE")
+        later.write_bytes(encode(updated(second, "sync_queue")).encode())
+        self.command(2, "compare", self.first, later, comparison)
+        self.command(2, "reconcile", self.first, later, report, "--comparison", comparison)
+        options = ("--comparison", comparison, "--report", report)
+        self.command(2, "review-register", self.first, later, self.target, *options)
+        self.command(2, "review-register", self.first, later, sheet, *options, "--html")
+        row, = decode(self.target.read_bytes())["cases"]
+        self.assertEqual((row["kind"], row["status"]), ("operation", "pending"))
+        self.assertEqual((row["before"]["action"], row["after"]["action"]), ("UPDATE", "DELETE"))
+        self.assertIn(row["case_id"], sheet.read_text(encoding="utf-8"))
+
     def test_wrong_bin_register_stays_pending_and_cannot_overwrite_evidence(self):
         before = self.files()
         console = self.command(2, *self.inputs, *self.evidence)

@@ -63,7 +63,16 @@ Use the full case ID under **References** in the [decision record](#record-a-dec
 | Exception | Earlier or later plan's run exceptions and the indicated source or decision stream |
 | Affected order line | That plan's lines, including custody and the original amount. Verify the currency independently |
 | Lot or bin difference | Comparison movement trace for lots or placements. Later units plus newly packed units minus earlier units gives the signed difference. Preserve an absent observation separately from a recorded zero |
+| Changed operation | Comparison `operation_evidence_changes`. Compare the planned action, dispatch attempt, destination and result separately. A missing result does not establish that nothing happened |
+| Changed lot evidence | Comparison `lot_evidence_changes`. Check identity, original cost, paid amount, currency and source separately from the physical count |
+| Changed listing assignment | Comparison `listing_binding_changes`. Check every earlier and later lot linked to that listing, including duplicate assignments. A matching listing number alone cannot establish cost or custody continuity |
 | Archive change | Report's changed table list. Distinguish excluded content from business records and [inspect the original keys](m8-offline-migration.md#verify-archived-records-by-original-key) privately |
+
+### Review changes between captures
+
+For keys present in both captures, the register opens a case when the recorded evidence changes for a queue entry, fulfillment step, acknowledgement or lot. It also compares the lots assigned to each listing number present in both captures. Review added and removed records and listings seen on only one side separately using the source inventories and comparison. Find the case ID and use its index in the corresponding comparison list. The register keeps the observations from both captures. The sheet identifies changed fields and keeps missing amounts distinct from zero.
+
+For example, a completed update may appear as a deletion in the later capture under the same queue key. Compare both the queued action and the recorded attempt. The queue’s retry count can be zero even after dispatch. Use the separate dispatch and result evidence to check what happened. Check the original result and independently establish the listing state before making a decision. Never resend either request from the register. A single reload can also cause several cases, including a missing unit cost and a listing reassignment. Keep the cases linked in the decision record without counting the affected units twice.
 
 Only paired restricted version 4 captures establish archive coverage. The fictional command examples show this check as unavailable. Inspect the comparison flags and remaining evidence even when the list is empty. Keep every case pending until the owner and reviewer document its impact, containment, evidence and follow-up separately. A changed report produces new case IDs. Preserve the previous record.
 

@@ -6,7 +6,11 @@ from review_register import review_register
 
 
 _GROUPS = (("placement", "Bin differences"), ("lot", "Lot differences"), ("exception", "Exceptions"),
-           ("line", "Affected order lines"), ("archive", "Archive changes"))
+           ("line", "Affected order lines"), ("archive", "Archive changes"), ("operation", "Operation changes"),
+           ("lot_evidence", "Lot evidence changes"), ("binding", "Listing binding changes"))
+
+_LOT_FIELDS = ("quantity", "date_added", "cost_per_unit", "cost_currency", "price_paid", "price_currency",
+               "price_source")
 
 _STYLE = """
 *{box-sizing:border-box}
@@ -20,7 +24,7 @@ header{background:#173a33;color:#fff}
  box-shadow:10px 0 #ffc454,0 10px #ffc454,10px 10px #ffc454;margin:0 1.25rem 9px 0;border-radius:2px}
 .private{margin-left:auto;color:#c7e4dc;font-size:.88rem}
 main{padding:2rem 0 3rem}
-h1,h2,h3,p,dl,dd{margin:0}
+h1,h2,h3,h4,p,dl,dd{margin:0}
 h1{font-size:clamp(1.7rem,4.7vw,2.45rem);letter-spacing:-.045em;line-height:1.2}
 h2{font-size:1.27rem;letter-spacing:-.02em}
 h3{font-size:1.08rem}
@@ -47,6 +51,14 @@ article+article{border-top:1px solid #d5ded9}
 .facts div{min-width:5rem}
 dt,summary,.muted{font-size:.9rem}
 .facts dd{font-size:1.12rem;font-weight:600;font-variant-numeric:tabular-nums}
+table{width:100%;table-layout:fixed;border-collapse:collapse;font-variant-numeric:tabular-nums}
+caption,th,td{text-align:left;vertical-align:top;padding:.3rem .45rem}
+caption{padding:.45rem 0;color:#4b625c}
+th,td{border-bottom:1px solid #d5ded9}
+thead,.changed{background:#eef6f3}
+.bindings{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem;margin-top:.7rem}
+.bindings dl{padding:.5rem 0;break-inside:avoid}
+.bindings dl+dl{border-top:1px solid #d5ded9}
 details{margin-top:.65rem}
 .refs div{display:grid;grid-template-columns:9rem 1fr;gap:.5rem;padding-top:.55rem}
 .refs dd{font: .84rem/1.6 ui-monospace,Consolas,monospace}
@@ -56,6 +68,7 @@ details{margin-top:.65rem}
  .wrap{gap:.45rem}.private{width:100%;margin:0}.hold{margin-left:0}
  main{padding-top:1.3rem}nav>*{flex:1 1 45%;padding:.45rem}
  .facts{gap:.6rem 1rem}.facts div{min-width:4rem}.refs div{display:block}
+ .bindings{grid-template-columns:1fr}th,td{padding:.3rem .2rem;font-size:.9rem}
  article,.pad{padding:1rem}.checks li{flex-basis:100%}
 }
 @media print{
@@ -66,7 +79,7 @@ details{margin-top:.65rem}
  h1{font-size:20pt}.title{margin-top:.4rem}section{margin-top:.8rem}
  .panel,.facts,p,details,.checks{margin-top:.35rem}.facts{margin-bottom:0}
  article,.pad{padding:.65rem 1rem;break-inside:avoid}
- h2{break-after:avoid}.refs div{padding-top:.12rem}
+ h2,h3,h4,caption{break-after:avoid}tr{break-inside:avoid}.refs div{padding-top:.12rem}
  .refs dd{font-size:9pt;line-height:1.35}
  summary{display:block;font-weight:600}
  details::details-content{display:block;content-visibility:visible}
@@ -117,6 +130,58 @@ def _movement(row, refs):
     return result + _list(facts)
 
 
+def _observation(value):
+    if type(value) is bool:
+        return "Yes" if value else "No"
+    return _text(value)
+
+
+def _changed_evidence(row):
+    before, after = row["before"], row["after"]
+    changed = row["changed_fields"]
+    if row["kind"] == "operation":
+        title = _label(row["stream"])
+        fields = changed + [key for key in before if key not in changed]
+        caption = "Recorded operation evidence"
+        if "queued_action" in before:
+            caption = ("Action shows the recorded attempt when present. Otherwise it repeats the queued action. "
+                       "The retry count cannot establish how many calls reached the provider.")
+    else:
+        title = "Lot"
+        fields = _LOT_FIELDS
+        caption = "Lot evidence · Identity changed · " + _observation(row["identity_changed"])
+    rows = []
+    for key in fields:
+        style = ' class="changed"' if key in changed else ""
+        name = "Recorded retry count" if key == "attempts" and "queued_action" in before else _label(key)
+        label = name + (" (changed)" if key in changed else "")
+        cells = "".join(f"<td><bdi>{_observation(side[key])}</bdi></td>" for side in (before, after))
+        rows.append(f'<tr{style}><th scope="row">{_text(label)}</th>{cells}</tr>')
+    return (f'<h3>{_text(title)} · {_text(row["source"][:8])}</h3>'
+            f'<table><caption>{caption}</caption><thead><tr><th scope="col">Field</th>'
+            '<th scope="col">Earlier</th><th scope="col">Later</th></tr></thead>'
+            f'<tbody>{"".join(rows)}</tbody></table>')
+
+
+def _bindings(row):
+    # Keep all owners on their own side. Array order cannot pair a replacement with an earlier lot.
+    shared = {lot["lot"] for lot in row["before"]} & {lot["lot"] for lot in row["after"]}
+    sides = []
+    for key, label in (("before", "Earlier"), ("after", "Later")):
+        lots = row[key]
+        noun = "lot" if len(lots) == 1 else "lots"
+        details = []
+        for lot in lots:
+            link = "Both captures" if lot["lot"] in shared else label + " only"
+            fields = [("Lot", lot["lot"]), ("Linked in", link)]
+            fields.extend((_label(field), lot[field]) for field in _LOT_FIELDS)
+            details.append(_list(fields, "refs"))
+        sides.append(f'<div><h4>{label} · {len(lots)} {noun}</h4>{"".join(details)}</div>')
+    return (f'<h3>Listing {_text(row["source"][:8])}</h3>'
+            '<p>Check each lot separately. A shared listing cannot establish cost or identity.</p>'
+            f'<div class="bindings">{"".join(sides)}</div>')
+
+
 def _case(row, number):
     kind, side = row["kind"], row["side"]
     refs = [("Case ID", row["case_id"]), ("Evidence index", row["index"])]
@@ -124,6 +189,9 @@ def _case(row, number):
         refs.append(("Source", row["source"]))
     if kind in ("placement", "lot"):
         body = _movement(row, refs)
+    elif kind in ("operation", "lot_evidence", "binding"):
+        refs.append(("Stream", row["stream"]))
+        body = _bindings(row) if kind == "binding" else _changed_evidence(row)
     elif kind == "archive":
         body = f'<h3>{_text(row["stream"])}</h3><p>{_text(_label(row["change"]))}</p>'
         body += _list([("Earlier rows", row["before_count"]), ("Later rows", row["after_count"])])

@@ -170,6 +170,19 @@ def _check_reload(later, reloaded):
     require(new["lot"] == identify("inventory_items", 14) and new["price_paid"] is None)
     require(not report["promotion_allowed"] and not report["publish_allowed"])
 
+    comparison = (encode(report) + "\n").encode()
+    options = dict(earlier_options=first, later_options=second, comparison=comparison)
+    summary = reconciliation_report(before, after, **options)
+    reviewed = review_register(before, after, report=(encode(summary) + "\n").encode(), **options)
+    require(reviewed["outcome"] == "hold" and not reviewed["replay_allowed"])
+    for kind, key, evidence in (("operation", "source", operation), ("lot_evidence", "lot", change),
+                                ("binding", "listing", binding)):
+        case, = [r for r in reviewed["cases"] if r["kind"] == kind]
+        require(case["side"] == "pair" and case["index"] == 0 and case["source"] == evidence[key])
+        require(case["status"] == "pending" and case["before"] == evidence["before"] and
+                case["after"] == evidence["after"])
+    print("Pending cases matched the changed operation, lost cost and reassigned listing.")
+
     # An external observation can corroborate the old rate without changing
     # the missing opening cost or identifying the receipt for these units.
     original, current = decode(before), decode(after)

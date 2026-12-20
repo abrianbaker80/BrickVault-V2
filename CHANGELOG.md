@@ -2,6 +2,8 @@
 
 ## M8 migration rehearsals
 
+- The private [discrepancy register](docs/verification/m8-operator-rehearsal.md#review-changes-between-captures) now gives changed queue entries, fulfillment steps, acknowledgements and lot evidence a pending case when the original key appears in both captures. It also flags changed lot assignments for shared listing numbers. Check additions, removals and one-sided listings separately.
+
 - [Inventory search](docs/verification/m8-offline-migration.md#search-mixed-inventory) now finds admitted opening parts and new receipts on the same page. Inspect a listing’s holds, bin quantity, shipped pieces and declared unit cost. Select individual receipt positions to recount them in a mixed bin.
 
 - Workbench [bin inspection](docs/verification/m8-offline-migration.md#inspect-mixed-bins) shows new receipts alongside admitted opening stock. It separates pieces in the bin from pieces in totes, parcels and handed-off shipments. Opening reservations and build holds remain protected.

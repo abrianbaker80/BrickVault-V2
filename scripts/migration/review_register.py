@@ -3,6 +3,8 @@
 from collections import Counter
 from hashlib import sha256
 
+from effects import ACKS, QUEUE, STEPS
+from history import CACHE
 from opening import opening_plan
 from reconciliation import reconciliation_report
 from snapshot import decode, digest, encode
@@ -70,6 +72,45 @@ def _movement_cases(movement, changes, before, after):
                        allocations=[a["allocation"] for a in row["allocations"]])
 
 
+def _evidence_cases(pair, changes):
+    operations = pair["operation_evidence_changes"]
+    lots = pair["lot_evidence_changes"]
+    bindings = pair["listing_binding_changes"]
+    require(len(operations) == changes["operation_evidence_changes"])
+    require(len(lots) == changes["lot_evidence_changes"])
+    require(len(bindings) == changes["listing_binding_changes"])
+
+    # Stream totals also include indirect changes to a sibling's disposition.
+    # Only changes to the operation's own evidence contribute to its review flag.
+    flags = changes["review"]
+    streams = Counter(row["stream"] for row in operations)
+    require(streams.keys() <= {QUEUE, STEPS, ACKS})
+    for stream in (QUEUE, STEPS, ACKS):
+        require(streams[stream] == flags.get("changed_" + stream, 0))
+        require(streams[stream] <= changes["streams"].get(stream, {}).get("changed", 0))
+    for index, row in enumerate(operations):
+        yield dict(kind="operation", side="pair", index=index, source=row["source"], stream=row["stream"],
+                   changed_fields=row["changed_fields"], before=row["before"], after=row["after"])
+
+    # One lot can change several fields or only its identity.
+    fields = Counter(field for row in lots for field in row["changed_fields"])
+    tracked = ("cost_per_unit", "price_paid", "price_currency", "price_source", "date_added")
+    require(fields.keys() <= set(tracked))
+    for field in tracked:
+        require(fields[field] == flags.get("changed_" + field, 0))
+    require(sum(row["identity_changed"] for row in lots) == flags.get("rebound_inventory_items", 0))
+    for index, row in enumerate(lots):
+        yield dict(kind="lot_evidence", side="pair", index=index, source=row["lot"], stream="inventory_items",
+                   changed_fields=row["changed_fields"], identity_changed=row["identity_changed"],
+                   before=row["before"], after=row["after"])
+
+    # A listing reference can have several owners on either side of the comparison.
+    require(len(bindings) == flags.get("changed_listing_bindings", 0))
+    for index, row in enumerate(bindings):
+        yield dict(kind="binding", side="pair", index=index, source=row["listing"], stream=CACHE,
+                   before=row["before"], after=row["after"])
+
+
 def review_register(earlier, later, *, comparison, report, earlier_options=None, later_options=None, opening_cost=None):
     """Rebuild the saved comparison and report before trusting their references.
 
@@ -95,6 +136,7 @@ def review_register(earlier, later, *, comparison, report, earlier_options=None,
         for index, row in enumerate(archive["changed"]):
             cases.append(dict(kind="archive", side="pair", index=index, stream=row["stream"],
                               change=row["kind"], before_count=row["before"], after_count=row["after"]))
+    cases.extend(_evidence_cases(pair, changes))
 
     for row in cases:
         row["case_id"] = digest(["migration-review-v1", scope, row])
@@ -106,6 +148,7 @@ def review_register(earlier, later, *, comparison, report, earlier_options=None,
                 opening_allowed=False, posting_allowed=False, replay_allowed=False,
                 promotion_allowed=False, publish_allowed=False, scope=scope,
                 archive_tables_checked=archive["tables"] if archive is not None else None,
-                counts={kind: counts[kind] for kind in ("exception", "line", "lot", "placement", "archive")},
+                counts={kind: counts[kind] for kind in ("exception", "line", "lot", "placement", "archive",
+                                                        "operation", "lot_evidence", "binding")},
                 comparison_review=changes["review"], outstanding_evidence=expected["outstanding_evidence"],
                 cases=cases)

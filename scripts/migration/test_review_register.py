@@ -45,7 +45,8 @@ class RegisterTests(TestCase):
     def test_opposite_bins_remain_separate_from_root_causes_and_affected_lines(self):
         pair, evidence = inputs(listing_example(), delta_example(wrong_bin=True))
         result = review_register(*pair, **evidence)
-        self.assertEqual(result["counts"], dict(exception=2, line=1, placement=2, lot=0, archive=0))
+        self.assertEqual(result["counts"], dict(exception=2, line=1, placement=2, lot=0, archive=0,
+                                               operation=0, lot_evidence=0, binding=0))
         self.assertEqual(result, review_register(*pair, **evidence))
         cases = result["cases"]
         self.assertEqual(len(set(r["case_id"] for r in cases)), len(cases))
