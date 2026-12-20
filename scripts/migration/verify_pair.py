@@ -134,6 +134,10 @@ def _compare(earlier, later):
     figures = report["figure_custody"]["controls"]
     require(figures["transitions"] == {"unchanged_hold": 1})
     require(figures["changed_fields"]["intake_receipt"] == 1)
+    figure, = [r for r in register["cases"] if r["kind"] == "figure"]
+    require(figure["transition"] == "unchanged_hold" and "intake_receipt" in figure["changed_fields"])
+    require(figure["before"]["intake_receipt"] != figure["after"]["intake_receipt"])
+    require(register["counts"]["ask"] == 0)
     return register
 
 
@@ -181,7 +185,12 @@ def _check_reload(later, reloaded):
         require(case["side"] == "pair" and case["index"] == 0 and case["source"] == evidence[key])
         require(case["status"] == "pending" and case["before"] == evidence["before"] and
                 case["after"] == evidence["after"])
+    ask, = [r for r in reviewed["cases"] if r["kind"] == "ask"]
+    require(ask["source"] == row["lot"] and ask["after"]["history"] == [history])
+    require(ask["before"]["price_per_unit"] == "4.0000" and ask["after"]["price_per_unit"] == "4.0001")
+    require(ask["currency"] is None)
     print("Pending cases matched the changed operation, lost cost and reassigned listing.")
+    print("The register matched changed asking price history and the separate figure receipt check.")
 
     # An external observation can corroborate the old rate without changing
     # the missing opening cost or identifying the receipt for these units.

@@ -111,6 +111,52 @@ def _evidence_cases(pair, changes):
                    before=row["before"], after=row["after"])
 
 
+def _review_rows(rows, controls, count):
+    # Keep the index into the complete comparison, including skipped observations.
+    selected = [(i, row) for i, row in enumerate(rows) if row["reasons"]]
+    require(len(selected) == controls[count])
+    reasons = Counter(reason for _, row in selected for reason in row["reasons"])
+    require(dict(reasons) == controls["reason_counts"])
+    return selected
+
+
+def _history_cases(pair, changes):
+    flags = changes["review"]
+    asks = pair["asking_prices"]
+    prices = _review_rows(asks["rows"], changes["asking_prices"], "review_lots")
+    require(len(prices) == flags.get("asking_prices", 0))
+    for index, row in prices:
+        yield dict(kind="ask", side="pair", index=index, source=row["lot"], reasons=row["reasons"],
+                   transition=row["transition"], currency=asks["currency"],
+                   before=row["earlier"], after=row["later"])
+
+    figures = _review_rows(pair["figure_custody"]["rows"], changes["figure_custody"], "review_figures")
+    require(len(figures) == flags.get("figure_custody", 0))
+    for index, row in figures:
+        yield dict(kind="figure", side="pair", index=index, source=row["source"], reasons=row["reasons"],
+                   transition=row["transition"], changed_fields=row["changed_fields"],
+                   before=row["earlier"], after=row["later"])
+
+    history = pair["packing_history"]["rows"]
+    require(all(row["classification"] == ("disputed" if row["reasons"] else "corroborated_minifig_color")
+                for row in history))
+    controls = changes["packing_history"]["disputed"]
+    disputed = _review_rows(history, controls, "allocations")
+    # A single disputed allocation can have observations in both captures.
+    # Only the side carrying a dispute contributes to that side's units and flags.
+    for side, prefix in (("earlier", "earlier_"), ("later", "")):
+        observed = [row[side] for _, row in disputed if row[side] and row[side]["dispute"]]
+        require(controls[side] == dict(allocations=len(observed), units=sum(r["units"] for r in observed)))
+        reasons = Counter(r["dispute"] for r in observed)
+        kinds = ("unresolved_consumption", "unverified_packing_time", "prior_order_not_open")
+        require(reasons.keys() <= set(kinds))
+        for reason in kinds:
+            require(reasons[reason] == flags.get(prefix + reason, 0))
+    for index, row in disputed:
+        yield dict(kind="packing", side="pair", index=index, source=row["source"], reasons=row["reasons"],
+                   classification=row["classification"], before=row["earlier"], after=row["later"])
+
+
 def review_register(earlier, later, *, comparison, report, earlier_options=None, later_options=None, opening_cost=None):
     """Rebuild the saved comparison and report before trusting their references.
 
@@ -137,6 +183,7 @@ def review_register(earlier, later, *, comparison, report, earlier_options=None,
             cases.append(dict(kind="archive", side="pair", index=index, stream=row["stream"],
                               change=row["kind"], before_count=row["before"], after_count=row["after"]))
     cases.extend(_evidence_cases(pair, changes))
+    cases.extend(_history_cases(pair, changes))
 
     for row in cases:
         row["case_id"] = digest(["migration-review-v1", scope, row])
@@ -149,6 +196,7 @@ def review_register(earlier, later, *, comparison, report, earlier_options=None,
                 promotion_allowed=False, publish_allowed=False, scope=scope,
                 archive_tables_checked=archive["tables"] if archive is not None else None,
                 counts={kind: counts[kind] for kind in ("exception", "line", "lot", "placement", "archive",
-                                                        "operation", "lot_evidence", "binding")},
+                                                        "operation", "lot_evidence", "binding",
+                                                        "ask", "figure", "packing")},
                 comparison_review=changes["review"], outstanding_evidence=expected["outstanding_evidence"],
                 cases=cases)

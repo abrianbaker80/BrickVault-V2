@@ -66,6 +66,9 @@ Use the full case ID under **References** in the [decision record](#record-a-dec
 | Changed operation | Comparison `operation_evidence_changes`. Compare the planned action, dispatch attempt, destination and result separately. A missing result does not establish that nothing happened |
 | Changed lot evidence | Comparison `lot_evidence_changes`. Check identity, original cost, paid amount, currency and source separately from the physical count |
 | Changed listing assignment | Comparison `listing_binding_changes`. Check every earlier and later lot linked to that listing, including duplicate assignments. A matching listing number alone cannot establish cost or custody continuity |
+| Asking price review | Comparison `asking_prices.rows`. Check the recorded asking price and any linked history. Neither establishes a currency or the current marketplace price |
+| Figure custody review | Comparison `figure_custody.rows`. Follow the individual figure through intake, repair and completion. Check its current physical location independently |
+| Packing dispute | Comparison `packing_history.rows`. Inspect each disputed allocation, the original order line and any recorded deletion references before accounting for a physical movement |
 | Archive change | Report's changed table list. Distinguish excluded content from business records and [inspect the original keys](m8-offline-migration.md#verify-archived-records-by-original-key) privately |
 
 ### Review changes between captures
@@ -73,6 +76,14 @@ Use the full case ID under **References** in the [decision record](#record-a-dec
 For keys present in both captures, the register opens a case when the recorded evidence changes for a queue entry, fulfillment step, acknowledgement or lot. It also compares the lots assigned to each listing number present in both captures. Review added and removed records and listings seen on only one side separately using the source inventories and comparison. Find the case ID and use its index in the corresponding comparison list. The register keeps the observations from both captures. The sheet identifies changed fields and keeps missing amounts distinct from zero.
 
 For example, a completed update may appear as a deletion in the later capture under the same queue key. Compare both the queued action and the recorded attempt. The queue’s retry count can be zero even after dispatch. Use the separate dispatch and result evidence to check what happened. Check the original result and independently establish the listing state before making a decision. Never resend either request from the register. A single reload can also cause several cases, including a missing unit cost and a listing reassignment. Keep the cases linked in the decision record without counting the affected units twice.
+
+### Review price, repair and packing evidence
+
+These three groups include observations flagged for review. Use the original comparison index under **References**. For example, a valid allocation between two disputed allocations can leave cases at indices 0 and 2. Review earlier and later quantities separately. A packing record seen twice describes a single allocation, and the review sheet cannot authorize a second deduction. Zero linked historical deletion requests means no request met the evidence criteria. An attempt without a result may still exist in the queue.
+
+A price change without supporting history still needs review. Keep an absent lot, an unknown price and a recorded zero distinct. For figures sharing an intake, use each figure’s own reference and completion evidence. A completed repair does not release another figure from its hold.
+
+To practice, use the same compare, reconcile and review commands above with fictional captures from `example` and `example --changed-asks`, then `example --figures` and `example --figures-later`, and finally `example --packing` and `example --packing-later`. Each comparison returns 2 for review. Expect two asking price cases, three figure cases and two packing disputes respectively. Other case groups can refer to the same stock.
 
 Only paired restricted version 4 captures establish archive coverage. The fictional command examples show this check as unavailable. Inspect the comparison flags and remaining evidence even when the list is empty. Keep every case pending until the owner and reviewer document its impact, containment, evidence and follow-up separately. A changed report produces new case IDs. Preserve the previous record.
 

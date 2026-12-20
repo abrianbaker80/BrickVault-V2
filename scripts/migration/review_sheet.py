@@ -7,7 +7,8 @@ from review_register import review_register
 
 _GROUPS = (("placement", "Bin differences"), ("lot", "Lot differences"), ("exception", "Exceptions"),
            ("line", "Affected order lines"), ("archive", "Archive changes"), ("operation", "Operation changes"),
-           ("lot_evidence", "Lot evidence changes"), ("binding", "Listing binding changes"))
+           ("lot_evidence", "Lot evidence changes"), ("binding", "Listing binding changes"),
+           ("ask", "Asking price reviews"), ("figure", "Figure custody reviews"), ("packing", "Packing disputes"))
 
 _LOT_FIELDS = ("quantity", "date_added", "cost_per_unit", "cost_currency", "price_paid", "price_currency",
                "price_source")
@@ -68,7 +69,7 @@ details{margin-top:.65rem}
  .wrap{gap:.45rem}.private{width:100%;margin:0}.hold{margin-left:0}
  main{padding-top:1.3rem}nav>*{flex:1 1 45%;padding:.45rem}
  .facts{gap:.6rem 1rem}.facts div{min-width:4rem}.refs div{display:block}
- .bindings{grid-template-columns:1fr}th,td{padding:.3rem .2rem;font-size:.9rem}
+ .bindings{grid-template-columns:1fr}th,td{padding:.3rem .2rem;font-size:.9rem;hyphens:auto}
  article,.pad{padding:1rem}.checks li{flex-basis:100%}
 }
 @media print{
@@ -136,31 +137,36 @@ def _observation(value):
     return _text(value)
 
 
+def _comparison(caption, fields, sides, changed=()):
+    rows = []
+    for key, name in fields.items():
+        style = ' class="changed"' if key in changed else ""
+        label = name + (" (changed)" if key in changed else "")
+        cells = "".join(f'<td><bdi>{_observation(side[key]) if side is not None else "Absent"}</bdi></td>'
+                        for side in sides)
+        rows.append(f'<tr{style}><th scope="row">{_text(label)}</th>{cells}</tr>')
+    return (f'<table><caption>{_text(caption)}</caption><thead><tr><th scope="col">Field</th>'
+            '<th scope="col">Earlier</th><th scope="col">Later</th></tr></thead>'
+            f'<tbody>{"".join(rows)}</tbody></table>')
+
+
 def _changed_evidence(row):
     before, after = row["before"], row["after"]
     changed = row["changed_fields"]
     if row["kind"] == "operation":
         title = _label(row["stream"])
-        fields = changed + [key for key in before if key not in changed]
+        fields = {key: _label(key) for key in changed + list(before)}
         caption = "Recorded operation evidence"
         if "queued_action" in before:
+            fields["attempts"] = "Recorded retry count"
             caption = ("Action shows the recorded attempt when present. Otherwise it repeats the queued action. "
                        "The retry count cannot establish how many calls reached the provider.")
     else:
         title = "Lot"
-        fields = _LOT_FIELDS
-        caption = "Lot evidence · Identity changed · " + _observation(row["identity_changed"])
-    rows = []
-    for key in fields:
-        style = ' class="changed"' if key in changed else ""
-        name = "Recorded retry count" if key == "attempts" and "queued_action" in before else _label(key)
-        label = name + (" (changed)" if key in changed else "")
-        cells = "".join(f"<td><bdi>{_observation(side[key])}</bdi></td>" for side in (before, after))
-        rows.append(f'<tr{style}><th scope="row">{_text(label)}</th>{cells}</tr>')
+        fields = {key: _label(key) for key in _LOT_FIELDS}
+        caption = "Lot evidence · Identity changed · " + ("Yes" if row["identity_changed"] else "No")
     return (f'<h3>{_text(title)} · {_text(row["source"][:8])}</h3>'
-            f'<table><caption>{caption}</caption><thead><tr><th scope="col">Field</th>'
-            '<th scope="col">Earlier</th><th scope="col">Later</th></tr></thead>'
-            f'<tbody>{"".join(rows)}</tbody></table>')
+            + _comparison(caption, fields, (before, after), changed))
 
 
 def _bindings(row):
@@ -182,6 +188,107 @@ def _bindings(row):
             f'<div class="bindings">{"".join(sides)}</div>')
 
 
+def _labels(keys):
+    return " · ".join(map(_label, keys)) or "None recorded"
+
+
+def _ask(row, refs):
+    sides = []
+    for side, label in (("before", "Earlier"), ("after", "Later")):
+        state = row[side]
+        # An orphan history event can survive the lot itself.
+        sides.append(dict(price=state["price_per_unit"] if state["present"] else "Absent",
+                          history=len(state["history"]), reasons=_labels(state["reasons"])))
+        for event in state["history"]:
+            if event["reasons"]:
+                refs.append((label + " event", event["source"]))
+                refs.append(("Recorded change", f'{event["changed_at"]} · '
+                             f'{event["old_price"] or "Unknown"} → {event["new_price"] or "Unknown"}'))
+                refs.append(("Event flags", _labels(event["reasons"])))
+                if event["changed_fields"]:
+                    refs.append(("Changed fields", _labels(event["changed_fields"])))
+    fields = dict(price="Asking price per unit", history="History records", reasons="History flags")
+    return _comparison("Recorded asking prices. Currency unverified.", fields, sides,
+                       ("price",) if row["transition"] == "changed" else ())
+
+
+def _receipt(state, role):
+    if state[role] is None:
+        return "Absent"
+    receipt = state[role + "_receipt"]
+    if receipt is None:
+        return None
+    request = "Request present" if receipt["has_request_payload"] else "Request absent"
+    response = "Response present" if receipt["has_response_payload"] else "Response absent"
+    return " · ".join((_label(receipt["disposition"]), request, response))
+
+
+def _figure(row, refs):
+    fields = dict(disposition="Recorded status", intake_receipt="Intake receipt",
+                  completion_receipt="Completion receipt", original="Original lot", lot="Linked lot",
+                  catalog_candidates="Catalog candidates", inventory_candidates="Inventory candidates",
+                  reasons="Custody flags")
+    sides = []
+    for side, label in (("before", "Earlier"), ("after", "Later")):
+        state = row[side]
+        if state is None:
+            sides.append(None)
+            continue
+        sides.append(dict(disposition=_label(state["disposition"]), intake_receipt=_receipt(state, "intake"),
+                          completion_receipt=_receipt(state, "completion"),
+                          original=state["original"], lot=state["lot"], reasons=_labels(state["reasons"]),
+                          catalog_candidates=len(state["catalog_candidates"]),
+                          inventory_candidates=len(state["inventory_candidates"])))
+        for key in ("number", "condition", "catalog", "unit", "intake", "completion"):
+            if state[key] is not None:
+                refs.append((label + " " + key, state[key]))
+    changes = row["changed_fields"]
+    summary = f'<p>Changed fields · {_text(_labels(changes))}</p>' if changes else ""
+    return summary + _comparison("Verify physical custody separately.", fields, sides, changes)
+
+
+def _packing(row, refs):
+    fields = dict(units="Packed units", dispute="Dispute", color="Color match", fences="Other holds",
+                  lot="Lot", placement="Placement", listing="Order listing", current_listing="Lot listing",
+                  deletions="Linked historical deletion requests", reasons="Packing flags")
+    sides = []
+    for side, label in (("before", "Earlier"), ("after", "Later")):
+        state = row[side]
+        if state is None:
+            sides.append(None)
+            continue
+        deletions = state.get("recorded_deletions", [])
+        dispute = {"unresolved_consumption": "Unverified stock use", "unverified_packing_time": "Packing time unverified",
+                   "prior_order_not_open": "Order was not open", None: "None recorded"}[state["dispute"]]
+        sides.append(dict(units=state["units"], dispute=dispute,
+                          color=_label(state["color_representation"]), fences=_labels(state["fences"]),
+                          lot=state["lot"], placement=state["placement"], listing=state["listing"],
+                          current_listing=state["current_listing"], deletions=len(deletions),
+                          reasons=_labels(state["reasons"])))
+        for key in ("order", "line", "location", "catalog"):
+            if state[key] is not None:
+                refs.append((label + " " + key, state[key]))
+        refs.extend((label + " deletion", source) for source in deletions)
+    caption = ("Review this allocation once. Do not add or deduct these units. "
+               "Zero means no qualifying historical link. A deletion attempt may still be recorded.")
+    if any(side and side["deletions"] for side in sides):
+        caption += " A deletion request can appear under several allocations."
+    return _comparison(caption, fields, sides)
+
+
+def _history(row, refs):
+    group, title, render = {
+        "ask": ("asking_prices", "Lot", _ask),
+        "figure": ("figure_custody", "Figure", _figure),
+        "packing": ("packing_history", "Allocation", _packing),
+    }[row["kind"]]
+    refs.append(("Comparison row", f'{group}.rows[{row["index"]}]'))
+    change = row["transition"] if "transition" in row else row["classification"]
+    reasons = [reason for reason in row["reasons"] if reason != change]
+    flags = f'<p>{_text(_labels(reasons))}</p>' if reasons else ""
+    return f'<h3>{title} {_text(row["source"][:8])} · {_text(_label(change))}</h3>' + flags + render(row, refs)
+
+
 def _case(row, number):
     kind, side = row["kind"], row["side"]
     refs = [("Case ID", row["case_id"]), ("Evidence index", row["index"])]
@@ -192,6 +299,8 @@ def _case(row, number):
     elif kind in ("operation", "lot_evidence", "binding"):
         refs.append(("Stream", row["stream"]))
         body = _bindings(row) if kind == "binding" else _changed_evidence(row)
+    elif kind in ("ask", "figure", "packing"):
+        body = _history(row, refs)
     elif kind == "archive":
         body = f'<h3>{_text(row["stream"])}</h3><p>{_text(_label(row["change"]))}</p>'
         body += _list([("Earlier rows", row["before_count"]), ("Later rows", row["after_count"])])
