@@ -2,6 +2,8 @@
 
 ## M8 migration rehearsals
 
+- The [migration review sheet](docs/verification/m8-operator-rehearsal.md#review-changes-between-captures) now flags operations, lots and listing assignments found in only one capture. Review these records even when the stock totals agree.
+
 - In Inventory, [count opening stock](docs/verification/m8-offline-migration.md#count-opening-stock) for one listing in one bin. A shortage pauses new picks from that position until an operator records an exact recount and closes the case. Existing reservations, build holds and item costs stay intact.
 
 - The [migration review sheet](docs/verification/m8-operator-rehearsal.md#review-price-repair-and-packing-evidence) now lists flagged asking prices, figure custody checks and disputed packing allocations. Each case points to the original comparison row.

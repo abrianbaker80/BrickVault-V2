@@ -15,10 +15,32 @@ from snapshot import RESTORED, decode, encode, identity
 from values import require
 
 
+_DISPATCH = ("action", "target", "state", "attempts", "has_remote_result", "has_completion_time")
+_OPERATION_FIELDS = {
+    QUEUE: ("queued_action", "has_dispatch_attempt", "attempt_remote_lot", *_DISPATCH),
+    STEPS: ("operation", *_DISPATCH),
+    ACKS: ("queue", "target", "origin", "has_local_snapshot", "has_remote_snapshot"),
+}
+PRESENCE_STREAMS = (*_OPERATION_FIELDS, "inventory_items", "listing_bindings")
+
+
 def _facts(plan):
     result = defaultdict(dict)
     for row in plan["sources"]:
-        result[row["stream"]][row["source"]] = row["fact"]
+        fact = row.get("fact")
+        require(isinstance(fact, dict) and fact.get("source") == row["source"])
+        if row["stream"] == "inventory_items":
+            require({"bl_inventory_id", "quantity", "date_added"} <= fact.keys())
+            require(isinstance(fact.get("money"), dict) and
+                    {"cost_per_unit", "cost_currency", "price_paid", "price_currency", "price_source"}
+                    <= fact["money"].keys())
+        elif row["stream"] in _OPERATION_FIELDS:
+            require(fact.get("stream") == row["stream"])
+        result[row["stream"]][row["source"]] = fact
+    # Never turn missing normalized rows into apparent changes in presence.
+    manifest = plan["runs"][0]["evidence"]["manifest"]
+    for stream in (*_OPERATION_FIELDS, "inventory_items"):
+        require(len(result.get(stream, {})) == manifest.get(stream, {}).get("count", 0))
     return result
 
 
@@ -73,29 +95,28 @@ def _changes(before, after):
     return result
 
 
+def _operation_observation(fact, names, identify):
+    # Invalid references and counters can be absent in a fenced projection.
+    # Preserve the unknowns while requiring the source's observation flags.
+    optional = {"target", "operation", "queue", "attempts", "attempt_remote_lot", "conflicting_action"}
+    require(all(name in fact or name in optional for name in names))
+    result = {name: fact.get(name) for name in names}
+    if result.get("attempt_remote_lot") is not None:
+        result["attempt_remote_lot"] = identify(CACHE, int(result["attempt_remote_lot"]))
+    return result
+
+
 def _operation_evidence_changes(before, after, identify):
     # Compare only evidence on the retained record. Adding another request can
     # change same_target_actions and the disposition of an unchanged sibling.
-    dispatch = ("action", "target", "state", "attempts", "has_remote_result", "has_completion_time")
-    fields = {
-        QUEUE: ("queued_action", "has_dispatch_attempt", "attempt_remote_lot", *dispatch),
-        STEPS: ("operation", *dispatch),
-        ACKS: ("queue", "target", "origin", "has_local_snapshot", "has_remote_snapshot"),
-    }
-
-    def observation(fact, names):
-        result = {name: fact.get(name) for name in names}
-        if result.get("attempt_remote_lot") is not None:
-            result["attempt_remote_lot"] = identify(CACHE, int(result["attempt_remote_lot"]))
-        return result
-
     changes = []
-    for stream, names in fields.items():
+    for stream, names in _OPERATION_FIELDS.items():
         for key in sorted(before[stream].keys() & after[stream].keys()):
             fields_to_compare = names
             if stream == QUEUE and any("conflicting_action" in side[stream][key] for side in (before, after)):
                 fields_to_compare = (*names, "conflicting_action")
-            old, new = (observation(side[stream][key], fields_to_compare) for side in (before, after))
+            old, new = (_operation_observation(side[stream][key], fields_to_compare, identify)
+                        for side in (before, after))
             changed = [name for name in fields_to_compare if old[name] != new[name]]
             if changed:
                 changes.append(dict(stream=stream, source=key, changed_fields=changed, before=old, after=new))
@@ -129,20 +150,21 @@ def _lot_evidence_changes(before, after, rebound):
     return changes
 
 
-def _listing_bindings(before, after, identify):
+def _listing_groups(lots):
+    bindings = defaultdict(set)
+    for key, row in lots.items():
+        if row["bl_inventory_id"] is not None:
+            bindings[row["bl_inventory_id"]].add(key)
+    return bindings
+
+
+def _owners(lots, keys):
+    return [dict(lot=key, **_lot_evidence(lots[key])) for key in sorted(keys)]
+
+
+def _listing_bindings(before, after, old, new, identify):
     # A reload may replace every local key. Keep both sets, including duplicate
     # bindings, without carrying a cost or a claim from one lot to another.
-    def groups(lots):
-        bindings = defaultdict(set)
-        for key, row in lots.items():
-            if row["bl_inventory_id"] is not None:
-                bindings[row["bl_inventory_id"]].add(key)
-        return bindings
-
-    def observations(lots, keys):
-        return [dict(lot=key, **_lot_evidence(lots[key])) for key in sorted(keys)]
-
-    old, new = groups(before), groups(after)
     # Only later owners can supply a new packing deduction. For review,
     # identify affected sources on both sides, including a disappeared key.
     prior = {key for keys in old.values() if len(keys) > 1 for key in keys}
@@ -153,9 +175,40 @@ def _listing_bindings(before, after, identify):
             prior.update(old[remote])
             uncertain.update(new[remote])
             changes.append(dict(listing=identify(CACHE, int(remote)),
-                                before=observations(before, old[remote]),
-                                after=observations(after, new[remote])))
+                                before=_owners(before, old[remote]),
+                                after=_owners(after, new[remote])))
     return sorted(changes, key=lambda row: row["listing"]), uncertain, prior | uncertain
+
+
+def _presence(before, after, old_bindings, new_bindings, identify):
+    # Listing numbers group local owners independently of any optional store
+    # cache. Never pair one missing key with a different newly observed key.
+    rows, counts = [], {}
+    for stream in PRESENCE_STREAMS:
+        old, new = (old_bindings, new_bindings) if stream == "listing_bindings" else (before[stream], after[stream])
+        shared = len(old.keys() & new.keys())
+        counts[stream] = dict(added=len(new) - shared, removed=len(old) - shared)
+        for key in old.keys() ^ new.keys():
+            added = key in new
+            source = key
+            fact = new[key] if added else old[key]
+            if stream == "listing_bindings":
+                source = identify(CACHE, int(key))
+                observation = _owners((after if added else before)["inventory_items"], fact)
+            elif stream == "inventory_items":
+                remote = fact["bl_inventory_id"]
+                listing = identify(CACHE, int(remote)) if remote is not None else None
+                observation = dict(**_lot_evidence(fact), listing=listing)
+            else:
+                names = _OPERATION_FIELDS[stream]
+                if stream == QUEUE and "conflicting_action" in fact:
+                    names = (*names, "conflicting_action")
+                observation = _operation_observation(fact, names, identify)
+            rows.append(dict(stream=stream, source=source, side="later" if added else "earlier",
+                             transition="added" if added else "removed",
+                             before=None if added else observation, after=observation if added else None))
+    rows.sort(key=lambda row: (row["stream"], row["source"]))
+    return dict(rows=rows, controls=dict(total=len(rows), streams=counts))
 
 
 def _rebindings(before, after):
@@ -306,7 +359,11 @@ def compare_snapshots(earlier, later, *, earlier_options=None, later_options=Non
     operations = _operation_evidence_changes(before, after, identify)
     for row in operations:
         issues["changed_" + row["stream"]] += 1
-    bindings, uncertain, review_lots = _listing_bindings(old_lots, new_lots, identify)
+    old_bindings, new_bindings = _listing_groups(old_lots), _listing_groups(new_lots)
+    bindings, uncertain, review_lots = _listing_bindings(old_lots, new_lots, old_bindings, new_bindings, identify)
+    presence = _presence(before, after, old_bindings, new_bindings, identify)
+    if presence["rows"]:
+        extra["presence"] = presence
     if bindings:
         issues["changed_listing_bindings"] = len(bindings)
     evidence = _lot_evidence_changes(old_lots, new_lots, changed["inventory_items"])

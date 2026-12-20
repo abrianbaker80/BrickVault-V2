@@ -8,7 +8,8 @@ from review_register import review_register
 _GROUPS = (("placement", "Bin differences"), ("lot", "Lot differences"), ("exception", "Exceptions"),
            ("line", "Affected order lines"), ("archive", "Archive changes"), ("operation", "Operation changes"),
            ("lot_evidence", "Lot evidence changes"), ("binding", "Listing binding changes"),
-           ("ask", "Asking price reviews"), ("figure", "Figure custody reviews"), ("packing", "Packing disputes"))
+           ("ask", "Asking price reviews"), ("figure", "Figure custody reviews"), ("packing", "Packing disputes"),
+           ("presence", "Records in one capture"))
 
 _LOT_FIELDS = ("quantity", "date_added", "cost_per_unit", "cost_currency", "price_paid", "price_currency",
                "price_source")
@@ -169,6 +170,32 @@ def _changed_evidence(row):
             + _comparison(caption, fields, (before, after), changed))
 
 
+def _presence(row):
+    earlier = row["side"] == "earlier"
+    label = "Earlier only" if earlier else "Later only"
+    data = row["before"] if earlier else row["after"]
+    if row["stream"] == "listing_bindings":
+        heading = "Listing"
+        # Show all observed owners without implying a replacement or a sale.
+        fields = [("Lot", "lot"), *((_label(key), key) for key in _LOT_FIELDS)]
+        body = "".join(_list([(name, lot[key]) for name, key in fields], "refs") for lot in data)
+        caption = "Only this capture links local stock to the listing. Check each lot and the listing history."
+    else:
+        if row["stream"] == "inventory_items":
+            heading = "Lot"
+            names = {name: _label(name) for name in (*_LOT_FIELDS, "listing")}
+            caption = "Check the lot, its bin and the original cost evidence before attributing a stock change."
+        else:
+            heading = _label(row["stream"])
+            names = {key: _label(key) for key in data}
+            if "queued_action" in data:
+                names["attempts"] = "Recorded retry count"
+            caption = "Check the original operation and its result before deciding what happened. Leave replay disabled."
+        body = _comparison("Recorded evidence", names, (row["before"], row["after"]))
+    return (f'<h3>{label} · {_text(heading)} · {_text(row["source"][:8])}</h3>'
+            f'<p>{caption}</p>{body}')
+
+
 def _bindings(row):
     # Keep all owners on their own side. Array order cannot pair a replacement with an earlier lot.
     shared = {lot["lot"] for lot in row["before"]} & {lot["lot"] for lot in row["after"]}
@@ -296,6 +323,9 @@ def _case(row, number):
         refs.append(("Source", row["source"]))
     if kind in ("placement", "lot"):
         body = _movement(row, refs)
+    elif kind == "presence":
+        refs.extend([("Stream", row["stream"]), ("Observed in", _label(side) + " capture")])
+        body = _presence(row)
     elif kind in ("operation", "lot_evidence", "binding"):
         refs.append(("Stream", row["stream"]))
         body = _bindings(row) if kind == "binding" else _changed_evidence(row)
@@ -329,6 +359,8 @@ def review_sheet(earlier, later, **options):
     for kind, title in _GROUPS:
         members = [(n, r) for n, r in enumerate(cases, 1) if r["kind"] == kind]
         noun = title.removesuffix("s") if len(members) == 1 else title
+        if kind == "presence" and len(members) == 1:
+            noun = "Record in one capture"
         label = f"<strong>{len(members)}</strong>{noun}"
         if members:
             nav.append(f'<a href="#{kind}">{label}</a>')

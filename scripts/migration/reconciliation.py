@@ -6,7 +6,7 @@ from hashlib import sha256
 import effects
 import pending
 from deletion_trace import trace
-from delta import compare_snapshots
+from delta import PRESENCE_STREAMS, compare_snapshots
 from exposure import exposure_report
 from opening import opening_plan, receipt
 from purchases import purchase_report
@@ -85,6 +85,30 @@ def _side(data, options, expected, opening_cost=None):
     return result
 
 
+def _presence_controls(delta):
+    # Recount the private rows. Only fixed stream names and totals belong in
+    # the operator report. Listing bindings have their own grouped controls.
+    counts = {name: dict(added=0, removed=0) for name in PRESENCE_STREAMS}
+    seen = set()
+    for row in delta.get("presence", {}).get("rows", []):
+        name, transition = row["stream"], row["transition"]
+        key = name, row["source"]
+        require(name in counts and transition in counts[name] and key not in seen)
+        seen.add(key)
+        added = transition == "added"
+        require(row["side"] == ("later" if added else "earlier"))
+        require((row["before"] is None) == added and (row["after"] is None) != added)
+        counts[name][transition] += 1
+    for name, totals in counts.items():
+        if name != "listing_bindings":
+            stream = delta["streams"].get(name, {})
+            require(all(n == stream.get(key, 0) for key, n in totals.items()))
+    if "presence" in delta:
+        controls = dict(total=len(seen), streams=counts)
+        require(seen and controls == delta["presence"]["controls"])
+        return controls
+
+
 def reconciliation_report(earlier, later, *, earlier_options=None, later_options=None, opening_cost=None,
                           comparison=None):
     """Compare original snapshots under the existing per-capture evidence rules."""
@@ -101,6 +125,9 @@ def reconciliation_report(earlier, later, *, earlier_options=None, later_options
     second = _side(later, later_options or {}, inputs[1], opening_cost)
     require(delta.get("plans") == [first["plan_sha256"], second["plan_sha256"]])
     changes = {key: delta[key] for key in ("lots", "placements", "streams", "review")}
+    presence = _presence_controls(delta)
+    if presence is not None:
+        changes["presence"] = presence
     controls = {}
     for name in ("lots", "placements"):
         rows, totals = delta["movement_trace"][name], delta[name]

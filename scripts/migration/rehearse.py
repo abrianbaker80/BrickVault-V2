@@ -196,7 +196,7 @@ def main(argv=None):
                 return 2
             print("No listing evidence to compare. Publication disabled.")
         elif args.command == "compare":
-            if result["review"]:
+            if result["review"] or result.get("presence"):
                 print("Snapshot comparison needs review. Promotion disabled.")
                 return 2
             print("Net stock movements reconcile. Promotion disabled.")

@@ -66,6 +66,7 @@ Use the full case ID under **References** in the [decision record](#record-a-dec
 | Changed operation | Comparison `operation_evidence_changes`. Compare the planned action, dispatch attempt, destination and result separately. A missing result does not establish that nothing happened |
 | Changed lot evidence | Comparison `lot_evidence_changes`. Check identity, original cost, paid amount, currency and source separately from the physical count |
 | Changed listing assignment | Comparison `listing_binding_changes`. Check every earlier and later lot linked to that listing, including duplicate assignments. A matching listing number alone cannot establish cost or custody continuity |
+| Record in one capture | Comparison `presence.rows`. Use the stream and protected source key to check which operation, lot or group of listing assignments was observed on just one side |
 | Asking price review | Comparison `asking_prices.rows`. Check the recorded asking price and any linked history. Neither establishes a currency or the current marketplace price |
 | Figure custody review | Comparison `figure_custody.rows`. Follow the individual figure through intake, repair and completion. Check its current physical location independently |
 | Packing dispute | Comparison `packing_history.rows`. Inspect each disputed allocation, the original order line and any recorded deletion references before accounting for a physical movement |
@@ -73,7 +74,11 @@ Use the full case ID under **References** in the [decision record](#record-a-dec
 
 ### Review changes between captures
 
-For keys present in both captures, the register opens a case when the recorded evidence changes for a queue entry, fulfillment step, acknowledgement or lot. It also compares the lots assigned to each listing number present in both captures. Review added and removed records and listings seen on only one side separately using the source inventories and comparison. Find the case ID and use its index in the corresponding comparison list. The register keeps the observations from both captures. The sheet identifies changed fields and keeps missing amounts distinct from zero.
+For keys present in both captures, the register opens a case when the recorded evidence changes for a queue entry, fulfillment step, acknowledgement or lot. It also compares the lots assigned to each listing number present in both captures. Find the case ID and use its index in the corresponding comparison list. The register keeps the observations from both captures. The sheet identifies changed fields and keeps missing amounts distinct from zero.
+
+Use **Records in one capture** to check keys that appear or disappear. **Earlier only** means the later capture lacks that key. **Later only** means the earlier capture lacks it. The sheet shows **Absent** for a missing observation and **Unknown** for missing information in a record that exists. For a listing, check all local lots linked to it on the observed side. A missing link alone cannot tell you whether the listing sold, moved or was deleted.
+
+If a reload replaces a lot key, follow both keys and the listing back to the original inventory and bin events. Preserve any missing costs or disputed quantities until the evidence identifies the pieces. For a queue entry, check dispatch and acknowledgement evidence before drawing a conclusion. The review sheet cannot resubmit the operation.
 
 For example, a completed update may appear as a deletion in the later capture under the same queue key. Compare both the queued action and the recorded attempt. The queue’s retry count can be zero even after dispatch. Use the separate dispatch and result evidence to check what happened. Check the original result and independently establish the listing state before making a decision. Never resend either request from the register. A single reload can also cause several cases, including a missing unit cost and a listing reassignment. Keep the cases linked in the decision record without counting the affected units twice.
 

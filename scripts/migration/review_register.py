@@ -157,6 +157,25 @@ def _history_cases(pair, changes):
                    classification=row["classification"], before=row["earlier"], after=row["later"])
 
 
+def _presence_cases(pair, changes, before, after):
+    if "presence" not in pair:
+        require("presence" not in changes)
+        return
+    evidence = pair["presence"]
+    require(evidence["controls"] == changes["presence"] and len(evidence["rows"]) == changes["presence"]["total"])
+    for index, row in enumerate(evidence["rows"]):
+        stream, source = row["stream"], row["source"]
+        observed, absent = (after, before) if row["side"] == "later" else (before, after)
+        if stream == "listing_bindings":
+            owners = row["after"] if row["side"] == "later" else row["before"]
+            require(owners and all(observed.get(owner["lot"], {}).get("stream") == "inventory_items"
+                                   for owner in owners))
+        else:
+            require(source not in absent and observed.get(source, {}).get("stream") == stream)
+        yield dict(kind="presence", side=row["side"], index=index, stream=stream, source=source,
+                   transition=row["transition"], before=row["before"], after=row["after"])
+
+
 def review_register(earlier, later, *, comparison, report, earlier_options=None, later_options=None, opening_cost=None):
     """Rebuild the saved comparison and report before trusting their references.
 
@@ -184,6 +203,7 @@ def review_register(earlier, later, *, comparison, report, earlier_options=None,
                               change=row["kind"], before_count=row["before"], after_count=row["after"]))
     cases.extend(_evidence_cases(pair, changes))
     cases.extend(_history_cases(pair, changes))
+    cases.extend(_presence_cases(pair, changes, before, after))
 
     for row in cases:
         row["case_id"] = digest(["migration-review-v1", scope, row])
@@ -197,6 +217,6 @@ def review_register(earlier, later, *, comparison, report, earlier_options=None,
                 archive_tables_checked=archive["tables"] if archive is not None else None,
                 counts={kind: counts[kind] for kind in ("exception", "line", "lot", "placement", "archive",
                                                         "operation", "lot_evidence", "binding",
-                                                        "ask", "figure", "packing")},
+                                                        "ask", "figure", "packing", "presence")},
                 comparison_review=changes["review"], outstanding_evidence=expected["outstanding_evidence"],
                 cases=cases)

@@ -45,6 +45,36 @@ class RegisterCommandTests(TestCase):
         self.command(1, *args)
         self.assertEqual(self.files(), before)
 
+    def test_new_queue_key_requires_review_even_when_stock_reconciles(self):
+        from examples import example, delta_example
+        from test_delta import updated
+        earlier, later, comparison, report, sheet = (
+            self.root / name for name in ("without-operation", "with-operation", "new-pair", "controls", "private.html"))
+        source = example()
+        source["sources"]["sync_queue"]["rows"].clear()
+        earlier.write_bytes(encode(updated(source, "sync_queue")).encode())
+        later.write_bytes(encode(delta_example()).encode())
+        self.assertIn("needs review", self.command(2, "compare", earlier, later, comparison))
+        result = decode(comparison.read_bytes())
+        self.assertEqual(result["review"], {})
+        self.assertEqual(result["presence"]["controls"]["total"], 1)
+        self.command(2, "reconcile", earlier, later, report, "--comparison", comparison)
+        options = ("--comparison", comparison, "--report", report)
+        self.command(2, "review-register", earlier, later, self.target, *options)
+        self.command(2, "review-register", earlier, later, sheet, *options, "--html")
+        row, = decode(self.target.read_bytes())["cases"]
+        self.assertEqual((row["kind"], row["transition"], row["status"]), ("presence", "added", "pending"))
+        self.assertIsNone(row["before"])
+        self.assertEqual(row["after"]["queued_action"], "UPDATE")
+        document = sheet.read_text(encoding="utf-8")
+        for term in ("Later only · Sync queue", "Recorded retry count", "Absent", row["source"], row["case_id"]):
+            self.assertIn(term, document)
+        # Dropping an entire section must not permit a previously clear report to pass.
+        result.pop("presence")
+        incomplete = self.root / "missing-keys"
+        incomplete.write_bytes((encode(result) + "\n").encode())
+        self.rejected("reconcile", earlier, later, self.root / "wrong", "--comparison", incomplete)
+
     def test_changed_operation_survives_both_saved_register_formats(self):
         from examples import delta_example
         from test_delta import updated

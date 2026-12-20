@@ -185,6 +185,13 @@ def _check_reload(later, reloaded):
         require(case["side"] == "pair" and case["index"] == 0 and case["source"] == evidence[key])
         require(case["status"] == "pending" and case["before"] == evidence["before"] and
                 case["after"] == evidence["after"])
+    one_side = [r for r in reviewed["cases"] if r["kind"] == "presence"]
+    require(len(one_side) == summary["changes"]["presence"]["total"] == 2)
+    require({(r["source"], r["transition"]) for r in one_side} == {(old["lot"], "removed"), (new["lot"], "added")})
+    for case in one_side:
+        original = report["presence"]["rows"][case["index"]]
+        require(case["status"] == "pending" and all(case[key] == value for key, value in original.items()))
+    print("Both one-sided lot records matched the reload without transferring cost.")
     ask, = [r for r in reviewed["cases"] if r["kind"] == "ask"]
     require(ask["source"] == row["lot"] and ask["after"]["history"] == [history])
     require(ask["before"]["price_per_unit"] == "4.0000" and ask["after"]["price_per_unit"] == "4.0001")

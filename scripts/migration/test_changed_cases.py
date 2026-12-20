@@ -104,6 +104,31 @@ class ChangedEvidenceTests(TestCase):
         cases, _ = self.compare(example(), updated(later, "sync_queue"))
         self.assertFalse(any(row["kind"] == "operation" for row in cases))
 
+    def test_new_and_missing_keys_keep_separate_links_and_costs(self):
+        later = delta_example()
+        rows = later["sources"]["inventory_items"]["rows"]
+        rows[1].update(inventory_id=14, bl_inventory_id=5678, cost_per_unit="0.0000", price_paid=None)
+        later["sources"]["inventory_locations"]["rows"][2]["inventory_id"] = 14
+        cases, page = self.compare(example(), updated(later, "inventory_items", "inventory_locations"))
+        found = [r for r in cases if r["kind"] == "presence"]
+        self.assertEqual(len(found), 4)
+        self.assertEqual({(r["side"], r["stream"]) for r in found},
+                         {(side, stream) for side in ("earlier", "later")
+                          for stream in ("inventory_items", "listing_bindings")})
+        section = page.split('<section id="presence">')[1].split("</section>")[0]
+        for row in found:
+            article, = [part.split("</article>")[0] for part in section.split("<article>") if row["case_id"] in part]
+            self.assertIn(row["source"], article)
+            self.assertIn("Earlier only" if row["side"] == "earlier" else "Later only", article)
+            if row["side"] == "later":
+                self.assertIn("0.0000", article)
+                self.assertIn("Unknown", article)
+            if row["stream"] == "listing_bindings":
+                for lot in row["before"] or row["after"]:
+                    self.assertIn(lot["lot"], article)
+            else:
+                self.assertIn("Absent", article)
+
     def test_swapped_listings_preserve_both_lots_and_unknown_cost(self):
         first = example()
         rows = first["sources"]["inventory_items"]["rows"]
