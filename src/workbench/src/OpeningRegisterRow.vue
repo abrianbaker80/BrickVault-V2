@@ -2,7 +2,8 @@
 import type { components } from './schema'
 import { displayFinancialAmount } from './financialAmounts'
 
-defineProps<{ row: components['schemas']['FinancialOpeningPosition'] }>()
+defineProps<{ row: components['schemas']['FinancialOpeningPosition']; countDisabled: boolean }>()
+defineEmits<{ count: [] }>()
 </script>
 
 <template>
@@ -21,11 +22,13 @@ defineProps<{ row: components['schemas']['FinancialOpeningPosition'] }>()
         <small>Run {{ row.runId }}</small>
         <a :href="'#locations/' + row.locationId">Inspect bin {{ row.binCode }}</a>
       </details>
+      <button type="button" :disabled="countDisabled" @click="$emit('count')">Count opening stock</button>
     </td>
     <td class="opening-bin">{{ row.binCode }}</td>
-    <td class="opening-source">Listing {{ row.inventoryId }}<small>Read only</small></td>
+    <td class="opening-source">Listing {{ row.inventoryId }}</td>
     <td>
       <strong>{{ row.binQuantity }} in bin</strong>
+      <span v-if="row.countShortageOpen" class="tag held">Count shortage</span>
       <small>{{ row.buildQuantity }} on build hold</small>
       <small>{{ row.binQuantity - row.buildQuantity - row.unclaimedQuantity }} reserved in bin</small>
       <small>{{ row.unclaimedQuantity }} unclaimed</small>
@@ -35,6 +38,7 @@ defineProps<{ row: components['schemas']['FinancialOpeningPosition'] }>()
 
 <style scoped>
 td { vertical-align: top }
+button { max-width: 100%; margin-top: 6px; white-space: normal }
 small { display: block; color: var(--muted); font-size: 12px }
 .compact-bin, .compact-source { display: none }
 summary, a { color: #355340; text-decoration: underline; text-underline-offset: 2px }

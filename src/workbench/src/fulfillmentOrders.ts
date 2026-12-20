@@ -22,6 +22,7 @@ export const actionLabels: Record<string, string> = {
   'opening-dispatch-review': 'Review tracking for the shipped parcel before continuing',
   'opening-reconcile': 'Reconcile the changed order with its shipped parcels',
   'opening-unpack': 'Inspect packed pieces before returning them to the tote',
+  'opening-count-review': 'Review the opening count shortage in Inventory',
   'opening-review': 'Review protected opening reservations',
   'opening-inspect': 'Inspect pieces in totes before returning them',
   'review-restock': 'Review the observed marketplace restock',

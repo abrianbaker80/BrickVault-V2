@@ -678,6 +678,19 @@ class Instance:
                         FROM PUBLIC, bv_api, bv_worker;
                     GRANT SELECT ON brickvault.financial_opening_inventory, brickvault.financial_opening_controls TO bv_api;
                 END IF;
+                IF (SELECT max(version) FROM brickvault.schema_version) >= 54 THEN
+                    REVOKE ALL ON brickvault.opening_count_events, brickvault.opening_count_state,
+                        brickvault.opening_count_history, brickvault.opening_count_shortages FROM PUBLIC, bv_api, bv_worker;
+                    REVOKE ALL ON FUNCTION brickvault.guard_opening_count(), brickvault.require_opening_count_receipt(),
+                        brickvault.guard_opening_count_pick(),
+                        brickvault.post_opening_count(uuid,uuid,uuid,uuid,uuid,integer,integer,integer,integer,text,text,integer,text,uuid,uuid)
+                        FROM PUBLIC, bv_api, bv_worker;
+                    GRANT SELECT ON brickvault.opening_count_state, brickvault.opening_count_history,
+                        brickvault.opening_count_shortages TO bv_api;
+                    GRANT EXECUTE ON FUNCTION
+                        brickvault.post_opening_count(uuid,uuid,uuid,uuid,uuid,integer,integer,integer,integer,text,text,integer,text,uuid,uuid)
+                        TO bv_api;
+                END IF;
             END $grants$;
             COMMIT;
         """,

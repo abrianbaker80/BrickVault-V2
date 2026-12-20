@@ -362,8 +362,8 @@ def verify(lab, workbench):
         require("sim_order_revisions" in decision["changed"])
         for frame in (before, after):
             require(frame["gates"]["opening_stock_admissions"] == 1)
-            require(all(frame["gates"][k] == 0 for k in ("opening_pick_events", "opening_handoffs", "publisher",
-                                                         "publications", "dispatches", "write_calls")))
+            require(all(frame["gates"][k] == 0 for k in ("opening_pick_events", "opening_handoffs", "opening_count_events",
+                                                         "publisher", "publications", "dispatches", "write_calls")))
         elapsed = monotonic() - started
         receipt_revision(lab, owner, orders, port)
         require(all(method == "GET" and peer == "127.0.0.1" for method, _, peer in orders.requests))

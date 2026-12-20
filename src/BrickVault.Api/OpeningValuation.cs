@@ -63,11 +63,14 @@ internal sealed record OpeningValuation(FinancialOpeningPosition Position, Guid 
                             OR strpos('part',lower($3))>0 OR strpos(lower(l.code),lower($3))>0
                             OR strpos(s.listing,$3)>0 OR l.id=(
                                 SELECT location_id FROM brickvault.location_labels
-                                WHERE label_key=upper($3 COLLATE "C") COLLATE "default")))) IS TRUE AS matches_search
+                                WHERE label_key=upper($3 COLLATE "C") COLLATE "default")))) IS TRUE AS matches_search,
+                   shortage.open_shortage_id IS NOT NULL AS count_shortage_open
             FROM scope s FULL JOIN stock v
                 USING (run_id,position_id,location_id,listing,quantity,item_number,color_id,condition_code)
             FULL JOIN bins b ON b.position_id=s.position_id
             FULL JOIN roster a ON a.run_id=s.run_id AND a.position_id=s.position_id
+            LEFT JOIN brickvault.opening_count_shortages shortage
+                ON (shortage.run_id,shortage.position_id)=(s.run_id,s.position_id)
             LEFT JOIN brickvault.locations l ON l.id=a.location_id
             LEFT JOIN brickvault.catalog c ON c.id=s.catalog_id AND c.revision=s.catalog_revision
                 AND c.license IN ('operator-owned','permitted')
@@ -80,7 +83,7 @@ internal sealed record OpeningValuation(FinancialOpeningPosition Position, Guid 
             var p = new FinancialOpeningPosition(r.GetGuid(0),r.GetGuid(1),r.GetGuid(2),r.GetString(3),
                 r.GetString(4),r.GetString(5),r.GetInt32(6),r.GetString(7),r.GetString(8),r.GetInt32(9),
                 r.GetInt32(10),r.GetInt32(11),r.GetInt32(12),r.GetInt32(13),r.GetInt32(14),r.GetDecimal(15),
-                r.GetDecimal(16),r.GetDecimal(17),r.GetDecimal(18),r.GetInt32(19));
+                r.GetDecimal(16),r.GetDecimal(17),r.GetDecimal(18),r.GetInt32(19),r.GetBoolean(25));
             if (p.OriginalQuantity <= 0 || p.BinQuantity < 0 || p.ShippedQuantity < 0 || p.BuildQuantity < 0 ||
                 p.CustomerQuantity < 0 || p.UnclaimedQuantity < 0 || p.UnitCost < 0 ||
                 p.BinQuantity > p.OpenQuantity || p.ReservedInBin < 0 ||

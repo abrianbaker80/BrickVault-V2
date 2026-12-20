@@ -64,6 +64,7 @@ watch([() => props.page, () => props.disabled], () => {
 
 function open(event: MouseEvent, source: Source, target: Target) {
   if (props.disabled || selected.value || !props.page.orderRevision) return
+  if (target.action === 'pick' && source.countShortageOpen) return
   if ((target.action === 'pick' || target.action === 'pack') && source.status !== 'ready') return
   if (!(target.pack?.remainingInParcel ?? target.pick?.remainingInTote ?? source.pickable)) return
   selected.value = { ...target, source, trigger: event.currentTarget as HTMLButtonElement }
@@ -80,6 +81,7 @@ function confirm(event: Event, source: Source) {
   const { page, disabled } = props
   if (disabled || !page.orderRevision || selected.value?.source !== source || !page.sources.includes(source)) return
   const { action, pick, pack } = selected.value
+  if (action === 'pick' && source.countShortageOpen) return
   if ((action === 'pick' || action === 'pack') && source.status !== 'ready') return
   if (pick && !pickBalances.value.get(allocation(source))?.some(row =>
     row.pick === pick && (!pack || row.packs.includes(pack)))) return
@@ -157,9 +159,12 @@ function confirm(event: Event, source: Source) {
           <h3>Bin {{ source.binCode }} · Item {{ source.itemNumber }} · Color {{ source.colorId }} · {{ source.condition === 'N' ? 'New' : 'Used' }}</h3>
           <p>{{ source.reserved }} reserved · <strong>{{ source.pickable }} available to pick</strong> · {{ source.inTote }} in tote · {{ source.packed }} packed<span v-if="source.shipped"> · {{ source.shipped }} shipped</span> · ${{ source.unitCostUsd }} per piece</p>
         </div>
-        <button v-if="source.status === 'ready' && page.orderRevision && source.pickable" type="button"
+        <button v-if="source.status === 'ready' && !source.countShortageOpen && page.orderRevision && source.pickable" type="button"
           :disabled="disabled || !!selected" @click="open($event, source, { action: 'pick' })">Pick units</button>
       </div>
+      <p v-if="source.countShortageOpen" class="warning">
+        <strong>Count shortage</strong> · New picks from this position are paused. Check the count in Inventory.
+      </p>
       <p v-if="source.reserved && page.shipmentAction === 'opening-dispatch-review'" class="warning">
         Leave the remaining pieces reserved. Review the shipment in Documents and shipping before continuing.
       </p>

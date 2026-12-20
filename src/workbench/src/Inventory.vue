@@ -12,6 +12,7 @@ import SetInspection from './SetInspection.vue'
 import { positionContents } from './setContents'
 import SavedStockNotes from './SavedStockNotes.vue'
 import OpeningRegisterRow from './OpeningRegisterRow.vue'
+import OpeningCount from './OpeningCount.vue'
 
 const props = defineProps<{ workspace: Workspace; connected: boolean; controls: TransferControls; csrf: string }>()
 const emit = defineEmits<{ failure: [reason: unknown]; refresh: [] }>()
@@ -53,6 +54,11 @@ const setInspectionRoute = () => {
   return match ? { position: match[1].toLowerCase(), receipt: match[2]?.toLowerCase() } : undefined
 }
 const setInspection = ref(setInspectionRoute())
+const openingCountRoute = () => {
+  const match = /^#inventory\/opening-count\/([a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12})(?:\/([a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}))?$/i.exec(location.hash)
+  return match ? { position: match[1].toLowerCase(), command: match[2]?.toLowerCase() } : undefined
+}
+const openingCount = ref(openingCountRoute())
 const recountView = ref(recountRoute())
 const checked = ref(new Set<string>())
 const outsidePage = computed(() => checked.value.size - (result.value?.rows.filter(r => checked.value.has(r.layer.placementId)).length ?? 0))
@@ -73,7 +79,7 @@ async function closePreview() {
   if (opener && !opener.disabled) opener.focus()
   else search.value?.focus()
 }
-const routeId = () => !partOutRoute() && !setInspectionRoute() && !recountRoute() && !location.hash.startsWith('#inventory/lot/') && location.hash.startsWith('#inventory/')
+const routeId = () => !openingCountRoute() && !partOutRoute() && !setInspectionRoute() && !recountRoute() && !location.hash.startsWith('#inventory/lot/') && location.hash.startsWith('#inventory/')
   ? location.hash.slice('#inventory/'.length).toLowerCase() : ''
 const selected = ref(routeId())
 const selectedLot = ref(lotRoute())
@@ -85,6 +91,7 @@ const positionFromLot = ref<string>(history.state?.lotPosition === selected.valu
 const filters = computed(() => Boolean(criteria.value.q || criteria.value.itemType || criteria.value.locationId))
 const totalsKnown = computed(() => result.value?.complete === true)
 const lastRead = computed(() => !props.connected || loading.value || Boolean(error.value))
+const canCount = computed(() => props.controls.enabled && result.value?.complete && !lastRead.value)
 const itemTypes: NonNullable<StockQuery['itemType']>[] = ['part','set','minifigure','book','gear','instruction','original-box','catalog']
 let observer: ResizeObserver | undefined
 
@@ -121,6 +128,19 @@ watch(() => [criteria.value, after.value, props.workspace.asOf, props.connected,
     } finally { if (active) loading.value = false }
   }, { immediate: true })
 
+function countOpening(positionId: string) {
+  if (!canCount.value || !result.value?.opening?.rows.some(row => row.positionId === positionId)) return
+  window.location.hash = 'inventory/opening-count/' + positionId
+}
+async function closeOpeningCount() {
+  const position = openingCount.value?.position
+  openingCount.value = undefined
+  history.replaceState(history.state, '', '#inventory')
+  await nextTick()
+  const button = host.value?.querySelector<HTMLButtonElement>('[data-opening-position="' + position + '"] button')
+  if (button && !button.disabled) button.focus()
+  else search.value?.focus()
+}
 function inspect(id: string) {
   selected.value = id
   previousPosition.value = ''
@@ -154,6 +174,7 @@ async function close() {
   else search.value?.focus()
 }
 function routeChanged() {
+  openingCount.value = openingCountRoute()
   partOut.value = partOutRoute()
   setInspection.value = setInspectionRoute()
   recountView.value = recountRoute()
@@ -232,12 +253,12 @@ onBeforeUnmount(() => {
         <span v-if="checked.size" aria-live="polite">{{ checked.size }} selected · {{ outsidePage }} outside this page</span>
         <button v-if="checked.size" @click="checked.clear()">Clear selection</button>
       </div>
-      <p v-if="result?.opening" class="inventory-note">Opening stock is read only. {{ checked.size ? 'Recounts cover selected receipt positions only.' : 'Select receipt positions to preview a recount.' }}</p>
+      <p v-if="result?.opening" class="inventory-note">Count opening stock one position at a time. {{ checked.size ? 'Recounts cover selected receipt positions only.' : 'Select receipt positions to preview a recount.' }}</p>
       <div v-if="result && rows.length" class="table-wrap">
         <table class="position-table"><caption class="sr">Stock positions</caption>
           <thead><tr><th scope="col">Catalog item</th><th scope="col" class="bin-col">Bin</th><th scope="col" class="receipt-col">{{ result.opening ? 'Source' : 'Receipt' }}</th><th scope="col">Stock</th></tr></thead>
           <tbody><template v-for="{ id, layer, location, opening } in rows" :key="id">
-          <OpeningRegisterRow v-if="opening" :row="opening" />
+          <OpeningRegisterRow v-if="opening" :row="opening" :count-disabled="!canCount" @count="countOpening(id)" />
           <tr v-else-if="layer && location" :class="{ inspecting: layer.placementId === selected }">
             <td><label class="recount-check"><input type="checkbox" :checked="checked.has(layer.placementId)" :disabled="lastRead || !result.complete"
               :aria-label="'Select position '+layer.placementId+' for recount · '+layer.currentCatalog.name+' in '+location.code" @change="checked.has(layer.placementId) ? checked.delete(layer.placementId) : checked.add(layer.placementId)" /></label>
@@ -279,6 +300,10 @@ onBeforeUnmount(() => {
       </template>
     </component>
   </div>
+  <OpeningCount v-if="openingCount" :key="openingCount.position + '/' + openingCount.command"
+    :position-id="openingCount.position" :command-id="openingCount.command" :controls="controls"
+    :as-of="workspace.asOf" :connected="connected" :register-current="!!result?.complete && !lastRead"
+    @close="closeOpeningCount" @failure="emit('failure', $event)" @refresh="emit('refresh')" />
   <RecountPreview v-if="preview" :selected="preview.selected" :selected-only="!!result?.opening" :filter="preview.filter" :csrf="csrf" :controls="controls" :connected="connected"
     @close="closePreview" @failure="emit('failure',$event)" />
   </template>

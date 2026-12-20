@@ -23,7 +23,7 @@ const needsReview = computed(() => data.value?.order.addressState === 'missing' 
 const current = computed(() => data.value && base.value && base.value.revision===data.value.order.revision &&
   base.value.reviewId === (data.value.addressReview?.commandId ?? null))
 const matchedOpening = computed(() => data.value &&
-  ['opening-pick', 'opening-pack', 'opening-packed', 'opening-handoff', 'opening-dispatch', 'opening-sent', 'opening-closed', 'opening-dispatch-review'].includes(data.value.order.nextAction))
+  ['opening-pick', 'opening-count-review', 'opening-pack', 'opening-packed', 'opening-handoff', 'opening-dispatch', 'opening-sent', 'opening-closed', 'opening-dispatch-review'].includes(data.value.order.nextAction))
 const custody = computed(() => '#fulfillment/' + props.orderId + '/custody')
 const shipping = computed(() => '#fulfillment/' + props.orderId + '/shipping')
 
@@ -142,6 +142,7 @@ async function save() {
       <section v-if="data.openingReservations.length" class="panel" aria-label="Opening reservations">
         <header class="panel-head"><h2>Opening reservations</h2></header>
         <div class="body">
+          <p v-if="data.order.nextAction === 'opening-count-review'" class="warning">A count shortage pauses new picks. Check the affected position in Inventory. The order stays reserved.</p>
           <p v-if="!matchedOpening && data.openingReservations.some(row => row.reserved > 0)" class="warning">These pieces remain reserved separately. Review them before any release.</p>
           <p v-if="data.order.nextAction === 'opening-reconcile'" class="warning">All opening pieces have shipped. Check the carrier receipts before resolving the changed order.</p>
           <p v-for="row in data.openingReservations" :key="row.inventoryId">

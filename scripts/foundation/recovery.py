@@ -130,6 +130,7 @@ SCHEMA_FACTS[50] = SCHEMA_FACTS[49]  # Both origins use the same simulator dispa
 SCHEMA_FACTS[51] = SCHEMA_FACTS[50]  # Order financials project existing immutable custody and postage.
 SCHEMA_FACTS[52] = SCHEMA_FACTS[51]  # The opening valuation only reads admitted positions and custody.
 SCHEMA_FACTS[53] = SCHEMA_FACTS[52]  # The queue upgrade changes only the query plans of existing views.
+SCHEMA_FACTS[54] = SCHEMA_FACTS[53] + ("opening_count_events",)
 
 
 # Only the stopped-copy upgrade uses these column introductions to reconstruct

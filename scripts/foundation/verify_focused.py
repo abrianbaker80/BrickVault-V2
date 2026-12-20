@@ -111,6 +111,7 @@ def run_project(lab, project, port, browser, run_tests, *, include_recovery=Fals
         from verify_custody_workbench import qualify_custody_workbench
         qualify_custody_workbench(lab, port, browser, run_tests)
         opening_workbench("verify_opening_stock.py", "--workbench")
+        opening_workbench("verify_opening_counts.py", "--workbench")
         opening_workbench("verify_opening_picks.py", "--workbench")
         return
     if project == "fulfillment-shipping":

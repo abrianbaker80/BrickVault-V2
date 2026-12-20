@@ -1,5 +1,6 @@
 using System.Data;
 using System.Globalization;
+using System.Text.Json.Serialization;
 using Npgsql;
 using NpgsqlTypes;
 using static BrickVault.Api.Database;
@@ -75,7 +76,8 @@ internal sealed record OpeningPackCommand
 
 internal sealed record OpeningPickSource(Guid ClaimId, Guid PositionId, Guid LocationId, Guid CatalogId,
     string BinCode, string ItemNumber, string Condition, int ColorId, int Reserved, int InTote, int Pickable,
-    string UnitCostUsd, string Status, int Packed, int Shipped);
+    string UnitCostUsd, string Status, int Packed, int Shipped,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool CountShortageOpen = false);
 internal sealed record OpeningPickEvent(Guid Id, Guid CommandId, Guid ClaimId, Guid PositionId, Guid? PickId,
     int Version, int OrderRevision, string Action, string BinCode, string ToteCode, string Condition, int Quantity,
     int RemainingInTote, string CostUsd, DateTime RecordedAt, Guid? ParcelId, string? ParcelLabel,
@@ -158,12 +160,14 @@ internal sealed partial class OpeningPicks(NpgsqlDataSource db)
     {
         var claims = await Rows(connection, tx, """
             SELECT order_revision,claim_id,position_id,location_id,catalog_id,bin_code,item_number,condition_code,
-                   color_id,reserved,loose,CASE WHEN ready THEN in_bin ELSE 0 END,unit_cost_minor,ready,packed,order_number,shipped
-            FROM brickvault.opening_pack_sources WHERE run_id=$1 AND order_id=$2
+                   color_id,reserved,loose,CASE WHEN ready AND open_shortage_id IS NULL THEN in_bin ELSE 0 END,
+                   unit_cost_minor,ready,packed,order_number,shipped,open_shortage_id IS NOT NULL
+            FROM brickvault.opening_pack_sources LEFT JOIN brickvault.opening_count_shortages USING(run_id,position_id)
+            WHERE run_id=$1 AND order_id=$2
             ORDER BY bin_code COLLATE "C",listing COLLATE "C",position_id,claim_id
             """, r => (Revision: r.GetInt32(0), RemoteOrder: r.GetString(15), Source: new OpeningPickSource(r.GetGuid(1), r.GetGuid(2), r.GetGuid(3),
                 r.GetGuid(4), r.GetString(5), r.GetString(6), r.GetString(7), r.GetInt32(8), r.GetInt32(9),
-                r.GetInt32(10), r.GetInt32(11), Dollars(r.GetDecimal(12)), r.GetBoolean(13) ? "ready" : "review", r.GetInt32(14), r.GetInt32(16))),
+                r.GetInt32(10), r.GetInt32(11), Dollars(r.GetDecimal(12)), r.GetBoolean(13) ? "ready" : "review", r.GetInt32(14), r.GetInt32(16), r.GetBoolean(17))),
             ct, runId, orderId);
         if (claims.Count == 0)
             throw new Fault(404, "unknown_opening_order", "No admitted customer allocations were found for this order.");
@@ -245,6 +249,10 @@ internal sealed partial class OpeningPicks(NpgsqlDataSource db)
         catch (PostgresException e) when (e.ConstraintName is "opening_pack_order" or "opening_pack_source")
         {
             throw new Fault(409, e.ConstraintName!, "Confirm the order, parcel and the packing entry you inspected.");
+        }
+        catch (PostgresException e) when (e.ConstraintName == "opening_pick_shortage")
+        {
+            throw new Fault(409, "opening_pick_shortage", "Resolve the count shortage for this opening position before picking.");
         }
         catch (PostgresException e) when (e.ConstraintName == "location_capacity_exceeded")
         {

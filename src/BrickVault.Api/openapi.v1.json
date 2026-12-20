@@ -2205,10 +2205,134 @@
         ]
       }
     },
+    "/api/v1/inventory/opening-positions/{positionId}/counts": {
+      "get": {
+        "operationId": "openingCounts",
+        "description": "Return the current position with newest counts first. Choose either an exclusive before revision for older counts or one exact commandId for a receipt.",
+        "parameters": [
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "description": "The authenticated workspaceId captured when the operator prepared the command. Use that same value for every retry. A missing or mismatched workspace returns 409 workspace_mismatch.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "positionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 2
+            }
+          },
+          {
+            "name": "commandId",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpeningCountPage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/inventory/opening-counts": {
+      "post": {
+        "operationId": "recordOpeningCount",
+        "parameters": [
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "description": "The authenticated workspaceId captured when the operator prepared the command. Use that same value for every retry. A missing or mismatched workspace returns 409 workspace_mismatch.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpeningCountCommand"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpeningCountReceipt"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "description": "Record a witnessed bin count for one admitted opening position, or explicitly close its shortage using the latest matching recount. Observation requires a quantity and null shortage and witness IDs. Closure requires both IDs and a null quantity. Neither action changes custody, cost or commitments."
+      }
+    },
     "/api/v1/inventory/positions": {
       "get": {
         "operationId": "searchStockPositions",
-        "description": "Search receipt positions and optionally admitted opening parts. A single UUID cursor and page limit cover both arrays together. Opening quantities count physical bin units. Only receipt positions support stock actions.",
+        "description": "Search receipt positions and optionally admitted opening parts. A single UUID cursor and page limit cover both arrays together. Opening quantities count physical bin units. Count an opening position separately from receipt stock.",
         "parameters": [
           {
             "name": "q",
@@ -10494,6 +10618,10 @@
       "FinancialOpeningPosition": {
         "type": "object",
         "properties": {
+          "countShortageOpen": {
+            "type": "boolean",
+            "const": true
+          },
           "runId": {
             "type": "string",
             "format": "uuid"
@@ -15932,6 +16060,334 @@
           "backedQuantity",
           "unbackedQuantity",
           "freeToBackQuantity"
+        ],
+        "additionalProperties": false
+      },
+      "OpeningCountCommand": {
+        "type": "object",
+        "properties": {
+          "commandId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "runId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "positionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "locationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "expectedRevision": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0,
+            "maximum": 2147483646
+          },
+          "expectedMovementVersion": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "expectedLocationRevision": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          },
+          "expectedQuantity": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "observe",
+              "close"
+            ]
+          },
+          "confirmedLocationCode": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 48
+          },
+          "countedQuantity": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "shortageId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "witnessId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "commandId",
+          "runId",
+          "positionId",
+          "locationId",
+          "expectedRevision",
+          "expectedMovementVersion",
+          "expectedLocationRevision",
+          "expectedQuantity",
+          "action",
+          "confirmedLocationCode",
+          "countedQuantity",
+          "reason",
+          "shortageId",
+          "witnessId"
+        ],
+        "additionalProperties": false
+      },
+      "OpeningCountReceipt": {
+        "type": "object",
+        "properties": {
+          "commandId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "entityId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "opening-count",
+              "opening-count-close"
+            ]
+          },
+          "correlationId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "commandId",
+          "entityId",
+          "revision",
+          "kind",
+          "correlationId"
+        ],
+        "additionalProperties": false
+      },
+      "OpeningCountPage": {
+        "type": "object",
+        "properties": {
+          "scope": {
+            "type": "string",
+            "enum": [
+              "opening-counts"
+            ]
+          },
+          "asOf": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "complete": {
+            "type": "boolean"
+          },
+          "position": {
+            "$ref": "#/components/schemas/FinancialOpeningPosition"
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "movementVersion": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "locationRevision": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          },
+          "openShortageId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "nextBefore": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 2
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OpeningCountEvent"
+            },
+            "maxItems": 25
+          }
+        },
+        "required": [
+          "scope",
+          "asOf",
+          "complete",
+          "position",
+          "revision",
+          "movementVersion",
+          "locationRevision",
+          "openShortageId",
+          "nextBefore",
+          "events"
+        ],
+        "additionalProperties": false
+      },
+      "OpeningCountEvent": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "commandId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "runId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "positionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "locationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "correlationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          },
+          "movementVersion": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "locationRevision": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          },
+          "ledgerQuantity": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "observe",
+              "close"
+            ]
+          },
+          "locationCode": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 48
+          },
+          "countedQuantity": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "openShortageId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "shortageId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "witnessId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "observedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "commandId",
+          "runId",
+          "positionId",
+          "locationId",
+          "correlationId",
+          "revision",
+          "movementVersion",
+          "locationRevision",
+          "ledgerQuantity",
+          "action",
+          "locationCode",
+          "countedQuantity",
+          "reason",
+          "openShortageId",
+          "shortageId",
+          "witnessId",
+          "observedAt"
         ],
         "additionalProperties": false
       },
@@ -27418,6 +27874,10 @@
           "shipped"
         ],
         "properties": {
+          "countShortageOpen": {
+            "type": "boolean",
+            "const": true
+          },
           "claimId": {
             "type": "string",
             "format": "uuid"

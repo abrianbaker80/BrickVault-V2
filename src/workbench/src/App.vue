@@ -249,6 +249,7 @@ function openBenchCatalog(seed: import('./addPart').CatalogSeed) {
             <a v-if="notice.quarantineReceipt" :href="notice.quarantineReceipt">View quarantine receipt</a>
             <a v-if="notice.withdrawalLink" :href="notice.withdrawalLink">View withdrawal receipt</a>
             <a v-if="notice.recountLink" :href="notice.recountLink">View recount receipt</a>
+            <a v-if="notice.openingCountLink" :href="notice.openingCountLink">View opening count receipt</a>
             <a v-if="notice.capacityReceipt" :href="notice.capacityReceipt">View piece limit receipt</a>
             <a v-if="notice.registryReceipt" :href="notice.registryReceipt">View bin registry receipt</a>
             <a v-if="notice.partOutReceipt" :href="notice.partOutReceipt">View part-out receipt</a>

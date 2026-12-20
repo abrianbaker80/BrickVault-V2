@@ -24,6 +24,7 @@ const units = computed(() => props.positions.reduce((total, row) => total + row.
           <span>{{ row.binQuantity }} in bin</span>
         </div>
         <p>Listing {{ row.inventoryId }} · {{ row.condition === 'N' ? 'New' : 'Used' }} · Color {{ row.colorId }}</p>
+        <p v-if="row.countShortageOpen"><span class="tag held">Count shortage</span> New picks paused for this position.</p>
         <p>{{ row.buildQuantity }} on build hold · {{ row.binQuantity - row.buildQuantity - row.unclaimedQuantity }} reserved in bin · {{ row.unclaimedQuantity }} unclaimed</p>
         <small>{{ row.openQuantity - row.binQuantity }} in totes or parcels · {{ row.shippedQuantity }} shipped</small>
         <small>Declared unit cost {{ displayFinancialAmount(row.unitCost, row.currency) }}</small>

@@ -152,6 +152,7 @@ try
     var customerDemand = new CustomerDemand(db);
     var setInspections = new SetPositionInspections(db);
     var counts = new StockCounts(db);
+    var openingCounts = new OpeningCounts(db);
     var closeShortages = new StockShortageClosures(db);
     var holds = new BuildHolds(db);
     var adjustmentReviews = new StockAdjustmentReviews(db);
@@ -497,6 +498,14 @@ try
     api.MapGet("/receiving/bins/{locationId:guid}/positions/{positionId:guid}/posted-loss/{postingId:guid}/recovery-receipt",
         (Guid locationId, Guid positionId, Guid postingId, Guid? recoveryId, Guid? commandId, string? after, int? limit, CancellationToken ct) =>
             recoverLoss.Evidence(locationId, positionId, postingId, recoveryId, commandId, after, limit ?? 25, ct)).WithSetDetails();
+    api.MapGet("/inventory/opening-positions/{positionId:guid}/counts",
+        (Guid positionId, int? before, Guid? commandId, HttpContext c, CancellationToken ct) =>
+        {
+            ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
+            return openingCounts.Read(positionId, before, commandId, ct);
+        });
+    api.MapPost("/inventory/opening-counts", (HttpContext c, CancellationToken ct) =>
+        Save<OpeningCountCommand>(c, openingCounts.Save, ct));
     api.MapGet("/inventory/positions", (string? q, string? itemType, Guid? locationId, Guid? positionId, Guid? after, int? limit,
         bool? quarantine, bool? opening, HttpContext c, CancellationToken ct) =>
     {

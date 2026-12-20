@@ -41,7 +41,8 @@ internal sealed record FinancialOpeningPosition(
     [property: JsonNumberHandling(JsonNumberHandling.WriteAsString)] decimal UnitCost,
     [property: JsonNumberHandling(JsonNumberHandling.WriteAsString)] decimal OriginalItemCost,
     [property: JsonNumberHandling(JsonNumberHandling.WriteAsString)] decimal RemainingItemCost,
-    [property: JsonNumberHandling(JsonNumberHandling.WriteAsString)] decimal ShippedItemCost, int BinQuantity)
+    [property: JsonNumberHandling(JsonNumberHandling.WriteAsString)] decimal ShippedItemCost, int BinQuantity,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool CountShortageOpen = false)
 {
     internal long ReservedInBin => (long)BinQuantity - BuildQuantity - UnclaimedQuantity;
 }

@@ -897,13 +897,14 @@ def migration_test(s):
     require(s.sql("SELECT max(version) FROM brickvault.schema_version", db) == "52" and
             s.sql(scope, db) == old_scope, "Interrupted queue upgrade changed the opening scope.")
     s.sql("ALTER VIEW brickvault.opening_pick_sources RENAME COLUMN conflicting_name TO ready", db, "bv_migrator")
-    s.migrate(db)
+    s.migrate(db, to=53)
     require(s.sql(scope, db) != old_scope, "Opening scope was not upgraded.")
     require(s.sql("""SELECT bool_and(has_table_privilege('bv_api',v,'SELECT') AND
                       NOT has_table_privilege('bv_api',v,'INSERT,UPDATE,DELETE') AND
                       NOT has_table_privilege('bv_worker',v,'SELECT,INSERT,UPDATE,DELETE'))
                      FROM unnest(ARRAY['brickvault.opening_stock_scopes','brickvault.opening_pick_sources']) v""",
                   db) == "t", "Opening queue replacement changed view access.")
+    opening_count_upgrade(s, db)
     require(
         s.sql(inspect, db, "bv_api") == expected,
         "Retried upgrade lost the original record.",
@@ -922,6 +923,69 @@ def migration_test(s):
         f"Migrations through v{CURRENT_SCHEMA}, interrupted upgrade rollback, checksum rejection: passed.",
         flush=True,
     )
+
+
+def opening_count_upgrade(s, db):
+    post = ("brickvault.post_opening_count(uuid,uuid,uuid,uuid,uuid,integer,integer,integer,integer,"
+            "text,text,integer,text,uuid,uuid)")
+    kinds = """SELECT pg_get_constraintdef(oid) FROM pg_constraint
+               WHERE conrelid='brickvault.commands'::regclass AND conname='commands_kind_check'"""
+    prior_kinds = s.sql(kinds, db)
+    # Collide at the final function, after the journal, receipt and pick triggers.
+    s.sql(f"CREATE FUNCTION {post} RETURNS integer LANGUAGE sql AS 'SELECT 0'", db, "bv_migrator")
+    expected_failure(lambda: s.migrate(db))
+    require(s.sql("""SELECT max(version),to_regclass('brickvault.opening_count_events') IS NULL
+                         AND to_regclass('brickvault.opening_count_history') IS NULL
+                         AND to_regclass('brickvault.opening_count_state') IS NULL
+                         AND to_regclass('brickvault.opening_count_shortages') IS NULL
+                         AND to_regprocedure('brickvault.guard_opening_count()') IS NULL
+                         AND to_regprocedure('brickvault.guard_opening_count_pick()') IS NULL
+                         AND to_regprocedure('brickvault.require_opening_count_receipt()') IS NULL
+                         AND NOT EXISTS (SELECT FROM pg_trigger
+                             WHERE tgrelid IN ('brickvault.commands'::regclass,'brickvault.opening_pick_events'::regclass)
+                               AND tgname IN ('guard_opening_count_command','opening_count_event','guard_opening_count_pick'))
+                     FROM brickvault.schema_version""", db) == "53|t" and s.sql(kinds, db) == prior_kinds,
+            "Interrupted opening count upgrade left partial objects or changed the command journal.")
+    s.sql(f"DROP FUNCTION {post}", db, "bv_migrator")
+    s.migrate(db)
+    require(s.sql(f"""SELECT max(version),(SELECT count(*) FROM brickvault.opening_count_events),
+                        (SELECT prosecdef AND 'search_path=pg_catalog'=ANY(proconfig)
+                         FROM pg_proc WHERE oid='{post}'::regprocedure)
+                      FROM brickvault.schema_version""", db) == "54|0|t",
+            "Opening count retry must create an empty journal and restricted writer.")
+    access = f"""
+        WITH apps AS (SELECT unnest(ARRAY['bv_api','bv_worker']::name[]) AS app),
+        views AS (SELECT unnest(ARRAY['brickvault.opening_count_history','brickvault.opening_count_state',
+                                     'brickvault.opening_count_shortages']) AS relation)
+        SELECT (
+            SELECT count(*) FROM apps
+            WHERE has_table_privilege(app,'brickvault.opening_count_events',
+                                      'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
+               OR has_any_column_privilege(app,'brickvault.opening_count_events','SELECT,INSERT,UPDATE,REFERENCES')
+        ), (
+            SELECT count(*) FROM apps CROSS JOIN views
+            WHERE has_table_privilege(app,relation,'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
+               OR has_any_column_privilege(app,relation,'INSERT,UPDATE,REFERENCES')
+               OR (app='bv_worker' AND has_any_column_privilege(app,relation,'SELECT'))
+        ), (
+            SELECT count(*) FROM apps CROSS JOIN unnest(ARRAY[
+                'brickvault.guard_opening_count()','brickvault.guard_opening_count_pick()',
+                'brickvault.require_opening_count_receipt()']) AS guards(fn)
+            WHERE has_function_privilege(app,fn,'EXECUTE')
+        ), has_function_privilege('bv_worker','{post}','EXECUTE'),
+           (SELECT count(*) FROM views WHERE has_table_privilege('bv_api',relation,'SELECT')),
+           has_function_privilege('bv_api','{post}','EXECUTE')
+    """
+    require(s.sql(access, db) == "0|0|0|f|0|f", "Opening counts exposed privileges before grants.")
+    s.sql(f"""
+        GRANT ALL ON brickvault.opening_count_events, brickvault.opening_count_history,
+            brickvault.opening_count_state, brickvault.opening_count_shortages TO PUBLIC, bv_api, bv_worker;
+        GRANT EXECUTE ON FUNCTION brickvault.guard_opening_count(), brickvault.guard_opening_count_pick(),
+            brickvault.require_opening_count_receipt(), {post} TO PUBLIC, bv_api, bv_worker
+    """, db, "bv_migrator")
+    require(s.sql(access, db) == "2|6|6|t|3|t", "Opening count grant fixture is incomplete.")
+    s.grants(db)
+    require(s.sql(access, db) == "0|0|0|f|3|t", "Restored count privileges differ from the API contract.")
 
 
 def qualify_staged_upgrade(lab, port, source_version):

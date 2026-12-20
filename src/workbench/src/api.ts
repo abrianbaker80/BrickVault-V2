@@ -1,6 +1,6 @@
 import type { components, operations } from './schema'
 import * as valid from './validators.cjs'
-import { sameLabel } from './binLabels'
+import { sameLabel, validLabel } from './binLabels'
 import { validOfferSources } from './pooledOffers'
 import { componentNames, validInvoice } from './purchaseInvoice'
 import { scaledMinor, sumMinor } from './minorAmounts'
@@ -68,6 +68,9 @@ export type BinTransferSnapshot = Schema['BinTransferSnapshot']
 export type CountSnapshot = Schema['BinCountSnapshot']
 export type CountPosition = Schema['CountPosition']
 export type CountObservation = Schema['StockCountObservation']
+export type OpeningCountPage = Schema['OpeningCountPage']
+export type OpeningCountCommand = Schema['OpeningCountCommand']
+export type OpeningCountEvent = OpeningCountPage['events'][number]
 export type TransferPosition = BinTransferSnapshot['positions'][number]
 export type TransferCommand = Schema['TransferCommand']
 export type TransferControls = { enabled: boolean; pending: boolean; feedback: string; workspaceId: string; dispatch: Dispatch }
@@ -111,6 +114,7 @@ export type ReceivingCommand = { workspaceId: string } & (
   | { kind: 'set-inspection'; body: Schema['SetInspectionCommand'] }
   | { kind: 'transfer'; body: TransferCommand }
   | { kind: 'count'; body: Schema['StockCountCommand'] }
+  | { kind: 'opening-count'; body: OpeningCountCommand }
   | { kind: 'stock-loss'; body: StockLossCommand }
   | { kind: 'stock-loss-recovery'; body: RecoveryCommand }
   | { kind: 'part-out'; body: PartOutCommand }
@@ -129,7 +133,7 @@ export function isOwnershipCommand(command: Command): command is OwnershipComman
   return command.kind === 'sim-lot-bind' || command.kind === 'sim-lot-retire' || command.kind === 'sim-order-lot-resolve'
 }
 export type Held = { workspaceId: string | null; commandId: string }
-export type Dispatch = (command: ReceivingCommand) => Promise<Schema['SetInspectionReceipt'] | Schema['Receipt'] | Schema['ReceivingReceipt'] | Schema['TransferReceipt'] | Schema['StockCountReceipt'] | Schema['StockHoldReceipt'] | Schema['StockLossReceipt'] | Schema['RecountReceipt'] | Schema['StockQuarantineReceipt'] | Schema['DraftBackingWithdrawalReceipt'] | Schema['StockShortageClosureReceipt'] | Schema['StockLossRecoveryReceipt'] | Schema['StockPartOutReceipt'] | Schema['LocationLabelReceipt'] | Schema['LocationArchiveReceipt'] | Schema['LocationCapacityReceipt'] | Schema['LotOwnershipReceipt'] | AddPartSaved | FigureSaved | undefined>
+export type Dispatch = (command: ReceivingCommand) => Promise<Schema['SetInspectionReceipt'] | Schema['Receipt'] | Schema['ReceivingReceipt'] | Schema['TransferReceipt'] | Schema['StockCountReceipt'] | Schema['OpeningCountReceipt'] | Schema['StockHoldReceipt'] | Schema['StockLossReceipt'] | Schema['RecountReceipt'] | Schema['StockQuarantineReceipt'] | Schema['DraftBackingWithdrawalReceipt'] | Schema['StockShortageClosureReceipt'] | Schema['StockLossRecoveryReceipt'] | Schema['StockPartOutReceipt'] | Schema['LocationLabelReceipt'] | Schema['LocationArchiveReceipt'] | Schema['LocationCapacityReceipt'] | Schema['LotOwnershipReceipt'] | AddPartSaved | FigureSaved | undefined>
 
 export function commandLabel(command: Command) {
   switch (command.kind) {
@@ -163,6 +167,8 @@ export function commandLabel(command: Command) {
     case 'stock-loss-recovery': return 'Inspected loss recovery in ' + command.body.confirmedLocationCode
     case 'stock-loss': return 'Stock loss in ' + command.body.confirmedLocationCode
     case 'count': return 'Stock count of ' + command.body.countedQuantity + ' in ' + command.body.confirmedLocationCode
+    case 'opening-count': return (command.body.action === 'close' ? 'Opening shortage closure' :
+      'Opening stock count of ' + command.body.countedQuantity) + ' in ' + command.body.confirmedLocationCode
     case 'transfer': return 'Transfer of ' + command.body.quantity + ' from ' + command.body.confirmedSourceLocationCode + ' to ' + command.body.confirmedDestinationLocationCode
   }
 }
@@ -197,6 +203,7 @@ const commands = {
   'stock-loss-recovery': { path:'receiving/stock-loss-recoveries',valid:valid.StockLossRecoveryCommand },
   'stock-loss': { path: 'receiving/stock-losses', valid: valid.StockLossCommand },
   count: { path: 'receiving/counts', valid: valid.StockCountCommand },
+  'opening-count': { path: 'inventory/opening-counts', valid: validOpeningCount },
   hold: { path: 'receiving/holds', valid: valid.StockHoldCommand },
   'hold-release': { path: 'receiving/holds/release', valid: valid.StockHoldReleaseCommand },
   transfer: { path: 'receiving/transfers', valid: valid.TransferCommand }
@@ -210,6 +217,11 @@ export class ApiFailure extends Error {
 
 export class ContractFailure extends Error {
   constructor() { super('This Workbench could not verify the server response. Check the application version.') }
+}
+function validOpeningCount(body: unknown): body is OpeningCountCommand {
+  return valid.OpeningCountCommand(body) && validLabel(body.confirmedLocationCode) && !!body.reason.trim() &&
+    (body.action === 'observe' ? body.countedQuantity !== null && body.shortageId === null && body.witnessId === null :
+      body.countedQuantity === null && !!body.shortageId && !!body.witnessId && body.shortageId !== body.witnessId)
 }
 export function checkedAddPart(receipt: AddPartReceipt, body: AddPartBody): AddPartSaved {
   if (receipt.commandId !== body.commandId || receipt.purchaseId !== body.purchaseId ||
@@ -314,6 +326,7 @@ function verifyOpeningRows(opening: Schema['FinancialOpeningPosition'][], positi
     if (!uuid.test(row.runId) || row.runId === emptyId || row.runId !== opening[0].runId ||
         !uuid.test(row.locationId) || row.locationId === emptyId || !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,47}$/.test(row.binCode) ||
         (locationId && row.locationId !== locationId) || (binCode && row.binCode !== binCode) || !row.itemNumber.trim() ||
+        (row.countShortageOpen !== undefined && row.countShortageOpen !== true) ||
         !/^[1-9]\d{0,18}$/.test(row.inventoryId) || BigInt(row.inventoryId) > 9223372036854775807n ||
         [row.colorId, originalQuantity, openQuantity, binQuantity, shippedQuantity, buildQuantity, customerQuantity, unclaimedQuantity]
           .some(n => !Number.isInteger(n) || n < 0 || n > 2147483647) ||
@@ -327,6 +340,49 @@ function verifyOpeningRows(opening: Schema['FinancialOpeningPosition'][], positi
     physical += binQuantity
   }
   return physical
+}
+type OpeningCountQuery = { before?: number; commandId?: never } | { commandId: string; before?: never }
+function verifyOpeningCounts(page: OpeningCountPage, positionId: string, { before, commandId }: OpeningCountQuery) {
+  const { position, events, revision, openShortageId } = page
+  verifyOpeningRows([position], new Set())
+  if (position.positionId !== positionId || !!position.countShortageOpen !== !!openShortageId ||
+      (openShortageId && !revision)) throw new ContractFailure()
+  const ids = new Set<string>(), commands = new Set<string>()
+  for (const [index, row] of events.entries()) {
+    checkPosition(ids, row.id)
+    checkPosition(commands, row.commandId)
+    if (row.positionId !== positionId || row.runId !== position.runId || row.locationId !== position.locationId ||
+        row.movementVersion > page.movementVersion || row.locationRevision > page.locationRevision ||
+        (row.movementVersion === page.movementVersion && row.ledgerQuantity !== position.binQuantity) ||
+        !validLabel(row.locationCode) || row.revision > revision || !row.reason.trim() ||
+        (commandId && row.commandId !== commandId) || (before !== undefined && row.revision >= before) ||
+        (row.revision === revision && row.openShortageId !== openShortageId)) throw new ContractFailure()
+    if (row.action === 'close') {
+      if (row.revision < 3 || row.countedQuantity !== null || !row.shortageId || !row.witnessId ||
+          row.shortageId === row.witnessId || row.openShortageId !== null)
+        throw new ContractFailure()
+    } else if (row.countedQuantity === null || row.shortageId !== null || row.witnessId !== null ||
+        (row.countedQuantity < row.ledgerQuantity && !row.openShortageId) ||
+        (row.revision === 1 && row.openShortageId !== (row.countedQuantity < row.ledgerQuantity ? row.id : null)))
+      throw new ContractFailure()
+    const newer = events[index - 1]
+    if (newer && (newer.revision !== row.revision + 1 || newer.movementVersion < row.movementVersion ||
+        newer.locationRevision < row.locationRevision)) throw new ContractFailure()
+    if (newer?.action === 'close' && (newer.witnessId !== row.id || newer.shortageId !== row.openShortageId ||
+        row.countedQuantity !== row.ledgerQuantity || newer.ledgerQuantity !== row.ledgerQuantity ||
+        newer.movementVersion !== row.movementVersion || newer.locationRevision !== row.locationRevision))
+      throw new ContractFailure()
+    if (newer?.action === 'observe' && newer.openShortageId !== (row.openShortageId ??
+        (newer.countedQuantity! < newer.ledgerQuantity ? newer.id : null))) throw new ContractFailure()
+  }
+  if (!page.complete) return
+  if (commandId) {
+    if (events.length !== 1 || page.nextBefore !== null) throw new ContractFailure()
+  } else {
+    const first = before === undefined ? revision : Math.min(revision, before - 1)
+    if (events.length !== Math.min(first, 25) || (first && events[0].revision !== first) ||
+        page.nextBefore !== (first > 25 ? events.at(-1)?.revision : null)) throw new ContractFailure()
+  }
 }
 function verifyRegister(page: StockPage, query: StockQuery) {
   const opening = page.opening?.rows ?? []
@@ -1132,6 +1188,16 @@ export const api = {
         ((query.observationId || query.commandId) && result.complete && result.observations.length !== 1)) throw new ContractFailure()
     return result
   },
+  async openingCounts(workspaceId: string, positionId: string, query: OpeningCountQuery = {}) {
+    const params = new URLSearchParams()
+    if (query.commandId) params.set('commandId', query.commandId)
+    if (query.before !== undefined) params.set('before', String(query.before))
+    const path = 'inventory/opening-positions/' + encodeURIComponent(positionId) + '/counts'
+    const page = await read(path + (params.size ? '?' + params : ''), valid.OpeningCountPage,
+      { headers: { 'X-Workspace-Id': workspaceId } })
+    verifyOpeningCounts(page, positionId, query)
+    return page
+  },
   async binTransfers(id: string, workspaceId: string) {
     const response = await request('receiving/bins/' + encodeURIComponent(id) + '/movements?quarantine=true&opening=true',
       { headers: { 'X-Workspace-Id': workspaceId } })
@@ -1186,6 +1252,13 @@ export const api = {
         revision: command.body.expectedRevision + (repair ? 2 : 1), kind: command.kind, figure } satisfies FigureSaved
     }
     if (command.kind === 'add-part') return checkedAddPart(await read(path, valid.AddPartReceipt, options), command.body)
+    if (command.kind === 'opening-count') {
+      const receipt = await read(path, valid.OpeningCountReceipt, options)
+      const expectedKind = command.body.action === 'observe' ? 'opening-count' : 'opening-count-close'
+      if (receipt.kind !== expectedKind || receipt.commandId !== command.body.commandId || receipt.entityId === emptyId ||
+          receipt.revision !== command.body.expectedRevision + 1) throw new ContractFailure()
+      return receipt
+    }
     const receipt = command.kind === 'catalog' || command.kind === 'location'
       ? await read(path, valid.Receipt, options)
       : isOwnershipCommand(command) ? await read(path, valid.LotOwnershipReceipt, options)

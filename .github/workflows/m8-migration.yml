@@ -19,6 +19,7 @@ on:
       - 'src/BrickVault.Api/Migrations/051_opening_order_financials.sql'
       - 'src/BrickVault.Api/Migrations/052_opening_financial_inventory.sql'
       - 'src/BrickVault.Api/Migrations/053_opening_queue_scope.sql'
+      - 'src/BrickVault.Api/Migrations/054_opening_counts.sql'
 permissions:
   contents: read
 jobs:
@@ -45,6 +46,8 @@ jobs:
         run: python -B scripts/migration/verify_ledger.py
       - name: Verify opening stock
         run: python -B scripts/migration/verify_opening_stock.py
+      - name: Verify witnessed opening counts and guarded picks
+        run: python -B scripts/migration/verify_opening_counts.py
       - name: Reconcile fictional outage orders and handoff receipts across restarts
         run: python -B scripts/migration/verify_catchup.py
       - name: Resume paid orders against the sealed fictional openings
