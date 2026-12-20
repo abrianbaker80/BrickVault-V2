@@ -59,9 +59,16 @@ details{margin-top:.65rem}
  article,.pad{padding:1rem}.checks li{flex-basis:100%}
 }
 @media print{
- body{background:white;color:black;font-size:10pt}.wrap,main{width:100%;padding:.25rem}
- header,.private,.hold,.delta{background:none;color:black}nav{display:none}
- article,h2{break-inside:avoid}h2{break-after:avoid}.refs dd{font-size:8pt}
+ html{font-size:13px}
+ body{background:white;color:black;font-size:10pt;line-height:1.3}
+ .wrap,main{width:100%;padding:0}
+ header,.private,.hold,.delta{background:none;color:black}nav,.brand:before{display:none}
+ h1{font-size:20pt}.title{margin-top:.4rem}section{margin-top:.8rem}
+ .panel,.facts,p,details,.checks{margin-top:.35rem}.facts{margin-bottom:0}
+ article,.pad{padding:.65rem 1rem;break-inside:avoid}
+ h2{break-after:avoid}.refs div{padding-top:.12rem}
+ .refs dd{font-size:9pt;line-height:1.35}
+ summary{display:block;font-weight:600}
  details::details-content{display:block;content-visibility:visible}
 }
 """
