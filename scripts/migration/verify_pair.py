@@ -385,13 +385,22 @@ def _qualify(earlier, later):
     require(result["ledgers"]["later"]["opening_cost"]["decision_sha256"] == cost.expected_sha256)
     require(summary["physical_controls"]["counted_positions"] == 1 and
             summary["physical_controls"]["unknown_units"] > 0)
+    discrepancy, = [r for r in book["cases"] if r["kind"] == "bin_count"]
+    # This lot already has disputed custody. A witnessed zero is a review,
+    # never proof that the build hold and the buyer's piece are both lost.
+    require(discrepancy["observation"] == observations[0] and discrepancy["reasons"] == ["custody_review"])
+    position = discrepancy["position"]
+    require((position["counted_units"], position["unknown_units"], position["customer_units"],
+             position["build_units"], position["shortage_units"]) == (0, 2, 1, 1, 0))
+    require(summary["physical_controls"]["shortage_units"] == 0)
     require(result["worksheet"] == sheet and digest(summary) == result["evidence_sha256"])
     html = count_sheet(sheet, release=release, plan_sha256=summary["scope"]["plans"][1])
     require(all(html.count(row["position_id"]) == 1 for row in sheet))
     review = qualification_sheet(result, expected_sha256=result["evidence_sha256"])
     require("Cutover on hold" in review and "1 of 4 positions" in review and
             "USD 0.005" in review and "example.invalid" not in review)
-    require(all(row["case_id"] in review for row in book["cases"]))
+    require(all(review.count(row["case_id"]) == 1 for row in book["cases"]))
+    require("Bin count · 1" in review and "Check custody first" in review and observations[0]["evidence_id"] in review)
     expect_rejection(lambda: qualification_sheet(result, expected_sha256="0" * 64))
     for key in summary["artifact_sha256"]:
         expect_rejection(lambda: qualification_sheet(result | {key: None}, expected_sha256=result["evidence_sha256"]))

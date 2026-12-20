@@ -120,6 +120,14 @@ counts = count_sheet(packet["worksheet"], release=release,
 
 All outcomes retain the cutover hold, even if every count and disposition is present. The reviewer must separately confirm the private evidence and the [operating checks](#review-the-private-evidence). The owner retains the release decision.
 
+### Review a physical difference
+
+Use the **Bin count** group in the paired review. A checked shortage, excess or unexpected placement gets an individual case even when both imports agree. Check the item, bin, observed time and count against the retained sheet. Expand the references to check the witness, evidence ID, lot, listing and position. For unexpected pieces the reference points into the found items. A matching count or a blank row creates no discrepancy. Compare the count coverage separately.
+
+For example, if a piece is missing from A-01 and an extra piece appears in A-02, keep two cases. Follow the [decision procedure](#record-a-decision) for each. A checked position with disputed or picked stock requires a custody review even if the count is zero. Confirm the buyer, build and any pieces already in a tote before assessing the difference. Keep every claim intact.
+
+The containment check for a count case must occur at or after the observation. A changed witness, time, quantity or observation reference changes the evidence for that case. Retain the old packet and review the regenerated register before recording new decisions. A prior register's approvals cannot be copied forward. A decision never changes a bin balance or satisfies the physical checks by itself.
+
 ## Review the private evidence
 
 The coordinator prepares the evidence. The operator confirms physical facts. The independent reviewer checks both captures and the resulting decisions. The owner decides exceptions and any change of authority. Keep names, source keys, amounts, receipts and evidence links in the restricted record.

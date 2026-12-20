@@ -2,6 +2,8 @@
 
 ## M8 migration rehearsals
 
+- [Review bin discrepancies](docs/verification/m8-operator-rehearsal.md#review-a-physical-difference) independently of differences between imports. A new [restore exercise](docs/verification/m8-offline-migration.md#restore-a-larger-opening) verifies buyer reservations, exact costs and command replay on a separate cluster after a simulated outage.
+
 - [Reconcile a verified pair](docs/verification/m8-operator-rehearsal.md#reconcile-a-verified-pair) against four disposable databases. Print blind count sheets, compare missing and extra stock by bin and retain the history of reviewed exceptions. [Recovery measurements](docs/verification/m8-offline-migration.md#retain-recovery-measurements) cover both fictional return paths and the simulated publisher handover.
 
 - [Reserve unclaimed opening stock](docs/verification/m8-offline-migration.md#reserve-unclaimed-opening-stock) for a new paid order after two matching collection passes. Workbench shows the buyer, bin and quantity before confirmation and recovers a saved receipt if the connection drops. Competing claims and later order changes stay on hold.

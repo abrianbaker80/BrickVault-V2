@@ -7,11 +7,13 @@ from tempfile import TemporaryDirectory
 from time import monotonic
 from uuid import uuid4
 
+from snapshot import digest
 from verify_opening_valuation_volume import (Browser, SimulatedOrders, day, download, isolated_instance, local_port,
                                              populate, probe_listener, report, require, running_simulator, sales,
                                              signed_in, store)
 from verify_batch import (collect, detail, observe, order_documents, requests, scan, simulator, start, stop)
 from verify_opening_reservations import send
+from volume_restore import restore_volume
 
 ORDER = "fulfillment/orders/80102"
 
@@ -54,6 +56,7 @@ def read_all(lab, owner, orders, market, step):
         require({int(r["inventoryId"]): r["quantity"] for r in page["lots"]} ==
                 {n: lot["quantity"] for n, lot in market.lots.items()})
     require(all(r[0] == "GET" for r in orders.requests + market.requests))
+    return key, digest(page)
 
 
 def check_stock(owner, extra):
@@ -61,25 +64,59 @@ def check_stock(owner, extra):
     bins = download(owner, "positions")
     by_lot = {int(p["inventoryId"]): p for p in rows}
     require(len(bins) == len(rows) == len(by_lot) == 2000)
+    require(len({p["positionId"] for p in rows}) == len(rows))
     require(set(by_lot) == {int(b["opening_inventory_id"]) for b in bins} == set(range(90001, 92001)))
     for b in bins:
         lot = int(b["opening_inventory_id"])
         p = by_lot[lot]
         units = 14 if lot <= 90040 else 16
         reserved = (2 if 90041 <= lot <= 90100 else 0) + (extra if lot == 90041 else 0)
-        require(p["positionId"] == b["position_id"])
-        require(p["openQuantity"] == int(b["bin_units"]) == units)
+        require(p["positionId"] == b["position_id"] and p["runId"] == b["opening_run_id"])
+        require(p["binCode"] == b["location_code"] == f"B-{1+(lot-90001)%200:04d}")
+        require(p["itemNumber"] == f"Training-{lot-90000}" and p["colorId"] == 2 and p["condition"] == "U")
+        require(p["binQuantity"] == p["openQuantity"] == p["originalQuantity"] == int(b["bin_units"]) == units)
+        require(p["shippedQuantity"] == p["buildQuantity"] == 0 and not p.get("countShortageOpen"))
         require(p["customerQuantity"] == int(b["buyer_reserved_in_bins"]) == reserved)
         require(p["unclaimedQuantity"] == units - reserved)
+        require(p["currency"] == b["currency"] == "USD" and Decimal(p["unitCost"]) == Decimal("0.001"))
+        require(Decimal(p["shippedItemCost"]) == 0 and Decimal(p["originalItemCost"]) == Decimal("0.001") * units)
         require(Decimal(p["remainingItemCost"]) == Decimal("0.001") * units)
+        require(int(b["known_basis_units"]) == units and b["item_cost_precision"] == "opening-declaration")
         require(Decimal(b["known_item_basis_minor"]) == Decimal("0.1") * units)
     require(sum(Decimal(p["remainingItemCost"]) for p in rows) == Decimal("31.920"))
     require(sum(p["openQuantity"] for p in rows) == 31920)
     require(sum(p["customerQuantity"] for p in rows) == 120 + extra)
     require(sum(int(p["buyer_reserved_in_bins"]) for p in bins) == 120 + extra)
+    return digest(by_lot)
+
+
+def check_orders(owner, body, receipt):
+    queue = owner.call("fulfillment/orders?filter=all&limit=100")
+    require(queue["counts"] == dict(all=61, ready=60, review=1, shortage=0, pickup=0, closed=0))
+    require(queue["nextBefore"] is None)
+    require([row["orderId"] for row in queue["orders"]] == ["80102", *map(str, range(80100, 80040, -1))])
+    for row in queue["orders"]:
+        later = row["orderId"] == "80102"
+        require((row["revision"], row["providerStatus"], row["shortage"]) == (1, "PAID", 0))
+        require(row["review"] is later and row["nextAction"] == ("opening-protected" if later else "opening-pick"))
+    page = owner.call(ORDER)
+    protection = page["protection"]
+    key = body["commandId"]
+    require(receipt["commandId"] == receipt["entityId"] == protection["commandId"] == key)
+    require(receipt["kind"] == "fulfillment-opening-reservation" and receipt["revision"] == 1)
+    require(owner.call("fulfillment/commands/" + key) == receipt)
+    require(protection["positionId"] == body["positionId"] and protection["orderRevision"] == 1)
+    require((protection["inventoryId"], protection["binCode"], protection["quantity"]) == ("90041", "B-0041", 3))
+    require(page["openingReservations"] == [dict(inventoryId="90041", reserved=3, inBin=3, inTote=0, packed=0, shipped=0)])
+    require(page["order"] == queue["orders"][0] and not page["reservationChoices"])
+    require([e["id"] for e in page["timeline"] if e["outcome"] == "opening-reserved"] == [key])
+    require(owner.call(ORDER + "/dispatch") == dict(steps=[], events=[]))
+    return digest([queue, protection])
 
 
 def verify(lab):
+    if not __debug__:
+        raise RuntimeError("Run the fictional volume rehearsal with assertions enabled.")
     populate(lab)
     orders = SimulatedOrders()
     orders.filed.clear()
@@ -90,8 +127,9 @@ def verify(lab):
     begun = monotonic()
     start(lab)
     owner = signed_in(Browser, lab)
+    sweeps = []
     for step in range(3):
-        read_all(lab, owner, orders, market, step)
+        sweeps.append(read_all(lab, owner, orders, market, step))
         print(f"Pass {step+1} complete at {monotonic()-begun:.2f}s.", flush=True)
         page = owner.call(ORDER)
         if step == 0:
@@ -115,16 +153,30 @@ def verify(lab):
     start(lab)
     owner = signed_in(Browser, lab)
     require(send(owner, body) == receipt)
-    check_stock(owner, 3)
-    page = owner.call(ORDER)
-    require(page["protection"]["commandId"] == body["commandId"] and not page["reservationChoices"])
-    require(page["order"]["nextAction"] == "opening-protected")
+    stock = check_stock(owner, 3)
+    queue = check_orders(owner, body, receipt)
     counts = lab.sql("""SELECT (SELECT count(*) FROM brickvault.opening_reservations),
                                (SELECT count(*) FROM brickvault.fulfillment_dispatch_steps),
                                (SELECT count(*) FROM brickvault.sim_marketplace_calls WHERE is_read IS NOT TRUE)
                       """, lab.database, "bv_migrator")
     require(counts == "1|0|0")
-    print(f"Verified 61 orders, a manual edit and one additional reservation in {monotonic()-begun:.2f}s.")
+    print(f"Verified 61 orders, a manual edit and one additional reservation in {monotonic()-begun:.2f}s.", flush=True)
+
+    def reconcile(rescue):
+        restored = signed_in(Browser, rescue)
+        require(restored.lineage == owner.lineage)
+        require(check_orders(restored, body, receipt) == queue)
+        require(send(restored, body) == receipt)
+        require(check_orders(restored, body, receipt) == queue and check_stock(restored, 3) == stock)
+        for key, expected in sweeps:
+            require(digest(detail(restored, key)) == expected)
+
+    result = restore_volume(lab, reconcile)
+    print(f"Fictional source stop and encrypted capture {result['capture_us']/1e6:.2f}s. "
+          f"Fresh cluster through restore, replay and reconciliation {result['restore_us']/1e6:.2f}s. "
+          "Preserve 31,920 units and USD 31.920 including 123 reserved. "
+          "Publisher held for review. No dispatch or simulator write.", flush=True)
+    return result
 
 
 if __name__ == "__main__":

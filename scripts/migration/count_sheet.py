@@ -132,8 +132,7 @@ small,.ref{display:block;font-weight:400;font-size:.88rem}
 """
 
 
-def _row(row):
-    item = row["identity"]
+def describe_item(item):
     kind, condition = item["item_type"], item["condition"]
     state = {"N": "New", "U": "Used"}.get(condition, f"Review condition {condition}")
     details = [state]
@@ -142,13 +141,19 @@ def _row(row):
     if kind == "SET":
         details.extend((_SETS[item["set_subcondition"]], "With box" if item["has_box"] else "No box",
                         "With instructions" if item["has_instructions"] else "No instructions"))
+    return _LABELS[kind] + " " + item["item_no"], " · ".join(details)
+
+
+def _row(row):
+    item = row["identity"]
+    name, description = describe_item(item)
     listing = item["bl_inventory_id"]
     remote = f'<small>Listing {listing}</small>' if listing else ""
     spaces = "".join(f'<td role="cell"><span class="mobile" aria-hidden="true">{name}</span>'
                      '<span class="line"></span></td>' for name in ("Count", "Date, time, UTC offset", "Initials"))
     return f"""<tr role="row">
 <th role="rowheader" scope="row">{escape(row['bin_code'])}<small>Lot {item['inventory_key']}</small>{remote}</th>
-<td role="cell"><strong>{_LABELS[kind]} {escape(item['item_no'])}</strong> · {escape(' · '.join(details))}
+<td role="cell"><strong>{escape(name)}</strong> · {escape(description)}
 <span class="ref">Position <code>{row['position_id']}</code></span></td>
 {spaces}</tr>"""
 

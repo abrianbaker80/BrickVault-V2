@@ -500,6 +500,17 @@ The action requires a new paid order with one unchanged line, one buyer with add
 
 For the [timed rehearsal](../../scripts/migration/verify_opening_reservation_volume.py), run `python -B scripts/migration/verify_opening_reservation_volume.py`. Simulate a new filed sale while the installation is stopped. Collect 60 existing orders and the new one, restart, then detect a manual change to another listing. Only the next matching pair of passes may offer the new reservation. Check that the three new units raise buyer reservations from 120 to 123 while all 2,000 bin positions still reconcile to 31,920 pieces and $31.920. The remote quantity edit must never change a bin count. Measure from restart through the final receipt replay and export checks. These local timings do not establish a production recovery window.
 
+### Restore a larger opening
+
+The [61-order exercise](../../scripts/migration/verify_opening_reservation_volume.py) continues with a [timed recovery](../../scripts/migration/volume_restore.py). Run it at the migration rehearsal checkpoint with the installed foundation and assertions enabled. Keep the two clusters local and disconnected from real stores. All records, accounts and recovery keys belong to the disposable lab.
+
+1. After checking the new reservation and replaying the receipt on the source, stop the instance. Measure shutdown, the frozen ledger checks and encrypted capture separately from recovery.
+2. Initialize an independent PostgreSQL cluster and restore the verified archive. Activate the restored database in that lab only. Require a distinct cluster and instance, the same workspace and matching business records. Keep publication in `restore-review` with no endpoint. The original remains stopped.
+3. Verify all 2,000 positions, 60 original claims, the additional reservation and the 61 orders. Check the bin export and valuation again. The units and exact cost remain 31,920 and USD 31.920, with 123 pieces reserved. Retry the new command with its original ID. Check the exact receipt, a single protection event and unchanged inventory observations.
+4. Stop the restored services and compare the business records again. Expect no dispatch, shipment or marketplace write. Record elapsed time from target initialization through the final ledger comparison. Temporary file cleanup is outside the interval.
+
+The admitted opening and the new reservation require preservation even if every comparison matches. This measures an isolated V2 recovery on fictional stock. The V1 application restore, exclusion of actual writers and the owner's recovery objectives still need separate evidence.
+
 ### Check opening orders at volume
 
 After building the release, run `python -B scripts/migration/verify_opening_queue_volume.py` for the [larger order check](../../scripts/migration/verify_opening_queue_volume.py). Use the same 2,000 admitted positions and 60 paid orders as the valuation exercise. Ship the first parcel with tracking and keep the simulator publisher disabled. Check 118 customer reservations still on hand, one order awaiting dispatch and 59 still requiring picks.

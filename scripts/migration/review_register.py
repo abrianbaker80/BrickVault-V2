@@ -176,6 +176,49 @@ def _presence_cases(pair, changes, before, after):
                    transition=row["transition"], before=row["before"], after=row["after"])
 
 
+def _pending_case(scope, row):
+    return dict(row, case_id=digest(["migration-review-v1", scope, row]), status="pending",
+                owner=None, reviewer=None, impact=None, containment=None, evidence=None, follow_up=None)
+
+
+def with_bin_reviews(register, physical, observations):
+    """Join only checked exceptions from the current physical_report to the fresh source register."""
+    scope = register["scope"]
+    require(physical["plan_sha256"] == scope["plans"][1] and physical["outcome"] == "hold")
+    require(physical["observations_sha256"] == digest(sorted(observations, key=lambda r: r["evidence_id"])))
+    require("bin_count" not in register["counts"])
+    evidence = {r["evidence_id"]: r for r in observations}
+    require(len(evidence) == len(observations))
+    rows = []
+    for index, position in enumerate(physical["positions"]):
+        if position["evidence_id"] is None:
+            continue
+        require(position["evidence_id"] in evidence)
+        checked = evidence.pop(position["evidence_id"])
+        for key in ("position_id", "lot", "location_id", "bin_code", "counted_units"):
+            require(encode(checked[key]) == encode(position[key]))
+        if position["outstanding"]:
+            rows.append(dict(index=index, source=checked["evidence_id"], observation=checked,
+                             position=position, reasons=position["outstanding"]))
+    for index, found in enumerate(physical["found"]):
+        require(found["evidence_id"] in evidence and encode(evidence.pop(found["evidence_id"])) == encode(found))
+        rows.append(dict(index=index, source=found["evidence_id"], observation=found,
+                         position=None, reasons=["unexpected_placement"]))
+    require(not evidence)
+    controls = physical["controls"]
+    positions = [r["position"] for r in rows if r["position"] is not None]
+    require(sum(p["uncompared_units"] for p in positions) == controls["uncompared_units"])
+    require(sum(p["shortage_units"] for p in positions) == controls["shortage_units"])
+    require(sum(p["excess_units"] for p in positions) + sum(r["counted_units"] for r in physical["found"])
+            == controls["excess_units"])
+    require(sum(bool(p["shortage_units"] or p["excess_units"]) for p in positions) + len(physical["found"])
+            == controls["mismatched_positions"])
+    if not rows:
+        return register
+    extra = [_pending_case(scope, dict(row, side="physical", kind="bin_count")) for row in rows]
+    return dict(register, counts=dict(register["counts"], bin_count=len(extra)), cases=register["cases"] + extra)
+
+
 def review_register(earlier, later, *, comparison, report, earlier_options=None, later_options=None, opening_cost=None):
     """Rebuild the saved comparison and report before trusting their references.
 
@@ -205,10 +248,7 @@ def review_register(earlier, later, *, comparison, report, earlier_options=None,
     cases.extend(_history_cases(pair, changes))
     cases.extend(_presence_cases(pair, changes, before, after))
 
-    for row in cases:
-        row["case_id"] = digest(["migration-review-v1", scope, row])
-        row.update(status="pending", owner=None, reviewer=None, impact=None, containment=None,
-                   evidence=None, follow_up=None)
+    cases = [_pending_case(scope, row) for row in cases]
     require(len({r["case_id"] for r in cases}) == len(cases))
     counts = Counter(r["kind"] for r in cases)
     return dict(mode="offline_review_register", review=True, outcome="hold",

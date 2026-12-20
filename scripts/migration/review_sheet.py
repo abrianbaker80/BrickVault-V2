@@ -2,6 +2,7 @@
 
 from html import escape
 
+from count_sheet import describe_item
 from review_register import review_register
 
 
@@ -316,12 +317,39 @@ def _history(row, refs):
     return f'<h3>{title} {_text(row["source"][:8])} · {_text(_label(change))}</h3>' + flags + render(row, refs)
 
 
+def _bin_count(row, refs):
+    observation, position = row["observation"], row["position"]
+    item = observation["identity"]
+    refs.extend([("Physical record", "positions" if position else "found"), ("Lot", observation["lot"]),
+                 ("Location", observation["location_id"]), ("Witness", observation["witness_id"]),
+                 ("Listing", item["bl_inventory_id"])])
+    name, details = describe_item(item)
+    title = " · ".join(_label(reason) for reason in row["reasons"])
+    facts = [("Recorded", position["recorded_units"] if position else "No placement"),
+             ("Counted", observation["counted_units"])]
+    if position:
+        refs.append(("Position", position["position_id"]))
+        if position["shortage_units"] or position["excess_units"]:
+            facts.extend([("Short", position["shortage_units"]), ("Extra", position["excess_units"])])
+        else:
+            facts.append(("Difference", "Check custody first"))
+        facts.extend([("Reserved", position["customer_units"]), ("Picked", position["picked_units"]),
+                      ("Build holds", position["build_units"])])
+    else:
+        facts.append(("Extra", observation["counted_units"]))
+    return (f'<h3><bdi>{_text(observation["bin_code"])}</bdi> · {_text(title)}</h3>'
+            f'<p>{_text(name)} · {_text(details)}</p><p>Lot {_text(item["inventory_key"])} · '
+            f'{_text(observation["observed_at"])}</p>' + _list(facts))
+
+
 def _case(row, number):
     kind, side = row["kind"], row["side"]
     refs = [("Case ID", row["case_id"]), ("Evidence index", row["index"])]
     if "source" in row:
         refs.append(("Source", row["source"]))
-    if kind in ("placement", "lot"):
+    if kind == "bin_count":
+        body = _bin_count(row, refs)
+    elif kind in ("placement", "lot"):
         body = _movement(row, refs)
     elif kind == "presence":
         refs.extend([("Stream", row["stream"]), ("Observed in", _label(side) + " capture")])

@@ -147,6 +147,13 @@ def decision_report(register, entries, *, release, as_of):
     """
     pin, cases = _register(register, release)
     instant = _instant(as_of)
+    observed = {}
+    for row in register["cases"]:
+        if row["kind"] == "bin_count":
+            count = row["observation"]
+            require(count["release"] == release and count["plan_sha256"] == register["scope"]["plans"][1])
+            observed[row["case_id"]] = _instant(count["observed_at"])
+            require(observed[row["case_id"]] <= instant)
     require(type(entries) is list)
     for entry in entries:
         _fields(entry, "case_id", "register_sha256", "release", "binding_sha256", "prior_sha256", "status", "operator",
@@ -161,6 +168,8 @@ def decision_report(register, entries, *, release, as_of):
         previous = history[-1] if history else None
         require(entry["prior_sha256"] == (previous["record_sha256"] if previous else None))
         case["status"] = _status(entry, previous, instant)
+        if entry["case_id"] in observed:
+            require(_instant(entry["containment"]["checked_at"]) >= observed[entry["case_id"]])
         history.append(dict(deepcopy(entry), record_sha256=digest(["migration-case-decision-v1", entry])))
 
     totals = Counter(row["status"] for row in cases.values())

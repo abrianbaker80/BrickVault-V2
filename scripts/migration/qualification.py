@@ -22,7 +22,7 @@ from ledger import rehearse_ledger
 from opening import opening_plan, receipt
 from physical_evidence import physical_report, physical_worksheet
 from reconciliation import reconciliation_report
-from review_register import review_register
+from review_register import review_register, with_bin_reviews
 from snapshot import LEGACY_RESTORED, RESTORED, digest, encode
 from values import require, stamp
 
@@ -117,11 +117,12 @@ def qualify_pair(earlier, later, *, release, as_of, observations, decisions, ope
     report = reconciliation_report(left, right, **report_options)
     register = review_register(left, right, report=_bytes(report), **report_options)
     require((register["archive_tables_checked"] is not None) == (b["format"] == RESTORED))
+    physical = physical_report(after, observations, release=release, as_of=as_of)
+    register = with_bin_reviews(register, physical, observations)
     disposition = decision_report(register, decisions, release=release, as_of=as_of)
     for case in disposition["cases"]:
         for entry in case["history"]:
             require(_time(entry["containment"]["checked_at"]) >= end)
-    physical = physical_report(after, observations, release=release, as_of=as_of)
     worksheet = physical_worksheet(after, release=release)
     durations = {"comparison_ms": _elapsed(started)}
     ledgers, operations = {}, {}
