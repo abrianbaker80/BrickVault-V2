@@ -8,9 +8,10 @@ from snapshot import encode
 
 
 def sample(timestamp):
-    counts = {"schema_version": 56, "fulfillment_bin_revisions": 0, "purchases": 2,
+    counts = {"schema_version": 57, "fulfillment_bin_revisions": 0, "purchases": 2,
               "opening_stock_admissions": 0, "opening_pick_events": 0, "opening_handoffs": 0,
-              "opening_count_events": 0, "opening_recount_targets": 0, "opening_recount_resolutions": 0}
+              "opening_count_events": 0, "opening_recount_targets": 0, "opening_recount_resolutions": 0,
+              "opening_reservations": 0}
     return {"captured_us": timestamp, "schema_ok": True, "lineage": "a" * 64,
             "purchases": {"sold": [4, "d" * 64], "other": [4, "e" * 64]}, "bin_revisions": [],
             "facts": {name: [counts.get(name, 1), "b" * 64] for name in TABLES},
@@ -64,6 +65,9 @@ class EffectBoundaryTests(TestCase):
     def test_opening_stock_requires_zero_count_events_at_both_ends(self):
         self.check_zero_activity("opening_count_events")
 
+    def test_opening_reservations_require_preservation(self):
+        self.check_zero_activity("opening_reservations")
+
     def test_opening_recount_targets_and_resolutions_require_preservation(self):
         for name in ("opening_recount_targets", "opening_recount_resolutions"):
             with self.subTest(name=name):
@@ -107,7 +111,7 @@ class EffectBoundaryTests(TestCase):
         for name in ("financial_settlement_entries", "stock_loss_postings", "fulfillment_refund_reviews",
                      "sim_publication_intents", "deliveries", "placement_transfers", "opening_cost_declarations",
                      "opening_stock_admissions", "opening_pick_events", "opening_handoffs", "opening_count_events",
-                     "opening_recount_targets", "opening_recount_resolutions"):
+                     "opening_recount_targets", "opening_recount_resolutions", "opening_reservations"):
             with self.subTest(name=name), patch.dict(after["facts"], {name: [1, "f" * 64]}):
                 with self.assertRaises(ValueError):
                     verify()
@@ -159,6 +163,8 @@ class EffectBoundaryTests(TestCase):
                 lambda data: data["gates"].pop("opening_recount_targets"),
                 lambda data: data["facts"].pop("opening_recount_resolutions"),
                 lambda data: data["gates"].pop("opening_recount_resolutions"),
+                lambda data: data["facts"].pop("opening_reservations"),
+                lambda data: data["gates"].pop("opening_reservations"),
                 lambda data: data["facts"].update(offers=[1, "bad"]),
                 lambda data: data["gates"].pop("pending_writes"),
                 lambda data: data["gates"].update(write_calls=False)):
@@ -181,7 +187,7 @@ class EffectBoundaryTests(TestCase):
         lab.sql.assert_called_once()
         self.assertEqual(lab.sql.call_args.kwargs, {"role": "bv_migrator"})
         self.assertIn("REPEATABLE READ READ ONLY", lab.sql.call_args.args[0])
-        self.assertIn("generate_series(1,56)", lab.sql.call_args.args[0])
+        self.assertIn("generate_series(1,57)", lab.sql.call_args.args[0])
         self.assertIn("FROM brickvault.opening_cost_declarations t", lab.sql.call_args.args[0])
         self.assertNotIn("opening_cost_layers", TABLES)
         self.assertNotIn("opening_cost_balances", TABLES)
@@ -195,6 +201,9 @@ class EffectBoundaryTests(TestCase):
         self.assertIn("FROM brickvault.opening_pick_events t", lab.sql.call_args.args[0])
         self.assertIn("FROM brickvault.opening_count_events t", lab.sql.call_args.args[0])
         self.assertIn("'opening_count_events',(SELECT count(*) FROM brickvault.opening_count_events)", lab.sql.call_args.args[0])
+        self.assertIn("FROM brickvault.opening_reservations t", lab.sql.call_args.args[0])
+        self.assertIn("'opening_reservations',(SELECT count(*) FROM brickvault.opening_reservations)", lab.sql.call_args.args[0])
+        self.assertNotIn("opening_reservation_evidence", TABLES)
         for view in ("opening_pick_sources", "opening_pick_balances", "opening_stock_scopes", "opening_pick_history",
                      "opening_count_history", "opening_count_state", "opening_count_shortages", "opening_demand_proof"):
             self.assertNotIn(view, TABLES)

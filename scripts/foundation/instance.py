@@ -703,6 +703,20 @@ class Instance:
                     REVOKE ALL ON brickvault.opening_demand_proof FROM PUBLIC, bv_api, bv_worker;
                     GRANT SELECT ON brickvault.opening_demand_proof TO bv_api;
                 END IF;
+                IF (SELECT max(version) FROM brickvault.schema_version) >= 57 THEN
+                    REVOKE ALL ON brickvault.opening_reservation_evidence, brickvault.opening_reservations
+                        FROM PUBLIC, bv_api, bv_worker;
+                    REVOKE ALL ON FUNCTION brickvault.opening_admission_boundary(), brickvault.order_hint_boundary(),
+                        brickvault.guard_opening_reservation(),
+                        brickvault.require_opening_reservation_receipt(), brickvault.protect_reserved_order(),
+                        brickvault.post_opening_reservation(uuid,uuid,uuid,uuid,text,bigint,integer,integer,integer,integer,integer,integer,uuid,uuid,uuid,uuid,uuid)
+                        FROM PUBLIC, bv_api, bv_worker;
+                    GRANT SELECT ON brickvault.opening_reservation_evidence, brickvault.opening_reservations TO bv_api;
+                    GRANT SELECT (remote_order) ON brickvault.opening_reservations TO bv_worker;
+                    GRANT EXECUTE ON FUNCTION
+                        brickvault.post_opening_reservation(uuid,uuid,uuid,uuid,text,bigint,integer,integer,integer,integer,integer,integer,uuid,uuid,uuid,uuid,uuid)
+                        TO bv_api;
+                END IF;
             END $grants$;
             COMMIT;
         """,

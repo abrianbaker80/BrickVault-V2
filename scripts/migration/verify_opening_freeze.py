@@ -165,6 +165,7 @@ def review(owner, path, pick):
         route = f"{QUEUE}/{number}"
         page = owner.call(route)
         row, = [r for r in queue["orders"] if r["orderId"] == number]
+        require(not page["reservationChoices"] and page["protection"] is None)
         require(row == page["order"] and row["review"] and row["nextAction"] == action and row["revision"] == revision)
         line, = page["lines"]
         require((line["inventoryId"], line["quantity"], line["reserved"], line["sources"]) == ("999", units, 0, []))
@@ -451,6 +452,7 @@ def verify(lab, workbench):
                 if status == "accepted":
                     accepted[number] = receipt
                     if number == 502:
+                        require(not owner.call(QUEUE + "/502")["reservationChoices"])
                         single = demand(owner, 502)
                         require((single["incrementalQuantity"], single["eligibleUnclaimedQuantity"], single["shortfall"]) == (1, 1, 0))
             sweeps.add(listing(lab, owner, market, inventory_port, 1))

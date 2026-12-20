@@ -40,7 +40,7 @@ type PostageRecord = Shipping['documents'][number]
 const selectedPostage = shallowRef<PostageRecord>()
 function historicalParcel(record: PostageRecord) {
   const current = page.value
-  if (current?.missingOpeningClaim) return true
+  if (current?.missingOpeningClaim || current?.protectedOpening) return true
   return current?.openingStock && record.parcelId && (!current.shippingEligible ||
     record.orderRevision !== current.revision || record.addressReviewId !== current.addressReviewId ||
     record.packVersion !== activeParcels.value.find(p => p.id === record.parcelId)?.packVersion)
@@ -155,15 +155,16 @@ function confirmed(commandId: string) {
     <template v-if="page">
       <p v-if="page.openingStock" class="message">Opening stock rehearsal · Use fictional tracking, postage and carrier evidence only. Shipment updates go only to the configured simulator.</p>
       <section class="panel" aria-label="Print documents"><h2>Print documents</h2>
-        <p v-if="page.missingOpeningClaim" class="warning" role="status">Shipping is on hold. This order includes an opening lot without a matching reservation. Review the order and confirm which pieces are reserved before picking or shipping.</p>
+        <p v-if="page.protectedOpening" class="warning" role="status">Opening stock is reserved. Shipping is on hold. Keep the pieces in their bin.</p>
+        <p v-else-if="page.missingOpeningClaim" class="warning" role="status">Shipping is on hold. This order includes an opening lot without a matching reservation. Review the order and confirm which pieces are reserved before picking or shipping.</p>
         <div v-else class="print-options"><label>Paper size<select v-model="paper"><option>Letter</option><option>A4</option></select></label>
         <label v-if="activeParcels.length">Packed parcel<select v-model="parcelId"><option v-for="p in activeParcels" :key="p.id" :value="p.id">{{ p.label }} · {{ p.packedQuantity }} packed</option></select></label>
-        </div><div v-if="!page.missingOpeningClaim" class="print-actions">
+        </div><div v-if="!page.missingOpeningClaim && !page.protectedOpening" class="print-actions">
           <button v-if="page.pickLines.length" :disabled="!ready || (page.openingStock && !page.shippingEligible)" @click="issue('pick')">Issue pick list</button>
           <button v-if="parcel" :disabled="!ready || !page.shippingEligible" @click="issue('packing')">Issue packing slip</button>
         </div>
         <p v-if="page.openingStock && !page.shippingEligible" class="warning">Only saved copies are available. Check the current order and any carrier receipts before further work.</p>
-        <p v-else-if="!page.missingOpeningClaim && !page.pickLines.length">No pieces remain on this order’s pick list.</p>
+        <p v-else-if="!page.missingOpeningClaim && !page.protectedOpening && !page.pickLines.length">No pieces remain on this order’s pick list.</p>
       </section>
       <section v-if="parcel" class="panel" aria-label="Postage and tracking"><h2>Postage and tracking</h2>
         <p v-if="!page.shippingEligible || !page.destination" class="warning">Review the order before recording postage.</p>

@@ -133,11 +133,13 @@ SCHEMA_FACTS[53] = SCHEMA_FACTS[52]  # The queue upgrade changes only the query 
 SCHEMA_FACTS[54] = SCHEMA_FACTS[53] + ("opening_count_events",)
 SCHEMA_FACTS[55] = SCHEMA_FACTS[54] + ("opening_recount_targets", "opening_recount_resolutions")
 SCHEMA_FACTS[56] = SCHEMA_FACTS[55]  # Demand proof reads only sealed opening and admission facts.
+SCHEMA_FACTS[57] = SCHEMA_FACTS[56] + ("opening_reservations",)
 
 
 # Only the stopped-copy upgrade uses these column introductions to reconstruct
 # the historical row shape. Backups and restores sign every current column.
 ADDED_COLUMNS = {
+    57: {"opening_stock_admissions": ("reservation_after",)},
     50: {"fulfillment_handoff_shipping": ("opening_handoff_id", "receipt_handoff_id", "receipt_parcel_id")},
     48: {
         "fulfillment_postage": ("opening_parcel_id", "receipt_parcel_id"),

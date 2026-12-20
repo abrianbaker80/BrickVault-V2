@@ -19,7 +19,7 @@ const conditionNames: Record<string,string> = { N:'New', U:'Used', damaged:'Dama
 const journal = useFulfillmentCommand(props)
 const { submit, pending, busy, storageError } = journal
 const canWrite = computed(() => props.enabled && !error.value && !loading.value && !busy.value && !storageError.value && !pending.value)
-const canPickPack = computed(() => page.value?.current && !page.value.missingOpeningClaim && !page.value.opening && !detail.value?.order.pickup &&
+const canPickPack = computed(() => page.value?.current && !page.value.missingOpeningClaim && !page.value.protectedOpening && !page.value.opening && !detail.value?.order.pickup &&
   ['PENDING','UPDATED','PROCESSING','READY','PAID'].includes(page.value.providerStatus))
 const route = computed(() => '#fulfillment/' + props.orderId)
 // A concurrent scan can change custody without changing the order revision.
@@ -57,7 +57,8 @@ watch([() => props.workspaceId, () => props.orderId, () => props.connected, () =
   try {
     const [result, order] = await Promise.all([readCustody(props.workspaceId, props.orderId),readOrder(props.workspaceId, props.orderId)])
     if (!active) return
-    if (order.order.revision !== result.orderRevision) throw new Error('The order changed during this read. Refresh custody.')
+    if (order.order.revision !== result.orderRevision || !!order.protection !== !!result.protectedOpening)
+      throw new Error('The order changed during this read. Refresh custody.')
     page.value = result
     detail.value = order
   } catch (e) {
@@ -114,16 +115,18 @@ function confirmed(id: string) {
         <div class="body">
           <strong>{{ actionLabels[custodyAction] ?? custodyAction }}</strong>
           <p v-if="page.opening">Order revision {{ page.orderRevision }} · Opening custody version {{ page.opening.version }}</p>
+          <p v-else-if="detail.protection">{{ detail.protection.quantity }} reserved in bin {{ detail.protection.binCode }} · Order revision {{ page.orderRevision }}</p>
           <p v-else>{{ totalRemaining }} reserved in bins · Order revision {{ page.orderRevision }} · Custody version {{ page.version }}</p>
           <p v-if="detail.order.pickup" class="warning">Local pickup requires operator review.</p>
-          <p v-if="page.missingOpeningClaim" class="warning" role="status">Picking, packing and carrier handoff are on hold. This order includes an opening lot without a matching reservation. Review the order before moving any pieces.</p>
+          <p v-if="page.protectedOpening" class="warning" role="status">Opening stock is reserved. Keep the pieces in their bin. Picking, packing and carrier handoff are on hold.</p>
+          <p v-else-if="page.missingOpeningClaim" class="warning" role="status">Picking, packing and carrier handoff are on hold. This order includes an opening lot without a matching reservation. Review the order before moving any pieces.</p>
           <p v-else-if="!page.current" class="warning">Review the current order contents and buyer reservations before picking or packing.</p>
         </div>
       </section>
       <OpeningPicks v-if="page.opening" :page="page.opening" :disabled="!canWrite || !!selected" @confirm="saveOpening" @parcel="saveParcel" />
       <FulfillmentCustodyForm v-if="selected && !pending" :key="selected.action" :page="page" :target="selected" :disabled="!canWrite"
         @cancel="selected=undefined" @confirm="save" />
-      <section v-if="!page.opening || page.sources.length" class="panel" aria-label="Pick by bin">
+      <section v-if="!page.protectedOpening && (!page.opening || page.sources.length)" class="panel" aria-label="Pick by bin">
         <header class="panel-head"><h2>Pick by bin</h2><span>{{ totalRemaining }} remaining</span></header>
         <p v-if="!page.sources.length" class="empty">No remaining bin reservations.</p>
         <article class="body" v-for="s in page.sources" :key="s.inventoryId+'.'+s.positionId">
@@ -139,7 +142,7 @@ function confirmed(id: string) {
           </div>
         </article>
       </section>
-      <section v-if="!page.opening || page.balances.length" class="panel" aria-label="Stock custody and handoff">
+      <section v-if="(!page.opening && !page.protectedOpening) || page.balances.length" class="panel" aria-label="Stock custody and handoff">
         <header class="panel-head"><h2>Stock custody and handoff</h2></header>
         <p v-if="!page.balances.length" class="empty">No units in totes, parcels or recovery.</p>
         <article class="body" v-for="b in page.balances" :key="[b.pickId,b.state,b.parcelId].join('.')">
@@ -157,7 +160,7 @@ function confirmed(id: string) {
           </div>
         </article>
       </section>
-      <section v-if="!page.opening || page.parcels.length" class="panel" aria-label="Parcels">
+      <section v-if="(!page.opening && !page.protectedOpening) || page.parcels.length" class="panel" aria-label="Parcels">
         <header class="panel-head"><h2>Parcels</h2></header>
         <p v-if="!page.parcels.length" class="empty">No parcels recorded.</p>
         <article class="body" v-for="p in page.parcels" :key="p.id">

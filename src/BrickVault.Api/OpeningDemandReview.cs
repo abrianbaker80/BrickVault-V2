@@ -45,6 +45,16 @@ internal static class OpeningDemandReviews
             FROM brickvault.opening_pack_sources
             LEFT JOIN brickvault.opening_demand_proof p USING (run_id,claim_id,position_id,order_id)
             WHERE listing=ANY($1::text[])
+            UNION ALL
+            -- Supplemental reservations protect a later buyer. Preserve their
+            -- original price and quantity even when the current line is gone.
+            SELECT v.listing,v.run_id,v.position_id,v.id,v.id,v.remote_order::text,v.quantity,v.quantity,0,
+                   true,false,(r.evidence#>>'{lines,0,inventoryId}'=v.listing AND
+                       r.evidence#>>'{lines,0,quantity}'=v.quantity::text) IS TRUE,
+                   r.evidence#>>'{lines,0,unitPrice}',v.quantity
+            FROM brickvault.opening_reservations v
+            LEFT JOIN brickvault.sim_order_revisions r ON (r.order_id,r.revision)=(v.remote_order,v.order_revision)
+            WHERE v.listing=ANY($1::text[])
             """, r => new Claim(r.GetString(0),r.GetGuid(1),r.GetGuid(2),r.GetGuid(3),r.GetGuid(4),
                 !r.IsDBNull(5) && OrderRevisions.ParseOrderId(r.GetString(5),out var number) ? number : null,
                 r.GetInt32(6),r.GetInt32(7),r.GetInt32(8),r.GetBoolean(9),r.GetBoolean(10),r.GetBoolean(11),

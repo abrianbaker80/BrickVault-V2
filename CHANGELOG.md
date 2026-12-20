@@ -2,6 +2,8 @@
 
 ## M8 migration rehearsals
 
+- [Reserve unclaimed opening stock](docs/verification/m8-offline-migration.md#reserve-unclaimed-opening-stock) for a new paid order after two matching collection passes. Workbench shows the buyer, bin and quantity before confirmation and recovers a saved receipt if the connection drops. Competing claims and later order changes stay on hold.
+
 - In Orders, [review competing requests](docs/verification/m8-offline-migration.md#review-sales-received-during-the-freeze) for the same opening listing. Compare each buyer’s request and reservations with the stock in each bin. Workbench shows how many pieces would still be missing if all eligible unclaimed pieces were used. No order is given priority.
 
 - [Queue a mixed recount](docs/verification/m8-offline-migration.md#queue-a-mixed-recount) for selected positions or every match in Inventory. The receipt links each completed task to its first count. An emptied position stays closed even if pieces return.

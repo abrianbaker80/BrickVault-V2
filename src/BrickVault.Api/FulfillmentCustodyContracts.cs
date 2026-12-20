@@ -46,4 +46,8 @@ internal sealed record FulfillmentCustodyPage(string OrderId,int OrderRevision,i
     IReadOnlyList<FulfillmentParcel> Parcels,IReadOnlyList<FulfillmentHistory> Events,IReadOnlyList<FulfillmentCost> Costs,IReadOnlyList<FulfillmentRestockReview> RestockReviews,
     IReadOnlyList<FulfillmentAmendment> Amendments,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    OpeningPickPage? Opening = null);
+    OpeningPickPage? Opening = null)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ProtectedOpening { get; init; }
+}

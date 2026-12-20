@@ -38,4 +38,5 @@ internal sealed record OpeningDemandReview(string InventoryId, IReadOnlyList<Ope
 internal sealed record FulfillmentOrderDetail(FulfillmentOrderRow Order, FulfillmentTerms? Terms, FulfillmentAddress? OriginalAddress,
     FulfillmentAddress? EffectiveAddress, FulfillmentAddressReview? AddressReview, OrderCost? Cost,
     IReadOnlyList<FulfillmentOrderLine> Lines, IReadOnlyList<OpeningReservation> OpeningReservations,
-    IReadOnlyList<FulfillmentOrderEvent> Timeline, string? NextEventBefore, IReadOnlyList<OpeningDemandReview> OpeningDemandReviews);
+    IReadOnlyList<FulfillmentOrderEvent> Timeline, string? NextEventBefore, IReadOnlyList<OpeningDemandReview> OpeningDemandReviews,
+    IReadOnlyList<OpeningReservationChoice> ReservationChoices, OpeningProtection? Protection);

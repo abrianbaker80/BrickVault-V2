@@ -27,6 +27,7 @@ const openingRecounts = /opening-recounts\.spec\.ts$/
 const openingCounts = /opening-counts\.spec\.ts$/
 const openingBins = /(?:opening-bins|opening-inventory)\.spec\.ts$/
 const openingPicks = /opening-picks\.spec\.ts$/
+const openingReservations = /opening-reservations\.spec\.ts$/
 const openingFreeze = /opening-freeze\.spec\.ts$/
 const openingShipping = /opening-shipping\.spec\.ts$/
 const fulfillmentCustody = /fulfillment-custody\.spec\.ts$/
@@ -56,7 +57,7 @@ export default defineConfig({
   timeout: 45_000,
   reporter: 'list',
   projects: process.env.BV_WORKBENCH_SMOKE === '1' ? [{ name: 'smoke', testMatch: smokeTests }] : [
-    { name: 'workbench', testIgnore: [pricingTests, financialTests, intakeReceiving, addPartWorkbench, addPartCamera, catalogVisuals, binLocks, stockNotes, figureRepairs, exportTests, fulfillmentOrders, fulfillmentCustody, openingBins, openingCounts, openingRecounts, openingPicks, openingShipping, openingFreeze, openingFinancials, fulfillmentShipping, workstation, fulfillmentDispatch, fulfillmentDispatchComplete, setStockTests, observationTests, orderDiscoveryTests, orderRevisionTests, lotOwnershipTests, setLotReadbackTests, customerDemandTests, customerDemandHistoryTests, smokeTests, publicationTests, reconciliationTests] },
+    { name: 'workbench', testIgnore: [pricingTests, financialTests, intakeReceiving, addPartWorkbench, addPartCamera, catalogVisuals, binLocks, stockNotes, figureRepairs, exportTests, fulfillmentOrders, fulfillmentCustody, openingBins, openingCounts, openingRecounts, openingPicks, openingShipping, openingReservations, openingFreeze, openingFinancials, fulfillmentShipping, workstation, fulfillmentDispatch, fulfillmentDispatchComplete, setStockTests, observationTests, orderDiscoveryTests, orderRevisionTests, lotOwnershipTests, setLotReadbackTests, customerDemandTests, customerDemandHistoryTests, smokeTests, publicationTests, reconciliationTests] },
     { name: 'bin-locks', testMatch: binLocks },
     { name: 'figure-repairs', testMatch: figureRepairs },
     { name: 'stock-notes', testMatch: stockNotes },
@@ -75,6 +76,7 @@ export default defineConfig({
     { name: 'opening-recounts', testMatch: openingRecounts },
     { name: 'opening-picks', testMatch: openingPicks },
     { name: 'opening-shipping', testMatch: openingShipping },
+    { name: 'opening-reservations', testMatch: openingReservations },
     { name: 'opening-freeze', testMatch: openingFreeze },
     { name: 'fulfillment-shipping', testMatch: fulfillmentShipping },
     { name: 'workstation', testMatch: workstation },

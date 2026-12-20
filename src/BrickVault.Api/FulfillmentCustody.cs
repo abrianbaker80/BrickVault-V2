@@ -72,8 +72,9 @@ internal sealed partial class FulfillmentCustody(NpgsqlDataSource db)
         var amendments=await Rows(c,tx,"SELECT inventory_id,excess_quantity FROM brickvault.fulfillment_amendment_excess WHERE order_id=$1 ORDER BY inventory_id",
             r=>new FulfillmentAmendment(Decimal(r.GetInt64(0)),r.GetInt32(1)),token,id);
         var opening = await OpeningPicks.ForOrder(c, tx, id, token);
-        var missingClaim = opening is null && await OpeningPicks.ReferencesAdmittedLot(c, tx, id, token);
-        return new(orderId,order.Revision,order.Version,order.Status,order.Trusted,missingClaim,sources,balances,parcels,events,costs,reviews,amendments,opening);
+        var protectedStock = opening is null && await OpeningReservations.Protected(c, tx, id, token);
+        var missingClaim = opening is null && !protectedStock && await OpeningPicks.ReferencesAdmittedLot(c, tx, id, token);
+        return new(orderId,order.Revision,order.Version,order.Status,order.Trusted,missingClaim,sources,balances,parcels,events,costs,reviews,amendments,opening) { ProtectedOpening = protectedStock };
     }
 
     // The original accepted order line preserves the identity confirmed at pick even if catalog terms change later.
@@ -124,7 +125,7 @@ internal sealed partial class FulfillmentCustody(NpgsqlDataSource db)
         if (forward)
         {
             var scope = await OpeningPicks.Scope(c, tx, id, token);
-            if (scope.MissingOpeningClaim || scope.OpeningReady.HasValue)
+            if (scope.Blocked || scope.OpeningReady.HasValue)
                 throw Blocked("Review the order's opening reservations before moving receipt stock or recording handoff.");
             await using var pickup=Query(c,tx,"SELECT pickup OR nullif(trim(shipping_method),'') IS NULL FROM brickvault.fulfillment_order_queue WHERE order_id=$1 AND revision=$2",id,order.Revision);
             if(await pickup.ExecuteScalarAsync(token) is not false) throw Blocked("Review this order's shipping method before proceeding. Pickup orders require separate handling.");

@@ -59,6 +59,25 @@ function confirmed(id: string) {
   cursors.value = []
   ++bump.value
 }
+async function reserve(choice: OrderDetail['reservationChoices'][number]) {
+  if (!props.enabled || reading.value || error.value || sending.value || reviewing.value || storageError.value ||
+      pending.value || !data.value?.reservationChoices.includes(choice)) return
+  notice.value = ''
+  try {
+    const saved = await journal.submit('fulfillment/opening-reservations', 'fulfillment-opening-reservation', choice)
+    confirmed(saved.commandId)
+  } catch (failure) {
+    notice.value = explain(failure)
+    if (pending.value) {
+      try {
+        const saved = await journal.recover()
+        if (saved) { confirmed(saved.commandId); return }
+      } catch (recovery) { emit('failure', recovery) }
+    } else emit('failure', failure)
+    ++bump.value
+  }
+}
+
 async function save() {
   if (sending.value || reading.value || !props.enabled || storageError.value || pending.value || !base.value ||
       !reviewing.value || !current.value || !reason.value.trim() || error.value) return
@@ -106,7 +125,9 @@ async function save() {
         </div>
       </section>
       <OpeningDemand v-if="!reading && !error && data.openingDemandReviews.length"
-        :reviews="data.openingDemandReviews" :order-id="orderId" />
+        :reviews="data.openingDemandReviews" :order-id="orderId" :choices="data.reservationChoices"
+        :protection="data.protection" :disabled="!enabled || sending || !!reviewing || !!pending || storageError"
+        @reserve="reserve" />
       <section v-if="data.order.revision" class="panel" aria-label="Shipping and payment">
         <header class="panel-head"><h2>Shipping and payment</h2><span>{{ addressLabels[data.order.addressState] }}</span></header>
         <div class="body">
@@ -146,7 +167,7 @@ async function save() {
         <header class="panel-head"><h2>Opening reservations</h2></header>
         <div class="body">
           <p v-if="data.order.nextAction === 'opening-count-review'" class="warning">A count shortage pauses new picks. Check the affected position in Inventory. The order stays reserved.</p>
-          <p v-if="!matchedOpening && data.openingReservations.some(row => row.reserved > 0)" class="warning">These pieces remain reserved separately. Review them before any release.</p>
+          <p v-if="!matchedOpening && !data.protection && data.openingReservations.some(row => row.reserved > 0)" class="warning">These pieces remain reserved separately. Review them before any release.</p>
           <p v-if="data.order.nextAction === 'opening-reconcile'" class="warning">All opening pieces have shipped. Check the carrier receipts before resolving the changed order.</p>
           <p v-for="row in data.openingReservations" :key="row.inventoryId">
             Lot {{ row.inventoryId }} · {{ row.reserved }} reserved · {{ row.inBin }} in bins · {{ row.inTote }} in tote · {{ row.packed }} packed

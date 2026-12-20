@@ -54,7 +54,7 @@ internal sealed partial class FulfillmentShipping(NpgsqlDataSource db)
         var destination = eligible ? (await FulfillmentOrders.ShippingDestination(c,tx,id,ct)).Address : null;
         await tx.CommitAsync(ct);
         return new(orderId,context.Revision,context.State,context.Review,eligible,opening.HasValue,scope.MissingOpeningClaim,version,history,destination,PickBasis(lines),lines,parcels,
-            docs.Take(25).ToArray(),docs.Count>25?docs[24].Id:null);
+            docs.Take(25).ToArray(),docs.Count>25?docs[24].Id:null) { ProtectedOpening = scope.Protected };
     }
 
     internal async Task<Receipt> CommandReceipt(Guid command,CancellationToken ct)

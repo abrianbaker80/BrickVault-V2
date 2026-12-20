@@ -106,6 +106,7 @@ def run_project(lab, project, port, browser, run_tests, *, include_recovery=Fals
     if project == "fulfillment-orders":
         from verify_fulfillment_orders import qualify_fulfillment_orders
         qualify_fulfillment_orders(lab, port, browser, run_tests)
+        opening_workbench("verify_opening_reservations.py", "--workbench")
         return
     if project == "fulfillment-custody":
         from verify_custody_workbench import qualify_custody_workbench

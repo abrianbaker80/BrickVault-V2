@@ -116,14 +116,15 @@ internal sealed partial class OpeningPicks(NpgsqlDataSource db)
     // Only a proven claim can select opening parcels. A sale observed after
     // admission can name a reviewed lot without having any physical claim.
     // Keep existing receipt history visible but block new shipping activity.
-    internal readonly record struct OrderScope(bool? OpeningReady, bool MissingOpeningClaim)
+    internal readonly record struct OrderScope(bool? OpeningReady, bool MissingOpeningClaim, bool Protected = false)
     {
-        internal bool Blocked => OpeningReady is false || MissingOpeningClaim;
+        internal bool Blocked => OpeningReady is false || MissingOpeningClaim || Protected;
     }
 
     internal static async Task<OrderScope> Scope(NpgsqlConnection c, NpgsqlTransaction tx, long id, CancellationToken ct)
     {
         if (!await Admitted(c, tx, ct)) return default;
+        if (await OpeningReservations.Protected(c, tx, id, ct)) return new(null, false, true);
         await using var read = Query(c, tx, "SELECT ready FROM brickvault.opening_shipping_orders WHERE order_id=$1", id);
         if (await read.ExecuteScalarAsync(ct) is bool ready) return new(ready, false);
         return new(null, await ReferencesAdmittedLot(c, tx, id, ct));

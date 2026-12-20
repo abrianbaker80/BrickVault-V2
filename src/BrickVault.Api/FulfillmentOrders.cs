@@ -19,9 +19,10 @@ internal sealed class FulfillmentOrders(NpgsqlDataSource db)
         (
             SELECT q.order_id,q.revision,q.provider_status,q.address_state,q.pickup,q.shipping_method,q.payment_status,
                    q.terms,q.original_address,q.approved_address,q.review_id,q.contents_trusted,q.short_pick,
-                   CASE WHEN o.ready OR st.action IN ('opening-dispatch','opening-closed','opening-sent','opening-dispatch-review')
+                   CASE WHEN (v.remote_order IS NOT NULL AND v.order_revision=q.revision) OR o.ready OR st.action IN ('opening-dispatch','opening-closed','opening-sent','opening-dispatch-review')
                         THEN 0 ELSE q.shortage END shortage,
-                   CASE WHEN st.action='opening-dispatch-review' THEN st.action
+                   CASE WHEN v.remote_order IS NOT NULL THEN 'opening-protected'
+                        WHEN st.action='opening-dispatch-review' THEN st.action
                         WHEN o.ready AND o.pickable THEN 'opening-pick'
                         WHEN o.ready AND o.loose THEN 'opening-pack'
                         WHEN o.shipped AND NOT (o.remaining OR o.loose OR o.packed)
@@ -36,11 +37,12 @@ internal sealed class FulfillmentOrders(NpgsqlDataSource db)
                         WHEN o.loose THEN 'opening-inspect'
                         WHEN o.ready IS FALSE THEN 'opening-review'
                         ELSE q.work_action END work_action,
-                   CASE WHEN st.action='opening-dispatch' THEN true WHEN o.ready THEN o.pickable OR o.loose
+                   CASE WHEN v.remote_order IS NOT NULL THEN false WHEN st.action='opening-dispatch' THEN true WHEN o.ready THEN o.pickable OR o.loose
                         WHEN o.ready IS FALSE THEN false ELSE q.work_ready END work_ready,
-                   CASE WHEN st.action IN ('opening-dispatch','opening-closed') THEN false
+                   CASE WHEN v.remote_order IS NOT NULL THEN true WHEN st.action IN ('opening-dispatch','opening-closed') THEN false
                         WHEN o.ready THEN NOT (o.pickable OR o.loose) WHEN o.ready IS FALSE THEN true ELSE q.work_review END work_review
             FROM brickvault.fulfillment_work_queue q
+            LEFT JOIN brickvault.opening_reservations v ON v.remote_order=q.order_id
             LEFT JOIN (
                 SELECT remote_order,bool_and(ready) ready,bool_or(in_bin>0) remaining,
                        bool_or(in_bin>0 AND open_shortage_id IS NULL) pickable,
@@ -170,6 +172,10 @@ internal sealed class FulfillmentOrders(NpgsqlDataSource db)
                 FROM brickvault.opening_pack_sources WHERE remote_order=$1 GROUP BY listing ORDER BY listing
                 """, r => new OpeningReservation(r.GetString(0), r.GetInt32(1), r.GetInt32(2), r.GetInt32(3), r.GetInt32(4), r.GetInt32(5)), token, id)
             : [];
+        var protection = action == "opening-protected"
+            ? await OpeningReservations.Protection(connection, tx, id, token) : null;
+        if (protection is not null)
+            opening.Add(new(protection.InventoryId,protection.Quantity,protection.Quantity,0,0,0));
         var matched = action is "opening-pick" or "opening-pack" or "opening-packed" or "opening-handoff"
             or "opening-count-review" or "opening-dispatch" or "opening-sent" or "opening-closed" or "opening-dispatch-review";
         var lines = await Lines(connection, tx, id, revision, matched ? opening : [], token);
@@ -179,9 +185,10 @@ internal sealed class FulfillmentOrders(NpgsqlDataSource db)
             (revision is not null && (lines.Any(l => l.Reason is not null) || !snapshot.Trusted ||
                 action == "await-allocation" || revision.Status is "CANCELLED" or "CANCELED")))
             ? await OpeningDemandReviews.Read(connection, tx, revision, opening, token) : [];
+        var choices = await OpeningReservations.Choices(connection, tx, id, demand, token);
         var (events, next) = await Timeline(connection, tx, id, before, token);
         await tx.CommitAsync(token);
-        return new(snapshot.Order, snapshot.Terms, snapshot.Original, snapshot.Effective, currentReview, revision?.Cost, lines, opening, events, next, demand);
+        return new(snapshot.Order, snapshot.Terms, snapshot.Original, snapshot.Effective, currentReview, revision?.Cost, lines, opening, events, next, demand, choices, protection);
     }
 
     private static async Task<IReadOnlyList<FulfillmentOrderLine>> Lines(NpgsqlConnection connection, NpgsqlTransaction tx,
@@ -234,6 +241,9 @@ internal sealed class FulfillmentOrders(NpgsqlDataSource db)
                 SELECT command_id,'address',revision,action,recorded_at,address,reason FROM brickvault.fulfillment_address_reviews WHERE order_id=$1
                 UNION ALL
                 SELECT id,'demand',revision,state,recorded_at,NULL,reason FROM brickvault.sim_customer_demand_events WHERE order_id=$1
+                UNION ALL
+                SELECT id,'demand',order_revision,'opening-reserved',recorded_at,NULL,NULL
+                FROM brickvault.opening_reservations WHERE remote_order=$1
                 UNION ALL
                 SELECT id,'custody',order_revision,kind,recorded_at,NULL,reason FROM brickvault.fulfillment_events WHERE order_id=$1
                 UNION ALL

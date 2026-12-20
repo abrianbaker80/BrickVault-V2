@@ -59,7 +59,7 @@ def sale(lab, version=1, *, status="PAID", color=2, method="Sample parcel", quan
     return header, lines
 
 
-def setup(lab, *, hold=True, split=False, prior_attempt=False):
+def setup(lab, *, hold=True, split=False, prior_attempt=False, admit_stock=admit):
     bundle = example()
     s = bundle["sources"]
     if prior_attempt:
@@ -98,7 +98,7 @@ def setup(lab, *, hold=True, split=False, prior_attempt=False):
     part = item(owner, "part", "Fiction-1", "Training plate", 2)
     path = f"{ROUTE}/{run}/{order}"
     owner.call(path, expected=404)
-    admit(lab, run, preview(lab, run)["reviewed_sha256"])
+    admit_stock(lab, run, preview(lab, run)["reviewed_sha256"])
     page = owner.call(path)
     source = page["sources"][0]
     require(page["orderRevision"] == page["version"] == source["pickable"] == 0 and source["status"] == "review")

@@ -23,6 +23,7 @@ export const actionLabels: Record<string, string> = {
   'opening-reconcile': 'Reconcile the changed order with its shipped parcels',
   'opening-unpack': 'Inspect packed pieces before returning them to the tote',
   'opening-count-review': 'Review the opening count shortage in Inventory',
+  'opening-protected': 'Opening stock reserved · Fulfillment on hold',
   'opening-review': 'Review protected opening reservations',
   'opening-inspect': 'Inspect pieces in totes before returning them',
   'review-restock': 'Review the observed marketplace restock',
@@ -91,5 +92,22 @@ export async function readOrder(workspace: string, orderId: string, before?: str
       result.openingReservations.some(row => row.inBin + row.inTote + row.packed !== row.reserved) ||
       new Set(result.lines.map(line => line.inventoryId)).size !== result.lines.length) throw new ContractFailure()
   checkOpeningDemand(result)
+  const held = result.protection
+  if (!!held !== (result.order.nextAction === 'opening-protected') ||
+      (held && (result.reservationChoices.length || !result.openingReservations.some(
+        row => row.inventoryId === held.inventoryId && row.reserved === held.quantity && row.inBin === held.quantity))))
+    throw new ContractFailure()
+  if (new Set(result.reservationChoices.map(row => row.positionId)).size !== result.reservationChoices.length)
+    throw new ContractFailure()
+  for (const choice of result.reservationChoices) {
+    const view = result.openingDemandReviews[0]
+    const buyer = view?.orders.find(row => row.orderId === orderId)
+    const bin = view?.positions.find(row => row.positionId === choice.positionId)
+    if (result.openingDemandReviews.length !== 1 || !view || view.inventoryId !== choice.inventoryId ||
+        view.blockers.length || view.shortfall !== 0 || view.incrementalQuantity !== choice.quantity ||
+        choice.orderId !== orderId || !buyer || buyer.revision !== 1 || buyer.protectedQuantity !== 0 ||
+        buyer.incrementalQuantity !== choice.quantity || !bin || bin.unclaimedQuantity < choice.quantity)
+      throw new ContractFailure()
+  }
   return result
 }

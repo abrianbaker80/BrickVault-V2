@@ -6,7 +6,7 @@ import { ownershipReason } from './lotOwnership'
 import { time } from './presentation'
 
 const props = defineProps<{
-  line: CustomerDemandLine; workspaceId: string; orderId: string; revision: number; enabled: boolean
+  line: CustomerDemandLine; opening?: number; workspaceId: string; orderId: string; revision: number; enabled: boolean
 }>()
 const emit = defineEmits<{ reassign: [DemandCommand] }>()
 type Position = CustomerDemandLine['positions'][number]
@@ -69,13 +69,14 @@ function submit() {
     <header class="panel-head"><h2 tabindex="-1">{{ lineTitle }}</h2></header>
     <dl class="quantities">
       <div><dt>Required by buyer</dt><dd>{{ line.quantity }}</dd></div>
-      <div v-if="line.protectedQuantity !== line.quantity"><dt>Protected obligation</dt><dd>{{ line.protectedQuantity }}</dd></div>
-      <div><dt>Reserved for this line</dt><dd>{{ line.backedQuantity }}</dd></div>
-      <div><dt>Buyer shortfall</dt><dd>{{ line.shortfallQuantity }}</dd></div>
+      <div v-if="opening"><dt>Reserved in opening stock</dt><dd>{{ opening }}</dd></div>
+      <div v-else-if="line.protectedQuantity !== line.quantity"><dt>Protected obligation</dt><dd>{{ line.protectedQuantity }}</dd></div>
+      <div v-if="!opening"><dt>Reserved for this line</dt><dd>{{ line.backedQuantity }}</dd></div>
+      <div v-if="!opening"><dt>Buyer shortfall</dt><dd>{{ line.shortfallQuantity }}</dd></div>
     </dl>
     <div class="line-status">
       <p v-if="line.status === 'cancelled'">This buyer line has been canceled.</p>
-      <p v-if="line.status === 'review' || reviewReason" class="warning">{{ reviewReason || 'This buyer line needs review.' }}</p>
+      <p v-if="!opening && (line.status === 'review' || reviewReason)" class="warning">{{ reviewReason || 'This buyer line needs review.' }}</p>
       <p v-if="line.protectedQuantity > line.quantity">The revised order requests {{ line.quantity }}.
         The protected quantity is {{ line.protectedQuantity }} pending review.</p>
       <a v-if="line.sourceLineRevision !== null" :href="ownershipLink">View accepted lot {{ line.inventoryId }} and ownership evidence</a>

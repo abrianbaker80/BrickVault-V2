@@ -907,6 +907,7 @@ def migration_test(s):
     opening_count_upgrade(s, db)
     opening_recount_upgrade(s, db)
     opening_demand_upgrade(s, db)
+    opening_reservation_upgrade(s, db)
     require(
         s.sql(inspect, db, "bv_api") == expected,
         "Retried upgrade lost the original record.",
@@ -1028,7 +1029,7 @@ def opening_demand_upgrade(s, db):
                       FROM brickvault.schema_version""", db) == "55|r",
             "Interrupted demand proof upgrade changed the prior schema.")
     s.sql(f"DROP TABLE {proof}", db, "bv_migrator")
-    s.migrate(db)
+    s.migrate(db, to=56)
     require(s.sql(f"""SELECT max(version),
                          (SELECT string_agg(attname,',' ORDER BY attnum) FROM pg_attribute
                           WHERE attrelid='{proof}'::regclass AND attnum>0 AND NOT attisdropped)
@@ -1051,6 +1052,65 @@ def opening_demand_upgrade(s, db):
     s.grants(db)
     require(s.sql(access, db) == "t|f|f|f" and s.sql(f"SELECT count(*) FROM {proof}", db, "bv_api") == "0",
             "Demand proof must be API read-only and preserve sealed source privacy.")
+
+
+def opening_reservation_upgrade(s, db):
+    post = ("brickvault.post_opening_reservation(uuid,uuid,uuid,uuid,text,bigint,integer,integer,integer,"
+            "integer,integer,integer,uuid,uuid,uuid,uuid,uuid)")
+    projections = """
+        SELECT pg_get_viewdef('brickvault.opening_current_stock'::regclass),
+               pg_get_viewdef('brickvault.financial_opening_controls'::regclass),pg_get_constraintdef(oid)
+        FROM pg_constraint WHERE conrelid='brickvault.commands'::regclass AND conname='commands_kind_check'
+    """
+    original = s.sql(projections, db)
+    # Collide at the last function, after both the evidence and stock changes.
+    s.sql(f"CREATE FUNCTION {post} RETURNS integer LANGUAGE sql AS 'SELECT 0'", db, "bv_migrator")
+    expected_failure(lambda: s.migrate(db))
+    require(s.sql("""SELECT max(version),to_regclass('brickvault.opening_reservations') IS NULL
+                         AND to_regclass('brickvault.opening_reservation_evidence') IS NULL
+                         AND to_regprocedure('brickvault.guard_opening_reservation()') IS NULL
+                         AND to_regprocedure('brickvault.require_opening_reservation_receipt()') IS NULL
+                         AND to_regprocedure('brickvault.protect_reserved_order()') IS NULL
+                         AND NOT EXISTS (SELECT FROM pg_attribute
+                             WHERE attrelid='brickvault.opening_stock_admissions'::regclass AND attname='reservation_after')
+                     FROM brickvault.schema_version""", db) == "56|t" and s.sql(projections, db) == original,
+            "Interrupted opening reservation upgrade left partial evidence, protections or stock changes.")
+    s.sql(f"DROP FUNCTION {post}", db, "bv_migrator")
+    s.migrate(db)
+    require(s.sql(f"""SELECT max(version),(SELECT count(*) FROM brickvault.opening_reservations),
+                      (SELECT attnotnull AND atthasdef AND atttypid='timestamptz'::regtype FROM pg_attribute
+                       WHERE attrelid='brickvault.opening_stock_admissions'::regclass AND attname='reservation_after'),
+                      (SELECT prosecdef AND 'search_path=pg_catalog'=ANY(proconfig)
+                       FROM pg_proc WHERE oid='{post}'::regprocedure)
+                      FROM brickvault.schema_version""", db) == "57|0|t|t",
+            "Opening reservation retry must establish a fresh boundary and empty protected journal.")
+    guards = ("brickvault.guard_opening_reservation()", "brickvault.require_opening_reservation_receipt()",
+              "brickvault.protect_reserved_order()", "brickvault.order_hint_boundary()",
+              "brickvault.opening_admission_boundary()")
+    access = f"""
+        WITH apps AS (SELECT unnest(ARRAY['bv_api','bv_worker']::name[]) AS app),
+        objects AS (SELECT unnest(ARRAY['brickvault.opening_reservations',
+                                       'brickvault.opening_reservation_evidence']) AS relation)
+        SELECT (SELECT count(*) FROM objects WHERE has_table_privilege('bv_api',relation,'SELECT')),
+               (SELECT count(*) FROM apps CROSS JOIN objects
+                WHERE has_table_privilege(app,relation,'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
+                   OR has_any_column_privilege(app,relation,'INSERT,UPDATE,REFERENCES')),
+               has_column_privilege('bv_worker','brickvault.opening_reservations','remote_order','SELECT'),
+               EXISTS (SELECT FROM objects JOIN pg_attribute a ON a.attrelid=relation::regclass
+                       WHERE a.attnum>0 AND NOT a.attisdropped
+                         AND (relation<>'brickvault.opening_reservations' OR a.attname<>'remote_order')
+                         AND has_column_privilege('bv_worker',a.attrelid,a.attnum,'SELECT')),
+               (SELECT count(*) FROM apps CROSS JOIN unnest(ARRAY{list(guards)}) AS guards(fn)
+                WHERE has_function_privilege(app,fn,'EXECUTE')),
+               has_function_privilege('bv_api','{post}','EXECUTE'),has_function_privilege('bv_worker','{post}','EXECUTE')
+    """
+    require(s.sql(access, db) == "0|0|f|f|0|f|f", "Opening reservations exposed access before grants.")
+    s.sql(f"""GRANT ALL ON brickvault.opening_reservations, brickvault.opening_reservation_evidence TO PUBLIC, bv_api, bv_worker;
+              GRANT EXECUTE ON FUNCTION {', '.join(guards)}, {post} TO PUBLIC, bv_api, bv_worker""", db, "bv_migrator")
+    require(s.sql(access, db) == "2|4|t|t|10|t|t", "Opening reservation grants fixture is incomplete.")
+    s.grants(db)
+    require(s.sql(access, db) == "2|0|t|f|0|t|f",
+            "Restored reservation access must limit the worker to checking protected order numbers.")
 
 
 def qualify_staged_upgrade(lab, port, source_version):

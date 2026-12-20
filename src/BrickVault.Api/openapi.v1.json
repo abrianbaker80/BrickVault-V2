@@ -7718,6 +7718,63 @@
         }
       }
     },
+    "/api/v1/fulfillment/opening-reservations": {
+      "post": {
+        "operationId": "reserveOpeningStock",
+        "description": "Protect the full request of one new order from one unclaimed opening position after two complete, consistent observation passes. Picking and shipping stay on hold.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FulfillmentReceipt"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpeningReservationCommand"
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/fulfillment/opening-picks": {
       "post": {
         "operationId": "recordOpeningPick",
@@ -25824,6 +25881,9 @@
       "CustomerDemandPage": {
         "type": "object",
         "properties": {
+          "protection": {
+            "$ref": "#/components/schemas/OpeningProtection"
+          },
           "source": {
             "const": "bricklink-simulator",
             "type": "string"
@@ -26757,6 +26817,120 @@
         },
         "additionalProperties": false
       },
+      "OpeningReservationChoice": {
+        "type": "object",
+        "required": [
+          "orderId",
+          "inventoryId",
+          "positionId",
+          "quantity",
+          "reviewToken"
+        ],
+        "properties": {
+          "orderId": {
+            "$ref": "#/components/schemas/DiscoveredOrderId"
+          },
+          "inventoryId": {
+            "$ref": "#/components/schemas/DiscoveredOrderId"
+          },
+          "positionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "quantity": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "reviewToken": {
+            "type": "string",
+            "pattern": "^[0-9A-F]{64}$"
+          }
+        },
+        "additionalProperties": false
+      },
+      "OpeningReservationCommand": {
+        "type": "object",
+        "required": [
+          "commandId",
+          "orderId",
+          "inventoryId",
+          "positionId",
+          "quantity",
+          "reviewToken"
+        ],
+        "properties": {
+          "commandId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "orderId": {
+            "$ref": "#/components/schemas/DiscoveredOrderId"
+          },
+          "inventoryId": {
+            "$ref": "#/components/schemas/DiscoveredOrderId"
+          },
+          "positionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "quantity": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "reviewToken": {
+            "type": "string",
+            "pattern": "^[0-9A-F]{64}$"
+          }
+        },
+        "additionalProperties": false
+      },
+      "OpeningProtection": {
+        "type": "object",
+        "required": [
+          "commandId",
+          "inventoryId",
+          "positionId",
+          "locationId",
+          "binCode",
+          "quantity",
+          "orderRevision",
+          "recordedAt"
+        ],
+        "properties": {
+          "commandId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "inventoryId": {
+            "$ref": "#/components/schemas/DiscoveredOrderId"
+          },
+          "positionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "locationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "binCode": {
+            "type": "string",
+            "minLength": 1
+          },
+          "quantity": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "orderRevision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "recordedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "additionalProperties": false
+      },
       "FulfillmentOrderDetail": {
         "type": "object",
         "required": [
@@ -26769,6 +26943,8 @@
           "lines",
           "openingReservations",
           "openingDemandReviews",
+          "reservationChoices",
+          "protection",
           "timeline",
           "nextEventBefore"
         ],
@@ -26831,6 +27007,22 @@
             "items": {
               "$ref": "#/components/schemas/FulfillmentOrderLine"
             }
+          },
+          "reservationChoices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OpeningReservationChoice"
+            }
+          },
+          "protection": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OpeningProtection"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "openingDemandReviews": {
             "type": "array",
@@ -27333,6 +27525,9 @@
           "openingParcels"
         ],
         "properties": {
+          "protectedOpening": {
+            "type": "boolean"
+          },
           "orderId": {
             "type": "string"
           },
@@ -29074,6 +29269,9 @@
           "amendments"
         ],
         "properties": {
+          "protectedOpening": {
+            "type": "boolean"
+          },
           "opening": { "$ref": "#/components/schemas/OpeningPickPage" },
           "orderId": {
             "type": "string"

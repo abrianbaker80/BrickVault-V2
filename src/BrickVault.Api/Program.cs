@@ -148,6 +148,7 @@ try
     var fulfillment = new FulfillmentOrders(db);
     var custody = new FulfillmentCustody(db);
     var openingPicks = new OpeningPicks(db);
+    var reservations = new OpeningReservations(db);
     var shipping = new FulfillmentShipping(db);
     var customerDemand = new CustomerDemand(db);
     var setInspections = new SetPositionInspections(db);
@@ -274,6 +275,8 @@ try
         Save<OpeningHandoffCommand>(c, openingPicks.Handoff, ct));
     api.MapPost("/fulfillment/opening-packs", (HttpContext c, CancellationToken ct) =>
         Save<OpeningPackCommand>(c, openingPicks.Pack, ct));
+    api.MapPost("/fulfillment/opening-reservations", (HttpContext c, CancellationToken ct) =>
+        Save<OpeningReservationCommand>(c, reservations.Save, ct));
     api.MapPost("/fulfillment/opening-picks", (HttpContext c, CancellationToken ct) =>
         Save<OpeningPickCommand>(c, openingPicks.Save, ct));
     fulfillmentReads.MapGet("/orders", (string? filter,string? before,int? limit,CancellationToken ct) => fulfillment.Queue(filter,before,limit,ct));
