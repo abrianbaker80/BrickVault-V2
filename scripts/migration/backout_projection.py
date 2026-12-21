@@ -40,6 +40,11 @@ def _instant(value):
     return datetime.fromisoformat(stamp(value, aware=True))
 
 
+def capture_time(micros):
+    epoch = datetime(1970, 1, 1, tzinfo=timezone.utc)
+    return (epoch + timedelta(microseconds=integer(micros))).isoformat()
+
+
 def _wall(value):
     # Only the invented legacy fixture uses UTC wall time.
     return _instant(value).astimezone(timezone.utc).replace(tzinfo=None).isoformat()
@@ -147,6 +152,9 @@ def verify_rows(before, after, market, proof, start, finish, *, frozen_at=None):
         _match_shipment(market, proof)
     _verify_window(market, proof, start, finish, frozen_at)
     shipped = 2 if proof else 0
+    # Validate the complete seven-table image, including empty out-of-scope
+    # streams and unique primary keys, before it can leave the disposable lab.
+    backout_target._projection(after)
     # Only quantity can change on the original stock records. In particular,
     # never turn the V2 posting into a made-up legacy purchase or unit cost.
     for name in ("sets", "locations", "inventory_items", "inventory_locations"):
@@ -170,12 +178,31 @@ def verify_rows(before, after, market, proof, start, finish, *, frozen_at=None):
     orders = {row["bl_order_id"]: row for row in after["orders"]}
     lines = {row["order_id"]: row for row in after["order_items"]}
     allocations = {row["order_item_id"]: row for row in after["order_item_allocations"]}
-    require(len(orders) == len(lines) == len(allocations) == len(market["orders"]))
+    require(len(orders) == len(lines) == len(allocations) == len(market["orders"])
+            == len(after["orders"]) == len(after["order_items"]) == len(after["order_item_allocations"]))
+    sold, = [r for r in after["inventory_items"] if r["bl_inventory_id"] == READBACK_SOLD_LOT]
+    place, = [r for r in after["inventory_locations"] if r["inventory_id"] == sold["inventory_id"]]
     for sale in market["orders"]:
         order, line = sale["order"], sale["line"]
         saved = orders[order["order_id"]]
         item = lines[saved["order_id"]]
         allocation = allocations[item["order_item_id"]]
+        slot = {READBACK_ORDER: 1, LATER_ORDER: 2}[order["order_id"]]
+        require((saved["order_id"], item["order_item_id"], allocation["allocation_id"]) ==
+                (30+slot, 40+slot, 50+slot))
+        require(item["inventory_id"] == sold["inventory_id"] and item["bl_inventory_id"] == READBACK_SOLD_LOT)
+        require(all(item[k] == sold[k] for k in ("item_type", "item_no", "condition", "price_per_unit")))
+        require(item["color_id"] is None and line["item"]["type"] == item["item_type"]
+                and line["item"]["no"] == item["item_no"] and line["new_or_used"] == item["condition"])
+        require(line["completeness"] == sold["set_subcondition"] and line["currency_code"] == sold["price_currency"])
+        require(integer(line["color_id"], 0) == 0 and allocation["inventory_location_id"] == place["inventory_location_id"])
+        require(allocation["released_at"] is None and allocation["is_substitution"] is False)
+        consumed = shipped if order["status"] == "SHIPPED" else 0
+        require(integer(item["quantity"]) == integer(order["total_count"]) == integer(allocation["quantity_reserved"])
+                == (2 if consumed else 1))
+        require(item["quantity_reserved"] == item["quantity"] - consumed)
+        for record in (item, allocation):
+            require(integer(record["quantity_picked"], 0) == integer(record["quantity_packed"], 0) == consumed)
         if order["status"] == "SHIPPED":
             handoff, pack, _ = proof["custody"]["events"]
             require(saved["packed_at"] == allocation["consumed_at"] == _wall(pack["recordedAt"]))
@@ -190,8 +217,11 @@ def verify_rows(before, after, market, proof, start, finish, *, frozen_at=None):
         require(item["bl_inventory_id"] == line["inventory_id"] and item["quantity"] == line["quantity"])
         require(item["price_per_unit"] == line["unit_price"] and item["bl_order_item_id"] is None)
     inventory = {row["inventory_id"]: row for row in market["inventory"]}
+    require(len(inventory) == len(market["inventory"]) == len(after["inventory_items"]))
     for lot in after["inventory_items"]:
         observed = inventory[lot["bl_inventory_id"]]
+        position, = [p for p in after["inventory_locations"] if p["inventory_id"] == lot["inventory_id"]]
+        require(position["location_id"] == lot["location_id"] and position["quantity"] == lot["quantity"])
         reserved = sum(line["quantity_reserved"] for line in after["order_items"]
                        if line["inventory_id"] == lot["inventory_id"])
         require(lot["quantity"] - reserved == observed["quantity"])
@@ -204,9 +234,8 @@ def exercise_target(sql, market, proof, boundary):
     before, empty = backout_target.read(sql)
     require(before == seed and empty is None)
     recovered = project(before, market, proof)
-    epoch = datetime(1970, 1, 1, tzinfo=timezone.utc)
-    start = (epoch + timedelta(microseconds=integer(boundary["baseline_us"]))).isoformat()
-    frozen = (epoch + timedelta(microseconds=integer(boundary["frozen_us"]))).isoformat()
+    start = capture_time(boundary["baseline_us"])
+    frozen = capture_time(boundary["frozen_us"])
     # A delayed replay must never make a future-dated order appear admissible.
     finish = datetime.now(timezone.utc).isoformat()
     evidence = dict(market=market, shipment=proof, boundary=boundary, recovered_at=finish)
@@ -223,3 +252,4 @@ def exercise_target(sql, market, proof, boundary):
     expect_rejection(lambda: backout_target.apply(sql, seed, recovered, dict(evidence, market={})))
     expect_rejection(lambda: backout_target.apply(sql, seed, seed, evidence))
     require(backout_target.read(sql) == (rows, saved))
+    return digest([rows, saved])

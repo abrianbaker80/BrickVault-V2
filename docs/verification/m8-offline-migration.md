@@ -598,6 +598,19 @@ The [fictional target](../../scripts/migration/backout_target.py) has seven proj
 
 Re-import the stored rows through the opening and movement checks. Compare every allocation and placement, box and manual combination, price and available quantity. Match the original cost fields, packing and handoff times independently of the mapping. Read both order lists, coherent order details and items, the six-scope inventory index, available lots and stockroom again. Require identical observations, an unchanged frozen ledger and no additional simulator writes. Time this alternate branch separately from the original outage. This exercise uses a small synthetic projection. A restored V1 application, full historical coverage, physical verification, representative volume and a real writer transition remain open.
 
+### Compare the two stored rollback outcomes
+
+Run `python -B scripts/migration/verify_catchup.py` against the installed fictional lab. Its existing summary now requires both [stored outcomes](../../scripts/migration/backout_readback.py) to pass. The last read of each disposable database must match the rows and receipt verified during replay. Compare each order line with the exact inventory lot, bin allocation, quantities and terms. Check the original time window and the frozen ledger again. A repeated shipment send, an unresolved status or a mismatched handoff blocks the result.
+
+For a separate offline comparison, call `summary, cases = verify_catchup.verify_readback()` from Python with `scripts/migration` on the import path. Use `snapshot.decode(cases[name])` to read the canonical UTF-8 bytes for each case after both local simulators have closed. Check the stored row digest against `summary[name]["projection_sha256"]`. The pair must share one baseline and one source archive.
+
+| Case | Independent comparison |
+| --- | --- |
+| `catch_up` | Confirm one paid order, one reserved set, no tracking, no pick and an empty action list. |
+| `preserve` | Confirm a shipped pair and a separate paid order for one set. Match the recorded pick time, parcel tracking, shipped status and Drive Thru. The status reply was lost. A later read confirmed shipment before the final action. |
+
+Both cases keep publication disabled. The comparison contains the fictional rows and confirmed facts only. It supplies no provider requests or credentials. Keep original V2 custody, dispatch, postage and cost records separately. Reconcile the receiving application's own order, tracking, stock and queue reads before and after restart. Reject a conflicting retry and prove a matching retry leaves every business record unchanged. Qualifying a real recovery target, its clock conventions and its writer controls remains a separate exercise.
+
 ### Check custody and cost before a recovery deduction
 
 The [shipment check](../../scripts/migration/backout_shipment.py) requires one shipped balance for this single-parcel example. Match the order, inventory number, set contents, bin, position, purchase and delivery. Follow the same pick through its tote, parcel, postage and handoff. Reject a missing balance, a second balance, a return or recovery state, a changed quantity or a charge against a different shipment. Check these links before reconstructing the deduction and again from the stored receipt after each application.

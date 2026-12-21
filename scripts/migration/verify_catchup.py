@@ -17,6 +17,7 @@ from order_simulator import ORDERS, READBACK_ORDER, SimulatedOrders
 from set_opening import check_sweep, read_opening, recheck_opening
 from backout_market import sale
 from backout_projection import seed_rows
+from backout_readback import Readback
 from effect_boundary import assess, capture
 from fixture_archive import capture_seed
 from recovery import row_signatures
@@ -164,7 +165,7 @@ def amend(instance, client, inventory, orders, order_port, bindings, ordered_at,
     return accepted, amended
 
 
-def exercise(instance, inventory, inventory_port, orders, order_port):
+def exercise(instance, inventory, inventory_port, orders, order_port, *, readback=None):
     client = signed_in(Browser, instance)
     seed = seed_rows()
     archive = capture_seed(PG_BIN, seed)
@@ -193,7 +194,7 @@ def exercise(instance, inventory, inventory_port, orders, order_port):
     inventory.set_readback_state("sale")
     alternate = monotonic()
     catch_up = rehearse_return(instance, baseline, inventory, inventory_port, initial_lots, ordered_at, archive,
-                               order_port=order_port)
+                               order_port=order_port, readback=readback)
     alternate_elapsed = monotonic() - alternate
     orders.set_available(filed=False, available=False)
     start(instance)
@@ -291,29 +292,34 @@ def exercise(instance, inventory, inventory_port, orders, order_port):
     stop(instance)
     assert not running(instance)
     preserve = rehearse_return(instance, baseline, inventory, inventory_port, initial_lots, ordered_at, archive,
-                               proof=proof, attested=attested)
+                               proof=proof, attested=attested, readback=readback)
     return dict(catch_up=catch_up, preserve=preserve,
                 restart_us=round((restarted - frozen - alternate_elapsed) * 1_000_000),
                 reservation_us=round((reserved - restarted) * 1_000_000),
                 filing_us=round(filing_elapsed * 1_000_000))
 
 
-def verify():
+def verify_readback():
+    """Close all disposable services before releasing the two verified fictional images."""
     if not __debug__:
         raise RuntimeError("Run the rehearsal with assertions enabled.")
+    readback = Readback()
     inventory = Market()
     orders = SimulatedOrders()
     orders.filed.clear()
     with TemporaryDirectory(prefix="bv-m8-catchup-") as directory:
         with simulator(inventory) as inventory_port, running_simulator(orders) as order_port:
             with isolated_instance(Path(directory), "catchup", local_port(probe_listener)) as instance:
-                receipt = exercise(instance, inventory, inventory_port, orders, order_port)
+                receipt = exercise(instance, inventory, inventory_port, orders, order_port, readback=readback)
     assert all(method == "GET" and peer == "127.0.0.1" for method, _, peer in orders.requests)
-    return receipt
+    return receipt, readback.finish(receipt)
+
+
+def verify():
+    return verify_readback()[0]
 
 
 if __name__ == "__main__":
     if len(sys.argv) != 1:
         raise SystemExit("The fictional rehearsal takes no arguments.")
-    from recovery_rehearsal import _returns
-    _returns(verify())
+    verify()

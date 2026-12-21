@@ -7,6 +7,7 @@ from time import monotonic
 import backout_target
 from backout_market import LATER_ORDER, observe, sale
 from backout_projection import exercise_target, seed_rows
+from backout_readback import ledger
 from backout_shipment import decimal_text, verify_shipment
 from effect_boundary import assess, capture, check_shipment
 from fixture_archive import restore_seed
@@ -93,20 +94,15 @@ def check_unchanged(before, after, *, preserved):
     require(decision["reasons"] == expected and decision["before"] == decision["after"])
 
 
-def _ledger(capture):
-    # Two distinct, ordered captures must agree on everything except capture time.
-    return digest({key: value for key, value in capture.items() if key != "captured_us"})
-
-
 def _sample(frozen, market, requests):
     checkpoint = market["checkpoint"]
-    return dict(ledger_sha256=_ledger(frozen), market_sha256=digest(market), writes_sha256=digest(requests),
+    return dict(ledger_sha256=ledger(frozen), market_sha256=digest(market), writes_sha256=digest(requests),
                 writes=len(requests), received_writes=checkpoint["receivedWrites"],
                 pending_writes=checkpoint["pendingWrites"], publisher_disabled=frozen["gates"]["publisher"] == 0)
 
 
 def rehearse_return(instance, baseline, inventory, port, initial_lots, ordered_at, archive, *, order_port=None,
-                    proof=None, attested=None):
+                    proof=None, attested=None, readback=None):
     started = monotonic()
     saved_writes = writes(inventory)
     frozen = _frozen(instance)
@@ -141,7 +137,7 @@ def rehearse_return(instance, baseline, inventory, port, initial_lots, ordered_a
         evidence = dict(decision=decision, archive_sha256=archive.sha256,
                         baseline=digest(baseline), frozen=digest(frozen),
                         baseline_us=baseline["captured_us"], frozen_us=frozen["captured_us"])
-        exercise_target(sql, observed, proof, evidence)
+        seal = exercise_target(sql, observed, proof, evidence)
         rows, saved = backout_target.read(sql)
         require(encode(saved["boundary"]) == encode(evidence))
         repeated = read()
@@ -157,11 +153,14 @@ def rehearse_return(instance, baseline, inventory, port, initial_lots, ordered_a
                    shipped=sum(row["quantity_packed"] for row in rows["order_items"]),
                    sellable=sum(row["quantity"] for row in repeated["inventory"]))
     duration = monotonic() - started
+    summary = dict(branch=decision["branch"], reasons=decision["reasons"], publish_allowed=decision["publish_allowed"],
+                   elapsed_us=round(duration * 1_000_000), restore_us=round(elapsed * 1_000_000),
+                   archive_sha256=archive.sha256, baseline_sha256=ledger(baseline), projection_sha256=digest(rows),
+                   before=before, after=after, outcome=outcome)
+    if readback is not None:
+        readback.record(summary, rows, saved, seal, baseline=baseline, frozen=frozen, final=final, proof=proof)
     print(f"Fictional {decision['branch']} branch and replay in {duration:.2f}s. "
           f"Includes {elapsed:.2f}s restoring and verifying the pre-outage projection. "
           f"{12 if proof else 14} on hand, one reserved, {11 if proof else 13} sellable. "
           "Frozen ledger unchanged. No publisher released.", flush=True)
-    return dict(branch=decision["branch"], reasons=decision["reasons"], publish_allowed=decision["publish_allowed"],
-                elapsed_us=round(duration * 1_000_000), restore_us=round(elapsed * 1_000_000),
-                archive_sha256=archive.sha256, baseline_sha256=_ledger(baseline), projection_sha256=digest(rows),
-                before=before, after=after, outcome=outcome)
+    return summary
