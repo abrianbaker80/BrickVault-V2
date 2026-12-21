@@ -28,7 +28,7 @@ from verify_dispatch import reconcile_dispatch
 from verify_focused import isolated_instance
 from verify_handoff import handoff
 from verify_lot_ownership import STOCK, signed_in
-from verify_market import Market, full_read
+from verify_market import Market, expected_listing, full_read
 from verify_market_observations import OBSERVATIONS, detail, observe
 from verify_marketplace_admission import tick
 from verify_order_discovery import DISCOVERY, requests, scan
@@ -103,7 +103,8 @@ def check_revision(client, attempt, accepted, *, revision=1, quantity=1):
     assert (line["inventoryId"], line["quantity"]) == (SOLD, quantity)
 
 
-def clean_passes(instance, client, orders, order_port, inventory, inventory_port, bindings, accepted, stable, quantity):
+def verify_passes(instance, client, orders, order_port, inventory, inventory_port, bindings, accepted, stable, quantity,
+                  *, edited=False):
     revision = accepted["revision"]
     receipts = set()
     for _ in range(2):
@@ -117,16 +118,26 @@ def clean_passes(instance, client, orders, order_port, inventory, inventory_port
         observed = sweep(instance, client, inventory, inventory_port)
         current = client.call(READBACK)
         assert current["attempt"]["id"] == observed and current["nextAfter"] is None
+        issues = {}
         for row, lot in zip(current["rows"], READBACK_LOTS, strict=True):
             key = str(lot.inventory_id)
             remaining = lot.quantity - (quantity if key == SOLD else 0)
-            assert row["inventoryId"] == key and row["bindingId"] == bindings[key]["id"]
-            assert row["state"] == "matched" and not row["issues"]
-            assert row["expected"]["backedQuantity"] == row["expected"]["quantity"] == row["lot"]["quantity"] == remaining
-        complete = full_read(instance, inventory, inventory_port, client, bindings, sold=quantity)
-        receipts.update((discovery["id"], attempt["id"], observed, complete))
+            assert row["inventoryId"] == row["lot"]["inventoryId"] == key
+            assert row["bindingId"] == bindings[key]["id"] and row["offerId"] == bindings[key]["offerId"]
+            assert row["expected"]["backedQuantity"] == row["expected"]["quantity"] == remaining
+            assert row["expected"]["description"] == lot.description and row["lot"]["scope"] == "Y"
+            assert (row["lot"]["quantity"], row["lot"]["description"]) == expected_listing(lot, quantity, edited)
+            assert row["state"] == ("mismatch" if row["issues"] else "matched")
+            if row["issues"]:
+                issues[key] = row["issues"]
+        assert issues == ({"41561": ["quantity_mismatch"], "41562": ["quantity_mismatch"],
+                           SOLD: ["description_mismatch"]} if edited else {})
+        complete = full_read(instance, inventory, inventory_port, client, bindings, sold=quantity, edited=edited)
+        receipts.update((discovery["id"], attempt["id"], observed, complete["attempt"]["id"]))
+        assert inventory.received_writes == inventory.pending_writes == 0
         assert row_signatures(instance, instance.database, STABLE) == stable
     assert len(receipts) == 8
+    return complete
 
 
 def amend(instance, client, inventory, orders, order_port, bindings, ordered_at, stable):
@@ -238,6 +249,10 @@ def exercise(instance, inventory, inventory_port, orders, order_port, *, readbac
     orders.record(READBACK_ORDER, filed=True)
     orders.set_available(filed=True, available=False)
     inventory.set_readback_state("description-drift")
+    # The sold variant is unchanged in quantity. The other two edits cancel in the store total.
+    with inventory.lock:
+        inventory.lots[41561]["quantity"] += 1
+        inventory.lots[41562]["quantity"] -= 1
     start(instance)
     client = signed_in(Browser, instance)
     # The filed read now fails. The last known row still says unfiled even though
@@ -254,6 +269,10 @@ def exercise(instance, inventory, inventory_port, orders, order_port, *, readbac
     offset = len(orders.requests)
     replay = collect(instance, order_port, accepted["id"], order_id=READBACK_ORDER)
     assert replay == accepted and len(orders.requests) == offset
+    edited = verify_passes(instance, client, orders, order_port, inventory, inventory_port, bindings, accepted,
+                           stable, 1, edited=True)
+    # Restore only the quantities in the simulator. The description must still fail independently.
+    inventory.set_readback_state("description-drift")
     changed = sweep(instance, client, inventory, inventory_port)
     rows = comparison(client, changed, bindings, sold=True, current=True)
     check_observed(rows, sold=True, drift=True)
@@ -262,13 +281,15 @@ def exercise(instance, inventory, inventory_port, orders, order_port, *, readbac
 
     # Correct the fixture externally. The application must never rewrite the simulated listing.
     inventory.set_readback_state("sale")
-    full_read(instance, inventory, inventory_port, client, bindings, sold=1, partial=True)
-    clean_passes(instance, client, orders, order_port, inventory, inventory_port, bindings, accepted, stable, 1)
+    full_read(instance, inventory, inventory_port, client, bindings, sold=1, retain=edited)
+    assert row_signatures(instance, instance.database, STABLE) == stable
+    verify_passes(instance, client, orders, order_port, inventory, inventory_port, bindings, accepted, stable, 1)
     filing_elapsed = monotonic() - second
-    print(f"Filing change, manual edit, partial coverage and two clean passes took {filing_elapsed:.2f}s. "
+    print(f"Filing change, two passes with offsetting edits, partial coverage and two clean passes took "
+          f"{filing_elapsed:.2f}s. "
           "One reservation remained against the original position.", flush=True)
     amended, after = amend(instance, client, inventory, orders, order_port, bindings, ordered_at, stable)
-    clean_passes(instance, client, orders, order_port, inventory, inventory_port, bindings, amended, after, 2)
+    verify_passes(instance, client, orders, order_port, inventory, inventory_port, bindings, amended, after, 2)
     print("Mixed and stale revisions blocked. Two fresh checks confirmed two reserved in one position.", flush=True)
     backing = after["current_offer_backing"]
     client, tracking = handoff(instance, client, inventory, inventory_port, bindings, backing)

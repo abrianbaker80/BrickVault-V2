@@ -118,6 +118,12 @@ counts = count_sheet(packet["worksheet"], release=release,
 5. Use [decision_template](../../scripts/migration/case_decisions.py) with the regenerated `packet["register"]`, exact `case_id` and release to prepare one entry. Complete the fields below, independently verify every evidence reference and keep the original signed record. Supply the full history as `decisions` on the next run. Use the last saved `record_sha256` for that case as `prior_sha256` on the next template. Check the retained history before adding a revision. Keep superseded packets and evidence. A changed capture, register or release requires fresh review.
 6. An absent entry stays pending. A recorded decision requires an explicit owner acknowledgement, a reviewer independent of the operator, a rationale, evidence, a containment check and a dated follow-up. Unknown or unsafe exposure stays pending. A resolved or restricted decision needs measured unit and money impact, currency and verified exposure. Use `accepted_restricted` only for explicit acceptance within a verified restriction. When a recheck or follow-up becomes due the decision expires. Regenerate the review at the decision time. A recorded status cannot activate a listing or release stock.
 
+Use the **Review cases** index to jump to an exception reason or another group. The index counts records in each capture. A dash marks a group of comparison or physical records. Open includes pending and expired cases. Check expired decisions first. Each group puts those cases first and keeps matching records together.
+
+**Matching review entries** share every register field except the capture side, evidence index and case ID. Repeated copies match one to one in register order. A repeated exception identifies the same source and reason. The underlying values can differ. For example, a cached quantity can change from 17 to 55 while both values disagree with the inventory record. Check both source records independently.
+
+Each side retains its own number, evidence, current status and follow-up. A shared description cannot transfer a decision to another case. A local link ending in `#case-7` selects the seventh record in this exact register. Verify the evidence fingerprint and full case ID before using a link after a new capture.
+
 All outcomes retain the cutover hold, even if every count and disposition is present. The reviewer must separately confirm the private evidence and the [operating checks](#review-the-private-evidence). The owner retains the release decision.
 
 ### Review a physical difference

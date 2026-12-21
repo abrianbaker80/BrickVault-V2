@@ -73,14 +73,19 @@ class LedgerReconciliationTests(TestCase):
         with self.assertRaises(ValueError):
             _match(self.plan, dict(self.side, effects={}), self.readback)
 
-    def test_repeated_reasons_are_matched_by_source_and_keep_both_decisions(self):
-        from qualification_sheet import _patterns
+    def test_repeated_reasons_match_only_exact_original_details_in_register_order(self):
+        from qualification_sheet import _pairs
         example = dict(kind="exception", side="earlier", index=1, source="sample", reason="check_custody")
         later = dict(example, side="later", index=2, case_id="different")
-        self.assertIn("1 earlier entr", _patterns([example, later]))
-        self.assertIn("0 earlier entr", _patterns([example, dict(later, source="other")]))
-        self.assertIn("0 earlier entr", _patterns([example, dict(later, reason="another_issue")]))
-        self.assertIn("1 earlier entr", _patterns([example, example, later]))
+        self.assertEqual(_pairs([example, later]), {1: 2})
+        self.assertEqual(_pairs([example, example, later]), {1: 3})
+        self.assertEqual(_pairs([later, example, later, later, example]), {2: 1, 5: 3})
+        for change in (dict(source="other"), dict(reason="another_issue"), dict(kind="line"),
+                       dict(side="pair"), dict(side="physical"), dict(extra=None)):
+            with self.subTest(change=change):
+                self.assertEqual(_pairs([example, dict(later, **change)]), {})
+        # An equal-looking value with a different JSON type still changes the evidence.
+        self.assertEqual(_pairs([dict(example, flags=[1]), dict(later, flags=[True])]), {})
 
     def test_operator_files_include_one_line_ending(self):
         self.assertEqual(_bytes({"b": 1, "a": 0}), b'{"a":0,"b":1}\n')

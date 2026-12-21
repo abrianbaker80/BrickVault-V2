@@ -10,8 +10,8 @@ from opening import opening_plan
 from reconciliation import reconciliation_report
 from review_register import review_register
 from review_sheet import review_sheet
-from snapshot import digest, encode
-from test_delta import raw, updated
+from snapshot import digest, encode, identity
+from test_delta import raw, shipment_with_edits, updated
 from test_opening_costs import declare
 
 
@@ -68,6 +68,37 @@ class RegisterTests(TestCase):
         self.assertEqual(line["line_total"], "4.0000")
         self.assertNotIn("original_key", encode(result))
         self.assertNotIn("Fiction-1", encode(result))
+
+    def test_sale_and_manual_edits_retain_separate_lot_and_bin_cases(self):
+        earlier, later = shipment_with_edits()
+        pair, evidence = inputs(earlier, later)
+        result = review_register(*pair, **evidence)
+        self.assertEqual(result["outcome"], "hold")
+        self.assertFalse(result["publish_allowed"] or result["posting_allowed"] or result["replay_allowed"])
+        self.assertEqual((result["counts"]["lot"], result["counts"]["placement"]), (2, 4))
+        cases = result["cases"]
+        self.assertEqual(len(cases), 6)
+        self.assertEqual(len({r["case_id"] for r in cases}), 6)
+        self.assertTrue(all(r["status"] == "pending" and r["side"] == "pair" for r in cases))
+        identify = identity(earlier["installation"])
+        lots = {r["source"]: r["difference"] for r in cases if r["kind"] == "lot"}
+        places = [r for r in cases if r["kind"] == "placement"]
+        for i, difference in ((11, 0), (12, 1), (13, -1)):
+            key = identify("inventory_items", i)
+            rows = [r for r in places if r["after"]["lot"] == key]
+            self.assertEqual(sum(r["difference"] for r in rows), difference)
+            if difference:
+                self.assertEqual(lots[key], difference)
+                self.assertEqual([r["after"]["bin_code"] for r in rows], ["A-02"])
+            else:
+                self.assertNotIn(key, lots)
+                self.assertEqual({r["after"]["bin_code"]: r["difference"] for r in rows}, {"A-01": -1, "A-02": 1})
+        packed, = [r for r in cases if r["new_packed_units"]]
+        self.assertEqual(packed["allocations"], [identify("order_item_allocations", 73)])
+        self.assertEqual(packed["source"], identify("inventory_locations", 32))
+        page = review_sheet(*pair, **evidence).decode()
+        for row in cases:
+            self.assertEqual(page.count(row["case_id"]), 1)
 
     def test_fenced_client_requests_remain_distinct_between_captures(self):
         first = example(interrupted=True)

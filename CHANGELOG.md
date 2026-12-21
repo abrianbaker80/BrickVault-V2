@@ -2,6 +2,10 @@
 
 ## M8 migration rehearsals
 
+- [Check manual corrections during an outage](docs/verification/m8-offline-migration.md#rehearse-order-catch-up-and-shipment-recovery). The installed rehearsal detects two offsetting quantity edits alongside a sale, preserves the reservation through a partial read and verifies the corrected listings twice.
+
+- [Review related cases together](docs/verification/m8-operator-rehearsal.md#reconcile-a-verified-pair). Jump to a review group or a case number, compare related review entries from both captures and see which decisions have expired. Each case retains its original references and decision history. Compare the source values even when the same issue recurs.
+
 - [Check both rollback outcomes](docs/verification/m8-offline-migration.md#compare-the-two-stored-rollback-outcomes) against the saved orders, allocations, shipment and publisher history. The installed exercise now returns the verified fictional records for an independent comparison after the simulators shut down.
 
 - [Review bin discrepancies](docs/verification/m8-operator-rehearsal.md#review-a-physical-difference) independently of differences between imports. A new [restore exercise](docs/verification/m8-offline-migration.md#restore-a-larger-opening) verifies buyer reservations, exact costs and command replay on a separate cluster after a simulated outage.

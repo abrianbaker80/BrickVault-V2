@@ -29,6 +29,20 @@ def updated(bundle, *names):
     return bundle
 
 
+def shipment_with_edits():
+    """Pack from 32, move one from 31 to 32, and adjust two other lots in the same bin."""
+    earlier, later = example(), delta_example()
+    for bundle, quantities in ((earlier, (3, 1, 2, 3)), (later, (2, 1, 3, 2))):
+        lots = bundle["sources"]["inventory_items"]["rows"]
+        places = bundle["sources"]["inventory_locations"]["rows"]
+        for place, qty in zip(places, quantities, strict=True):
+            place["quantity"] = qty
+        for lot in lots:
+            lot["quantity"] = sum(p["quantity"] for p in places if p["inventory_id"] == lot["inventory_id"])
+        updated(bundle, "inventory_items", "inventory_locations")
+    return earlier, later
+
+
 class DeltaTests(TestCase):
     def test_debit_is_checked_per_lot_and_placement(self):
         result = compare_snapshots(raw(example()), raw(delta_example()))
@@ -360,6 +374,29 @@ class DeltaTests(TestCase):
         self.assertEqual(result["review"]["changed_listing_bindings"], 1)
         self.assertEqual(result["placements"]["new_packed_units"], 0)
         self.assertEqual(result["lots"]["unresolved_keys"], 0)
+
+    def test_packing_cannot_mask_opposite_edits_or_a_bin_transfer(self):
+        earlier, later = shipment_with_edits()
+        result = compare_snapshots(raw(earlier), raw(later))
+        self.assertEqual(result["review"], dict(unexplained_lots=2, unexplained_placements=4))
+        self.assertEqual(result["lots"], dict(before=9, after=8, new_packed_units=1,
+                                             excess=1, short=1, unresolved_keys=2))
+        self.assertEqual(result["placements"], dict(before=9, after=8, new_packed_units=1,
+                                                   excess=2, short=2, unresolved_keys=4))
+        identify = identity(earlier["installation"])
+        trace = result["movement_trace"]
+        self.assertEqual({r["source"]: r["difference"] for r in trace["lots"]},
+                         {identify("inventory_items", 12): 1, identify("inventory_items", 13): -1})
+        self.assertTrue(all(r["new_packed_units"] == 0 and not r["allocations"] for r in trace["lots"]))
+        positions = {r["source"]: r for r in trace["placements"]}
+        packed = identify("inventory_locations", 32)
+        self.assertEqual({k: r["difference"] for k, r in positions.items()},
+                         {identify("inventory_locations", i): d for i, d in ((31, -1), (32, 1), (33, 1), (34, -1))})
+        self.assertEqual(positions[packed]["before"], positions[packed]["after"])
+        self.assertEqual(positions[packed]["new_packed_units"], 1)
+        self.assertEqual([a for r in positions.values() for a in r["allocations"]], [
+            dict(allocation=identify("order_item_allocations", 73), order=identify("orders", 17),
+                 line=identify("order_items", 63), placement=packed, quantity=1)])
 
     def test_wrong_bin_hidden_by_correct_lot_and_store_totals(self):
         result = compare_snapshots(raw(example()), raw(delta_example(wrong_bin=True)))
