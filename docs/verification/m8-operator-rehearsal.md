@@ -145,6 +145,19 @@ The coordinator prepares the evidence. The operator confirms physical facts. The
 4. **Check listings and unfinished work.** [Compare recorded asking prices](m8-offline-migration.md#compare-recorded-asking-prices) against the original lots. Check changes with and without history separately from purchase costs and pricing recommendations. Trace each listing to its condition, color, box, instructions, bin and quantity. Inspect zero-quantity listings and unmatched commitments. Compare original queue actions with the attempts actually sent, pending workstation requests and fulfillment receipts. Read each capture's deletion counts even if no operations changed. [Trace unresolved requests](m8-offline-migration.md#trace-deletion-requests) by queue key before drawing conclusions from a current listing. An absent stream has no observed count. A historical result cannot prove remote success. Keep uncertain operations blocked and never replay a V1 journal.
 5. **Check the operating workflows.** Attach witnessed results for intake, counting, printing, reservations, pick, pack, carrier handoff, tracking, Drive Thru, adjustments and profit. Record missing device checks explicitly. Compare [batch recovery](m8-offline-migration.md#resume-a-batch-of-paid-orders) and [both return paths](m8-offline-migration.md#rehearse-both-rollback-branches) with separately measured representative downtime and agreed recovery objectives.
 
+## Measure the switch and recovery
+
+[D24](../architecture/DECISIONS.md) sets two rehearsal limits. Record one uninterrupted elapsed time for each attempt with a monotonic clock. Retain the release, environment, workload, start and end events, checkpoints, original receipt and its independently recorded fingerprint. Keep failed attempts and retries. Do not reset the clock when restarting a service.
+
+| Test | Start | Finish | Maximum elapsed time |
+| --- | --- | --- | --- |
+| Planned switch | The first restriction on normal operations for the switch | The new installation is usable and the operator has verified the reconciled inventory, orders and safe writer state | 15 minutes |
+| Recovery after a failed switch | The switch fails and recovery begins | The selected recovery path has restored usable service with reconciled business effects, verified access and a safe writer state | 4 hours |
+
+During a failure, record the original interruption, the failure and the return to service. Include diagnosis, waiting and retries after failure in the recovery clock. Report total unavailability separately. A successful recovery never erases a missed switch target. At a limit, record whether every required check has finished. If the switch is still incomplete, stop the handover, keep publication disabled and assess the recovery path. Preserve every confirmed sale and stock change, and reconcile uncertain sends before any replay.
+
+Compare original durations before rounding. Record missing or incomplete evidence separately from a measured overrun. Never add timings from different attempts or substitute one branch for another. Use the [installed simulation](m8-offline-migration.md#time-the-installed-switch) to test the software at volume. It excludes the live freeze, external provider and operator actions. Even a timely simulation leaves production readiness open.
+
 ## Record a decision
 
 Use a new private record for each pair of captures. Retain superseded decisions. Link each discrepancy to its own disposition.

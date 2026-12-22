@@ -498,18 +498,69 @@ In **Orders**, open order 502 for listing 999. Check the other buyer and both bi
 
 The action requires a new paid order with one unchanged line, one buyer with additional demand, and one eligible position covering the whole request. A partial fill or competing buyer leaves the review open. The exercise checks a lost response, retry after restart, concurrent order hints, a changed count and independent quantity and cost controls. Later changes to the line or cancellation preserve the reservation for review. Picking, packing, shipping and automatic release remain blocked for this claim.
 
-For the [timed rehearsal](../../scripts/migration/verify_opening_reservation_volume.py), run `python -B scripts/migration/verify_opening_reservation_volume.py`. Simulate a new filed sale while the installation is stopped. Collect 60 existing orders and the new one, restart, then detect a manual change to another listing. Only the next matching pair of passes may offer the new reservation. Check that the three new units raise buyer reservations from 120 to 123 while all 2,000 bin positions still reconcile to 31,920 pieces and $31.920. The remote quantity edit must never change a bin count. Measure from restart through the final receipt replay and export checks. These local timings do not establish a production recovery window.
+Use the [timed rehearsal](#time-the-installed-switch) to measure the switch on its own. Simulate a new filed sale while the installation is stopped. Collect 60 existing orders and the new one, restart, then detect a manual change to another listing. Only the next matching pair of passes may offer the new reservation. Check that the three new units raise buyer reservations from 120 to 123 while all 2,000 bin positions still reconcile to 31,920 pieces and $31.920. The remote quantity edit must never change a bin count. Measure the full simulated switch from before import through the final receipt replay, export and database checks. These local timings do not establish a production recovery window.
+
+### Time the installed switch
+
+Build the foundation first. From the V2 root, run the isolated [reservation rehearsal](../../scripts/migration/verify_opening_reservation_volume.py) with assertions enabled.
+
+```powershell
+python -B scripts/migration/verify_opening_reservation_volume.py --switch-only
+```
+
+Keep the final JSON line with the release, tree and installed binary fingerprint. The [timing check](../../scripts/migration/rehearsal_timing.py) uses a continuous monotonic clock from before the fictional import. It covers opening admission, the outage and sale, three collection passes with a manual edit, reservation and replay across restarts. Finish only after rechecking orders, the bin export, valuation, the original receipt, a single reservation and zero dispatch or marketplace writes. The phases must cover the entire measured interval. Compare nanoseconds against the inclusive 15-minute limit.
+
+The isolated installation is provisioned before the timer starts. The run excludes acquiring a real source snapshot, stopping real writers, external service latency, human review and transferring publication authority. A successful local result covers only the measured rehearsal. The switch-only command skips encrypted backup and restore. Keep the full recovery exercise for milestone checkpoints.
 
 ### Restore a larger opening
 
-The [61-order exercise](../../scripts/migration/verify_opening_reservation_volume.py) continues with a [timed recovery](../../scripts/migration/volume_restore.py). Run it at the migration rehearsal checkpoint with the installed foundation and assertions enabled. Keep the two clusters local and disconnected from real stores. All records, accounts and recovery keys belong to the disposable lab.
+The [61-order exercise](../../scripts/migration/verify_opening_reservation_volume.py) continues with a [timed recovery](../../scripts/migration/volume_restore.py). Run `python -B scripts/migration/verify_opening_reservation_volume.py` without flags at the migration rehearsal checkpoint with the installed foundation and assertions enabled. Keep the two clusters local and disconnected from real stores. All records, accounts and recovery keys belong to the disposable lab.
 
 1. After checking the new reservation and replaying the receipt on the source, stop the instance. Measure shutdown, the frozen ledger checks and encrypted capture separately from recovery.
 2. Initialize an independent PostgreSQL cluster and restore the verified archive. Activate the restored database in that lab only. Require a distinct cluster and instance, the same workspace and matching business records. Keep publication in `restore-review` with no endpoint. The original remains stopped.
 3. Verify all 2,000 positions, 60 original claims, the additional reservation and the 61 orders. Check the bin export and valuation again. The units and exact cost remain 31,920 and USD 31.920, with 123 pieces reserved. Retry the new command with its original ID. Check the exact receipt, a single protection event and unchanged inventory observations.
 4. Stop the restored services and compare the business records again. Expect no dispatch, shipment or marketplace write. Record elapsed time from target initialization through the final ledger comparison. Temporary file cleanup is outside the interval.
 
-The admitted opening and the new reservation require preservation even if every comparison matches. This measures an isolated V2 recovery on fictional stock. The V1 application restore, exclusion of actual writers and the owner's recovery objectives still need separate evidence.
+The admitted opening and the new reservation require preservation even if every comparison matches. This measures an isolated V2 recovery on fictional stock. Verify the V1 application recovery and exclusion of actual writers independently. Use the [D24 measurement rules](m8-operator-rehearsal.md#measure-the-switch-and-recovery) for the full operational rehearsal.
+
+For a new milestone run, the following Python example retains the full recovery receipt. It replaces the ordinary no-argument invocation for that checkpoint. Run from the repository root after verifying the installed release matches a clean checkout. Set `receipt_path` to a new file in the restricted evidence directory. Keep the printed fingerprint independently.
+
+```python
+from hashlib import sha256
+from pathlib import Path
+from subprocess import check_output
+import sys
+from tempfile import TemporaryDirectory
+
+sys.path.insert(0, "scripts/migration")
+import verify_opening_reservation_volume as exercise
+from snapshot import encode
+
+release, tree = check_output(["git", "rev-parse", "HEAD", "HEAD^{tree}"], text=True).splitlines()
+with TemporaryDirectory(prefix="bv-m8-rehearsal-") as root:
+    port = exercise.local_port(exercise.probe_listener)
+    with exercise.isolated_instance(Path(root), "volume", port) as instance:
+        receipt = exercise.verify(instance)
+data = (encode(dict(receipt, release=release, tree=tree)) + "\n").encode()
+with Path(receipt_path).open("xb") as saved:
+    saved.write(data)
+print(sha256(data).hexdigest())
+```
+
+To assess a retained receipt, supply its original `receipt_path` and the independently stored `retained_sha256`. This check reads local evidence without starting a service or creating a backup.
+
+```python
+from pathlib import Path
+import sys
+
+sys.path.insert(0, "scripts/migration")
+from rehearsal_timing import assess_recovery
+
+result = assess_recovery(Path(receipt_path).read_bytes(), expected_sha256=retained_sha256)
+print(result)
+```
+
+For this exercise, the recovery clock starts before source shutdown and capture. It ends after restoring a separate cluster, replaying the receipt and verifying the frozen business records again. Both intervals belong to the same run. The older receipt truncates each interval to whole microseconds. Account for up to 999 additional nanoseconds per interval when comparing with four hours. A result that spans the threshold cannot establish a pass. Retain each run separately and leave production cutover on hold.
 
 ### Check opening orders at volume
 

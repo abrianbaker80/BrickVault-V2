@@ -2,6 +2,8 @@
 
 ## M8 migration rehearsals
 
+- [Measure the switch and recovery](docs/verification/m8-operator-rehearsal.md#measure-the-switch-and-recovery) against the approved 15-minute and four-hour limits. The installed rehearsal now times import through the final order and stock checks. A separate check evaluates a saved recovery receipt without repeating a backup.
+
 - [Check manual corrections during an outage](docs/verification/m8-offline-migration.md#rehearse-order-catch-up-and-shipment-recovery). The installed rehearsal detects two offsetting quantity edits alongside a sale, preserves the reservation through a partial read and verifies the corrected listings twice.
 
 - [Review related cases together](docs/verification/m8-operator-rehearsal.md#reconcile-a-verified-pair). Jump to a review group or a case number, compare related review entries from both captures and see which decisions have expired. Each case retains its original references and decision history. Compare the source values even when the same issue recurs.

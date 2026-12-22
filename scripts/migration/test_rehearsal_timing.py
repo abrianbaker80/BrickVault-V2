@@ -1,0 +1,161 @@
+"""Test the two timing boundaries without starting a server or reading user evidence."""
+
+from contextlib import nullcontext
+from hashlib import sha256
+from pathlib import Path
+import runpy
+import sys
+from unittest import TestCase
+from unittest.mock import Mock, patch
+
+from rehearsal_timing import assess_recovery, switch_measurement
+from snapshot import digest, encode
+
+with patch.object(sys, "path", sys.path.copy()):
+    import verify_opening_reservation_volume as volume
+
+
+SWITCH = 900_000_000_000
+RECOVERY = 14_400_000_000_000
+STOCK, QUEUE = digest("stock"), digest("queue")
+SWEEPS = [digest(i) for i in range(3)]
+
+
+def switch(**change):
+    marks = dict(started=10, admitted=11, offline=13, collected=16, reserved=20, finished=10 + SWITCH,
+                 stock_sha256=STOCK, queue_sha256=QUEUE, sweep_hashes=SWEEPS)
+    return switch_measurement(**{**marks, **change})
+
+
+def receipt():
+    return dict(scope="fictional", outcome="hold", branch="preserve", publish_allowed=False,
+                capture_us=4, restore_us=RECOVERY // 1000 - 6, source_sha256=STOCK, restored_sha256=STOCK,
+                positions=2000, orders=61, original_reserved=120, additional_reserved=3, on_hand=31920,
+                remaining_usd="31.920", dispatches=0, writes=0, release="de" * 20, tree="ab" * 20)
+
+
+def recovered(row):
+    data = (encode(row) + "\n").encode()
+    return assess_recovery(data, expected_sha256=sha256(data).hexdigest())
+
+
+class TimingTests(TestCase):
+    def check_held(self, row):
+        self.assertEqual((row["scope"], row["outcome"]), ("fictional", "hold"))
+        for key in ("cutover_allowed", "promotion_allowed", "publish_allowed"):
+            self.assertIs(row[key], False)
+
+    def test_switch_uses_one_elapsed_window_down_to_a_nanosecond(self):
+        for delta, expected in ((-1, "within_target"), (0, "within_target"), (1, "over_target")):
+            result = switch(finished=10 + SWITCH + delta)
+            self.check_held(result)
+            self.assertEqual(result["status"], expected)
+            self.assertEqual(result["limit_ns"], SWITCH)
+            self.assertEqual(result["elapsed_ns"], SWITCH + delta)
+            self.assertEqual(result["upper_bound_ns"], result["elapsed_ns"])
+            self.assertEqual(result["phases_ns"], dict(opening=1, outage=2, collection=3, reservation=4,
+                                                       replay=SWITCH + delta - 10))
+
+    def test_bad_timing_and_missing_or_duplicate_readbacks_stop_the_measurement(self):
+        for change in (dict(admitted=10), dict(offline=17), dict(offline=False), dict(reserved=19.0),
+                       dict(started=-1), dict(finished=2**63), dict(stock_sha256="0" * 64),
+                       dict(queue_sha256="short"), dict(sweep_hashes=SWEEPS[:2]), dict(sweep_hashes=SWEEPS[:1]*3)):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                switch(**change)
+
+    def test_both_phases_count_and_truncation_cannot_give_a_false_pass(self):
+        # Both fields are floored from ns to us. At a recorded 4h exactly, the
+        # actual time could have exceeded the limit. Retain that uncertainty.
+        for delta, expected in ((-2, "within_target"), (-1, "insufficient_precision"),
+                                (0, "insufficient_precision"), (1, "over_target")):
+            row = receipt()
+            row["restore_us"] = RECOVERY // 1000 - row["capture_us"] + delta
+            result = recovered(row)
+            self.check_held(result)
+            self.assertEqual(result["status"], expected)
+            self.assertEqual(result["elapsed_ns"], RECOVERY + delta * 1000)
+            self.assertEqual(result["upper_bound_ns"], result["elapsed_ns"] + 1998)
+            self.assertEqual(result["limit_ns"], RECOVERY)
+            self.assertEqual(result["phases_ns"]["capture"], 4000)
+            self.assertEqual(result["ledger_sha256"], STOCK)
+            self.assertEqual(result["release"], row["release"])
+
+    def test_recovery_requires_the_exact_original_receipt_and_separate_pin(self):
+        absent = assess_recovery(None, expected_sha256=None)
+        self.check_held(absent)
+        self.assertIsNone(absent["elapsed_ns"])
+        self.assertEqual(absent["status"], "unmeasured")
+        raw = encode(receipt()).encode()
+        pin = sha256(raw).hexdigest()
+        changed = encode(dict(receipt(), capture_us=1)).encode()
+        duplicates = b'{"writes":1,' + raw[1:]
+        for data, reference in ((None, pin), (raw, None), (changed, pin), (raw + b"\n", pin),
+                                (duplicates, sha256(duplicates).hexdigest())):
+            with self.subTest(pin=reference), self.assertRaises(ValueError):
+                assess_recovery(data, expected_sha256=reference)
+
+    def test_tampered_controls_and_partial_evidence_cannot_qualify_even_with_a_new_pin(self):
+        base = receipt()
+        for name in base:
+            with self.subTest(missing=name), self.assertRaises(ValueError):
+                recovered({k: v for k, v in base.items() if k != name})
+        for key, value in (("writes", 1), ("writes", False), ("dispatches", 1), ("capture_us", True),
+                           ("restore_us", 0), ("capture_us", 0), ("release", "0"*40), ("tree", "branch"),
+                           ("positions", 1999), ("orders", 60), ("original_reserved", 119),
+                           ("additional_reserved", 2), ("remaining_usd", "31.92"), ("on_hand", 31919),
+                           ("source_sha256", digest("other")), ("publish_allowed", 0), ("publish_allowed", True),
+                           ("promotion_allowed", True), ("outcome", "pass"), ("scope", "live"),
+                           ("branch", "catch_up")):
+            with self.subTest(field=key), self.assertRaises(ValueError):
+                recovered(dict(base, **{key: value}))
+
+
+class VolumeTimingTests(TestCase):
+    def test_switch_only_times_from_import_through_final_sql_without_restoring(self):
+        lab, owner, market = Mock(), Mock(), Mock()
+        market.lock = nullcontext()
+        market.lots = {90042: {"quantity": 5}}
+        empty = dict(reservationChoices=[])
+        review = dict(incrementalQuantity=3, eligibleUnclaimedQuantity=14, shortfall=0)
+        choice = dict(quantity=3, inventoryId="90041")
+        owner.call.side_effect = [empty, empty, dict(reservationChoices=[choice], openingDemandReviews=[review])]
+        clock = [100]
+
+        def advance(delta, value=None):
+            def action(*args, **kwargs):
+                clock[0] += delta
+                return value
+            return Mock(side_effect=action)
+
+        def read_all(lab, owner, orders, market, step):
+            clock[0] += 3
+            return step, SWEEPS[step]
+
+        lab.sql = advance(5, "1|0|0")
+        restore = Mock(side_effect=AssertionError)
+        with patch.multiple(volume, isolated_instance=Mock(return_value=nullcontext(lab)),
+                            TemporaryDirectory=Mock(return_value=nullcontext("unused")), local_port=Mock(),
+                            _disconnected=Mock(), monotonic_ns=lambda: clock[0], populate=advance(1),
+                            SimulatedOrders=Mock(), store=Mock(return_value=market), sales=Mock(), new_sale=advance(2),
+                            start=Mock(), stop=Mock(), signed_in=Mock(return_value=owner), read_all=read_all,
+                            send=Mock(return_value={}), check_stock=advance(4, STOCK), check_orders=Mock(return_value=QUEUE),
+                            restore_volume=restore), patch("builtins.print"):
+            result = volume.rehearse_switch()
+        self.assertEqual(result["phases_ns"], dict(opening=1, outage=2, collection=13, reservation=4, replay=9))
+        self.assertEqual(result["sweep_hashes"], SWEEPS)
+        self.assertEqual(market.lots[90042]["quantity"], 4)
+        self.assertEqual(result["elapsed_ns"], clock[0] - 100)
+        restore.assert_not_called()
+
+    def test_default_path_still_runs_restore_and_returns_its_unchanged_result(self):
+        lab, reconcile, report = Mock(), Mock(), receipt()
+        with patch.object(volume, "_switch", return_value=(switch(), reconcile)), \
+                patch.object(volume, "restore_volume", return_value=report) as restore, patch("builtins.print"):
+            self.assertIs(volume.verify(lab), report)
+        restore.assert_called_once_with(lab, reconcile)
+
+    def test_cli_rejects_operational_arguments_before_creating_an_instance(self):
+        path = Path(volume.__file__)
+        with patch.object(sys, "path", sys.path.copy()), patch.object(sys, "argv", [str(path), "--switch-only", "db"]), \
+                patch("tempfile.TemporaryDirectory", side_effect=AssertionError), self.assertRaises(SystemExit):
+            runpy.run_path(str(path), run_name="__main__")

@@ -3,17 +3,19 @@
 from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
+import sys
 from tempfile import TemporaryDirectory
-from time import monotonic
+from time import monotonic_ns
 from uuid import uuid4
 
-from snapshot import digest
+from rehearsal_timing import switch_measurement
+from snapshot import digest, encode
 from verify_opening_valuation_volume import (Browser, SimulatedOrders, day, download, isolated_instance, local_port,
                                              populate, probe_listener, report, require, running_simulator, sales,
                                              signed_in, store)
 from verify_batch import (collect, detail, observe, order_documents, requests, scan, simulator, start, stop)
 from verify_opening_reservations import send
-from volume_restore import restore_volume
+from volume_restore import _disconnected, restore_volume
 
 ORDER = "fulfillment/orders/80102"
 
@@ -114,23 +116,26 @@ def check_orders(owner, body, receipt):
     return digest([queue, protection])
 
 
-def verify(lab):
+def _switch(lab):
     if not __debug__:
         raise RuntimeError("Run the fictional volume rehearsal with assertions enabled.")
+    _disconnected(lab, restored=False)
+    started = monotonic_ns()
     populate(lab)
+    admitted = monotonic_ns()
     orders = SimulatedOrders()
     orders.filed.clear()
     market = store()
     sales(orders, market)
     stop(lab)
     new_sale(orders, market)
-    begun = monotonic()
+    offline = monotonic_ns()
     start(lab)
     owner = signed_in(Browser, lab)
     sweeps = []
     for step in range(3):
         sweeps.append(read_all(lab, owner, orders, market, step))
-        print(f"Pass {step+1} complete at {monotonic()-begun:.2f}s.", flush=True)
+        print(f"Pass {step+1} complete at {(monotonic_ns()-started)/1e9:.2f}s.", flush=True)
         page = owner.call(ORDER)
         if step == 0:
             require(not page["reservationChoices"])
@@ -142,25 +147,34 @@ def verify(lab):
         elif step == 1:
             require(not page["reservationChoices"])
             check_stock(owner, 0)
+    collected = monotonic_ns()
     review, = page["openingDemandReviews"]
     require((review["incrementalQuantity"], review["eligibleUnclaimedQuantity"], review["shortfall"]) == (3, 14, 0))
     choice, = page["reservationChoices"]
     require(choice["quantity"] == 3 and choice["inventoryId"] == "90041")
     body = dict(choice, commandId=str(uuid4()))
     receipt = send(owner, body)
-    check_stock(owner, 3)
+    initial_stock = check_stock(owner, 3)
+    reserved = monotonic_ns()
     stop(lab)
     start(lab)
     owner = signed_in(Browser, lab)
     require(send(owner, body) == receipt)
     stock = check_stock(owner, 3)
+    require(stock == initial_stock)
     queue = check_orders(owner, body, receipt)
+    _disconnected(lab, restored=False)
     counts = lab.sql("""SELECT (SELECT count(*) FROM brickvault.opening_reservations),
                                (SELECT count(*) FROM brickvault.fulfillment_dispatch_steps),
                                (SELECT count(*) FROM brickvault.sim_marketplace_calls WHERE is_read IS NOT TRUE)
                       """, lab.database, "bv_migrator")
     require(counts == "1|0|0")
-    print(f"Verified 61 orders, a manual edit and one additional reservation in {monotonic()-begun:.2f}s.", flush=True)
+    finished = monotonic_ns()
+    measured = switch_measurement(started=started, admitted=admitted, offline=offline, collected=collected,
+                                  reserved=reserved, finished=finished, stock_sha256=stock, queue_sha256=queue,
+                                  sweep_hashes=[sha for _, sha in sweeps])
+    print(f"Verified 61 orders, a manual edit and one additional reservation in "
+          f"{measured['elapsed_ns']/1e9:.2f}s from import.", flush=True)
 
     def reconcile(rescue):
         restored = signed_in(Browser, rescue)
@@ -171,6 +185,11 @@ def verify(lab):
         for key, expected in sweeps:
             require(digest(detail(restored, key)) == expected)
 
+    return measured, reconcile
+
+
+def verify(lab):
+    _, reconcile = _switch(lab)
     result = restore_volume(lab, reconcile)
     print(f"Fictional source stop and encrypted capture {result['capture_us']/1e6:.2f}s. "
           f"Fresh cluster through restore, replay and reconciliation {result['restore_us']/1e6:.2f}s. "
@@ -179,7 +198,25 @@ def verify(lab):
     return result
 
 
-if __name__ == "__main__":
+def _run(*, switch_only):
+    if not __debug__:
+        raise RuntimeError("Run the fictional volume rehearsal with assertions enabled.")
     with TemporaryDirectory(prefix="bv-m8-reservation-volume-") as root:
         with isolated_instance(Path(root), "volume", local_port(probe_listener)) as instance:
-            verify(instance)
+            if switch_only:
+                return _switch(instance)[0]
+            return verify(instance)
+
+
+def rehearse_switch():
+    """Measure only the installed switch exercise in a fresh disposable instance."""
+    return _run(switch_only=True)
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["--switch-only"]:
+        print(encode(rehearse_switch()))
+    elif len(sys.argv) == 1:
+        _run(switch_only=False)
+    else:
+        raise SystemExit("Usage: verify_opening_reservation_volume.py [--switch-only]")
