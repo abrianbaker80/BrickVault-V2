@@ -3,7 +3,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from copy import deepcopy
-from http.client import HTTPConnection
+from http.client import HTTPConnection, RemoteDisconnected
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
@@ -19,7 +19,7 @@ from verify_postgres import disposable
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "foundation"))
 from instance import PG_BIN, probe_listener
 from inventory_simulator import PATH, READBACK_SOLD_LOT
-from order_simulator import LIST_PATHS
+from order_simulator import LIST_PATHS, ORDERS, order_documents
 from publication_worker import publication_status
 from recovery import row_signatures
 from runtime import start, stop
@@ -41,14 +41,18 @@ CREATE = ("POST", PATH, {
 
 
 def request(port, store, action, status=200):
-    method, path, body = action
+    method, path, body = action[:3]
+    headers = {"X-BV-Simulator-Id": store, "Content-Type": "application/json"}
+    if len(action) == 4:
+        headers["If-Match"] = action[3]
     connection = HTTPConnection("127.0.0.1", port, timeout=30)
     try:
-        connection.request(method, path, None if body is None else encode(body),
-                           {"X-BV-Simulator-Id": store, "Content-Type": "application/json"})
+        connection.request(method, path, None if body is None else encode(body), headers)
         response = connection.getresponse()
         document = decode(response.read())
         assert response.status == document["meta"]["code"] == status
+        if method == "GET" and status == 200:
+            assert document["meta"]["simulator_id"] == store
         return document
     finally:
         connection.close()
@@ -56,9 +60,7 @@ def request(port, store, action, status=200):
 
 def compare(port, store, expected, count):
     def read(path):
-        doc = request(port, store, ("GET", path, None))
-        assert doc["meta"]["simulator_id"] == store
-        return doc
+        return request(port, store, ("GET", path, None))
 
     checkpoint = dict(storeId=store, receivedWrites=count, pendingWrites=0)
     assert read(CHECKPOINT)["data"] == checkpoint
@@ -155,6 +157,137 @@ def competing_requests(sql):
     print("Two competing grants and admissions each had one winner. An unfinished send blocked failover.", flush=True)
     return dict(grants=sum(g is not None for g in grants), admissions=sum(admissions),
                 state=pending["state"], frozen=pending["frozen"])
+
+
+def order_handover(stack, sql):
+    """Use one journal across both write families, separate from the installed-worker receipt."""
+    store = Market()
+    identity = store.store_id
+    journal = Journal(sql)
+    journal.initialize(identity)
+    first, second = 71851, 71852
+    endpoint, other = f"{ORDERS}/{first}", f"{ORDERS}/{second}"
+    header, items = order_documents(first)
+    store.set_shipping_documents(header, items)
+    expected = header["data"]
+    expected["sent_drive_thru"] = False
+    header, items = order_documents(second)
+    header["data"]["shipping"]["tracking_no"] = "TRAIN-02"
+    store.set_shipping_documents(header, items)
+    lots = deepcopy(store.lots)
+
+    def issue(previous, issuer, action):
+        turn = journal.grant(identity, previous, issuer, action)
+        assert turn is not None
+        port = stack.enter_context(simulator(Channel(store, Journal(sql), turn)))
+        return turn, port
+
+    def read(path):
+        return request(observer, identity, ("GET", path, None))
+
+    def token(path):
+        return '"' + read(path)["meta"]["simulator_order_token"] + '"'
+
+    def blocked(turn):
+        for issuer, action in (("legacy", LEGACY), ("v2", CREATE)):
+            assert Journal(sql).grant(identity, turn.generation, issuer, action) is None
+
+    def review_order(turn, count):
+        blocked(turn)
+        checkpoint = dict(storeId=identity, receivedWrites=count, pendingWrites=0)
+        assert read(CHECKPOINT)["data"] == checkpoint
+        observed = read(endpoint)
+        assert observed["meta"]["simulator_order_id"] == first
+        assert encode(observed["data"]) == encode(expected)
+        assert read(endpoint) == observed and read(CHECKPOINT)["data"] == checkpoint
+        evidence = dict(store=identity, request=turn.request, generation=turn.generation,
+                        outcome="acknowledged", decision="read_back", comparison=digest([checkpoint, observed]))
+        assert journal.record_review(turn, "acknowledged", evidence)
+        assert not journal.record_review(turn, "acknowledged", evidence)
+
+    expired, observer = issue(0, "legacy", LEGACY)
+    assert journal.freeze(expired)
+    tracking = ("PUT", endpoint, {"shipping": {"tracking_no": "TRAIN-01"}}, token(endpoint))
+    track, port = issue(1, "legacy", tracking)
+    request(observer, identity, LEGACY, 403)
+    request(port, identity, LEGACY, 403)
+    request(port, identity, ("PUT", other, tracking[2], tracking[3]), 403)
+    request(port, identity, (*tracking[:3], token(other)), 403)
+    assert not writes(store)
+    store.inject_shipping(first, "tracking", "delay")
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pending = pool.submit(request, port, identity, tracking)
+        try:
+            assert store.entered.wait(15) and store.pending_writes == 1
+            assert journal.freeze(track)
+            assert Journal(sql).history()[-1]["state"] == "sending"
+            blocked(track)
+            request(port, identity, tracking, 403)
+        finally:
+            store.release.set()
+        assert pending.result(timeout=10)["data"]["order_id"] == first
+    expected["shipping"]["tracking_no"] = "TRAIN-01"
+    review_order(track, 1)
+    status = ("PUT", endpoint + "/status", {"field": "status", "value": "SHIPPED"}, token(endpoint))
+    ship, ship_port = issue(2, "legacy", status)
+    request(port, identity, tracking, 403)
+    request(ship_port, identity, (*status[:3], tracking[3]), 403)
+    assert request(ship_port, identity, status)["data"] == {}
+    assert journal.freeze(ship)
+    expected["status"] = "SHIPPED"
+    review_order(ship, 2)
+    notice = ("POST", endpoint + "/drive_thru", None, token(endpoint))
+    notify, notify_port = issue(3, "legacy", notice)
+    assert "data" not in request(notify_port, identity, notice)
+    request(notify_port, identity, notice, 403)
+    assert journal.freeze(notify)
+    expected["sent_drive_thru"] = True
+    review_order(notify, 3)
+
+    inventory, lot_port = issue(4, "legacy", LEGACY)
+    request(lot_port, identity, notice, 403)
+    request(notify_port, identity, notice, 403)
+    request(lot_port, identity, LEGACY)
+    assert journal.freeze(inventory)
+    lots[READBACK_SOLD_LOT]["quantity"] += 1
+    review(journal, inventory, lot_port, lots, 4)
+
+    # This client exercises the V2 permit only. It cannot manufacture a V2 settlement.
+    lost = ("PUT", other + "/status", status[2], token(other))
+    change, update = issue(5, "v2", lost)
+    store.inject_shipping(second, "status", "drop-status-and-hold-confirmation")
+    try:
+        request(update, identity, lost)
+    except RemoteDisconnected:
+        pass
+    else:
+        raise AssertionError("Expected the status reply to be lost.")
+    assert journal.freeze(change)
+    request(observer, identity, ("GET", other, None), 404)
+    blocked(change)
+    store.release_shipping_confirmation(second)
+    assert read(other)["data"]["status"] == "SHIPPED"
+    late_notice = ("POST", other + "/drive_thru", None, token(other))
+    reopened = Journal(sql)
+    # Negative control only. Even a structurally valid inventory settlement
+    # cannot clear an order send merely because the later read looks correct.
+    inventory_proof = dict(store=identity, request=change.request, generation=change.generation,
+                           outcome="unknown", decision="operator_closed_unattributed",
+                           attempt=str(uuid4()), intent=str(uuid4()), comparison=compare(observer, identity, lots, 5))
+    assert not reopened.record_review(change, "unknown", inventory_proof)
+    assert reopened.grant(identity, change.generation, "v2", late_notice) is None
+    blocked(change)
+    for stale, action in ((notify_port, notice), (lot_port, LEGACY), (update, lost), (update, late_notice)):
+        request(stale, identity, action, 403)
+    history = reopened.history()
+    assert all(row["frozen"] and row["store"] == identity for row in history)
+    assert [row["state"] for row in history] == ["ready", *["verified"] * 4, "unknown"]
+    assert history[-1]["proof"] is None and history[-1]["outcome"] == "unknown"
+    actions = (tracking, status, notice, LEGACY, lost)
+    assert [row["request"] for row in history[1:]] == [digest(action) for action in actions]
+    assert writes(store) == [action[:3] for action in actions]
+    assert read(CHECKPOINT)["data"] == dict(storeId=identity, receivedWrites=5, pendingWrites=0)
+    print("Order and inventory grants serialized. One Drive Thru sent. Lost status remained frozen.", flush=True)
 
 
 def exercise(stack, sql, instance):
@@ -306,6 +439,8 @@ def verify():
     started = monotonic()
     with disposable(PG_BIN) as sql:
         race = competing_requests(sql)
+    with disposable(PG_BIN) as sql, ExitStack() as stack:
+        order_handover(stack, sql)
     with TemporaryDirectory(prefix="bv-issuer-") as directory, disposable(PG_BIN) as sql:
         with isolated_instance(Path(directory), "handover", local_port(probe_listener)) as instance:
             with ExitStack() as stack:

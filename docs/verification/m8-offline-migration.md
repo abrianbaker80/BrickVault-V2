@@ -683,7 +683,7 @@ After building the foundation, run the [issuer handover](../../scripts/migration
 python -B scripts/migration/verify_fence.py
 ```
 
-One fictional store accepts requests only through six loopback listeners. A separate PostgreSQL [journal](../../scripts/migration/issuer.py) records the store, issuer, generation and digest of each permitted request. Each listener holds one permission for one exact write. The coordinator freezes each permission before the next grant. Reads remain available for reconciliation.
+The inventory handover uses a fictional store that accepts requests only through six loopback listeners. A separate PostgreSQL [journal](../../scripts/migration/issuer.py) records the store, issuer, generation and digest of each permitted request. Each listener holds one permission for one exact write. The coordinator freezes each permission before the next grant. Reads remain available for reconciliation.
 
 | Test | Required evidence |
 | --- | --- |
@@ -692,6 +692,16 @@ One fictional store accepts requests only through six loopback listeners. A sepa
 | Delay the legacy quantity change and freeze its listener. | Block V2 while the change is in flight and after the reply until two complete reads agree. An unused old listener stays frozen even when the same issuer returns. |
 | Create a listing through V2, then drop the reply to a second V2 quantity change. | Keep the send unresolved across a V2 restart even when the marketplace reports zero pending writes. Inspect and close the V2 review without claiming who changed the listing. Require fresh order, inventory and request-count comparisons before the journal can release the next grant. |
 | Return to the legacy client. | Reject every old listener. Confirm one final change and refuse a duplicate. Verify exactly four writes at the store, with all six permissions frozen at the end. |
+
+### Check shipment writes during handover
+
+The same command also exercises a second fictional store with its own disposable journal. Inventory and order changes to that store share a single sequence of permissions. Each order request must match the authorized method, order path, body and exact order version. A Drive Thru request has no body.
+
+1. Hold a tracking request in flight and freeze its permission. Verify that a competing inventory write cannot obtain permission, including through a fresh connection to the journal.
+2. Check the tracking number and shipped status against the intended order before sending a buyer notice. Verify that the simulator recorded one notice. An empty response or a successful status code alone cannot establish a changed order.
+3. Drop a shipment reply. Check the unresolved send after reopening the journal. Block another grant to either issuer, even when the simulator has no pending HTTP work. Do not resend the shipment or notify the buyer from an unresolved state.
+
+This exercise checks the shared journal with simulated order requests. The [installed shipment exercise](#rehearse-order-catch-up-and-shipment-recovery) separately checks the application dispatch records, status readback and buyer notice.
 
 The legacy client sends fictional HTTP requests. It does not run the V1 application or its scheduled publishers. A listener represents an issuer in this test. A port does not authenticate a real process. The exercise cannot prove network isolation, credential control, an exhaustive inventory of actual writers or a production handover. Keep those checks open and leave V1 as the sole live publisher.
 
