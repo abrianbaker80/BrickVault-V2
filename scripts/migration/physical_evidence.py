@@ -5,11 +5,12 @@ Witness identity, evidence provenance and the absence of movements throughout
 that window are external checks. Never infer a count from a missing worksheet.
 """
 
+from copy import deepcopy
 from datetime import datetime
 import re
 
 from opening_custody import expected_custody
-from snapshot import digest
+from snapshot import digest, encode
 from values import integer, require, stamp, uuid_string
 
 
@@ -76,6 +77,73 @@ def physical_found(plan, lot, location_id, *, release):
     return _Scope(plan, release).template(lot, location_id, None)
 
 
+_SET_FIELDS = ("condition", "set_subcondition", "has_box", "has_instructions")
+_SET_OUTCOMES = ("matched", "different", "unknown")
+
+
+def set_inspection(observation):
+    """Compare only witnessed details. A unit with a known difference cannot match even if other fields are unknown."""
+    identity = observation["identity"]
+    counted = integer(observation["counted_units"], 0)
+    if identity["item_type"] != "SET" or not counted:
+        require("inspected_sets" not in observation)
+        return None
+
+    entries = observation.get("inspected_sets", [])
+    require(type(entries) is list)
+    groups, seen = [], set()
+    remaining = counted
+    for entry in entries:
+        require(type(entry) is dict and entry.keys() == {"units", *_SET_FIELDS})
+        remaining -= integer(entry["units"])
+        require(remaining >= 0)
+        for field, codes in (("condition", ("N", "U")), ("set_subcondition", ("C", "B", "S"))):
+            value = entry[field]
+            require(value is None or (type(value) is str and value in codes))
+        for field in ("has_box", "has_instructions"):
+            require(entry[field] is None or type(entry[field]) is bool)
+        key = tuple(entry[field] for field in _SET_FIELDS)
+        require(key not in seen)
+        seen.add(key)
+        groups.append(dict(entry, uninspected=False))
+    groups.sort(key=encode)
+    if remaining:
+        groups.append(dict.fromkeys(_SET_FIELDS) | dict(units=remaining, uninspected=True))
+
+    # Legacy condition codes outside N/U are ambiguous, not witnessed differences.
+    expected = {field: identity[field] for field in _SET_FIELDS}
+    if expected["condition"] not in ("N", "U"):
+        expected["condition"] = None
+    totals = dict.fromkeys(_SET_OUTCOMES, 0)
+    for group in groups:
+        unknown = [k for k in _SET_FIELDS if expected[k] is None or group[k] is None]
+        different = [k for k in _SET_FIELDS if k not in unknown and expected[k] != group[k]]
+        outcome = "different" if different else "unknown" if unknown else "matched"
+        group.update(outcome=outcome, different_fields=different, unknown_fields=unknown)
+        totals[outcome] += group["units"]
+    reasons = []
+    if totals["different"]:
+        reasons.append("set_contents_differ")
+    if totals["unknown"]:
+        reasons.append("set_contents_unknown")
+    return dict(totals, groups=groups, reasons=reasons)
+
+
+def set_checks(observations):
+    """Keep set comparisons independent of quantity discrepancies, including unexpected placements."""
+    reasons = {}
+    totals = dict.fromkeys(_SET_OUTCOMES, 0)
+    for row in observations:
+        result = set_inspection(row)
+        if result is not None:
+            reasons[row["evidence_id"]] = result["reasons"]
+            for key in totals:
+                totals[key] += result[key]
+    require(sum(totals.values()) == sum(row["counted_units"] for row in observations
+                                        if row["identity"]["item_type"] == "SET"))
+    return reasons, {"set_units_" + k: v for k, v in totals.items()}
+
+
 def _read(scope, observations, end):
     require(type(observations) is list and scope.start <= end)
     counts, found, used = {}, {}, set()
@@ -83,6 +151,8 @@ def _read(scope, observations, end):
         require(type(row) is dict and {"lot", "location_id", "position_id"} <= row.keys())
         key = row["position_id"]
         expected = scope.template(row["lot"], row["location_id"], key)
+        if "inspected_sets" in row:
+            expected["inspected_sets"] = row["inspected_sets"]
         require(row.keys() == expected.keys())
         # Rebuild the immutable fields. In particular True must not match 1
         # for a box or instructions marker.
@@ -141,10 +211,15 @@ def physical_report(plan, observations, *, release, as_of):
     counts, found = _read(scope, observations, _instant(as_of))
     custody = expected_custody(plan)
     positions = [_compare(scope, p, counts.get(p["position_id"])) for p in custody["positions"]]
+    # Quantity reconciliation must not suppress a contents issue or vice versa.
+    reasons, set_totals = set_checks(observations)
+    for position in positions:
+        position["outstanding"].extend(reasons.get(position["evidence_id"], []))
     claims = custody["assignments"]
     controls = {key: sum(row[key] for row in positions) for key in
                 ("recorded_units", "witnessed_units", "unknown_units", "shortage_units", "excess_units",
                  "uncompared_units")}
+    controls.update(set_totals)
     controls.update(positions=len(positions), counted_positions=len(counts), found_positions=len(found),
                     outstanding_positions=sum(bool(p["outstanding"]) for p in positions) + len(found),
                     mismatched_positions=sum(bool(p["shortage_units"] or p["excess_units"]) for p in positions)
@@ -166,4 +241,4 @@ def physical_report(plan, observations, *, release, as_of):
                 replay_allowed=False, promotion_allowed=False, publish_allowed=False, cutover_allowed=False,
                 release=release, plan_sha256=scope.seal, as_of=as_of,
                 observations_sha256=digest(sorted(observations, key=lambda row: row["evidence_id"])),
-                controls=controls, positions=positions, found=found)
+                controls=controls, positions=positions, found=deepcopy(found))

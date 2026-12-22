@@ -150,6 +150,18 @@ def _decisions(result):
             f'<div class="panel pad case-index">{index}</div>' + "".join(sections))
 
 
+def _set_coverage(controls):
+    if "set_units_matched" not in controls:
+        return "<p>This earlier report has no separate set inspections.</p>"
+    matched, different, unknown = (controls["set_units_" + state] for state in ("matched", "different", "unknown"))
+    if not (matched or different or unknown):
+        return "<p>No sets counted.</p>"
+    return (f"<h3>Contents of counted sets</h3><p>{matched:,} matched the record · "
+            f"{different:,} differed · {unknown:,} unverified</p>"
+            "<p>Box, instructions, condition and completeness are checked separately from quantity. "
+            "A physical inspection cannot verify the listing a buyer sees.</p>")
+
+
 def qualification_sheet(result, *, expected_sha256):
     """Render from the exact evidence pin retained outside the operator packet."""
     summary = check_packet(result, expected_sha256=expected_sha256)
@@ -203,7 +215,8 @@ li{{margin-block:.3rem}}.steps{{columns:2}}.steps li{{break-inside:avoid}}
 <p>{controls['counted_positions']:,} of {controls['positions']:,} positions have a count.
 Keep unwitnessed stock separate. A zero requires someone to check the bin.</p>
 <p>{controls['shortage_units']:,} pieces short · {controls['excess_units']:,} extra ·
-{controls['uncompared_units']:,} counted pieces awaiting custody review</p></section>
+{controls['uncompared_units']:,} counted pieces awaiting custody review</p>
+{_set_coverage(controls)}</section>
 <section id="issues"><h2>Review cases</h2><p>{escape(statuses)}</p>
 <p>Several cases can involve the same stock. Check the references before acting.</p>
 {_decisions(result)}</section>

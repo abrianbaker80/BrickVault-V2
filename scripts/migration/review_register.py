@@ -1,11 +1,13 @@
 """Private discrepancy worksheet. No approval, inventory, or replay authority."""
 
 from collections import Counter
+from copy import deepcopy
 from hashlib import sha256
 
 from effects import ACKS, QUEUE, STEPS
 from history import CACHE
 from opening import opening_plan
+from physical_evidence import set_checks
 from reconciliation import reconciliation_report
 from snapshot import decode, digest, encode
 from values import require
@@ -189,6 +191,8 @@ def with_bin_reviews(register, physical, observations):
     require("bin_count" not in register["counts"])
     evidence = {r["evidence_id"]: r for r in observations}
     require(len(evidence) == len(observations))
+    set_reasons, set_totals = set_checks(observations)
+    require(all(encode(physical["controls"].get(k)) == encode(v) for k, v in set_totals.items()))
     rows = []
     for index, position in enumerate(physical["positions"]):
         if position["evidence_id"] is None:
@@ -197,13 +201,15 @@ def with_bin_reviews(register, physical, observations):
         checked = evidence.pop(position["evidence_id"])
         for key in ("position_id", "lot", "location_id", "bin_code", "counted_units"):
             require(encode(checked[key]) == encode(position[key]))
+        reasons = [r for r in position["outstanding"] if r.startswith("set_contents_")]
+        require(reasons == set_reasons.get(checked["evidence_id"], []))
         if position["outstanding"]:
             rows.append(dict(index=index, source=checked["evidence_id"], observation=checked,
                              position=position, reasons=position["outstanding"]))
     for index, found in enumerate(physical["found"]):
         require(found["evidence_id"] in evidence and encode(evidence.pop(found["evidence_id"])) == encode(found))
         rows.append(dict(index=index, source=found["evidence_id"], observation=found,
-                         position=None, reasons=["unexpected_placement"]))
+                         position=None, reasons=["unexpected_placement", *set_reasons.get(found["evidence_id"], [])]))
     require(not evidence)
     controls = physical["controls"]
     positions = [r["position"] for r in rows if r["position"] is not None]
@@ -215,7 +221,7 @@ def with_bin_reviews(register, physical, observations):
             == controls["mismatched_positions"])
     if not rows:
         return register
-    extra = [_pending_case(scope, dict(row, side="physical", kind="bin_count")) for row in rows]
+    extra = [_pending_case(scope, dict(deepcopy(row), side="physical", kind="bin_count")) for row in rows]
     return dict(register, counts=dict(register["counts"], bin_count=len(extra)), cases=register["cases"] + extra)
 
 

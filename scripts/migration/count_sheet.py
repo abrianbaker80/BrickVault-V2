@@ -92,6 +92,8 @@ thead th{font-size:.9rem;background:#e3efea}
 tbody+tbody{border-top:2px solid #81a89c}
 tbody th{color:#145949;font-size:1.07rem}
 small,.ref{display:block;font-weight:400;font-size:.88rem}
+.inspection{display:grid;grid-template-columns:1fr 1fr;gap:.35rem .8rem;margin:.6rem 0 .25rem}
+.inspection span{font-size:.85rem;color:#36534b;border-bottom:1px solid #81968f;padding-bottom:1.5rem}
 .line{display:block;height:1.8rem;border-bottom:1px solid #81968f}
 .mobile,.repeat{display:none}
 .sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
@@ -124,6 +126,8 @@ small,.ref{display:block;font-weight:400;font-size:.88rem}
  tbody th{font-size:11pt}
  dd,tbody th,small,.ref{color:black}
  small,.ref{font-size:9pt}
+ .inspection{gap:1.5mm 3mm;margin:2mm 0 0}
+ .inspection span{font-size:9pt;color:black;padding-bottom:6mm}
  code{font-size:8pt}
  .line{height:7mm;border-color:#555}
  td:nth-child(4) .line{height:14mm;background:none;border-top:0}
@@ -147,6 +151,11 @@ def describe_item(item):
 def _row(row):
     item = row["identity"]
     name, description = describe_item(item)
+    inspection = ""
+    if item["item_type"] == "SET":
+        description = "Recorded · " + description
+        inspection = ('<div class="inspection"><span>Condition</span><span>Completeness</span>'
+                      '<span>Box present?</span><span>Instructions?</span></div>')
     listing = item["bl_inventory_id"]
     remote = f'<small>Listing {listing}</small>' if listing else ""
     spaces = "".join(f'<td role="cell"><span class="mobile" aria-hidden="true">{name}</span>'
@@ -154,7 +163,7 @@ def _row(row):
     return f"""<tr role="row">
 <th role="rowheader" scope="row">{escape(row['bin_code'])}<small>Lot {item['inventory_key']}</small>{remote}</th>
 <td role="cell"><strong>{escape(name)}</strong> · {escape(description)}
-<span class="ref">Position <code>{row['position_id']}</code></span></td>
+<span class="ref">Position <code>{row['position_id']}</code></span>{inspection}</td>
 {spaces}</tr>"""
 
 
@@ -165,6 +174,11 @@ def count_sheet(worksheet, *, release, plan_sha256):
     for code, members in groupby(rows, key=lambda row: row["bin_code"]):
         body = "".join(_row(row) for row in members)
         groups.append(f'<tbody role="rowgroup" aria-label="Bin {escape(code)}">{body}</tbody>')
+    guidance = ""
+    if any(row["identity"]["item_type"] == "SET" for row in rows):
+        guidance = ("<p><strong>Inspect each set.</strong> Write what you see in the four spaces. "
+                    "Mark uncertain details with a question mark. If sets differ within a lot, "
+                    "record each group and its count separately with the bin and lot number.</p>")
     columns = "".join(f'<th role="columnheader" scope="col">{label}</th>' for label in
                       ("Bin and lot", "Item and position", "Count", "Date, time, UTC offset", "Initials"))
     table = f"""<table role="table"><caption class="sr">Physical count by bin and lot</caption>
@@ -183,7 +197,7 @@ BrickVault · Private · Cutover on hold · Release {release[:12]} · Plan {plan
 <div class="title"><h1>Bin counts</h1><span class="hold">Cutover on hold</span></div>
 <p>Count each lot in the bin shown. <strong>Write 0 if you found none.</strong> Leave unchecked rows blank.
 Initial each count. Include the local date, time and UTC offset, for example 12/20/26 14:35 −06:00.</p>
-<p>Record unexpected pieces separately. This sheet makes no stock changes.</p>
+<p>Record unexpected pieces separately. This sheet makes no stock changes.</p>{guidance}
 <dl><dt>Release</dt><dd><code>{release}</code></dd>
 <dt>Plan</dt><dd><code>{plan_sha256}</code></dd></dl>
 {table}

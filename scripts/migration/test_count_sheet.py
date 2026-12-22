@@ -70,6 +70,12 @@ class CountSheetTests(TestCase):
         unknown["identity"].update(condition="I", color=None, color_name=None, color_state="unknown")
         html = render([plain, boxed, unknown])
         self.assertIn("Set Example-1", html)
+        self.assertIn("Recorded · New · Complete", html)
+        self.assertIn("Inspect each set.", html)
+        self.assertIn("record each group and its count separately", html)
+        for name in ("Condition", "Completeness", "Box present?", "Instructions?"):
+            self.assertEqual(html.count(f"<span>{name}</span>"), 2)
+        self.assertNotIn("Inspect each set.", render([unknown]))
         self.assertIn("New · Complete · With box · With instructions", html)
         self.assertIn("New · Complete · No box · No instructions", html)
         self.assertIn("Review condition I · Color unknown", html)

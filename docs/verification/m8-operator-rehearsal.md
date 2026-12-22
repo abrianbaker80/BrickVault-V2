@@ -128,11 +128,34 @@ All outcomes retain the cutover hold, even if every count and disposition is pre
 
 ### Review a physical difference
 
-Use the **Bin count** group in the paired review. A checked shortage, excess or unexpected placement gets an individual case even when both imports agree. Check the item, bin, observed time and count against the retained sheet. Expand the references to check the witness, evidence ID, lot, listing and position. For unexpected pieces the reference points into the found items. A matching count or a blank row creates no discrepancy. Compare the count coverage separately.
+Use the **Bin count** group in the paired review. A checked shortage, excess or unexpected placement gets an individual case even when both imports agree. Check the item, bin, observed time and count against the retained sheet. Expand the references to check the witness, evidence ID, lot, listing and position. For unexpected pieces the reference points into the found items. A blank row leaves the position unverified. A matching quantity can still require a [set inspection](#inspect-sets-during-a-bin-count) or a custody review.
 
 For example, if a piece is missing from A-01 and an extra piece appears in A-02, keep two cases. Follow the [decision procedure](#record-a-decision) for each. A checked position with disputed or picked stock requires a custody review even if the count is zero. Confirm the buyer, build and any pieces already in a tote before assessing the difference. Keep every claim intact.
 
-The containment check for a count case must occur at or after the observation. A changed witness, time, quantity or observation reference changes the evidence for that case. Retain the old packet and review the regenerated register before recording new decisions. A prior register's approvals cannot be copied forward. A decision never changes a bin balance or satisfies the physical checks by itself.
+The containment check for a count case must occur at or after the observation. A changed witness, time, quantity, set inspection or observation reference changes the evidence for that case. Retain the old packet and review the regenerated register before recording new decisions. A prior register's approvals cannot be copied forward. A decision never changes a bin balance or satisfies the physical checks by itself.
+
+### Inspect sets during a bin count
+
+Check each set against its own bin and lot. Two copies of the same set can have different contents. **Recorded** identifies the details from the opening. Write the actual condition, completeness, box and instructions on the sheet. Mark anything you cannot check with a question mark. If the lot contains different copies, record the count for each combination on a separate line with the same bin and lot. Keep the signed original.
+
+Preserve the worksheet identity when transcribing. For a positive set count, add `inspected_sets` to that observation. The same rule applies to a set found in an unexpected bin. Use one group per distinct combination. Here the operator counted two used sets, both complete. Only one had a box. The instructions for the second could not be checked.
+
+```json
+{
+  "counted_units": 2,
+  "inspected_sets": [
+    {"units": 1, "condition": "U", "set_subcondition": "C", "has_box": true, "has_instructions": true},
+    {"units": 1, "condition": "U", "set_subcondition": "C", "has_box": false, "has_instructions": null}
+  ]
+}
+```
+
+- Use `N` for new, `U` for used and `null` for unknown. Use `C` for complete, `B` for incomplete or the recorded code `S` only when verified. Use `null` for uncertain completeness. Record each accessory as present (`true`), absent (`false`) or unchecked (`null`).
+- Each group needs a positive whole count. The sum cannot exceed the count for the lot in that bin. Any uninspected remainder stays unknown. Omit inspections for a zero count or any other item type.
+- Check **Contents of counted sets** in the review. A known difference takes precedence over an unknown detail within a group. The case shows both fields. Every counted set contributes once to the contents totals, independently of any shortage, excess or custody review. A matching count cannot clear a missing box or an unverified manual.
+- Open **Bin count** for each discrepancy. Check the observation, listing and witness references. Keep both lots distinct if their contents appear reversed. A count cannot move a set between lots, confirm what the buyer sees or authorize publication.
+
+The [paired rehearsal](../../scripts/migration/verify_pair.py) counts two fictional lots in one bin. Both counts equal the recorded quantities. Reversing the box and instruction details flags both cases. Unresolved purchase lines keep the opening under custody review, including the separate part count.
 
 ## Review the private evidence
 

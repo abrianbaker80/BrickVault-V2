@@ -3,6 +3,7 @@
 from html import escape
 
 from count_sheet import describe_item
+from physical_evidence import set_inspection
 from review_register import review_register
 
 
@@ -317,6 +318,31 @@ def _history(row, refs):
     return f'<h3>{title} {_text(row["source"][:8])} · {_text(_label(change))}</h3>' + flags + render(row, refs)
 
 
+def _set_details(inspection):
+    fields = {"condition": "condition", "set_subcondition": "completeness",
+              "has_box": "box", "has_instructions": "instructions"}
+    outcomes = {"matched": "Matches record", "different": "Differs from record", "unknown": "Incomplete check"}
+    entries = []
+    for group in inspection["groups"]:
+        units = group["units"]
+        label = f"{units:,} set" + ("" if units == 1 else "s")
+        if group["uninspected"]:
+            entries.append(f"<li>{label} · No inspection recorded</li>")
+            continue
+        condition = {"N": "New", "U": "Used", None: "Condition unknown"}[group["condition"]]
+        completeness = {"C": "Complete", "B": "Incomplete", "S": "Set code S",
+                        None: "Completeness unknown"}[group["set_subcondition"]]
+        presence = {True: "present", False: "absent", None: "unknown"}
+        details = [condition, completeness, "Box " + presence[group["has_box"]],
+                   "Instructions " + presence[group["has_instructions"]]]
+        for key, prefix in (("different_fields", "Different"), ("unknown_fields", "Unverified")):
+            if group[key]:
+                details.append(prefix + " (" + ", ".join(fields[k] for k in group[key]) + ")")
+        entries.append(f'<li><strong>{label} · {outcomes[group["outcome"]]}</strong><br>'
+                       + " · ".join(details) + "</li>")
+    return "<h4>Physical inspection</h4><ul>" + "".join(entries) + "</ul>"
+
+
 def _bin_count(row, refs):
     observation, position = row["observation"], row["position"]
     item = observation["identity"]
@@ -324,6 +350,9 @@ def _bin_count(row, refs):
                  ("Location", observation["location_id"]), ("Witness", observation["witness_id"]),
                  ("Listing", item["bl_inventory_id"])])
     name, details = describe_item(item)
+    inspection = set_inspection(observation)
+    if item["item_type"] == "SET":
+        details = "Recorded · " + details
     title = " · ".join(_label(reason) for reason in row["reasons"])
     facts = [("Recorded", position["recorded_units"] if position else "No placement"),
              ("Counted", observation["counted_units"])]
@@ -331,15 +360,18 @@ def _bin_count(row, refs):
         refs.append(("Position", position["position_id"]))
         if position["shortage_units"] or position["excess_units"]:
             facts.extend([("Short", position["shortage_units"]), ("Extra", position["excess_units"])])
-        else:
+        elif position["unknown_units"] or position["uncompared_units"]:
             facts.append(("Difference", "Check custody first"))
+        else:
+            facts.append(("Quantity", "Matches record"))
         facts.extend([("Reserved", position["customer_units"]), ("Picked", position["picked_units"]),
                       ("Build holds", position["build_units"])])
     else:
         facts.append(("Extra", observation["counted_units"]))
     return (f'<h3><bdi>{_text(observation["bin_code"])}</bdi> · {_text(title)}</h3>'
             f'<p>{_text(name)} · {_text(details)}</p><p>Lot {_text(item["inventory_key"])} · '
-            f'{_text(observation["observed_at"])}</p>' + _list(facts))
+            f'{_text(observation["observed_at"])}</p>' + _list(facts)
+            + (_set_details(inspection) if inspection else ""))
 
 
 def _case(row, number):

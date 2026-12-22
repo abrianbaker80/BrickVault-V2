@@ -371,6 +371,17 @@ def _qualify(earlier, later):
     sheet = physical_worksheet(plan, release=release)
     at = "2026-01-03T11:00:00Z"
     observations = [dict(sheet[0], witness_id=uid(450), evidence_id=uid(451), observed_at=at, counted_units=0)]
+    # Two copies of the same set occupy one bin. Swap the observed contents:
+    # both quantities still match and neither lot should silently clear.
+    sets = {r["identity"]["inventory_key"]: r for r in sheet if r["identity"]["item_type"] == "SET"}
+    require(sets.keys() == {"12", "13"} and sets["12"]["location_id"] == sets["13"]["location_id"])
+    for key, actual, identifier in (("12", False, 452), ("13", True, 453)):
+        item = sets[key]["identity"]
+        require(item["item_no"] == "Sample-2" and item["has_box"] is not actual
+                and item["has_instructions"] is not actual)
+        group = dict(units=1, condition="U", set_subcondition="C", has_box=actual, has_instructions=actual)
+        observations.append(dict(sets[key], witness_id=uid(450), evidence_id=uid(identifier), observed_at=at,
+                                 counted_units=1, inspected_sets=[group]))
     options = dict(release=release, opening_cost=cost, observations=observations, decisions=[], as_of=at)
     expect_rejection(lambda: qualify_pair(later, earlier, **options))
     expect_rejection(lambda: qualify_pair(earlier, earlier, **options))
@@ -383,9 +394,22 @@ def _qualify(earlier, later):
             == result["decisions"]["register_sha256"])
     require("opening_cost" not in result["ledgers"]["earlier"])
     require(result["ledgers"]["later"]["opening_cost"]["decision_sha256"] == cost.expected_sha256)
-    require(summary["physical_controls"]["counted_positions"] == 1 and
-            summary["physical_controls"]["unknown_units"] > 0)
-    discrepancy, = [r for r in book["cases"] if r["kind"] == "bin_count"]
+    controls = summary["physical_controls"]
+    require(controls["counted_positions"] == 3 and controls["unknown_units"] > 0)
+    require(controls["set_units_different"] == 2 and controls["set_units_matched"] == controls["set_units_unknown"] == 0)
+    # Unbound purchase lines keep the whole opening under custody review.
+    # We can inspect the copies without clearing a single unit for custody.
+    require(any(r["lot"] is None and "purchase_review" in r["reasons"] for r in plan["lines"]))
+    require(controls["counted_units"] == controls["uncompared_units"] == 2)
+    require(controls["unknown_units"] == controls["recorded_units"] == 5)
+    require(controls["witnessed_units"] == controls["mismatched_positions"] == controls["excess_units"] == 0)
+    issues = {r["source"]: r for r in book["cases"] if r["kind"] == "bin_count"}
+    require(issues.keys() == {uid(451), uid(452), uid(453)})
+    for observation in observations[1:]:
+        case = issues[observation["evidence_id"]]
+        require(case["observation"] == observation and case["reasons"] == ["custody_review", "set_contents_differ"])
+        require(case["position"]["counted_units"] == case["position"]["recorded_units"] == 1)
+    discrepancy = issues[uid(451)]
     # This lot already has disputed custody. A witnessed zero is a review,
     # never proof that the build hold and the buyer's piece are both lost.
     require(discrepancy["observation"] == observations[0] and discrepancy["reasons"] == ["custody_review"])
@@ -397,10 +421,11 @@ def _qualify(earlier, later):
     html = count_sheet(sheet, release=release, plan_sha256=summary["scope"]["plans"][1])
     require(all(html.count(row["position_id"]) == 1 for row in sheet))
     review = qualification_sheet(result, expected_sha256=result["evidence_sha256"])
-    require("Cutover on hold" in review and "1 of 4 positions" in review and
+    require("Cutover on hold" in review and "3 of 4 positions" in review and
             "USD 0.005" in review and "example.invalid" not in review)
     require(all(review.count(row["case_id"]) == 1 for row in book["cases"]))
-    require("Bin count · 1" in review and "Check custody first" in review and observations[0]["evidence_id"] in review)
+    require(review.count("Different (box, instructions)") == 2 and "2 differed · 0 unverified" in review)
+    require("Bin count · 3" in review and "Check custody first" in review and observations[0]["evidence_id"] in review)
     expect_rejection(lambda: qualification_sheet(result, expected_sha256="0" * 64))
     for key in summary["artifact_sha256"]:
         expect_rejection(lambda: qualification_sheet(result | {key: None}, expected_sha256=result["evidence_sha256"]))
@@ -409,7 +434,8 @@ def _qualify(earlier, later):
         for stream in ("client_inventory", "client_workbench"):
             item, = [r for r in result["operations"][side] if r["stream"] == stream]
             require(item["disposition"] == "fenced")
-    print("Paired qualification reconciled four ledgers, pending decisions and a partial bin count.")
+    print("Paired qualification reconciled four ledgers, disputed custody and two sets with swapped contents.")
+    return result
 
 
 def verify_pair(lab, reject_write):

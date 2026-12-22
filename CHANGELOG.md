@@ -2,6 +2,8 @@
 
 ## M8 migration rehearsals
 
+- [Inspect sets during a bin count](docs/verification/m8-operator-rehearsal.md#inspect-sets-during-a-bin-count). Compare condition, completeness, box and instructions for each lot. A matching quantity can still require review when the contents differ or remain unknown.
+
 - [Check shipment writes during handover](docs/verification/m8-offline-migration.md#check-shipment-writes-during-handover). The simulator checks that a delayed tracking update or an uncertain shipment result blocks a competing inventory writer, and that the buyer receives only one Drive Thru notice.
 
 - [Measure the switch and recovery](docs/verification/m8-operator-rehearsal.md#measure-the-switch-and-recovery) against the approved 15-minute and four-hour limits. The installed rehearsal now times import through the final order and stock checks. A separate check evaluates a saved recovery receipt without repeating a backup.

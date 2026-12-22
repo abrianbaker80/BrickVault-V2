@@ -53,13 +53,42 @@ class BinReviewTests(TestCase):
         book = self.book(count(self.set, 0), count(extra, 1, 2))
         shortage, found = book["cases"]
         self.assertEqual(shortage["position"]["shortage_units"], 1)
-        self.assertEqual(found["reasons"], ["unexpected_placement"])
+        self.assertEqual(found["reasons"], ["unexpected_placement", "set_contents_unknown"])
         self.assertIsNone(found["position"])
         self.assertNotEqual(shortage["case_id"], found["case_id"])
         body = _case(found, 2)
         for expected in ("Unexpected placement", "No placement", "box", "instructions", extra["bin_code"], uid(2)):
             self.assertIn(expected, body)
         self.assertNotIn("Shortage", body)
+
+    def test_set_case_compares_actual_contents_with_the_recorded_lot(self):
+        recorded = self.set["identity"]
+        inspection = dict(units=1, condition="U", set_subcondition="C",
+                          has_box=not recorded["has_box"], has_instructions=None)
+        observed = dict(count(self.set, 1), inspected_sets=[inspection])
+        case, = self.book(observed)["cases"]
+        html = _case(case, 1)
+        for text in ("Recorded · Used · Complete", "Set contents differ", "Quantity", "Matches record",
+                     "Physical inspection", "1 set · Differs from record", "Different (box)",
+                     "Box absent" if recorded["has_box"] else "Box present",
+                     "Instructions unknown", "Unverified (instructions)"):
+            self.assertIn(text, html)
+        self.assertNotIn("Check custody first", html)
+        partial, = self.book(dict(observed, counted_units=3))["cases"]
+        html = _case(partial, 1)
+        self.assertIn("2 sets · No inspection recorded", html)
+        self.assertIn("Excess", html)
+        self.assertNotIn("Quantity</dt><dd><bdi>Matches record", html)
+
+    def test_register_preserves_inspections_when_transcription_is_edited(self):
+        inspection = dict(units=1, condition="U", set_subcondition="C", has_box=None, has_instructions=None)
+        observed = dict(count(self.set, 1), inspected_sets=[inspection])
+        book = self.book(observed)
+        record = deepcopy(book)
+        inspection["has_box"] = True
+        self.assertEqual(book, record)
+        self.assertEqual(evaluate(book, [])["outstanding"], 1)
+        self.assertNotEqual(book["cases"][0]["case_id"], self.book(observed)["cases"][0]["case_id"])
 
     def test_observation_replacement_reopens_review_and_preserves_unaffected_references(self):
         first, second = count(self.a, 1), count(self.b, 0, 2)

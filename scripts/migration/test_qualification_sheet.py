@@ -6,7 +6,7 @@ import re
 from unittest import TestCase
 
 from examples import delta_example, example, listing_example, uid
-from qualification_sheet import _decisions
+from qualification_sheet import _decisions, _set_coverage
 from snapshot import encode
 from test_case_decisions import evaluate, register, reviewed
 from test_delta import updated
@@ -27,6 +27,14 @@ def inputs(book, *records):
 
 
 class QualificationSheetTests(TestCase):
+    def test_set_contents_are_separate_from_counts_and_previous_reports(self):
+        self.assertIn("no separate set inspections", _set_coverage({}))
+        empty = dict(set_units_matched=0, set_units_different=0, set_units_unknown=0)
+        self.assertIn("No sets counted", _set_coverage(empty))
+        html = _set_coverage(dict(set_units_matched=1, set_units_different=2, set_units_unknown=3))
+        self.assertIn("1 matched the record · 2 differed · 3 unverified", html)
+        self.assertIn("cannot verify the listing", html)
+
     def test_matching_entries_keep_status_identity_evidence_and_open_priority(self):
         book = repeated_cases()
         earlier = reviewed(book, 1)
