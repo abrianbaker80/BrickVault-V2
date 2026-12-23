@@ -102,16 +102,21 @@ The following calls run in the restricted coordinator process with the migration
 
 ```python
 from qualification import qualify_pair
-from count_sheet import count_sheet
+from count_sheet import located_count_sheet
 from qualification_sheet import qualification_sheet
 
 packet = qualify_pair(earlier, later, release=release, as_of=as_of,
                       observations=[], decisions=[], opening_cost=declaration)
 pin = packet["evidence_sha256"]
 review = qualification_sheet(packet, expected_sha256=pin)
-counts = count_sheet(packet["worksheet"], release=release,
-                     plan_sha256=packet["summary"]["scope"]["plans"][1])
+counts = located_count_sheet(read_later, later, packet["worksheet"],
+                             release=release,
+                             plan_sha256=packet["summary"]["scope"]["plans"][1])
 ```
+
+Use the same restricted reader `read_later` and immutable version 4 restore that produced `later`. The reader must still be available when printing. The [count sheet](../../scripts/migration/count_sheet.py) verifies the schema and full location records, then follows each original location's parents and sorts the sheet by the full path. Only the private printout gains names. A focused check can use an unchanged subset of blank rows from the same worksheet. Preserve the full worksheet.
+
+Follow the names from the room to the drawer or bin. Check the code when two paths look alike. If you cannot distinguish the bins, leave the count blank and record the ambiguity. If verification fails, stop and check the restore, location records and worksheet before printing. The code-only `count_sheet` function is for reproducing historical sheets and fictional examples.
 
 1. Independently retain the returned pin and a fingerprint of the full original packet, including run times. Protect the packet and both HTML files as private evidence. Check the retained pin again when reopening the review. The stable evidence pin covers every component except elapsed times. Verify the full packet fingerprint for time comparisons. A matching fingerprint alone cannot verify a person's identity.
 2. Check the two readbacks and retry for each snapshot. Review the exact operation index for each side, including fenced requests, against the retained source keys and dispositions. One request may appear in both observations. Never add these totals together. Earlier version 3 projections can reproduce the recorded opening. Only version 4 captures can establish the comparison of archived records. An unavailable comparison stays open.

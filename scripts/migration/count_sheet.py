@@ -148,7 +148,16 @@ def describe_item(item):
     return _LABELS[kind] + " " + item["item_no"], " · ".join(details)
 
 
-def _row(row):
+def _bin(row, paths):
+    code = escape(row["bin_code"])
+    if paths is None:
+        return code
+    path, shared = paths[row["location_id"]]
+    warning = "<small><strong>Similar paths. Check the code.</strong></small>" if shared else ""
+    return f'{escape(" / ".join(path))}<small>Code {code}</small>{warning}'
+
+
+def _row(row, paths):
     item = row["identity"]
     name, description = describe_item(item)
     inspection = ""
@@ -161,19 +170,35 @@ def _row(row):
     spaces = "".join(f'<td role="cell"><span class="mobile" aria-hidden="true">{name}</span>'
                      '<span class="line"></span></td>' for name in ("Count", "Date, time, UTC offset", "Initials"))
     return f"""<tr role="row">
-<th role="rowheader" scope="row">{escape(row['bin_code'])}<small>Lot {item['inventory_key']}</small>{remote}</th>
+<th role="rowheader" scope="row">{_bin(row, paths)}<small>Lot {item['inventory_key']}</small>{remote}</th>
 <td role="cell"><strong>{escape(name)}</strong> · {escape(description)}
 <span class="ref">Position <code>{row['position_id']}</code></span>{inspection}</td>
 {spaces}</tr>"""
 
 
 def count_sheet(worksheet, *, release, plan_sha256):
-    """Print only blank rows produced by physical_worksheet for one verified plan."""
+    """Reproduce a code-only sheet from historical or fictional blank rows."""
+    return _render(_ordered(worksheet, release, plan_sha256), release, plan_sha256, None)
+
+
+def located_count_sheet(read, later, worksheet, *, release, plan_sha256):
+    """Print private, verified location paths from the later immutable V4 restore."""
+    from count_locations import verified_paths
+
     rows = _ordered(worksheet, release, plan_sha256)
+    paths = verified_paths(read, later, rows, release, plan_sha256)
+    rows.sort(key=lambda r: (paths[r["location_id"]][0], r["bin_code"]))
+    return _render(rows, release, plan_sha256, paths)
+
+
+def _render(rows, release, plan_sha256, paths):
     groups = []
     for code, members in groupby(rows, key=lambda row: row["bin_code"]):
-        body = "".join(_row(row) for row in members)
+        body = "".join(_row(row, paths) for row in members)
         groups.append(f'<tbody role="rowgroup" aria-label="Bin {escape(code)}">{body}</tbody>')
+    style = _STYLE
+    if paths is not None:
+        style += ".bin{width:24%}.item{width:29%}.date{width:26%}"
     guidance = ""
     if any(row["identity"]["item_type"] == "SET" for row in rows):
         guidance = ("<p><strong>Inspect each set.</strong> Write what you see in the four spaces. "
@@ -191,7 +216,7 @@ BrickVault · Private · Cutover on hold · Release {release[:12]} · Plan {plan
 <html lang="en"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Bin counts · BrickVault</title><style>{_STYLE}</style></head>
+<title>Bin counts · BrickVault</title><style>{style}</style></head>
 <body><header><div class="wrap"><strong class="brand">BrickVault</strong> Migration rehearsal
 <span class="private">Private · Offline</span></div></header><main>
 <div class="title"><h1>Bin counts</h1><span class="hold">Cutover on hold</span></div>

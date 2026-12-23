@@ -6,7 +6,7 @@ CREATE TABLE sets (set_id bigint, set_num text, PRIMARY KEY (set_id));
 CREATE TABLE minifigs (minifig_id bigint, minifig_num text, PRIMARY KEY (minifig_id));
 CREATE TABLE color_mappings (mapping_id bigint, bricklink_color_id bigint, source_system text, source_color_id bigint, PRIMARY KEY (mapping_id));
 CREATE TABLE build_projects (build_project_id bigint, PRIMARY KEY (build_project_id));
-CREATE TABLE locations (location_id bigint, location_code text, parent_location_id text, is_archived boolean, PRIMARY KEY (location_id));
+CREATE TABLE locations (location_id bigint, location_code text, parent_location_id text, is_archived boolean, location_name text, PRIMARY KEY (location_id));
 CREATE TABLE inventory_items (inventory_id bigint, part_id bigint, color_id bigint, item_type text, item_no text, condition text, set_subcondition text, has_box boolean, has_instructions boolean, quantity bigint, location_id bigint, cost_per_unit numeric, price_per_unit numeric, price_paid numeric, price_currency text, price_source text, bl_inventory_id bigint, date_added text, PRIMARY KEY (inventory_id));
 CREATE TABLE inventory_locations (inventory_location_id bigint, inventory_id bigint, location_id bigint, quantity bigint, is_primary boolean, PRIMARY KEY (inventory_location_id));
 CREATE TABLE reserved_inventory (reservation_id bigint, build_project_id bigint, inventory_id bigint, inventory_location_id bigint, part_id bigint, color_id bigint, quantity_reserved bigint, reservation_type text, resolution text, resolved_at text, returned_at text, PRIMARY KEY (reservation_id));

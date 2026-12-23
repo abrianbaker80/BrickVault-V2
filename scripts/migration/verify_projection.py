@@ -203,7 +203,7 @@ def restored_example(sql):
         source["checksum"] = digest(source["rows"])
     for name, rows in history_and_pending().items():
         fixture["sources"][name].update(rows=rows, count=len(rows), checksum=digest(rows))
-    checksum = "7f5fff492af1733b0ceb2836f8edbb0b95b4770349f3a71104cd456b9621e873"
+    checksum = "04f057f421f5a0a1d2f5bed5fe011efe130dc655bb6734a0b63216752a227164"
     reviewed = {"setup.sql": [checksum]}
     db = "brickvault_restore_example"
     sql(f"CREATE DATABASE {db}; CREATE ROLE exercise_reader;")
@@ -220,6 +220,9 @@ def restored_example(sql):
             counts["public." + name] = 1
             continue
         typed = _source(fixture["sources"][name].get("rows", []))
+        if name == "locations":
+            for row in typed:
+                row["location_name"] = "Shelf & " + row["location_code"]
         counts["public." + name] = len(typed)
         if typed:
             keys = typed[0].keys()
@@ -287,6 +290,33 @@ def _verify_result_shapes(read):
         require(encode(decode(flags.encode())) == encode([False] * 7 + [name == "sync_queue", True]))
 
 
+def _verify_named_counts(sql, db, read, data, options):
+    from count_sheet import located_count_sheet
+    from opening import opening_plan
+    from physical_evidence import physical_worksheet
+    from verify_postgres import expect_rejection
+
+    plan = opening_plan(data, **options)
+    release = "a" * 40
+    worksheet = physical_worksheet(plan, release=release)
+
+    def render():
+        return located_count_sheet(read, (data, options), worksheet, release=release,
+                                   plan_sha256=plan["runs"][0]["plan_sha256"])
+
+    page = render()
+    require(worksheet and b"Shelf &" not in data)
+    for row in worksheet:
+        require(f"Shelf &amp; {row['bin_code']}<small>Code {row['bin_code']}</small>" in page)
+
+    # Only the non-projected name changes. The sealed rows still match.
+    sql(f"\\connect {db}\nUPDATE locations SET location_name = 'Moved';")
+    expect_rejection(render)
+    sql(f"\\connect {db}\nUPDATE locations SET location_name = 'Shelf & ' || location_code;")
+    require(render() == page)
+    print("Blind sheets matched the original locations and rejected name-only drift.")
+
+
 def verify_projection(sql):
     fixture, db, manifest, reviewed, schema = restored_example(sql)
     read = observer(sql, db)
@@ -324,4 +354,6 @@ def verify_projection(sql):
     print("Restricted SQL projection matched the independent fictional extract.")
     verify_exposure(read, exposure_report(data, **options))
     _verify_purchases(logical, purchase_report(data, **options))
+    _verify_named_counts(sql, db, read, data, options)
+    # Last, because this test deliberately leaves the reader with a write grant.
     _verify_audit(sql, db, read, manifest, reviewed, captured, schema.schema_sha256)
