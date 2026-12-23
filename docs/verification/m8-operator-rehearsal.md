@@ -63,7 +63,7 @@ Use the full case ID under **References** in the [decision record](#record-a-dec
 | Case | Evidence to inspect |
 | --- | --- |
 | Exception | Earlier or later plan's run exceptions and the indicated source or decision stream |
-| Affected order line | That plan's lines, including custody and the original amount. Verify the currency independently |
+| Affected order line | Check custody and the original amount in that plan. Verify the currency independently. For a [reviewed shipment](m8-offline-migration.md#read-a-reviewed-shipment), compare the original listing with the replacement and distinguish V1 packing from active claims. |
 | Lot or bin difference | Comparison movement trace for lots or placements. Later units plus newly packed units minus earlier units gives the signed difference. Preserve an absent observation separately from a recorded zero |
 | Changed operation | Comparison `operation_evidence_changes`. Compare the planned action, dispatch attempt, destination and result separately. A missing result does not establish that nothing happened |
 | Changed lot evidence | Comparison `lot_evidence_changes`. Check identity, original cost, paid amount, currency and source separately from the physical count |

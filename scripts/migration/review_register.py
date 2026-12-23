@@ -9,13 +9,50 @@ from history import CACHE
 from opening import opening_plan
 from physical_evidence import set_checks
 from reconciliation import reconciliation_report
-from snapshot import decode, digest, encode
+from snapshot import decode, digest, encode, identity
 from values import require
+
+
+def _shipment_evidence(line, sources, header):
+    """Use only the historical link already verified by the opening plan."""
+    source = sources[line["line_id"]]
+    fact = source["fact"]
+    if "shipment_link" not in fact:
+        return {}
+    link = fact["shipment_link"]
+    require(link["review_sha256"] == header["evidence"].get("shipment_review_sha256"))
+    require(source["stream"] == "order_items" and fact["source"] == line["line_id"])
+    require(fact["order"] == line["order_id"] and fact["lot"] == line["lot"])
+    order = sources[line["order_id"]]
+    require(order["stream"] == "orders" and order["fact"]["disposition"] == "shipment_history")
+    require(fact["quantity"] == fact["picked"] == fact["packed"] == line["ordered"])
+    require(not any(line[k] for k in ("reserved", "picked", "uncovered", "historical", "bridge")))
+
+    # The reported reference points to the replacement item in this capture.
+    # Display both listings using the same private keys as the binding cases.
+    reported = sources[link["reported_lot"]]
+    replacement = reported["fact"]
+    require(reported["stream"] == "inventory_items" and replacement["item_no"] != fact["item_no"])
+    require(replacement["bl_inventory_id"] != fact["remote_lot"])
+    if line["lot"] is None:
+        require(link["resolution"] == "history_only")
+    else:
+        target = sources[line["lot"]]
+        require(link["resolution"] == "matched" and target["stream"] == "inventory_items")
+        require(target["fact"]["bl_inventory_id"] == fact["remote_lot"])
+        require(all(target["fact"][k] == fact[k] for k in ("item_type", "item_no", "color", "condition")))
+    identify = identity(header["installation"])
+    return dict(shipment_link=dict(link), shipment=dict(
+        listing=identify(CACHE, int(fact["remote_lot"])),
+        replacement_listing=identify(CACHE, int(replacement["bl_inventory_id"])),
+        picked=fact["picked"], packed=fact["packed"]))
 
 
 def _capture_cases(plan, summary, side):
     header, = plan["runs"]
-    require(header["plan_sha256"] == summary["plan_sha256"] and header["input_sha256"] == summary["input_sha256"])
+    unsigned = {k: v for k, v in header.items() if k != "plan_sha256"}
+    require(header["plan_sha256"] == summary["plan_sha256"] == digest(dict(plan, runs=[unsigned])))
+    require(header["input_sha256"] == summary["input_sha256"])
     sources = {row["source"]: row for row in plan["sources"]}
     require(len(sources) == len(plan["sources"]))
     exceptions = header["exceptions"]
@@ -39,7 +76,7 @@ def _capture_cases(plan, summary, side):
                              order=line["order_id"], lot=line["lot"], reasons=line["reasons"],
                              ordered=line["ordered"], reserved=line["reserved"], picked=line["picked"],
                              uncovered=line["uncovered"], bridge=line["bridge"], historical=line["historical"],
-                             line_total=line["line_total"], currency=None))
+                             line_total=line["line_total"], currency=None, **_shipment_evidence(line, sources, header)))
     require(len(rows) == len(exceptions) + summary["fenced_lines"])
     return sources, rows
 

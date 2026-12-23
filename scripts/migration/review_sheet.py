@@ -406,6 +406,29 @@ def _bin_count(row, refs):
             + (_set_details(inspection) if inspection else ""))
 
 
+def _reviewed_shipment(row, refs):
+    link, history = row["shipment_link"], row["shipment"]
+    refs.extend([("Order", row["order"]), ("Reported lot", link["reported_lot"]),
+                 ("Original listing", history["listing"]), ("Replacement listing", history["replacement_listing"])])
+    if link["resolution"] == "matched" and row["lot"] is not None:
+        refs.append(("Matched lot", row["lot"]))
+        result = f'The original listing matches lot {_text(row["lot"][:8])} in this capture.'
+    elif link["resolution"] == "history_only" and row["lot"] is None:
+        result = 'The original listing is absent from this capture. That alone cannot prove a sellout.'
+    else:
+        raise ValueError("Inconsistent historical shipment link")
+    refs.extend((label + " SHA-256", link[key + "_sha256"]) for label, key in
+                (("Prior archive", "archive"), ("Audit", "audit"), ("Review", "review"), ("Entry", "entry")))
+    amounts = _list([("Ordered", row["ordered"]), ("V1 picked", history["picked"]), ("V1 packed", history["packed"]),
+                     ("Active reservations", row["reserved"]), ("Active picks", row["picked"]),
+                     ("Uncovered", row["uncovered"]), ("Line total", row["line_total"])])
+    return (f'<h3>{_text(_label(row["side"]))} capture · Order {_text(row["order"][:8])} · Historical shipment</h3>'
+            f'<p>The reload reused reported lot {_text(link["reported_lot"][:8])} for another item. {result}</p>'
+            f'{amounts}<p>This line has no supporting bin allocations. Check the original packing records. '
+            'Do not deduct these units again.</p>'
+            f'<p>{_text(_labels(row["reasons"]))}</p><p class="muted">Currency unverified.</p>')
+
+
 def _case(row, number):
     kind, side = row["kind"], row["side"]
     refs = [("Case ID", row["case_id"]), ("Evidence index", row["index"])]
@@ -431,6 +454,8 @@ def _case(row, number):
         body = (f'<h3>{_text(_label(row["reason"]))}</h3>'
                 f'<p>{_text(_label(side))} capture · {_text(_label(row["stream"]))} · '
                 f'{source_kind} {_text(row["source"][:8])}</p>')
+    elif kind == "line" and "shipment_link" in row:
+        body = _reviewed_shipment(row, refs)
     else:
         refs.extend([("Order", row["order"]), ("Lot", row["lot"])])
         order = f'Order {_text(row["order"][:8])}' if row["order"] else "Unknown order"

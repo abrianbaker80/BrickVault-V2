@@ -69,6 +69,19 @@ The reader checks original source controls first. Each reviewed line keeps the r
 
 In the fictional ledger exercise, line 62 retains reported key 12 and references lot 11. Line 63 retains reported key 13 and has no current listing. Both historical deductions need review. Lot 11 still has three pieces, one customer reservation, one build hold and one unclaimed piece. The two sets at keys 12 and 13 each retain one piece. Check the original and resolved keys after commit and reject a retry that omits the review.
 
+### Read a reviewed shipment
+
+Open the affected order line in the private review or qualification sheet. A **Historical shipment** entry requires a verified shipment register. The **Reported lot** identifies the local number in the original order. The reload assigned that number to a different item. Under **References**, compare the original and replacement listing references and the fingerprints of the archive, audit, review and entry.
+
+| Result | How to read it |
+| --- | --- |
+| Matched lot | The original listing and item details match a different lot in this capture. Follow that reference to check the match. The shipment makes no claim on this lot. |
+| Original listing absent | The capture has no matching listing. The sale remains in the history. Absence alone cannot prove that the lot sold out. |
+
+In the fictional example above, each line shows one picked and one packed in V1, with zero active picks and reservations. Keep the missing allocation warnings open for investigation. Do not deduct the shipment again. The line cannot establish physical handoff or current availability.
+
+A newly generated case binds the added evidence to its case ID. Retain earlier reports and their decisions with their original inputs. Do not transfer a decision to a changed case. A line without a verified link keeps its ordinary review fields.
+
 ## Review purchase history
 
 The [purchase report](../../scripts/migration/purchases.py) groups historical orders marked `out` after validating the original snapshot and its opening plan. V1 assigned that direction to pre-existing orders during a migration. Check the original evidence before accepting any purchase. The local order line can refer to a lot through a listing match. That reference alone cannot identify a receipt, its cost or the units that remain.

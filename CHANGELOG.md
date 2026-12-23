@@ -2,6 +2,8 @@
 
 ## M8 migration rehearsals
 
+- [Review a shipment after a lot number was reused](docs/verification/m8-offline-migration.md#read-a-reviewed-shipment). Private reports distinguish past picks and packing from current claims. The report shows whether the original listing matched another lot or was absent from the capture.
+
 - [Check packing between captures](docs/verification/m8-offline-migration.md#check-packing-between-captures). The comparison now withholds a whole order line when the timing or bin evidence conflicts. Private reports show how supported deductions split across bins even when the totals balance.
 
 - [Inspect sets during a bin count](docs/verification/m8-operator-rehearsal.md#inspect-sets-during-a-bin-count). Compare condition, completeness, box and instructions for each lot. A matching quantity can still require review when the contents differ or remain unknown.
