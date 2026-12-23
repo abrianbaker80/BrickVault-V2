@@ -172,6 +172,8 @@ The coordinator prepares the evidence. The operator confirms physical facts. The
 
 ## Measure the switch and recovery
 
+Check the [two handover histories](m8-offline-migration.md#retain-recovery-measurements) separately. In the shipment exercise, the store received one buyer notice. The second order shows shipped after a lost reply, but its send remains unresolved. Verify that both writers remain blocked and that the second notice was denied. An empty HTTP queue alone cannot establish who changed the order. Keep the cutover on hold if either history is missing or an action remains uncertain.
+
 [D24](../architecture/DECISIONS.md) sets two rehearsal limits. Record one uninterrupted elapsed time for each attempt with a monotonic clock. Retain the release, environment, workload, start and end events, checkpoints, original receipt and its independently recorded fingerprint. Keep failed attempts and retries. Do not reset the clock when restarting a service.
 
 | Test | Start | Finish | Maximum elapsed time |

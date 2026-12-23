@@ -737,7 +737,19 @@ $release = git rev-parse HEAD
 python -B -c "import sys; sys.path.insert(0,'scripts/migration'); from recovery_rehearsal import rehearse_recovery; from snapshot import encode; print(encode(rehearse_recovery(release=sys.argv[1])))" $release
 ```
 
-The final line contains the [fictional recovery record](../../scripts/migration/recovery_rehearsal.py). Compare restart, reservation, filing, database restore and full return times separately. Times use microseconds. For each branch check the same baseline and archive, unchanged frozen ledger and request history, the distinct reconstructed target and zero pending writes. The separate handover checks the one winning issuer, four permitted simulator writes and six frozen permissions. The lost reply remains unattributed. The hosted catch-up and handover steps check the same evidence individually. These measurements cannot prove recovery of an actual V1 installation, satisfaction of the owner's downtime objective or exclusion of a real publisher.
+The final line contains the [fictional recovery record](../../scripts/migration/recovery_rehearsal.py). Compare restart, reservation, filing, database restore and full return times separately. Times use microseconds. For each branch check the same baseline and archive, unchanged frozen ledger and request history, the distinct reconstructed target and zero pending writes. The hosted catch-up and handover steps check the same evidence individually.
+
+Keep the two simulator stores separate when reviewing `handover`. Each has six frozen permissions.
+
+| Evidence | Inventory exercise | Order and inventory exercise (`order_handover`) |
+| --- | --- | --- |
+| Writes received | Four, with a single winning issuer in the separate race | Five, in order — tracking, shipped status, Drive Thru, quantity and a second order’s shipped status |
+| Lost reply | An operator closed the inventory review without attributing the change to that attempt | A later read shows shipped. The last permission remains frozen with an unknown result and no review proof |
+| Pending HTTP requests | Zero | Zero, with one unresolved send and the second notice blocked |
+
+Compare the journal’s versioned order requests with the expected order snapshots. The store records only method, path and body, so compare those fingerprints separately. Check that the denied notice references the later version of the second order. Older inventory-only receipts lack this evidence. Keep them with their original release and require a complete record for this check.
+
+These measurements cannot prove recovery of an actual V1 installation, satisfaction of the owner's downtime objective or exclusion of a real publisher.
 
 ## Register and fingerprints
 

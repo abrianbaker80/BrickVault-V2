@@ -45,9 +45,55 @@ def _returns(receipt):
     require(first["before"]["market_sha256"] != second["before"]["market_sha256"])
 
 
+def _order_handover(receipt, quantity_request):
+    """Check both views of the mixed order and inventory exercise, including the denied follow-up."""
+    _fields(receipt, "history frozen_issuers unresolved_sends writes received_writes pending_writes "
+                     "notices late_status blocked_notice")
+    require(integer(receipt["received_writes"]) == 5 and integer(receipt["pending_writes"], 0) == 0)
+    require(integer(receipt["unresolved_sends"]) == integer(receipt["notices"]) == 1)
+    history = receipt["history"]
+    require(type(history) is list and len(history) == integer(receipt["frozen_issuers"]) == 6)
+
+    # Independent versions of the fictional order headers and batches. The fixture test derives
+    # these from order_documents so changes to the expected snapshots require explicit review.
+    paid = "c3929f1bfac6eb522082e4e5b7964f2ee1ba9ae3e673a69545d2f97e6df0afe4"
+    tracked = "b13b9fa0a688ac10a0438b715f5a20f6121a0d1a2140e0e4e33df88ace62299f"
+    shipped = "737fd4881617eba42f96ed3702371cc019cdb20a20e3a2affd338d3ba72acb7a"
+    other_tracked = "ee3d250836aa7281e3d3a805d031b258d8bc451fd4a56d8b34b36a489c1d34fe"
+    other_shipped = "3443c85cd827d53cf6cae4856f15a3f478d44e303c54780b7d231663f05bf829"
+    first, second = "/api/store/v1/orders/71851", "/api/store/v1/orders/71852"
+    quantity = ("PUT", "/api/store/v1/inventories/41563", {"quantity": "+1"})
+    require(digest(quantity) == quantity_request)
+    status = {"field": "status", "value": "SHIPPED"}
+    actions = (
+        quantity,  # unused first grant
+        ("PUT", first, {"shipping": {"tracking_no": "TRAIN-01"}}, f'"{paid}"'),
+        ("PUT", first + "/status", status, f'"{tracked}"'),
+        ("POST", first + "/drive_thru", None, f'"{shipped}"'),
+        quantity,
+        ("PUT", second + "/status", status, f'"{other_tracked}"'),
+    )
+    require(receipt["writes"] == [digest(action[:3]) for action in actions[1:]])
+    require(receipt["late_status"] == "SHIPPED")
+    require(receipt["blocked_notice"] == digest(("POST", second + "/drive_thru", None, f'"{other_shipped}"')))
+    for n, (row, action) in enumerate(zip(history, actions, strict=True), 1):
+        _fields(row, "generation issuer request order_write frozen state outcome proof")
+        require(integer(row["generation"]) == n and row["frozen"] is True)
+        require(row["issuer"] == ("v2" if n == 6 else "legacy"))
+        require(row["order_write"] is (len(action) == 4) and row["request"] == digest(action))
+        if n == 1:
+            require(row["state"] == "ready" and row["outcome"] is None and row["proof"] is None)
+        elif n == 6:
+            require(row["state"] == row["outcome"] == "unknown" and row["proof"] is None)
+        else:
+            require(row["state"] == "verified" and row["outcome"] == "acknowledged")
+            fingerprint(row["proof"])
+    require(len({row["proof"] for row in history[1:5]}) == 4)
+
+
 def _handover(receipt):
     _fields(receipt, "elapsed_us race stock_before_sha256 stock_after_sha256 publisher writes received_writes "
-                     "pending_writes frozen_issuers history")
+                     "pending_writes frozen_issuers history order_handover")
     integer(receipt["elapsed_us"])
     require(encode(receipt["race"]) == encode(dict(grants=1, admissions=1, state="sending", frozen=True)))
     fingerprint(receipt["stock_before_sha256"])
@@ -72,6 +118,7 @@ def _handover(receipt):
     requests = [row["request"] for row in history]
     require(requests[:2] == requests[2:4] and requests[5] == requests[0] and len(set(requests)) == 3)
     require(receipt["writes"] == requests[2:] and integer(receipt["received_writes"]) == 4)
+    _order_handover(receipt["order_handover"], requests[0])
 
 
 def rehearse_recovery(*, release):

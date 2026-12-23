@@ -2,6 +2,8 @@
 
 ## M8 migration rehearsals
 
+- [Retain shipment evidence during handover](docs/verification/m8-offline-migration.md#retain-recovery-measurements). Recovery checks now require both simulator histories and distinguish an unresolved shipment from an empty request queue.
+
 - [Review a shipment after a lot number was reused](docs/verification/m8-offline-migration.md#read-a-reviewed-shipment). Private reports distinguish past picks and packing from current claims. The report shows whether the original listing matched another lot or was absent from the capture.
 
 - [Check packing between captures](docs/verification/m8-offline-migration.md#check-packing-between-captures). The comparison now withholds a whole order line when the timing or bin evidence conflicts. Private reports show how supported deductions split across bins even when the totals balance.

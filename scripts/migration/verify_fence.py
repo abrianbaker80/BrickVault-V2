@@ -204,6 +204,7 @@ def order_handover(stack, sql):
                         outcome="acknowledged", decision="read_back", comparison=digest([checkpoint, observed]))
         assert journal.record_review(turn, "acknowledged", evidence)
         assert not journal.record_review(turn, "acknowledged", evidence)
+        assert journal.history()[-1]["proof"] == digest(evidence)
 
     expired, observer = issue(0, "legacy", LEGACY)
     assert journal.freeze(expired)
@@ -266,8 +267,10 @@ def order_handover(stack, sql):
     request(observer, identity, ("GET", other, None), 404)
     blocked(change)
     store.release_shipping_confirmation(second)
-    assert read(other)["data"]["status"] == "SHIPPED"
-    late_notice = ("POST", other + "/drive_thru", None, token(other))
+    late = read(other)
+    assert late["meta"]["simulator_order_id"] == late["data"]["order_id"] == second
+    assert late["data"]["status"] == "SHIPPED" and late["data"]["sent_drive_thru"] is False
+    late_notice = ("POST", other + "/drive_thru", None, '"' + late["meta"]["simulator_order_token"] + '"')
     reopened = Journal(sql)
     # Negative control only. Even a structurally valid inventory settlement
     # cannot clear an order send merely because the later read looks correct.
@@ -275,7 +278,8 @@ def order_handover(stack, sql):
                            outcome="unknown", decision="operator_closed_unattributed",
                            attempt=str(uuid4()), intent=str(uuid4()), comparison=compare(observer, identity, lots, 5))
     assert not reopened.record_review(change, "unknown", inventory_proof)
-    assert reopened.grant(identity, change.generation, "v2", late_notice) is None
+    denied = reopened.grant(identity, change.generation, "v2", late_notice) is None
+    assert denied
     blocked(change)
     for stale, action in ((notify_port, notice), (lot_port, LEGACY), (update, lost), (update, late_notice)):
         request(stale, identity, action, 403)
@@ -285,9 +289,19 @@ def order_handover(stack, sql):
     assert history[-1]["proof"] is None and history[-1]["outcome"] == "unknown"
     actions = (tracking, status, notice, LEGACY, lost)
     assert [row["request"] for row in history[1:]] == [digest(action) for action in actions]
-    assert writes(store) == [action[:3] for action in actions]
-    assert read(CHECKPOINT)["data"] == dict(storeId=identity, receivedWrites=5, pendingWrites=0)
+    sent = writes(store)
+    assert sent == [action[:3] for action in actions]
+    checkpoint = read(CHECKPOINT)["data"]
+    assert checkpoint == dict(storeId=identity, receivedWrites=5, pendingWrites=0)
     print("Order and inventory grants serialized. One Drive Thru sent. Lost status remained frozen.", flush=True)
+    # Journal requests include the order version. The store log records the actual method, path and body.
+    fields = ("generation", "issuer", "request", "order_write", "frozen", "state", "outcome", "proof")
+    return dict(history=[{key: row[key] for key in fields} for row in history],
+                frozen_issuers=sum(row["frozen"] for row in history),
+                unresolved_sends=sum(row["state"] not in ("ready", "verified") for row in history),
+                writes=[digest(action) for action in sent], received_writes=checkpoint["receivedWrites"],
+                pending_writes=checkpoint["pendingWrites"], notices=sum(path.endswith("/drive_thru") for _, path, _ in sent),
+                late_status=late["data"]["status"], blocked_notice=digest(late_notice) if denied else None)
 
 
 def exercise(stack, sql, instance):
@@ -440,12 +454,12 @@ def verify():
     with disposable(PG_BIN) as sql:
         race = competing_requests(sql)
     with disposable(PG_BIN) as sql, ExitStack() as stack:
-        order_handover(stack, sql)
+        orders = order_handover(stack, sql)
     with TemporaryDirectory(prefix="bv-issuer-") as directory, disposable(PG_BIN) as sql:
         with isolated_instance(Path(directory), "handover", local_port(probe_listener)) as instance:
             with ExitStack() as stack:
                 receipt = exercise(stack, sql, instance)
-    return dict(receipt, race=race, elapsed_us=round((monotonic() - started) * 1_000_000))
+    return dict(receipt, race=race, order_handover=orders, elapsed_us=round((monotonic() - started) * 1_000_000))
 
 
 if __name__ == "__main__":
