@@ -537,7 +537,7 @@ The isolated installation is provisioned before the timer starts. The run exclud
 
 ### Restore a larger opening
 
-The [61-order exercise](../../scripts/migration/verify_opening_reservation_volume.py) continues with a [timed recovery](../../scripts/migration/volume_restore.py). Run `python -B scripts/migration/verify_opening_reservation_volume.py` without flags at the migration rehearsal checkpoint with the installed foundation and assertions enabled. Keep the two clusters local and disconnected from real stores. All records, accounts and recovery keys belong to the disposable lab.
+The [61-order exercise](../../scripts/migration/verify_opening_reservation_volume.py) continues with a [timed recovery](../../scripts/migration/volume_restore.py). Use the installed foundation with assertions enabled. Running without flags checks the lab without saving a record. Keep the two clusters local and disconnected from real stores. All records, accounts and recovery keys belong to the disposable lab.
 
 1. After checking the new reservation and replaying the receipt on the source, stop the instance. Measure shutdown, the frozen ledger checks and encrypted capture separately from recovery.
 2. Initialize an independent PostgreSQL cluster and restore the verified archive. Activate the restored database in that lab only. Require a distinct cluster and instance, the same workspace and matching business records. Keep publication in `restore-review` with no endpoint. The original remains stopped.
@@ -546,7 +546,17 @@ The [61-order exercise](../../scripts/migration/verify_opening_reservation_volum
 
 The admitted opening and the new reservation require preservation even if every comparison matches. This measures an isolated V2 recovery on fictional stock. Verify the V1 application recovery and exclusion of actual writers independently. Use the [D24 measurement rules](m8-operator-rehearsal.md#measure-the-switch-and-recovery) for the full operational rehearsal.
 
-For a new milestone run, the following Python example retains the full recovery receipt. It replaces the ordinary no-argument invocation for that checkpoint. Run from the repository root after verifying the installed release matches a clean checkout. Set `receipt_path` to a new file in the restricted evidence directory. Keep the printed fingerprint independently.
+At a milestone, retain the switch and recovery from **one** attempt. Verify a clean checkout, build the candidate, and record the installed `BrickVault.Api.dll` SHA-256 independently. Supply the original release and Git tree. Never give the lab a production path or connection.
+
+```powershell
+$release = git rev-parse HEAD
+$tree = git rev-parse 'HEAD^{tree}'
+python -B scripts/migration/verify_opening_reservation_volume.py --record $release $tree
+```
+
+Check the exit code before keeping the final JSON line without its line ending. Save it privately with a separate fingerprint. The record covers the installed DLL before and after the switch, the restored replay and both D24 results. Use the [milestone review](m8-operator-rehearsal.md#review-a-milestone-rehearsal) to reopen it. A changed build, failed replay or missing result leaves that attempt incomplete. Preserve its log and start a new attempt.
+
+The older recovery-only procedure below remains available for a standalone exercise. Do not run it a second time for the same checkpoint. It cannot recover the switch measurement from a different attempt. Set `receipt_path` to a new file in the restricted evidence directory. Keep the printed fingerprint independently.
 
 ```python
 from hashlib import sha256

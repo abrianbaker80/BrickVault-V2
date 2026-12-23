@@ -1,8 +1,9 @@
 """Hold-only evidence from the two fictional returns and separate loopback issuer exercise."""
 
+from hashlib import sha256
 import re
 
-from snapshot import digest, encode, fingerprint
+from snapshot import decode, digest, encode, fingerprint
 from values import integer, require
 
 
@@ -119,6 +120,19 @@ def _handover(receipt):
     require(requests[:2] == requests[2:4] and requests[5] == requests[0] and len(set(requests)) == 3)
     require(receipt["writes"] == requests[2:] and integer(receipt["received_writes"]) == 4)
     _order_handover(receipt["order_handover"], requests[0])
+
+
+def check_recovery(data, *, expected_sha256, release):
+    """Recheck a retained fictional exercise without running the labs."""
+    require(type(data) is bytes and sha256(data).hexdigest() == expected_sha256)
+    require(type(release) is str and re.fullmatch("[a-f0-9]{40}", release) and int(release, 16))
+    record = decode(data)
+    _fields(record, "release scope outcome publish_allowed promotion_allowed returns handover")
+    require(record["release"] == release and record["scope"] == "fictional" and record["outcome"] == "hold")
+    require(record["publish_allowed"] is False and record["promotion_allowed"] is False)
+    _returns(record["returns"])
+    _handover(record["handover"])
+    return record
 
 
 def rehearse_recovery(*, release):

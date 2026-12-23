@@ -1,14 +1,16 @@
 """Test the two timing boundaries without starting a server or reading user evidence."""
 
-from contextlib import nullcontext
+from contextlib import nullcontext, redirect_stdout
+from copy import deepcopy
 from hashlib import sha256
+from io import StringIO
 from pathlib import Path
 import runpy
 import sys
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
-from rehearsal_timing import assess_recovery, switch_measurement
+from rehearsal_timing import assess_recovery, check_timed_rehearsal, switch_measurement, timed_rehearsal
 from snapshot import digest, encode
 
 with patch.object(sys, "path", sys.path.copy()):
@@ -19,6 +21,7 @@ SWITCH = 900_000_000_000
 RECOVERY = 14_400_000_000_000
 STOCK, QUEUE = digest("stock"), digest("queue")
 SWEEPS = [digest(i) for i in range(3)]
+CANDIDATE = dict(release="de" * 20, tree="ab" * 20, build_sha256=sha256(b"fictional API").hexdigest())
 
 
 def switch(**change):
@@ -37,6 +40,16 @@ def receipt():
 def recovered(row):
     data = (encode(row) + "\n").encode()
     return assess_recovery(data, expected_sha256=sha256(data).hexdigest())
+
+
+def restore():
+    row = receipt()
+    del row["release"], row["tree"]
+    return row
+
+
+def reopen(data, **changes):
+    return check_timed_rehearsal(data, expected_sha256=sha256(data).hexdigest(), **{**CANDIDATE, **changes})
 
 
 class TimingTests(TestCase):
@@ -108,6 +121,104 @@ class TimingTests(TestCase):
                            ("branch", "catch_up")):
             with self.subTest(field=key), self.assertRaises(ValueError):
                 recovered(dict(base, **{key: value}))
+
+
+class PairedTimingTests(TestCase):
+    def test_limits_remain_separate_and_operational_result_unmeasured(self):
+        original = dict(restore(), restore_us=RECOVERY // 1000 - 4)
+        late = switch(finished=11 + SWITCH)
+        row = timed_rehearsal(late, original, **CANDIDATE)
+        self.assertEqual(reopen(encode(row).encode()), row)
+        self.assertEqual(row["restore"], original)
+        self.assertEqual(row["switch"], late)
+        self.assertEqual(row["switch"]["status"], "over_target")
+        self.assertEqual(row["recovery"]["status"], "insufficient_precision")
+        self.assertEqual(row["operational_result"], "unmeasured")
+        self.assertEqual(row["outcome"], "hold")
+        self.assertFalse(row["publish_allowed"] or row["cutover_allowed"] or row["promotion_allowed"])
+
+    def test_pinned_bytes_candidate_and_attempt_must_match(self):
+        row = timed_rehearsal(switch(), restore(), **CANDIDATE)
+        data = encode(row).encode()
+        other = timed_rehearsal(switch(queue_sha256=digest("other")), dict(restore(), capture_us=5), **CANDIDATE)
+        with self.assertRaises(ValueError):
+            check_timed_rehearsal(encode(other).encode(), expected_sha256=sha256(data).hexdigest(), **CANDIDATE)
+        for key in CANDIDATE:
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                reopen(data, **{key: "1" * len(CANDIDATE[key])})
+        for invalid in (data[:-1], b'{"restore":null,' + data[1:], data + b"\n", b"{}",
+                        encode(dict(row, switch=other["switch"])).encode(),
+                        encode(dict(row, restore=other["restore"], recovery=other["recovery"])).encode()):
+            with self.assertRaises(ValueError):
+                reopen(invalid)
+
+    def test_rederive_phase_totals_controls_and_both_statuses_even_with_fresh_pin(self):
+        original = timed_rehearsal(switch(), restore(), **CANDIDATE)
+        for at, key, value in [("", "unexpected", True), ("", "cutover_allowed", 0), ("", "outcome", "pass"),
+                               ("switch", "elapsed_ns", 42), ("switch", "status", "over_target"),
+                               ("switch", "controls", {}), ("switch", "sweep_hashes", SWEEPS[:1] * 3),
+                               ("restore", "writes", False), ("restore", "release", CANDIDATE["release"]),
+                               ("restore", "restored_sha256", QUEUE), ("restore", "restore_us", True),
+                               ("recovery", "status", "over_target"), ("recovery", "upper_bound_ns", 10)]:
+            row = deepcopy(original)
+            (row[at] if at else row)[key] = value
+            with self.subTest(at=at, key=key), self.assertRaises(ValueError):
+                reopen(encode(row).encode())
+        for invalid in (None, {}, dict(switch()["phases_ns"], opening=True)):
+            row = deepcopy(original)
+            row["switch"]["phases_ns"] = invalid
+            with self.assertRaises(ValueError):
+                reopen(encode(row).encode())
+
+    def test_record_cli_uses_one_switch_and_replays_that_attempt_on_restored_build(self):
+        lab, rescue = Mock(), Mock()
+        replay = Mock()
+        run = Mock(return_value=(switch(), replay))
+
+        def recover(source, callback):
+            self.assertIs(source, lab)
+            callback(rescue)
+            print("restored")
+            return restore()
+
+        output = StringIO()
+        with patch.multiple(volume, isolated_instance=Mock(return_value=nullcontext(lab)), local_port=Mock(),
+                            TemporaryDirectory=Mock(return_value=nullcontext("unused")),
+                            _switch=run, restore_volume=recover), \
+                patch.object(Path, "read_bytes", return_value=b"fictional API"), redirect_stdout(output):
+            lab.path, rescue.path = Path("source"), Path("restored")
+            volume.main(["--record", CANDIDATE["release"], CANDIDATE["tree"]])
+        run.assert_called_once_with(lab)
+        replay.assert_called_once_with(rescue)
+        progress, data = output.getvalue().splitlines()
+        self.assertEqual(progress, "restored")
+        self.assertEqual(reopen(data.encode()), timed_rehearsal(switch(), restore(), **CANDIDATE))
+
+    def test_reject_bad_arguments_before_creating_lab(self):
+        with patch.object(volume, "TemporaryDirectory", side_effect=AssertionError):
+            for args in (["--record"], ["--record", "main", CANDIDATE["tree"]],
+                         ["--record", CANDIDATE["release"], "0" * 40]):
+                with self.assertRaises((SystemExit, ValueError)):
+                    volume.main(args)
+
+    def test_never_report_an_attempt_with_failed_replay_or_changed_build(self):
+        def recover(lab, callback):
+            callback(Mock())
+            return restore()
+
+        api = CANDIDATE["build_sha256"]
+        for i in range(1, 5):
+            builds = [api] * 5
+            builds[i] = digest("changed")
+            with self.subTest(step=i), patch.object(volume, "_switch", return_value=(switch(), Mock())), \
+                    patch.object(volume, "_build", side_effect=builds), patch.object(volume, "restore_volume", recover), \
+                    self.assertRaises(ValueError):
+                volume._record(Mock(), CANDIDATE["release"], CANDIDATE["tree"])
+        for recovery in (recover, lambda *_: restore()):
+            with patch.object(volume, "_switch", return_value=(switch(), Mock(side_effect=ValueError))), \
+                    patch.object(volume, "_build", return_value=api), patch.object(volume, "restore_volume", recovery), \
+                    self.assertRaises(ValueError):
+                volume._record(Mock(), CANDIDATE["release"], CANDIDATE["tree"])
 
 
 class VolumeTimingTests(TestCase):

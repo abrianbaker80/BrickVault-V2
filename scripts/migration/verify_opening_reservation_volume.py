@@ -2,13 +2,14 @@
 
 from datetime import datetime, timezone
 from decimal import Decimal
+from hashlib import sha256
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 from time import monotonic_ns
 from uuid import uuid4
 
-from rehearsal_timing import switch_measurement
+from rehearsal_timing import check_candidate, switch_measurement, timed_rehearsal
 from snapshot import digest, encode
 from verify_opening_valuation_volume import (Browser, SimulatedOrders, day, download, isolated_instance, local_port,
                                              populate, probe_listener, report, require, running_simulator, sales,
@@ -198,13 +199,42 @@ def verify(lab):
     return result
 
 
-def _run(*, switch_only):
+def _build(lab):
+    payload = (lab.path / "release" / "BrickVault.Api.dll").read_bytes()
+    require(payload)
+    return sha256(payload).hexdigest()
+
+
+def _record(lab, release, tree):
+    build = _build(lab)
+    switch, reconcile = _switch(lab)
+    require(_build(lab) == build)
+    replayed = False
+
+    def checked_replay(rescue):
+        nonlocal replayed
+        require(not replayed and _build(rescue) == build)
+        reconcile(rescue)
+        require(_build(rescue) == build)
+        replayed = True
+
+    restore = restore_volume(lab, checked_replay)
+    require(replayed and _build(lab) == build)
+    return timed_rehearsal(switch, restore, release=release, tree=tree, build_sha256=build)
+
+
+def _run(*, switch_only, candidate=None):
     if not __debug__:
         raise RuntimeError("Run the fictional volume rehearsal with assertions enabled.")
+    if candidate is not None:
+        require(not switch_only)
+        check_candidate(*candidate)
     with TemporaryDirectory(prefix="bv-m8-reservation-volume-") as root:
         with isolated_instance(Path(root), "volume", local_port(probe_listener)) as instance:
             if switch_only:
                 return _switch(instance)[0]
+            if candidate is not None:
+                return _record(instance, *candidate)
             return verify(instance)
 
 
@@ -213,10 +243,16 @@ def rehearse_switch():
     return _run(switch_only=True)
 
 
-if __name__ == "__main__":
-    if sys.argv[1:] == ["--switch-only"]:
+def main(args):
+    if args == ["--switch-only"]:
         print(encode(rehearse_switch()))
-    elif len(sys.argv) == 1:
+    elif len(args) == 3 and args[0] == "--record":
+        print(encode(_run(switch_only=False, candidate=args[1:])))
+    elif not args:
         _run(switch_only=False)
     else:
-        raise SystemExit("Usage: verify_opening_reservation_volume.py [--switch-only]")
+        raise SystemExit("Usage: verify_opening_reservation_volume.py [--switch-only | --record RELEASE TREE]")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

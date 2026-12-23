@@ -2,6 +2,8 @@
 
 ## M8 migration rehearsals
 
+- [Review the switch and recovery together](docs/verification/m8-operator-rehearsal.md#review-a-milestone-rehearsal). Keep both measurements from one isolated run. Recheck the installed build, paired opening, simulator histories and expired decisions offline before reviewing the remaining holds.
+
 - [Find bins by name during a count](docs/verification/m8-operator-rehearsal.md#reconcile-a-verified-pair). Private count sheets show the full location path beside each bin code. They warn about similar paths and refuse to print when the location records differ from the verified capture.
 
 - [Retain shipment evidence during handover](docs/verification/m8-offline-migration.md#retain-recovery-measurements). Recovery checks now require both simulator histories and distinguish an unresolved shipment from an empty request queue.

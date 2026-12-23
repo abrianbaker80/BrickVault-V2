@@ -1,9 +1,10 @@
 """D24 timing of the isolated volume fixture. No live data or writer authority."""
 
 from hashlib import sha256
+from itertools import accumulate
 import re
 
-from snapshot import decode, encode, fingerprint
+from snapshot import decode, digest, encode, fingerprint
 from values import integer, require
 
 SWITCH_NS = 15 * 60 * 1_000_000_000
@@ -17,6 +18,12 @@ def _hash(value):
     fingerprint(value)
     require(value != "0" * 64)
     return value
+
+
+def check_candidate(release, tree):
+    """The coordinator supplies the independently verified commit and Git tree."""
+    for value in (release, tree):
+        require(type(value) is str and re.fullmatch("[0-9a-f]{40}", value) and int(value, 16))
 
 
 def _measurement(name, limit, phases, *, uncertainty=0):
@@ -67,11 +74,49 @@ def assess_recovery(data, *, expected_sha256):
     # Compare typed JSON, since False == 0 and True == 1 in Python.
     require(encode(fixed) == encode({key: row[key] for key in fixed}))
     require(_hash(row["source_sha256"]) == row["restored_sha256"])
-    for key in ("release", "tree"):
-        value = row[key]
-        require(type(value) is str and re.fullmatch("[0-9a-f]{40}", value) and int(value, 16))
+    check_candidate(row["release"], row["tree"])
     phases = dict(capture=integer(row["capture_us"]) * 1000, restore=integer(row["restore_us"]) * 1000)
     # volume_restore floors each duration to microseconds. Either can have lost 999 ns.
     result = _measurement("recovery", RECOVERY_NS, phases, uncertainty=2 * 999)
     return dict(result, receipt_sha256=expected_sha256, release=row["release"], tree=row["tree"],
                 ledger_sha256=row["source_sha256"], controls=dict(_VOLUME))
+
+
+def _checked_switch(row):
+    # Only relative phases survive in the receipt. Replay them from a zero
+    # origin in clock order, independently of the JSON object's key order.
+    require(type(row) is dict and {"phases_ns", "stock_sha256", "queue_sha256", "sweep_hashes"} <= row.keys())
+    phases = row["phases_ns"]
+    order = ("opening", "outage", "collection", "reservation", "replay")
+    require(type(phases) is dict and phases.keys() == set(order))
+    admitted, offline, collected, reserved, finished = accumulate(integer(phases[k]) for k in order)
+    measured = switch_measurement(started=0, admitted=admitted, offline=offline, collected=collected,
+                                  reserved=reserved, finished=finished, stock_sha256=row["stock_sha256"],
+                                  queue_sha256=row["queue_sha256"], sweep_hashes=row["sweep_hashes"])
+    require(encode(measured) == encode(row))
+    return measured
+
+
+def timed_rehearsal(switch, restore, *, release, tree, build_sha256):
+    """Retain both measurements and the original restore from one fictional attempt."""
+    check_candidate(release, tree)
+    switch = _checked_switch(switch)
+    require(type(restore) is dict and not {"release", "tree"}.intersection(restore))
+    original = encode(dict(restore, release=release, tree=tree)).encode()
+    recovery = assess_recovery(original, expected_sha256=sha256(original).hexdigest())
+    attempt = dict(format="m8-timed-rehearsal-v1", release=release, tree=tree, build_sha256=_hash(build_sha256),
+                   switch=switch, restore=restore.copy())
+    return dict(attempt, attempt_sha256=digest(attempt), recovery=recovery, scope="fictional",
+                operational_result="unmeasured", outcome="hold", publish_allowed=False,
+                promotion_allowed=False, cutover_allowed=False)
+
+
+def check_timed_rehearsal(data, *, expected_sha256, release, tree, build_sha256):
+    """Verify the pinned final JSON line (without its terminator) and both D24 outcomes."""
+    require(type(data) is bytes and sha256(data).hexdigest() == _hash(expected_sha256))
+    record = decode(data)
+    require(type(record) is dict and {"switch", "restore"} <= record.keys())
+    checked = timed_rehearsal(record["switch"], record["restore"], release=release, tree=tree,
+                              build_sha256=build_sha256)
+    require(encode(checked).encode() == data)
+    return checked

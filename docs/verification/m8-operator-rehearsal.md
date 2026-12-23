@@ -190,6 +190,30 @@ During a failure, record the original interruption, the failure and the return t
 
 Compare original durations before rounding. Record missing or incomplete evidence separately from a measured overrun. Never add timings from different attempts or substitute one branch for another. Use the [installed simulation](m8-offline-migration.md#time-the-installed-switch) to test the software at volume. It excludes the live freeze, external provider and operator actions. Even a timely simulation leaves production readiness open.
 
+### Review a milestone rehearsal
+
+Use the [volume record](m8-offline-migration.md#restore-a-larger-opening) and the [two simulator histories](m8-offline-migration.md#retain-recovery-measurements) with the private packet from **Reconcile a verified pair**. Retain each original byte sequence and store its SHA-256 separately. Keep the full packet fingerprint as well as its stable evidence pin. Use the two final JSON lines without their line endings. The simulator exercises run separately from the volume test. Never combine their elapsed times.
+
+After verifying the installed build, use the same release and tree for both fictional runs. Check the release against the checkout and the DLL fingerprint against the installed payload independently. The caller supplies these values and the evidence fingerprints from the verified records. The program cannot authenticate the operator or identify the build from a Git reference alone.
+
+```python
+from qualification_review import review_rehearsals
+
+review = review_rehearsals(
+    packet_bytes, volume_bytes, simulator_bytes,
+    packet_sha256=packet_pin, evidence_sha256=evidence_pin,
+    timed_sha256=volume_pin, recovery_sha256=simulator_pin,
+    release=release, tree=tree, build_sha256=installed_dll_pin, as_of=review_time,
+)
+```
+
+The [offline review](../../scripts/migration/qualification_review.py) opens no services. Use an offset timestamp at or after the packet date. Check the following before referring a result to the owner.
+
+1. Compare the original opening release and capture times with the candidate. When `same_release` is false, keep the imported balances, counts and decisions with the historical release. Review any change to the translation before relying on it for another release.
+2. Read the two operation counts separately. Review outstanding physical coverage, fences and expired case IDs. A later review can identify a missed deadline without changing the original decision.
+3. Compare each simulated duration with its own limit. Inspect both return paths, the unresolved send and the blocked follow-up. Preserve incomplete attempts separately. A missing record leaves the review incomplete.
+4. Keep the remaining evidence list open for independent checks. The result always holds publication. It cannot establish live exclusion, operational downtime, physical custody or owner acceptance.
+
 ## Record a decision
 
 Use a new private record for each pair of captures. Retain superseded decisions. Link each discrepancy to its own disposition.
