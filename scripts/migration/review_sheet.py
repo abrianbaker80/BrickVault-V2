@@ -1,6 +1,7 @@
 """Printable offline view of a freshly verified discrepancy register."""
 
 from html import escape
+from itertools import groupby
 
 from count_sheet import describe_item
 from physical_evidence import set_inspection
@@ -106,6 +107,37 @@ def _list(items, style="facts"):
 
 def _references(title, pairs):
     return f"<details><summary>{_text(title)}</summary>{_list(pairs, 'refs')}</details>"
+
+
+def packing_summary(register):
+    """Display supported deductions separately from unresolved stock differences."""
+    evidence = register.get("packing_deductions")
+    if not evidence:
+        return ""
+    totals = evidence["controls"]
+    facts = _list([("Pieces", totals["units"]), ("Orders", totals["orders"]),
+                   ("Order lines", totals["lines"]), ("Lines split across bins", totals["split_lines"])])
+    lines = []
+    for line, group in groupby(evidence["rows"], key=lambda row: row["line"]):
+        draws = list(group)
+        first = draws[0]
+        units = sum(row["quantity"] for row in draws)
+        refs = [("Order", first["order"]), ("Line", line), ("Lot", first["lot"])]
+        bins = []
+        for _, siblings in groupby(draws, key=lambda row: row["placement"]):
+            batch = list(siblings)
+            name = batch[0]["bin_code"]
+            count = sum(row["quantity"] for row in batch)
+            bins.append(f'<bdi>{_text(name)}</bdi> × {count}')
+            refs.append((f"{name} position", batch[0]["placement"]))
+            refs.extend((f'{name} × {row["quantity"]}', row["allocation"]) for row in batch)
+        label = f'Order {first["order"][:8]} · Line {line[:8]} · {units} packed'
+        lines.append(f'<details><summary>{_text(label)} · {" · ".join(bins)}</summary>'
+                     f'{_list(refs, "refs")}</details>')
+    return f"""<section><h2>Packing deductions</h2>
+<p>These pieces already count toward the stock comparison. Do not deduct them again.
+Check bin differences separately. Packing alone cannot confirm carrier handoff.</p>
+<div class="panel pad">{facts}{"".join(lines)}</div></section>"""
 
 
 def _movement(row, refs):
@@ -456,6 +488,7 @@ def review_sheet(earlier, later, **options):
 <nav aria-label="Case groups">{"".join(nav)}</nav>
 {recount}
 {"".join(sections)}
+{packing_summary(register)}
 <section><h2>Comparison flags</h2><div class="panel pad">{flags}
 <p>These counts can overlap the cases above. Check the complete comparison for other changes.</p>
 {_references("Evidence fingerprints (SHA-256)", hashes)}</div></section>

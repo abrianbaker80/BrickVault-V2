@@ -4,7 +4,7 @@ from collections import Counter, defaultdict, deque
 from html import escape
 
 from qualification import check_packet
-from review_sheet import _case, _label, _references, _STYLE
+from review_sheet import _case, _label, _references, _STYLE, packing_summary
 from snapshot import encode
 from values import require
 
@@ -211,6 +211,7 @@ li{{margin-block:.3rem}}.steps{{columns:2}}.steps li{{break-inside:avoid}}
 <section id="records"><h2>Two separate imports</h2>
 <p>Each capture matched across two disposable databases and a retry. {archive_note}</p>
 <div class="panel pad">{ledger}</div></section>
+{packing_summary(result["register"])}
 <section id="counts"><h2>Physical counts</h2>
 <p>{controls['counted_positions']:,} of {controls['positions']:,} positions have a count.
 Keep unwitnessed stock separate. A zero requires someone to check the bin.</p>

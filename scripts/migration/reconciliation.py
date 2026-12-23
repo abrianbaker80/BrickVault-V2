@@ -1,6 +1,6 @@
 """Aggregate two offline openings for operator review. Never authorize cutover."""
 
-from collections import Counter
+from collections import Counter, defaultdict
 from hashlib import sha256
 
 import effects
@@ -136,6 +136,17 @@ def reconciliation_report(earlier, later, *, earlier_options=None, later_options
         require(sum(max(0, -row["difference"]) for row in rows) == totals["short"])
         controls[name] = len(rows)
     changes["movement_trace"] = dict(**controls, comparison_sha256=sha256(canonical).hexdigest())
+    credits = delta.get("packing_deductions", [])
+    units = sum(r["quantity"] for r in credits)
+    require(units == delta["lots"]["new_packed_units"] == delta["placements"]["new_packed_units"])
+    if credits:
+        require(len({r["allocation"] for r in credits}) == len(credits))
+        positions = defaultdict(set)
+        for row in credits:
+            positions[row["line"]].add(row["placement"])
+        changes["packing_deductions"] = dict(
+            units=units, allocations=len(credits), orders=len({r["order"] for r in credits}),
+            lines=len(positions), split_lines=sum(len(keys) > 1 for keys in positions.values()))
     if "archive_inventory" in delta:
         changes["archive_inventory"] = delta["archive_inventory"]
     changes["packing_history"] = delta["packing_history"]["controls"]

@@ -2,6 +2,8 @@
 
 ## M8 migration rehearsals
 
+- [Check packing between captures](docs/verification/m8-offline-migration.md#check-packing-between-captures). The comparison now withholds a whole order line when the timing or bin evidence conflicts. Private reports show how supported deductions split across bins even when the totals balance.
+
 - [Inspect sets during a bin count](docs/verification/m8-operator-rehearsal.md#inspect-sets-during-a-bin-count). Compare condition, completeness, box and instructions for each lot. A matching quantity can still require review when the contents differ or remain unknown.
 
 - [Check shipment writes during handover](docs/verification/m8-offline-migration.md#check-shipment-writes-during-handover). The simulator checks that a delayed tracking update or an uncertain shipment result blocks a competing inventory writer, and that the buyer receives only one Drive Thru notice.

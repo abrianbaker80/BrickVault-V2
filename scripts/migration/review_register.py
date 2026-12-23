@@ -44,6 +44,27 @@ def _capture_cases(plan, summary, side):
     return sources, rows
 
 
+def _packing_deductions(pair, changes, before, after):
+    """Join the verified comparison back to both plans, outside the case counts."""
+    credits = pair.get("packing_deductions", [])
+    if not credits:
+        require("packing_deductions" not in changes)
+        return {}
+    rows = []
+    for row in credits:
+        allocation = after[row["allocation"]]["fact"]
+        line = after[row["line"]]["fact"]
+        place = after[row["placement"]]["fact"]
+        previous = before.get(row["allocation"])
+        require(previous is None or previous["fact"]["consumed"] is None)
+        require(allocation["line"] == row["line"] and allocation["placement"] == row["placement"])
+        require(allocation["consumed"] and allocation["packed"] == row["quantity"] > 0)
+        require(line["order"] == row["order"] and line["lot"] == row["lot"] == place["lot"])
+        location = after[place["location"]]["fact"]
+        rows.append(dict(row, bin_code=location["code"], location=place["location"]))
+    return dict(packing_deductions=dict(controls=changes["packing_deductions"], rows=rows))
+
+
 def _position(sources, state, lot):
     if state is None:
         return None
@@ -265,4 +286,4 @@ def review_register(earlier, later, *, comparison, report, earlier_options=None,
                                                         "operation", "lot_evidence", "binding",
                                                         "ask", "figure", "packing", "presence")},
                 comparison_review=changes["review"], outstanding_evidence=expected["outstanding_evidence"],
-                cases=cases)
+                cases=cases, **_packing_deductions(pair, changes, before, after))

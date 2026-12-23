@@ -86,8 +86,14 @@ def verify_volume(lab, reject_write):
                                                          excess=0, short=0, unresolved_keys=0))
     require(not delta["review"] and not delta["publish_allowed"] and not delta["promotion_allowed"])
     require(delta["streams"]["orders"]["added"] == 100)
-    require(delta["streams"]["sync_queue"] == dict(retained=2000, changed=0, removed=0, added=0))
+    # Verify each shipped line by original key even when there are no residuals.
     first = opening_plan(earlier)
+    identify = identity(first["runs"][0]["installation"])
+    expected = [dict(lot=identify("inventory_items", i), order=identify("orders", i),
+                     allocation=identify("order_item_allocations", i), line=identify("order_items", i),
+                     placement=identify("inventory_locations", i), quantity=2) for i in range(1, 41)]
+    require(delta["packing_deductions"] == sorted(expected, key=lambda row: row["order"]))
+    require(delta["streams"]["sync_queue"] == dict(retained=2000, changed=0, removed=0, added=0))
     final = opening_plan(later)
     repeat = opening_plan(later)
     require(final == repeat)

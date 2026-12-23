@@ -39,6 +39,8 @@ $folder.FullName
 
 The [report command](../../scripts/migration/rehearse.py) accepts two original fictional snapshots in time order and a new output path outside Git. Exit 1 rejects the request. Exit 2 means a report was written and review is required. Preserve both inputs, the detailed comparison and the report together. For each [quantity difference](m8-offline-migration.md#trace-a-quantity-difference), record the comparison digest, level, source reference, signed quantity and linked packing evidence in the private decision record. Keep the decision pending until the physical review and owner disposition are recorded. A new run needs a new destination. The report contains private inventory and purchasing information when produced through the restricted library. Never publish it.
 
+Under **Packing deductions**, expand each order line to check the bin quantities and source references. An order can first appear in the later capture even if the buyer placed it earlier. Check the [packing evidence](m8-offline-migration.md#check-packing-between-captures) before assigning a stock difference to that order. A deduction can coexist with a wrong-bin case. Count it once. If there are no supported new deductions, the section is absent.
+
 | What to check | First capture | Shipped example | Wrong-bin example |
 | --- | --- | --- | --- |
 | Recorded units and total placements | 5 each | 4 each | 4 each |

@@ -109,7 +109,7 @@ def _color(line, lot, zero, local_zero, reasons):
     return "other"
 
 
-def _observations(plan, facts, disputes, keys, identify):
+def _observations(plan, facts, disputes, keys, identify, details):
     if not keys:
         return {}
     captured = datetime.fromisoformat(plan["runs"][0]["evidence"]["captured_at"])
@@ -164,6 +164,8 @@ def _observations(plan, facts, disputes, keys, identify):
         dispute = disputes.get(key)
         if dispute != "unresolved_consumption":
             reasons.add(dispute or "not_disputed")
+        if key in details:
+            reasons.add(details[key])
         # Context such as a valid PART color is not itself an exception.
         # Only an exact MINIFIG catalog match and this color form qualify.
         if (catalog is None or color != "order_zero_stock_absent") and not reasons:
@@ -192,11 +194,11 @@ def _totals(rows, side):
     return dict(allocations=len(counts), units=sum(counts))
 
 
-def packing_history(plans, facts, disputes, identify):
+def packing_history(plans, facts, disputes, identify, new_details):
     """One evidence row per allocation disputed in either verified opening."""
     keys = sorted(disputes[0].keys() | disputes[1].keys())
-    earlier, later = (_observations(plan, side, issues, keys, identify)
-                      for plan, side, issues in zip(plans, facts, disputes))
+    earlier, later = (_observations(plan, side, issues, keys, identify, details)
+                      for plan, side, issues, details in zip(plans, facts, disputes, ({}, new_details)))
     rows, blocked = [], set()
     for key in keys:
         old, new = earlier.get(key), later.get(key)
