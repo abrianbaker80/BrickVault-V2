@@ -28,17 +28,31 @@ internal sealed partial class Receiving(NpgsqlDataSource db)
 
     private static async Task<Receipt> SaveWithin(NpgsqlConnection connection, NpgsqlTransaction tx,
         ReceivingCommand request, byte[] digest, Guid correlationId, bool priceScaleSupported,
-        IntakeStations? intakeStations, Guid workspaceId, CancellationToken token)
+        IntakeStations? intakeStations, Guid workspaceId, CancellationToken token, bool extendedFromUnitCost = false)
     {
         // A transport capability alone cannot attest to the provenance of a saved pre-upgrade command.
         var amountScaleVerified = request switch
         {
             PurchaseCommand p => p.AmountScaleVersion == 1,
-            DeliveryCommand d => d.AmountScaleVersion == 1,
+            DeliveryCommand d => d.AmountScaleVersion is 1 or 2,
             InvoiceComponentCommand i => i.AmountScaleVersion == 1,
             _ => false
         };
         if (amountScaleVerified && !priceScaleSupported) throw ReceiptPrecision.Upgrade();
+
+        var extraDigits = 0;
+        if (request is DeliveryCommand { AmountScaleVersion: 2, ItemCostMinor: { } total } exact)
+        {
+            await using var read = Query(connection, tx,
+                "SELECT currency FROM brickvault.purchases WHERE id=$1", exact.PurchaseId);
+            var currency = await read.ExecuteScalarAsync(token) as string ??
+                throw Rejected("revision_conflict", "This purchase has changed. Reload its current revision.");
+            // A supplier can document one total that does not divide evenly.
+            // Add Part and figure intake instead attest a precise per-piece amount.
+            extraDigits = extendedFromUnitCost
+                ? ReceiptPrecision.ItemCostDigits(currency, exact.Quantity, total)
+                : ReceiptPrecision.DeliveryCostDigits(currency, total);
+        }
 
         if (request is OfferCommand pricing)
         {
@@ -98,12 +112,12 @@ internal sealed partial class Receiving(NpgsqlDataSource db)
                         Nullable(NpgsqlDbType.Integer, i.AmountMinor), i.Currency, i.Source, amountScaleVerified, Nullable(NpgsqlDbType.Date,i.EffectiveDate)),
                     DeliveryCommand d => Query(connection, tx, """
                         INSERT INTO brickvault.deliveries(id,command_id,purchase_id,reference,quantity,
-                            catalog_id,item_cost_minor,set_contents,item_cost_scale_verified,figure_grade,buyer_note,private_note)
-                        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,NULLIF($11,''),NULLIF($12,''))
+                            catalog_id,item_cost_minor,set_contents,item_cost_scale_verified,figure_grade,buyer_note,private_note,item_cost_extra_digits)
+                        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,NULLIF($11,''),NULLIF($12,''),$13)
                         """, id, d.CommandId, d.PurchaseId, d.Reference, d.Quantity,
-                        Nullable(NpgsqlDbType.Uuid, d.CatalogId), Nullable(NpgsqlDbType.Integer, d.ItemCostMinor),
+                        Nullable(NpgsqlDbType.Uuid, d.CatalogId), Nullable(NpgsqlDbType.Numeric, d.ItemCostMinor),
                         SetContents.Parameter(d.SetContents), amountScaleVerified, Nullable(NpgsqlDbType.Text, d.StockNotes?.Grade),
-                        Nullable(NpgsqlDbType.Text, d.StockNotes?.BuyerNote), Nullable(NpgsqlDbType.Text, d.StockNotes?.PrivateNote)),
+                        Nullable(NpgsqlDbType.Text, d.StockNotes?.BuyerNote), Nullable(NpgsqlDbType.Text, d.StockNotes?.PrivateNote), extraDigits),
                     PutawayCommand p => Query(connection, tx, """
                         INSERT INTO brickvault.placements(id,command_id,purchase_id,delivery_id,catalog_id,
                             location_id,location_code,quantity,confirmed_catalog_revision,set_contents)
@@ -278,10 +292,10 @@ internal sealed partial class Receiving(NpgsqlDataSource db)
         }, token)).ToLookup(r => r.DeliveryId);
         var deliveries = (await Rows(connection, tx, """
             SELECT d.purchase_id,d.id,d.reference,d.quantity,d.catalog_id,d.catalog_revision,d.item_cost_minor,
-                losses.active_lost_quantity::integer,losses.active_allocated_item_cost_minor::integer,
-                d.item_cost_minor-losses.active_allocated_item_cost_minor::integer-po.transformed_out_item_cost_minor-coalesce(f.cogs,0),
+                losses.active_lost_quantity::integer,losses.active_allocated_item_cost_minor,
+                d.item_cost_minor-losses.active_allocated_item_cost_minor-po.transformed_out_item_cost_minor-coalesce(f.cogs,0),
                 losses.gross_lost_quantity::bigint,losses.recovered_quantity::bigint,
-                losses.gross_allocated_item_cost_minor::text,losses.restored_item_cost_minor::text,
+                trim_scale(losses.gross_allocated_item_cost_minor)::text,trim_scale(losses.restored_item_cost_minor)::text,
                 po.parent_transformation_id,po.source_delivery_id,po.source_position_id,
                 po.transformed_out_quantity,po.transformed_out_item_cost_minor,d.set_contents,
                 f.outside_bin,f.buyer_custody,f.recovery,f.dispatched,f.cogs,precision.item_cost_precision,
@@ -301,8 +315,8 @@ internal sealed partial class Receiving(NpgsqlDataSource db)
             var fulfillment = FulfilledLayer.Read(r,20);
             return (PurchaseId: r.GetGuid(0), Reserved: positions.Sum(p => p.Reserved) + (fulfillment?.BuyerCustodyQuantity ?? 0), Quarantined: positions.Sum(p => p.Quarantined) + (fulfillment?.RecoveryQuantity ?? 0),
                 Value: new LossDeliveryRow(r.GetGuid(1), r.GetString(2), quantity, Optional<Guid>(r,4), Optional<int>(r,5),
-                    Optional<int>(r,6), quantity - lost - (transformed?.ConsumedQuantity ?? 0) - values.Sum(p => p.Quantity) - (fulfillment?.OutsideBinQuantity ?? 0) - (fulfillment?.NetShippedQuantity ?? 0), values, lost,
-                    Optional<int>(r,8), Optional<int>(r,9), RecoveryTotals: DeliveryRecoveryTotals.Read(r, 10, recoveries),
+                    Optional<decimal>(r,6), quantity - lost - (transformed?.ConsumedQuantity ?? 0) - values.Sum(p => p.Quantity) - (fulfillment?.OutsideBinQuantity ?? 0) - (fulfillment?.NetShippedQuantity ?? 0), values, lost,
+                    Optional<decimal>(r,8), Optional<decimal>(r,9), RecoveryTotals: DeliveryRecoveryTotals.Read(r, 10, recoveries),
                     PartOut: transformed, SetContents: SetContents.Read(r,19), Fulfillment: fulfillment, ItemCostPrecision: r.GetString(25), StockNotes: StockNotes.Read(r), AwaitingParts: r.GetBoolean(29)));
         }, token)).ToLookup(r => r.PurchaseId);
         var offers = await ReadOffers(connection, tx, pooledOffers, token);
@@ -380,8 +394,8 @@ internal sealed partial class Receiving(NpgsqlDataSource db)
         var knownFree = deliveries.Where(d => ReceiptPrecision.Known(d.ItemCostPrecision))
             .Sum(d => (long)d.Quantity - d.LostQuantity - (d.PartOut?.ConsumedQuantity ?? 0) - (d.Fulfillment?.NetShippedQuantity ?? 0) - d.IntakeQuantity) - knownBlocked;
         var documentedPurchaseCosts = supplier.Where(d => ReceiptPrecision.Known(d.ItemCostPrecision)).ToList();
-        long? known = documentedPurchaseCosts.Count == 0 ? null : documentedPurchaseCosts.Sum(d => (long)d.ItemCostMinor!.Value);
-        long? components = known.HasValue || pendingChargeMinor.HasValue
+        decimal? known = documentedPurchaseCosts.Count == 0 ? null : documentedPurchaseCosts.Sum(d => d.ItemCostMinor!.Value);
+        decimal? components = known.HasValue || pendingChargeMinor.HasValue
             ? known.GetValueOrDefault() + pendingChargeMinor.GetValueOrDefault() : null;
         return new StockBalances(onHand, unavailable, reserved, free, backed, free - backed,
             PublishedQuantity: 0, knownFree, free - knownFree, known, components);

@@ -1,19 +1,19 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, shallowRef, watch } from 'vue'
 import { api, ContractFailure, explain } from './api'
-import type { RecountPreviewPage, RecountPreviewRequest, StockQuery, TransferControls } from './api'
+import type { RecountPreviewPage, RecountPreviewRequest, RecountSelection, StockQuery, TransferControls } from './api'
 import RecountTarget from './RecountTarget.vue'
 
-const props = defineProps<{ selected: string[]; filter: StockQuery; csrf: string; controls: TransferControls; connected: boolean }>()
+const props = defineProps<{ selected: RecountSelection; filter: StockQuery; csrf: string; controls: TransferControls; connected: boolean }>()
 const emit = defineEmits<{ close: []; failure: [reason: unknown] }>()
 const dialog = ref<HTMLDialogElement>()
 const heading = ref<HTMLElement>()
 const retry = ref<HTMLButtonElement>()
-const mode = ref<'selected' | 'matching'>(props.selected.length ? 'selected' : 'matching')
+const mode = ref<'selected' | 'matching'>(props.selected.size ? 'selected' : 'matching')
 const hasFilters = Boolean(props.filter.q || props.filter.itemType || props.filter.locationId)
 function scope(): RecountPreviewRequest {
   const matched = mode.value === 'matching'
-  return {previewId:crypto.randomUUID(), scope:mode.value, positionIds:matched ? [] : [...props.selected],
+  return {previewId:crypto.randomUUID(), scope:mode.value, includeOpening:true, positionIds:matched ? [] : [...props.selected.keys()],
     q:matched ? props.filter.q || null : null, itemType:matched ? props.filter.itemType || null : null,
     locationId:matched ? props.filter.locationId || null : null}
 }
@@ -27,15 +27,17 @@ const busy = ref(false)
 const submitting = ref(false)
 const feedback = ref('')
 const partial = ref(false)
-const writable = computed(() => props.controls.enabled && props.connected && !busy.value && !error.value &&
+const allowed = computed(() => input.value.scope === mode.value && (mode.value === 'matching' || input.value.positionIds.length > 0))
+const writable = computed(() => allowed.value && props.controls.enabled && props.connected && !busy.value && !error.value &&
   !partial.value && !submitting.value && !!page.value?.complete && page.value.total > 0)
 watch(mode, () => {
   input.value = scope()
   confirmed.value = requested.value = ['']
   page.value = undefined
+  partial.value = false
   feedback.value = ''
 })
-watch(() => [input.value, requested.value, attempt.value, props.connected] as const, async ([body,cursors,,online],_,cleanup) => {
+watch(() => [input.value, requested.value, attempt.value, props.connected && allowed.value] as const, async ([body,cursors,,online],_,cleanup) => {
   let active = true
   cleanup(() => { active=false })
   busy.value=online
@@ -43,11 +45,24 @@ watch(() => [input.value, requested.value, attempt.value, props.connected] as co
   if (!online) return
   try {
     const data = page.value?.previewId === body.previewId
-      ? await api.recountPreview(body,cursors.at(-1)!) : await api.freezeRecount(body,props.controls.workspaceId,props.csrf)
+      ? await api.recountPreview(props.controls.workspaceId,body,cursors.at(-1)!) : await api.freezeRecount(body,props.controls.workspaceId,props.csrf)
     if (!active) return
     if (data.nextAfter && cursors.includes(data.nextAfter)) throw new ContractFailure()
     partial.value=!data.complete
     if (!data.complete) return
+    if (page.value && (page.value.total !== data.total || page.value.asOf !== data.asOf)) throw new ContractFailure()
+    // Quantities and revisions can change before freeze. The selected source cannot.
+    if (body.scope === 'selected') for (const { positionId, locationId, opening } of data.rows) {
+      const selected = props.selected.get(positionId)
+      if (!selected) {
+        if (opening) throw new ContractFailure()
+        continue
+      }
+      if (!opening || selected.runId !== opening.runId || selected.inventoryId !== opening.inventoryId ||
+          selected.locationId !== locationId || selected.itemNumber !== opening.itemNumber ||
+          selected.condition !== opening.condition || selected.colorId !== opening.colorId)
+        throw new ContractFailure()
+    }
     const moved = cursors.at(-1) !== confirmed.value.at(-1)
     page.value=data
     confirmed.value=cursors
@@ -93,8 +108,10 @@ async function confirm() {
   <dialog ref="dialog" aria-labelledby="preview-title" @cancel.prevent="!submitting && dismiss()">
     <header class="panel-head"><h2 id="preview-title">Preview recount</h2><button class="close" aria-label="Close recount preview" :disabled="submitting" @click="dismiss">×</button></header>
     <div class="form-body">
-      <label>Action scope<select v-model="mode" :disabled="submitting"><option value="selected" :disabled="!selected.length">Selected positions</option>
+      <label>Action scope<select v-model="mode" :disabled="submitting"><option value="selected" :disabled="!selected.size">Selected positions</option>
         <option value="matching">{{ hasFilters ? 'All matching positions' : 'Entire active inventory' }}</option></select></label>
+      <p v-if="mode === 'selected'">Includes {{ selected.size }} selected {{ selected.size === 1 ? 'position' : 'positions' }} across pages and searches.</p>
+      <p v-else>Includes both receipt positions and opening stock where present.</p>
       <p v-if="mode === 'matching' && hasFilters">{{ [filter.q,filter.itemType,filter.locationId ? 'Selected bin' : ''].filter(Boolean).join(' · ') }} · Includes every matching page.</p>
       <p v-if="error || partial || !connected" role="status" class="warning">{{ error || (partial ? 'Partial preview.' : 'The workspace is disconnected.') }}
         A complete preview is required to queue a recount.</p>

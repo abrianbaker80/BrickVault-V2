@@ -57,7 +57,10 @@ internal sealed partial class CustomerDemand(NpgsqlDataSource db)
         }
         var current = (await Demands(connection, tx, orderId, token)).ToDictionary(line => line.InventoryId);
         var firstUncertain = await FirstUncertainRevision(connection, tx, orderId, order.Revision, token);
-        var custodyUncertain = firstUncertain.HasValue;
+        // The separate opening claim remains protected across amendments and
+        // cancellations. Do not reserve a replacement receipt line automatically.
+        var custodyUncertain = firstUncertain.HasValue ||
+            await OpeningReservations.Protected(connection, tx, orderId, token);
         var locallyShipped = trusted && !custodyUncertain && order.Status=="SHIPPED";
         var ownership = trusted && !custodyUncertain && OpenStatus(order.Status)
             ? (await LotOwnership.OrderLines(connection, tx, orderId, order, order.Lines, token, useSavedResolution: false))
@@ -176,7 +179,8 @@ internal sealed partial class CustomerDemand(NpgsqlDataSource db)
         lines.AddRange(order.Lines.Where(line => !seen.Contains(line.InventoryId)).Select(line =>
             new CustomerDemandLine(line.InventoryId, order.Revision, line.Quantity, "review", "demand_intake_pending", null, null,
                 0, 0, line.Quantity, [], null, null, null, null)));
-        return new(Source, orderId, order.Revision, order.Status, lines);
+        return new(Source, orderId, order.Revision, order.Status, lines,
+            await OpeningReservations.Protection(connection, tx, id, token));
     }
 
     internal async Task<Receipt> ReleaseHold(ReleaseCustomerDemandHoldCommand command, Guid correlation, CancellationToken token)
@@ -194,6 +198,7 @@ internal sealed partial class CustomerDemand(NpgsqlDataSource db)
         var order = await OrderRevisions.Revision(connection, tx, orderId, null, token);
         if (order?.Revision != command.Revision || !OpenStatus(order.Status) || !await Trusted(connection, tx, orderId, token)) throw Stale();
         await Lock(connection, tx, orderId, command.Revision, token);
+        if (await OpeningReservations.Protected(connection, tx, orderId, token)) throw Stale();
         var demand = (await Demands(connection, tx, orderId, token)).SingleOrDefault(line => line.InventoryId == inventoryId);
         if (demand?.BindingId is not Guid bindingId || demand.State != "active" || demand.Revision != order.Revision) throw Stale();
         var orderLine = order.Lines.Single(line => line.InventoryId == command.InventoryId);

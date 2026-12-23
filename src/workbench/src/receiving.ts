@@ -1,4 +1,5 @@
 import type { Catalog } from './api'
+import { scaledMinor } from './minorAmounts'
 import legacyCurrencies from '../../BrickVault.Api/legacy-offer-price-currencies.json' with { type: 'json' }
 import offerCurrencyScales from '../../BrickVault.Api/offer-currency-scales.json' with { type: 'json' }
 
@@ -25,7 +26,7 @@ export function itemLabel(catalog: Catalog[], id: string, recordedRevision?: num
   return description
 }
 
-// BrickVault persists integer minor units. Keep this scale stable for existing records.
+// Settlement and offer amounts use this scale. Item costs can retain fractions of a minor unit.
 // Non-default minor units from ISO 4217 List One, published 2026-09-17.
 const currencyScales: Readonly<Record<string, number>> = offerCurrencyScales
 
@@ -35,22 +36,23 @@ export function fractionDigits(currency: string) {
 export function money(minor: number | string | null, currency: string) {
   if (minor === null) return 'Unknown'
   const digits = fractionDigits(currency)
+  const scaled = scaledMinor(minor)
+  const negative = scaled < 0n
+  const amount = (negative ? -scaled : scaled).toString().padStart(digits + 4, '0')
+  const units = BigInt(amount.slice(0, -digits - 3))
+  const fraction = amount.slice(-digits - 3).replace(/0+$/, '').padEnd(digits, '0')
   const format = new Intl.NumberFormat('en', {
-    style: 'currency', currency, currencyDisplay: 'code', minimumFractionDigits: digits, maximumFractionDigits: digits
+    style: 'currency', currency, currencyDisplay: 'code',
+    minimumFractionDigits: fraction.length, maximumFractionDigits: fraction.length
   })
-  if (typeof minor === 'number') return format.format(minor / 10 ** digits)
-  const negative = minor.startsWith('-')
-  const amount = (negative ? minor.slice(1) : minor).padStart(digits+1, '0')
-  const whole = digits ? amount.slice(0,-digits) : amount
-  const units = BigInt(whole)
   // Intl needs negative zero to retain the sign on amounts smaller than one whole unit.
   const signed = negative ? (units === 0n ? -0 : -units) : units
-  return format.formatToParts(signed).map(part=>part.type==='fraction' ? amount.slice(-digits) : part.value).join('')
+  return format.formatToParts(signed).map(part => part.type === 'fraction' ? fraction : part.value).join('')
 }
 
 export function knownReceiptCost(minor: number | string | null, currency: string, precision?: string) {
   if (minor === null) return false
-  return precision === undefined ? /^0+$/.test(String(minor)) || legacyPriceCompatible(currency) :
+  return precision === undefined ? /^0+(?:\.0+)?$/.test(String(minor)) || legacyPriceCompatible(currency) :
     precision === 'verified' || precision === 'legacy-compatible' || precision === 'invariant-zero'
 }
 

@@ -48,7 +48,7 @@ internal static class PositionRows
         var unavailable = r.GetInt32(33);
         var contents = SetContents.Read(r,r.GetOrdinal("physical_set_contents"));
         return new BinStockLayer(r.GetGuid(0), r.GetGuid(1), r.GetString(2), r.GetGuid(3), r.GetString(4),
-            r.GetGuid(5), r.GetGuid(6), r.GetInt32(7), Optional<int>(r, 8), r.GetString(9), r.GetGuid(10),
+            r.GetGuid(5), r.GetGuid(6), r.GetInt32(7), Optional<decimal>(r, 8), r.GetString(9), r.GetGuid(10),
             recordedRevision, current, r.GetString(12), quantity, backed, unbacked,
             current.IntegrationEligible && current.Revision == recordedRevision && !r.GetBoolean(31) &&
                 (current.ItemType != "set" || contents is not null)

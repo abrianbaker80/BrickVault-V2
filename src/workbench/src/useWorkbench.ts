@@ -22,7 +22,7 @@ export function useWorkbench(page: Ref<string>) {
   const signedOut = ref(false)
   const readState = ref<ReadState>('loading')
   const error = ref('')
-  const notice = ref<{ message: string; correlationId: string; sourceLocationId?: string; countLink?: string; lossLink?: string; recountLink?: string; quarantineReceipt?: string; withdrawalLink?: string; closureReceipt?:string; recoveryReceipt?:string; partOutReceipt?:string; registryReceipt?:string; capacityReceipt?:string; setReceipt?:string; addPart?:AddPartNotice; savedBag?:string } | null>(null)
+  const notice = ref<{ message: string; correlationId: string; sourceLocationId?: string; countLink?: string; openingCountLink?: string; lossLink?: string; recountLink?: string; quarantineReceipt?: string; withdrawalLink?: string; closureReceipt?:string; recoveryReceipt?:string; partOutReceipt?:string; registryReceipt?:string; capacityReceipt?:string; setReceipt?:string; addPart?:AddPartNotice; savedBag?:string } | null>(null)
   const pending = shallowRef<Command[]>([])
   const held = shallowRef<Held[]>([])
   const journalError = ref('')
@@ -166,9 +166,10 @@ export function useWorkbench(page: Ref<string>) {
   const canCreate = computed(() => canSend.value && !pending.value.length)
 
   async function resolveSizeRejection(command: Command, reason: ApiFailure, firstAttempt: boolean) {
-    if (!firstAttempt && (isOwnershipCommand(command) || command.kind === 'figure-repair' || command.kind === 'figure-bag' ||
+    if (!firstAttempt && (isOwnershipCommand(command) || command.kind === 'opening-count' || command.kind === 'figure-repair' || command.kind === 'figure-bag' ||
         command.kind === 'customer-demand-hold-release')) {
-      const original = command.kind === 'figure-repair' || command.kind === 'figure-bag' ? 'figure save'
+      const original = command.kind === 'opening-count' ? 'opening count'
+        : command.kind === 'figure-repair' || command.kind === 'figure-bag' ? 'figure save'
         : command.kind === 'customer-demand-hold-release' ? 'buyer hold release' : 'lot ownership command'
       error.value = 'The retry was too large. Confirmation is still pending for the original ' + original + '.'
       readState.value = 'disconnected'
@@ -253,7 +254,7 @@ export function useWorkbench(page: Ref<string>) {
           }
         } else if (command.kind === 'recount') {
           try {
-            const result = await api.recountBatch(command.body.previewId)
+            const result = await api.recountBatch(command.workspaceId, command.body.previewId)
             if (!result.complete || result.commandId !== command.body.commandId) throw new Error('Recount receipt mismatch')
             committed = result
             recountLink = '#inventory/recounts/' + result.batchId
@@ -355,7 +356,7 @@ export function useWorkbench(page: Ref<string>) {
           committed = await api.confirmPooledOffer(command, originalSession.csrfToken)
         } else {
           const snapshot = command.kind === 'transfer'
-            ? await api.binTransfers(command.body.sourceLocationId) : await api.workspace(true)
+            ? await api.binTransfers(command.body.sourceLocationId, command.workspaceId) : await api.workspace(true)
           if (!snapshot.complete) throw new Error('Incomplete command history')
           const history = 'movements' in snapshot ? snapshot.movements : snapshot.audit
           committed = history.find(row => row.commandId === command.body.commandId)
@@ -399,6 +400,24 @@ export function useWorkbench(page: Ref<string>) {
             return api.save(command, csrf)
           throw reason
         }) : await api.save(command, csrf)
+      if (command.kind === 'opening-count' && !firstAttempt) {
+        // The identical POST verifies the full original command, including
+        // the scanned alias. The event records the registered spelling.
+        const body = command.body
+        const page = await api.openingCounts(command.workspaceId, body.positionId, { commandId: body.commandId })
+          .catch(reason => {
+            if (reason instanceof ApiFailure && (reason.status === 401 || reason.detail?.code === 'workspace_mismatch')) throw reason
+            throw new ContractFailure()
+          })
+        const event = page.events[0]
+        if (!page.complete || !event || event.id !== receipt.entityId || event.correlationId !== receipt.correlationId ||
+            event.revision !== receipt.revision || event.action !== body.action || event.runId !== body.runId ||
+            event.locationId !== body.locationId || event.locationRevision !== body.expectedLocationRevision ||
+            !sameLabel(event.locationCode, body.confirmedLocationCode) ||
+            event.movementVersion !== body.expectedMovementVersion || event.ledgerQuantity !== body.expectedQuantity ||
+            event.countedQuantity !== body.countedQuantity || event.shortageId !== body.shortageId ||
+            event.witnessId !== body.witnessId || event.reason !== body.reason) throw new ContractFailure()
+      }
       let cleanupIssue = ''
       if (command.kind === 'figure-bag' || (command.kind === 'add-part' && command.body.inspection)) {
         const bench = 'bv2:add-part:' + command.workspaceId + ':' + encodeURIComponent(actor)
@@ -425,6 +444,8 @@ export function useWorkbench(page: Ref<string>) {
         recountLink: command.kind === 'recount' ? '#inventory/recounts/' + receipt.entityId : undefined,
         correlationId: receipt.correlationId, lossLink: command.kind === 'stock-loss' ? lossReceiptLink(command.body.locationId,command.body.positionId,receipt.entityId) : undefined,
         countLink: command.kind === 'count' ? countReceiptLink(command.body.locationId, receipt.entityId) : undefined,
+        openingCountLink: command.kind === 'opening-count'
+          ? '#inventory/opening-count/' + command.body.positionId + '/' + command.body.commandId : undefined,
         sourceLocationId: command.kind === 'transfer' ? command.body.sourceLocationId : undefined }
       if (command.kind === 'count' || command.kind === 'stock-loss' || command.kind === 'stock-loss-recovery' || command.kind === 'quarantine' || command.kind === 'quarantine-release') {
         // These flows open an authenticated, exact receipt. Keep writes fenced while the directory refreshes.
@@ -499,6 +520,17 @@ export function useWorkbench(page: Ref<string>) {
         loadPending()
         await refresh()
         error.value = explain(reason) + ' Review current lot ownership before confirming again.'
+      } else if (command.kind === 'opening-count' && reason instanceof ApiFailure && reason.detail?.code === 'command_mismatch') {
+        error.value = 'Confirmation is still pending. The saved opening count differs from this command. Reference ' +
+          reason.detail.correlationId + '.'
+        readState.value = 'disconnected'
+      } else if (command.kind === 'opening-count' && reason instanceof ApiFailure && reason.detail &&
+          ['invalid_opening_count', 'unknown_opening_position', 'opening_count_stale', 'opening_count_bin',
+            'opening_count_identity', 'opening_count_witness', 'opening_valuation_incomplete'].includes(reason.detail.code)) {
+        forget(command)
+        loadPending()
+        await refresh()
+        error.value = explain(reason)
       } else if ((isOwnershipCommand(command) || command.kind === 'customer-demand-hold-release' || command.kind === 'add-part' ||
           command.kind === 'figure-bag' || command.kind === 'figure-repair') &&
           reason instanceof ApiFailure && reason.detail?.code === 'command_mismatch') {

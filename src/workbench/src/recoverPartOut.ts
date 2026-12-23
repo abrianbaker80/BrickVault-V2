@@ -1,4 +1,5 @@
 import { sameLabel } from './binLabels'
+import { scaledMinor, sumMinor } from './minorAmounts'
 import { contentKey } from './setContents'
 import { api, ApiFailure, ContractFailure, type PartOutCommand, type PartOutEvidence } from './api'
 
@@ -47,8 +48,9 @@ export async function recoverPartOut(command: PartOutCommand) {
       seenResiduals.add(residualAfter); readResiduals=!!residualAfter
     }
   } while (readOutputs || readResiduals)
-  const expectedCost=command.residualItemCostMinor===null ? null : command.outputs.reduce(
-    (sum,row)=>sum+(row.itemCostMinor ?? 0),command.residualItemCostMinor)
-  if (outputs.size || residuals.size || !evidence || evidence.sourceItemCostMinor!==expectedCost) throw new ContractFailure()
+  const expectedCost=command.residualItemCostMinor===null ? null :
+    scaledMinor(command.residualItemCostMinor)+sumMinor(command.outputs.map(row=>row.itemCostMinor ?? 0))
+  if (outputs.size || residuals.size || !evidence ||
+      (evidence.sourceItemCostMinor===null ? null : scaledMinor(evidence.sourceItemCostMinor))!==expectedCost) throw new ContractFailure()
   return evidence
 }

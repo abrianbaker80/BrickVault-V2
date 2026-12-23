@@ -1,8 +1,9 @@
 import type { components, operations } from './schema'
 import * as valid from './validators.cjs'
-import { sameLabel } from './binLabels'
+import { sameLabel, validLabel } from './binLabels'
 import { validOfferSources } from './pooledOffers'
 import { componentNames, validInvoice } from './purchaseInvoice'
+import { scaledMinor, sumMinor } from './minorAmounts'
 import { validSweep, validSweepLots } from './observationChecks'
 import type { AddPartBody, AddPartReceipt, AddPartSaved } from './addPart'
 
@@ -50,6 +51,7 @@ export type Diagnostic = Schema['Diagnostic']
 export type CatalogInput = Omit<Schema['CatalogCommand'], 'commandId' | 'id' | 'expectedRevision'>
 export type LocationInput = Pick<Schema['LocationCommand'], 'code' | 'name'>
 export type RecountPreviewRequest = Schema['RecountPreviewRequest']
+export type RecountSelection = ReadonlyMap<string, Schema['FinancialOpeningPosition'] | null>
 export type RecountTarget = Schema['RecountTarget']
 export type RecountPreviewPage = Schema['RecountPreviewPage']
 export type RecountBatchPage = Schema['RecountBatchPage']
@@ -62,11 +64,14 @@ export type PositionTimelinePage = Schema['StockPositionTimeline']
 export type TimelineEvent = Schema['StockPositionTimelineEvent']
 export type ReceiptLot = Schema['StockReceiptLot']
 export type StockPosition = Schema['StockRegisterRow']
-export type StockQuery = NonNullable<operations['searchStockPositions']['parameters']['query']>
+export type StockQuery = Omit<NonNullable<operations['searchStockPositions']['parameters']['query']>, 'opening'>
 export type BinTransferSnapshot = Schema['BinTransferSnapshot']
 export type CountSnapshot = Schema['BinCountSnapshot']
 export type CountPosition = Schema['CountPosition']
 export type CountObservation = Schema['StockCountObservation']
+export type OpeningCountPage = Schema['OpeningCountPage']
+export type OpeningCountCommand = Schema['OpeningCountCommand']
+export type OpeningCountEvent = OpeningCountPage['events'][number]
 export type TransferPosition = BinTransferSnapshot['positions'][number]
 export type TransferCommand = Schema['TransferCommand']
 export type TransferControls = { enabled: boolean; pending: boolean; feedback: string; workspaceId: string; dispatch: Dispatch }
@@ -110,6 +115,7 @@ export type ReceivingCommand = { workspaceId: string } & (
   | { kind: 'set-inspection'; body: Schema['SetInspectionCommand'] }
   | { kind: 'transfer'; body: TransferCommand }
   | { kind: 'count'; body: Schema['StockCountCommand'] }
+  | { kind: 'opening-count'; body: OpeningCountCommand }
   | { kind: 'stock-loss'; body: StockLossCommand }
   | { kind: 'stock-loss-recovery'; body: RecoveryCommand }
   | { kind: 'part-out'; body: PartOutCommand }
@@ -128,7 +134,7 @@ export function isOwnershipCommand(command: Command): command is OwnershipComman
   return command.kind === 'sim-lot-bind' || command.kind === 'sim-lot-retire' || command.kind === 'sim-order-lot-resolve'
 }
 export type Held = { workspaceId: string | null; commandId: string }
-export type Dispatch = (command: ReceivingCommand) => Promise<Schema['SetInspectionReceipt'] | Schema['Receipt'] | Schema['ReceivingReceipt'] | Schema['TransferReceipt'] | Schema['StockCountReceipt'] | Schema['StockHoldReceipt'] | Schema['StockLossReceipt'] | Schema['RecountReceipt'] | Schema['StockQuarantineReceipt'] | Schema['DraftBackingWithdrawalReceipt'] | Schema['StockShortageClosureReceipt'] | Schema['StockLossRecoveryReceipt'] | Schema['StockPartOutReceipt'] | Schema['LocationLabelReceipt'] | Schema['LocationArchiveReceipt'] | Schema['LocationCapacityReceipt'] | Schema['LotOwnershipReceipt'] | AddPartSaved | FigureSaved | undefined>
+export type Dispatch = (command: ReceivingCommand) => Promise<Schema['SetInspectionReceipt'] | Schema['Receipt'] | Schema['ReceivingReceipt'] | Schema['TransferReceipt'] | Schema['StockCountReceipt'] | Schema['OpeningCountReceipt'] | Schema['StockHoldReceipt'] | Schema['StockLossReceipt'] | Schema['RecountReceipt'] | Schema['StockQuarantineReceipt'] | Schema['DraftBackingWithdrawalReceipt'] | Schema['StockShortageClosureReceipt'] | Schema['StockLossRecoveryReceipt'] | Schema['StockPartOutReceipt'] | Schema['LocationLabelReceipt'] | Schema['LocationArchiveReceipt'] | Schema['LocationCapacityReceipt'] | Schema['LotOwnershipReceipt'] | AddPartSaved | FigureSaved | undefined>
 
 export function commandLabel(command: Command) {
   switch (command.kind) {
@@ -162,6 +168,8 @@ export function commandLabel(command: Command) {
     case 'stock-loss-recovery': return 'Inspected loss recovery in ' + command.body.confirmedLocationCode
     case 'stock-loss': return 'Stock loss in ' + command.body.confirmedLocationCode
     case 'count': return 'Stock count of ' + command.body.countedQuantity + ' in ' + command.body.confirmedLocationCode
+    case 'opening-count': return (command.body.action === 'close' ? 'Opening shortage closure' :
+      'Opening stock count of ' + command.body.countedQuantity) + ' in ' + command.body.confirmedLocationCode
     case 'transfer': return 'Transfer of ' + command.body.quantity + ' from ' + command.body.confirmedSourceLocationCode + ' to ' + command.body.confirmedDestinationLocationCode
   }
 }
@@ -196,6 +204,7 @@ const commands = {
   'stock-loss-recovery': { path:'receiving/stock-loss-recoveries',valid:valid.StockLossRecoveryCommand },
   'stock-loss': { path: 'receiving/stock-losses', valid: valid.StockLossCommand },
   count: { path: 'receiving/counts', valid: valid.StockCountCommand },
+  'opening-count': { path: 'inventory/opening-counts', valid: validOpeningCount },
   hold: { path: 'receiving/holds', valid: valid.StockHoldCommand },
   'hold-release': { path: 'receiving/holds/release', valid: valid.StockHoldReleaseCommand },
   transfer: { path: 'receiving/transfers', valid: valid.TransferCommand }
@@ -209,6 +218,11 @@ export class ApiFailure extends Error {
 
 export class ContractFailure extends Error {
   constructor() { super('This Workbench could not verify the server response. Check the application version.') }
+}
+function validOpeningCount(body: unknown): body is OpeningCountCommand {
+  return valid.OpeningCountCommand(body) && validLabel(body.confirmedLocationCode) && !!body.reason.trim() &&
+    (body.action === 'observe' ? body.countedQuantity !== null && body.shortageId === null && body.witnessId === null :
+      body.countedQuantity === null && !!body.shortageId && !!body.witnessId && body.shortageId !== body.witnessId)
 }
 export function checkedAddPart(receipt: AddPartReceipt, body: AddPartBody): AddPartSaved {
   if (receipt.commandId !== body.commandId || receipt.purchaseId !== body.purchaseId ||
@@ -269,17 +283,208 @@ function verifyPositionContents(layer: StockPosition['layer'], supported: boolea
   if ((layer.setContents && (!supported || (sameIdentity && !set))) ||
       (set && !layer.setContents && layer.freeToBackQuantity > 0)) throw new ContractFailure()
 }
+function openingMills(value: string) {
+  // Opening costs are declared in USD to the thousandth. Allow insignificant
+  // trailing zeroes without rounding a finer amount into the declaration.
+  if (!/^(?:0|[1-9]\d{0,15})(?:\.\d{1,3}0*)?$/.test(value)) throw new ContractFailure()
+  return scaledMinor(value)
+}
+const emptyId = '00000000-0000-0000-0000-000000000000'
+function checkPosition(positions: Set<string>, positionId: string) {
+  const key = positionId.toLowerCase()
+  if (!uuid.test(key) || key === emptyId || positions.has(key)) throw new ContractFailure()
+  positions.add(key)
+}
+function verifyBinStock(page: BinTransferSnapshot, id: string, supported: boolean) {
+  if (page.location.id !== id || id === emptyId || page.openingInventory?.length === 0) throw new ContractFailure()
+  const positions = new Set<string>()
+  let physical = 0, backed = 0, unbacked = 0, available = 0
+  for (const { layer, backing } of page.positions) {
+    checkPosition(positions, layer.placementId)
+    verifyPositionContents(layer, supported)
+    if (layer.currentCatalog.id !== layer.catalogId || layer.quantity !== layer.backedQuantity + layer.unbackedQuantity ||
+        layer.freeToBackQuantity + (layer.quarantinedQuantity ?? 0) > layer.unbackedQuantity ||
+        backing.reduce((sum, offer) => sum + offer.quantity, 0) !== layer.backedQuantity ||
+        new Set(backing.map(offer => offer.offerId)).size !== backing.length) throw new ContractFailure()
+    physical += layer.quantity
+    backed += layer.backedQuantity
+    unbacked += layer.unbackedQuantity
+    available += layer.freeToBackQuantity
+  }
+  physical += verifyOpeningRows(page.openingInventory ?? [], positions, id, page.location.code)
+  if (physical !== page.physicalOnHand || backed !== page.backedQuantity ||
+      unbacked !== page.unbackedQuantity || available !== page.freeToBackQuantity) throw new ContractFailure()
+}
+function verifyOpeningRows(opening: Schema['FinancialOpeningPosition'][], positions: Set<string>,
+                           locationId?: string, binCode?: string) {
+  // One admitted snapshot has a single declared rate. Picked and packed
+  // pieces remain reserved but do not count toward bin occupancy.
+  let physical = 0
+  const rate = opening.length ? openingMills(opening[0].unitCost) : 0n
+  for (const row of opening) {
+    checkPosition(positions, row.positionId)
+    const { originalQuantity, openQuantity, binQuantity, shippedQuantity, buildQuantity, customerQuantity, unclaimedQuantity } = row
+    if (!uuid.test(row.runId) || row.runId === emptyId || row.runId !== opening[0].runId ||
+        !uuid.test(row.locationId) || row.locationId === emptyId || !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,47}$/.test(row.binCode) ||
+        (locationId && row.locationId !== locationId) || (binCode && row.binCode !== binCode) || !row.itemNumber.trim() ||
+        (row.countShortageOpen !== undefined && row.countShortageOpen !== true) ||
+        !/^[1-9]\d{0,18}$/.test(row.inventoryId) || BigInt(row.inventoryId) > 9223372036854775807n ||
+        [row.colorId, originalQuantity, openQuantity, binQuantity, shippedQuantity, buildQuantity, customerQuantity, unclaimedQuantity]
+          .some(n => !Number.isInteger(n) || n < 0 || n > 2147483647) ||
+        originalQuantity < 1 || originalQuantity !== openQuantity + shippedQuantity ||
+        openQuantity !== buildQuantity + customerQuantity + unclaimedQuantity ||
+        binQuantity > openQuantity || binQuantity < buildQuantity + unclaimedQuantity ||
+        row.currency !== 'USD' || rate < 1n || rate >= 1000000000n || openingMills(row.unitCost) !== rate ||
+        openingMills(row.originalItemCost) !== rate * BigInt(originalQuantity) ||
+        openingMills(row.remainingItemCost) !== rate * BigInt(openQuantity) ||
+        openingMills(row.shippedItemCost) !== rate * BigInt(shippedQuantity)) throw new ContractFailure()
+    physical += binQuantity
+  }
+  return physical
+}
+type OpeningCountQuery = { before?: number; commandId?: never } | { commandId: string; before?: never }
+function verifyOpeningCounts(page: OpeningCountPage, positionId: string, { before, commandId }: OpeningCountQuery) {
+  const { position, events, revision, openShortageId } = page
+  verifyOpeningRows([position], new Set())
+  if (position.positionId !== positionId || !!position.countShortageOpen !== !!openShortageId ||
+      (openShortageId && !revision)) throw new ContractFailure()
+  const ids = new Set<string>(), commands = new Set<string>()
+  for (const [index, row] of events.entries()) {
+    checkPosition(ids, row.id)
+    checkPosition(commands, row.commandId)
+    if (row.positionId !== positionId || row.runId !== position.runId || row.locationId !== position.locationId ||
+        row.movementVersion > page.movementVersion || row.locationRevision > page.locationRevision ||
+        (row.movementVersion === page.movementVersion && row.ledgerQuantity !== position.binQuantity) ||
+        !validLabel(row.locationCode) || row.revision > revision || !row.reason.trim() ||
+        (commandId && row.commandId !== commandId) || (before !== undefined && row.revision >= before) ||
+        (row.revision === revision && row.openShortageId !== openShortageId)) throw new ContractFailure()
+    if (row.action === 'close') {
+      if (row.revision < 3 || row.countedQuantity !== null || !row.shortageId || !row.witnessId ||
+          row.shortageId === row.witnessId || row.openShortageId !== null)
+        throw new ContractFailure()
+    } else if (row.countedQuantity === null || row.shortageId !== null || row.witnessId !== null ||
+        (row.countedQuantity < row.ledgerQuantity && !row.openShortageId) ||
+        (row.revision === 1 && row.openShortageId !== (row.countedQuantity < row.ledgerQuantity ? row.id : null)))
+      throw new ContractFailure()
+    const newer = events[index - 1]
+    if (newer && (newer.revision !== row.revision + 1 || newer.movementVersion < row.movementVersion ||
+        newer.locationRevision < row.locationRevision)) throw new ContractFailure()
+    if (newer?.action === 'close' && (newer.witnessId !== row.id || newer.shortageId !== row.openShortageId ||
+        row.countedQuantity !== row.ledgerQuantity || newer.ledgerQuantity !== row.ledgerQuantity ||
+        newer.movementVersion !== row.movementVersion || newer.locationRevision !== row.locationRevision))
+      throw new ContractFailure()
+    if (newer?.action === 'observe' && newer.openShortageId !== (row.openShortageId ??
+        (newer.countedQuantity! < newer.ledgerQuantity ? newer.id : null))) throw new ContractFailure()
+  }
+  if (!page.complete) return
+  if (commandId) {
+    if (events.length !== 1 || page.nextBefore !== null) throw new ContractFailure()
+  } else {
+    const first = before === undefined ? revision : Math.min(revision, before - 1)
+    if (events.length !== Math.min(first, 25) || (first && events[0].revision !== first) ||
+        page.nextBefore !== (first > 25 ? events.at(-1)?.revision : null)) throw new ContractFailure()
+  }
+}
+function verifyRegister(page: StockPage, query: StockQuery) {
+  const opening = page.opening?.rows ?? []
+  if (page.opening && query.itemType && query.itemType !== 'part') throw new ContractFailure()
+  const positions = new Set<string>()
+  const bins = new Map<string, string>()
+  let receiptUnits = 0
+  for (const { layer, location } of page.rows) {
+    checkPosition(positions, layer.placementId)
+    if ((query.locationId && query.locationId !== location.id) ||
+        (query.itemType && query.itemType !== layer.currentCatalog.itemType) ||
+        (bins.has(location.id) && bins.get(location.id) !== location.code)) throw new ContractFailure()
+    bins.set(location.id, location.code)
+    receiptUnits += layer.quantity
+  }
+  const openingUnits = verifyOpeningRows(opening, positions, query.locationId)
+  const term = query.q?.trim().toLowerCase()
+  for (const row of opening) {
+    const id = row.positionId
+    const exact = term === id || term === id.replaceAll('-', '') || term === '{' + id + '}' || term === '(' + id + ')'
+    if ((bins.has(row.locationId) && bins.get(row.locationId) !== row.binCode) ||
+        (!row.binQuantity && !exact && query.positionId !== id)) throw new ContractFailure()
+    bins.set(row.locationId, row.binCode)
+  }
+  // The two arrays are subsequences of one page, with one cursor and limit.
+  let last = ''
+  for (const ids of [page.rows.map(row => row.layer.placementId), opening.map(row => row.positionId)]) {
+    let prior = query.after ?? ''
+    for (const id of ids) {
+      if (id !== id.toLowerCase() || id <= prior) throw new ContractFailure()
+      prior = id
+      if (id > last) last = id
+    }
+  }
+  const limit = query.limit ?? 25
+  if (positions.size > limit || (page.nextAfter !== null && (page.nextAfter !== last || positions.size !== limit)))
+    throw new ContractFailure()
+  if (!page.complete) return
+  const allShown = !query.after && !page.nextAfter
+  function checkTotals(total: number, units: number, shown: number, inBins: number) {
+    if (!Number.isSafeInteger(total) || !Number.isSafeInteger(units) || total < shown || units < inBins ||
+        (total === shown && units !== inBins) || (allShown && total !== shown)) throw new ContractFailure()
+  }
+  const count = page.opening?.matchingPositions ?? 0, units = page.opening?.matchingUnits ?? 0
+  checkTotals(count, units, opening.length, openingUnits)
+  checkTotals(page.matchingPositions - count, page.matchingUnits - units, page.rows.length, receiptUnits)
+  if (!Number.isSafeInteger(page.matchingPositions) || !Number.isSafeInteger(page.matchingUnits) ||
+      (page.nextAfter && page.matchingPositions <= positions.size)) throw new ContractFailure()
+}
 function recountCursor(after: string) {
   const params = new URLSearchParams({limit: '25'})
   if (after) params.set('after', after)
   return '?' + params
 }
-function checkedPreview(page: RecountPreviewPage, input: RecountPreviewRequest) {
+function verifyRecountTarget(target: RecountTarget) {
+  const { opening, purchaseId, purchaseRevision, purchaseReference, deliveryReference, itemName,
+    locationId, locationCode, locationRevision, catalogRevision, quantity } = target
+  const receiptFields = [purchaseId, purchaseRevision, purchaseReference, deliveryReference]
+  if (!opening && !purchaseId) {
+    // A selection can include an unknown position. It carries no stock facts.
+    if ([...receiptFields, itemName, locationId, locationCode, locationRevision, catalogRevision, quantity]
+      .some(value => value !== null)) throw new ContractFailure()
+    return
+  }
+  if (!itemName?.trim() || !locationId || !uuid.test(locationId) || locationId === emptyId || !locationCode || !validLabel(locationCode) ||
+      !catalogRevision || !locationRevision || quantity === null || quantity > 2147483647) throw new ContractFailure()
+  if (opening) {
+    if (receiptFields.some(value => value !== null) || !uuid.test(opening.runId) || opening.runId === emptyId || itemName !== opening.itemNumber ||
+        !/^[1-9]\d{0,18}$/.test(opening.inventoryId) || BigInt(opening.inventoryId) > 9223372036854775807n ||
+        [opening.countRevision, opening.movementVersion, opening.colorId].some(n => !Number.isInteger(n) || n < 0 || n > 2147483647))
+      throw new ContractFailure()
+  } else if (purchaseId === emptyId || !purchaseRevision || purchaseReference === null || deliveryReference === null)
+    throw new ContractFailure()
+}
+function verifyRecountPage(page: RecountPreviewPage | RecountQueuePage | RecountBatchPage, after: string) {
+  let last = after
+  for (const row of page.rows) {
+    const target = 'target' in row ? row.target : row
+    const id = target.positionId
+    if (!uuid.test(id) || id === emptyId || id !== id.toLowerCase() || id <= last) throw new ContractFailure()
+    last = id
+    verifyRecountTarget(target)
+  }
+  const count = page.rows.length
+  if (count > 25 || (page.nextAfter !== null && (count !== 25 || page.nextAfter !== last))) throw new ContractFailure()
+  if (page.complete && (!Number.isSafeInteger(page.total) || page.total < count ||
+      (page.nextAfter && page.total <= count) || (!after && !page.nextAfter && page.total !== count))) throw new ContractFailure()
+}
+function checkedPreview(page: RecountPreviewPage, input: RecountPreviewRequest, after = '') {
+  verifyRecountPage(page, after)
   if (page.previewId !== input.previewId || page.mode !== input.scope || page.locationId !== input.locationId ||
-      page.q !== input.q || page.itemType !== input.itemType) throw new ContractFailure()
+      page.q !== input.q || page.itemType !== input.itemType ||
+      page.rows.some(row => (row.opening && (!input.includeOpening || (input.itemType && input.itemType !== 'part'))) ||
+        (input.locationId && row.locationId !== input.locationId) || (input.scope === 'matching' && !row.locationId))) throw new ContractFailure()
   if (input.scope === 'selected') {
-    const ids = new Set(input.positionIds)
-    if ((page.complete && page.total !== ids.size) || page.rows.some(row => !ids.has(row.positionId))) throw new ContractFailure()
+    // Frozen selections are ordered by canonical UUID in PostgreSQL, independent of click order.
+    const ids = [...input.positionIds].sort()
+    const start = after ? ids.indexOf(after) + 1 : 0
+    const end = start + page.rows.length
+    if ((after && !start) || page.rows.some((row, i) => row.positionId !== ids[start + i]) ||
+        (page.complete && (page.total !== ids.length || !!page.nextAfter !== (end < ids.length)))) throw new ContractFailure()
   }
   return page
 }
@@ -318,14 +523,15 @@ function verifyRecoveryTotals(row: {lostQuantity:number; allocatedLostItemCostMi
   if (!totals || totals.grossLostQuantity-totals.recoveredQuantity!==row.lostQuantity) throw new ContractFailure()
   const gross=totals.grossAllocatedItemCostMinor, restored=totals.restoredItemCostMinor
   if (row.allocatedLostItemCostMinor===null ? gross!==null || restored!==null :
-      gross===null || restored===null || BigInt(gross)-BigInt(restored)!==BigInt(row.allocatedLostItemCostMinor)) throw new ContractFailure()
+      gross===null || restored===null ||
+      scaledMinor(gross)!==sumMinor([restored, row.allocatedLostItemCostMinor])) throw new ContractFailure()
 }
 function recoveryPath(bin:string,position:string,posting:string) {
   return 'receiving/bins/'+encodeURIComponent(bin)+'/positions/'+encodeURIComponent(position)+'/posted-loss/'+encodeURIComponent(posting)
 }
 function costConserved(original:number|null, restored:number|null, remaining:number|null) {
   return original===null ? restored===null && remaining===null :
-    restored!==null && remaining!==null && original===restored+remaining
+    restored!==null && remaining!==null && scaledMinor(original)===sumMinor([restored, remaining])
 }
 const draftPath = (position: string) => 'inventory/positions/' + encodeURIComponent(position) + '/draft-backing'
 function verifyLimit(limit:number|null) {return limit===null || (Number.isSafeInteger(limit) && limit>0)}
@@ -682,14 +888,18 @@ export const api = {
       throw new ContractFailure()
     return workspace
   },
-  async positions(query: StockQuery) {
+  async positions(query: StockQuery, workspaceId?: string) {
     const params = new URLSearchParams({ quarantine: 'true' })
     for (const [key, value] of Object.entries(query))
       if (value !== undefined && value !== '') params.set(key, String(value))
-    const response = await request('inventory/positions?' + params)
+    if (workspaceId !== undefined) params.set('opening', 'true')
+    const response = await request('inventory/positions?' + params,
+      workspaceId !== undefined ? { headers: { 'X-Workspace-Id': workspaceId } } : {})
     const page = await validatedBody(response, valid.StockRegisterPage)
     const supported = capability(response, 'X-BrickVault-Set-Contents')
     for (const {layer} of page.rows) verifyPositionContents(layer, supported)
+    if (workspaceId !== undefined) verifyRegister(page, query)
+    else if (page.opening) throw new ContractFailure()
     return page
   },
   positionMovements(id: string, after: string) {
@@ -723,7 +933,8 @@ export const api = {
         (lot.itemCostMinor === null
           ? lot.allocatedLostItemCostMinor !== null || lot.remainingItemCostMinor !== null
           : lot.allocatedLostItemCostMinor === null || lot.remainingItemCostMinor === null ||
-            lot.itemCostMinor !== lot.allocatedLostItemCostMinor + lot.remainingItemCostMinor + (lot.partOut?.consumedItemCostMinor ?? 0) + (lot.fulfillment?.netShippedItemCostMinor ?? 0))))
+            scaledMinor(lot.itemCostMinor) !== sumMinor([lot.allocatedLostItemCostMinor, lot.remainingItemCostMinor,
+              lot.partOut?.consumedItemCostMinor ?? 0, lot.fulfillment?.netShippedItemCostMinor ?? 0]))))
       throw new ContractFailure()
     for (const row of lot.events) {
       const event = row.event
@@ -845,22 +1056,36 @@ export const api = {
     })
     return checkedPreview(page, input)
   },
-  async recountPreview(input: RecountPreviewRequest, after: string) {
-    const page = await read('inventory/recounts/previews/' + encodeURIComponent(input.previewId) + recountCursor(after), valid.RecountPreviewPage)
-    return checkedPreview(page, input)
+  async recountPreview(workspaceId: string, input: RecountPreviewRequest, after: string) {
+    const page = await read('inventory/recounts/previews/' + encodeURIComponent(input.previewId) + recountCursor(after),
+      valid.RecountPreviewPage, { headers: { 'X-Workspace-Id': workspaceId } })
+    return checkedPreview(page, input, after)
   },
-  async recountBatch(id: string, after = '') {
-    const page = await read('inventory/recounts/batches/' + encodeURIComponent(id) + recountCursor(after), valid.RecountBatchPage)
-    if (page.batchId !== id || page.total !== page.queued + page.changed + page.alreadyQueued + page.unavailable ||
+  async recountBatch(workspaceId: string, id: string, after = '') {
+    const page = await read('inventory/recounts/batches/' + encodeURIComponent(id) + recountCursor(after),
+      valid.RecountBatchPage, { headers: { 'X-Workspace-Id': workspaceId } })
+    verifyRecountPage(page, after)
+    if (page.batchId !== id || id === emptyId || page.total !== page.queued + page.changed + page.alreadyQueued + page.unavailable ||
         page.rows.some(r => (r.outcome === 'queued' && r.queueBatchId !== id) ||
           (r.outcome === 'already-queued' && (!r.queueBatchId || r.queueBatchId === id)) ||
+          r.queueBatchId === emptyId || r.observationId === emptyId || r.observationCommandId === emptyId ||
+          (r.taskState && !r.target.quantity) ||
           (Boolean(r.queueBatchId) !== Boolean(r.taskState)) ||
           ((r.outcome === 'changed' || r.outcome === 'unavailable') && r.taskState !== null) ||
-          (Boolean(r.observationId) !== (r.taskState === 'witnessed')))) throw new ContractFailure()
+          (Boolean(r.observationId) !== (r.taskState === 'witnessed')) ||
+          ((r.observationCommandId !== undefined) !== (!!r.target.opening && r.taskState === 'witnessed'))))
+      throw new ContractFailure()
     return page
   },
-  recountQueue: (after: string) => read('inventory/recounts/queue' + recountCursor(after), valid.RecountQueuePage),
-  recountBatches: (after: string) => read('inventory/recounts/batches' + recountCursor(after), valid.RecountBatchList),
+  async recountQueue(workspaceId: string, after: string) {
+    const page = await read('inventory/recounts/queue' + recountCursor(after), valid.RecountQueuePage,
+      { headers: { 'X-Workspace-Id': workspaceId } })
+    verifyRecountPage(page, after)
+    if (page.rows.some(row => row.batchId === emptyId || !row.target.quantity)) throw new ContractFailure()
+    return page
+  },
+  recountBatches: (workspaceId: string, after: string) => read('inventory/recounts/batches' + recountCursor(after),
+    valid.RecountBatchList, { headers: { 'X-Workspace-Id': workspaceId } }),
   async adjustmentReview(binId: string, positionId: string, caseId: string, after = '') {
     const params = new URLSearchParams({ limit: '25', quarantine:'true', draftEligibility:'true' })
     if (after) params.set('after', after)
@@ -906,7 +1131,8 @@ export const api = {
           new Set(page.physicalResiduals.map(row=>row.lineId)).size!==page.physicalResiduals.length ||
           (page.sourceItemCostMinor===null ? page.residualItemCostMinor!==null || page.outputs.some(row=>row.itemCostMinor!==null) :
             page.residualItemCostMinor===null || (!outputAfter && !page.nextOutputAfter &&
-              page.sourceItemCostMinor!==page.residualItemCostMinor+page.outputs.reduce((total,row)=>total+(row.itemCostMinor ?? 0),0)))))) throw new ContractFailure()
+              scaledMinor(page.sourceItemCostMinor)!==scaledMinor(page.residualItemCostMinor)+
+                sumMinor(page.outputs.map(row=>row.itemCostMinor ?? 0))))))) throw new ContractFailure()
     return page
   },
   async recoveryReview(bin:string,position:string,posting:string,after='',historyAfter='') {
@@ -942,7 +1168,8 @@ export const api = {
             (r.restoredItemCostMinor===null)!==(page.restoredItemCostMinor===null)) ||
           (!after && !page.nextAfter && (page.allocations.reduce((sum,r)=>sum+r.saleableQuantity,0)!==page.saleableQuantity ||
             page.allocations.reduce((sum,r)=>sum+r.quarantineQuantity,0)!==page.quarantineQuantity ||
-            (page.restoredItemCostMinor!==null && page.allocations.reduce((sum,r)=>sum+(r.restoredItemCostMinor??0),0)!==page.restoredItemCostMinor)))))) throw new ContractFailure()
+            (page.restoredItemCostMinor!==null &&
+              sumMinor(page.allocations.map(r=>r.restoredItemCostMinor ?? 0))!==scaledMinor(page.restoredItemCostMinor))))))) throw new ContractFailure()
     return page
   },
   async postedLoss(bin: string, position: string, exact: { postingId: string } | { observationId: string } | { commandId: string } | { caseId: string }, after = '', limit = 25, quarantineAfter = '', quarantineLimit = 25) {
@@ -1017,13 +1244,21 @@ export const api = {
         ((query.observationId || query.commandId) && result.complete && result.observations.length !== 1)) throw new ContractFailure()
     return result
   },
-  async binTransfers(id: string) {
-    const response = await request('receiving/bins/' + encodeURIComponent(id) + '/movements?quarantine=true')
+  async openingCounts(workspaceId: string, positionId: string, query: OpeningCountQuery = {}) {
+    const params = new URLSearchParams()
+    if (query.commandId) params.set('commandId', query.commandId)
+    if (query.before !== undefined) params.set('before', String(query.before))
+    const path = 'inventory/opening-positions/' + encodeURIComponent(positionId) + '/counts'
+    const page = await read(path + (params.size ? '?' + params : ''), valid.OpeningCountPage,
+      { headers: { 'X-Workspace-Id': workspaceId } })
+    verifyOpeningCounts(page, positionId, query)
+    return page
+  },
+  async binTransfers(id: string, workspaceId: string) {
+    const response = await request('receiving/bins/' + encodeURIComponent(id) + '/movements?quarantine=true&opening=true',
+      { headers: { 'X-Workspace-Id': workspaceId } })
     const page = await validatedBody(response, valid.BinTransferSnapshot)
-    const supported = capability(response,'X-BrickVault-Set-Contents')
-    for (const {layer} of page.positions) verifyPositionContents(layer,supported)
-    if (page.complete && page.positions.reduce((sum, row) => sum + row.layer.freeToBackQuantity, 0) !== page.freeToBackQuantity)
-      throw new ContractFailure()
+    verifyBinStock(page, id, capability(response, 'X-BrickVault-Set-Contents'))
     return page
   },
   async receiving() {
@@ -1073,6 +1308,13 @@ export const api = {
         revision: command.body.expectedRevision + (repair ? 2 : 1), kind: command.kind, figure } satisfies FigureSaved
     }
     if (command.kind === 'add-part') return checkedAddPart(await read(path, valid.AddPartReceipt, options), command.body)
+    if (command.kind === 'opening-count') {
+      const receipt = await read(path, valid.OpeningCountReceipt, options)
+      const expectedKind = command.body.action === 'observe' ? 'opening-count' : 'opening-count-close'
+      if (receipt.kind !== expectedKind || receipt.commandId !== command.body.commandId || receipt.entityId === emptyId ||
+          receipt.revision !== command.body.expectedRevision + 1) throw new ContractFailure()
+      return receipt
+    }
     const receipt = command.kind === 'catalog' || command.kind === 'location'
       ? await read(path, valid.Receipt, options)
       : isOwnershipCommand(command) ? await read(path, valid.LotOwnershipReceipt, options)

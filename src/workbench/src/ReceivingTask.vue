@@ -5,7 +5,8 @@ import { useDestinationLock } from './useDestinationLock'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import type { Dispatch, Purchase, ReceivingWorkspace, Workspace } from './api'
 import { explain } from './api'
-import { itemLabel, legacyPriceCompatible, parseMoney, receiptCost } from './receiving'
+import { fractionDigits, itemLabel, legacyPriceCompatible, parseMoney, receiptCost } from './receiving'
+import { parseAllocation } from './minorAmounts'
 import { distinguishPositions, purchasePositions } from './pooledOffers'
 import SetContentsFields from './SetContentsFields.vue'
 import ReceivingIntakeAssist from './ReceivingIntakeAssist.vue'
@@ -189,8 +190,11 @@ async function save() {
     if (receivingSet.value && (!props.stock.setContentsSupported || !inspected.value)) return
     let itemCostMinor: number | null = null
     if (basis.value === 'known') {
-      try { itemCostMinor = parseMoney(amount.value, props.purchase.currency) }
-      catch (error) { issue.value = (error as Error).message; return }
+      try {
+        itemCostMinor = props.stock.receiptPrecisionSupported
+          ? parseAllocation(amount.value, fractionDigits(props.purchase.currency))
+          : parseMoney(amount.value, props.purchase.currency)
+      } catch (error) { issue.value = (error as Error).message; return }
     }
     const proof = intakeProof.value
     const label = labelIntent.value
@@ -204,7 +208,7 @@ async function save() {
     const result = await props.dispatch({ kind: 'delivery', workspaceId, body: { ...common,
       reference: deliveryReference.value.trim(), quantity: counted.value,
       catalogId: identity.value === 'identified' ? receiptItem.value : null, itemCostMinor,
-      ...(itemCostMinor !== null && props.stock.receiptPrecisionSupported ? { amountScaleVersion: 1 as const } : {}),
+      ...(itemCostMinor !== null && props.stock.receiptPrecisionSupported ? { amountScaleVersion: 2 as const } : {}),
       ...(proof ? { intakeConfirmation: proof } : {}),
       ...(label ? { intakeLabel: label } : {}),
       ...(receivingSet.value ? {setContents:inspected.value} : {}) } })

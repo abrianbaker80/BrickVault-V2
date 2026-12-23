@@ -3,6 +3,7 @@ import { computed, ref, shallowRef, watch } from 'vue'
 import { ContractFailure, explain, read } from './api'
 import FinancialInvoiceAllocation from './FinancialInvoiceAllocation.vue'
 import FinancialSettlement from './FinancialSettlement.vue'
+import OpeningValuation from './OpeningValuation.vue'
 import { addFinancialAmounts, displayFinancialAmount as money } from './financialAmounts'
 import type { components } from './schema'
 import * as valid from './validators.cjs'
@@ -31,8 +32,15 @@ type Fact = Report['facts'][number]
 type UnassignedGroup = { source: string; currency: string | null; count: number; unknown: number; amount: string | null }
 const groupFilter = ref<{ key: string; batches: boolean }>()
 const groupKey = (row: Fact) => (row.orderId === null ? 'Supplier' : 'Order') + '|' + (row.currency ?? '')
+const openingBins = computed(() => new Map(report.value?.openingInventory.map(row => [row.positionId, row.binCode] as const)))
+function openingLine(row: Fact) {
+  return row.basis === 'realized' && row.orderId !== null && row.purchaseId === null &&
+    (row.kind === 'merchandise' || row.kind === 'cost-of-goods')
+}
 function unassigned(row: Fact, batches: boolean) {
-  return row.basis === 'unallocated' || (batches && row.basis === 'allocated' && row.deliveryId === null)
+  // Shared order charges already have separate allocation facts. Only add the direct opening lines.
+  return openingLine(row) || row.basis === 'unallocated' ||
+    (batches && row.basis === 'allocated' && row.deliveryId === null)
 }
 const evidence = computed(() => (report.value?.facts ?? []).filter(row => {
   const group = groupFilter.value
@@ -136,6 +144,7 @@ watch([() => props.workspaceId, () => props.refreshKey, range, refresh], async (
         <p class="finance-note">Order-level amounts without a qualifying allocation appear in order evidence.</p>
         <div v-if="residuals.length" class="finance-note">
           <h3>Unattributed amounts</h3>
+          <p v-if="report.facts.some(openingLine)">Opening stock sales and costs have no linked purchase. These totals also include unmatched order charges.</p>
           <p v-for="[key,entry] in residuals" :key="key">
             <button type="button" @click="inspectGroup(key)">{{ entry.source }} · {{ entry.currency || 'Currency unknown' }}</button>
             Known amount {{ money(entry.amount,entry.currency) }} · {{ entry.count }} entries · {{ entry.unknown }} with unknown amounts
@@ -163,8 +172,10 @@ watch([() => props.workspaceId, () => props.refreshKey, range, refresh], async (
         :workspace-id="workspaceId" :csrf="csrf" :enabled="enabled" :invoices="report.invoiceCandidates"
         @saved="++refresh" @failure="emit('failure',$event)" />
 
+      <OpeningValuation v-if="panel === 'valuation' && report.openingInventory.length" :positions="report.openingInventory" />
       <section v-if="panel === 'valuation'" class="panel">
         <header class="panel-head"><h2>Inventory basis and asking value</h2></header>
+        <p v-if="report.openingInventory.length" class="finance-note">Asking values cover backed V2 offers only. Opening stock is valued separately at its declared cost.</p>
         <div class="finance-cards" v-if="report.estimates.length">
           <div v-for="row in report.estimates" :key="row.currency">
             <small>{{ row.currency }} · Backed asking value estimate</small>
@@ -191,7 +202,7 @@ watch([() => props.workspaceId, () => props.refreshKey, range, refresh], async (
             </tr></tbody>
           </table>
         </div>
-        <p v-else class="finance-note">No inventory receipts recorded.</p>
+        <p v-else class="finance-note">No V2 inventory receipts recorded.</p>
       </section>
 
       <section v-if="panel === 'evidence'" class="panel">
@@ -215,7 +226,10 @@ watch([() => props.workspaceId, () => props.refreshKey, range, refresh], async (
               <th scope="row">{{ word(row.kind) }}<small>{{ word(row.basis) }}</small></th>
               <td>{{ money(row.amount,row.currency) }}
                 <small v-if="row.amountPrecision === 'precision-unknown'">{{ row.recordedMinor }} recorded units · precision unknown</small></td>
-              <td>{{ row.evidence }}<small>{{ row.externalReference }}</small><small>{{ row.evidenceId }}</small></td>
+              <td><template v-if="openingLine(row)">
+                  <strong>Opening stock</strong><span v-if="row.positionId && openingBins.has(row.positionId)"> · {{ openingBins.get(row.positionId) }}</span><br>
+                </template>
+                {{ row.evidence }}<small>{{ row.externalReference }}</small><small>{{ row.evidenceId }}</small></td>
               <td><a v-if="row.orderId" :href="'#fulfillment/' + row.orderId">Order {{ row.orderId }}</a>
                 <small v-if="row.orderRevision">Revision {{ row.orderRevision }}</small>
                 <small v-if="row.purchaseId">Purchase {{ row.purchaseId }}</small>

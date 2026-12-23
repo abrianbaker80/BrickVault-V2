@@ -54,13 +54,14 @@ def qualify_add_part_workbench(lab, port, browser, run_tests):
             FROM brickvault.deliveries d JOIN brickvault.placements p ON p.delivery_id=d.id
             LEFT JOIN brickvault.offer_backing b ON b.placement_id=p.id
             LEFT JOIN brickvault.offers o ON o.id=b.offer_id
-            WHERE d.purchase_id='{batch}' ORDER BY o.id NULLS LAST,p.quantity DESC
+            WHERE d.purchase_id='{batch}' ORDER BY o.id NULLS LAST,p.quantity DESC,d.item_cost_minor NULLS LAST
         """).splitlines()
         assert len(rows) == 4
         first, second, third, fourth = (row.split("|") for row in rows)
         assert first[1:] == [preferred, "2", "1", "t", "215"]
-        assert second[1:] == [preferred, "2", "1", "f", ""]
-        assert third[1:] == fourth[1:] == [other, "1", "7", "f", ""]
+        assert second[1:] == [preferred, "2", "0.6", "f", ""]
+        assert third[1:] == [other, "1", "0", "f", ""]
+        assert fourth[1:] == [other, "1", "", "f", ""]
         evidence = owner.call(f"{EVIDENCE}/{first[0]}")
         assert evidence["camera"]["confirmedColorId"] == 7 and evidence["scale"]["confirmedQuantity"] == 2
         repeated = owner.call(f"{EVIDENCE}/{second[0]}")

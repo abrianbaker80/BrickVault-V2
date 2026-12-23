@@ -12,6 +12,20 @@ export const actionLabels: Record<string, string> = {
   'review-shipping': 'Review shipping details', 'review-pickup': 'Review local pickup',
   'await-allocation': 'Await allocation', 'review-line': 'Review order lines', 'review-status': 'Review provider status',
   'review-handoff': 'Reconcile external shipment with local handoff',
+  'opening-pick': 'Pick reserved opening stock', 'opening-pack': 'Verify tote and pack opening stock',
+  'opening-packed': 'Packed and reserved · Verify postage and tracking',
+  'opening-handoff': 'Verify tracked parcels for carrier handoff',
+  'opening-local': 'Review earlier handoffs before reconciling the shipment',
+  'opening-dispatch': 'Check tracking, shipment status and Drive Thru in the simulator',
+  'opening-sent': 'Shipment confirmed in the simulator. Refresh order discovery.',
+  'opening-closed': 'Shipment and buyer notice verified in the simulator',
+  'opening-dispatch-review': 'Review tracking for the shipped parcel before continuing',
+  'opening-reconcile': 'Reconcile the changed order with its shipped parcels',
+  'opening-unpack': 'Inspect packed pieces before returning them to the tote',
+  'opening-count-review': 'Review the opening count shortage in Inventory',
+  'opening-protected': 'Opening stock reserved · Fulfillment on hold',
+  'opening-review': 'Review protected opening reservations',
+  'opening-inspect': 'Inspect pieces in totes before returning them',
   'review-restock': 'Review the observed marketplace restock',
   'review-dispatch': 'Review tracking and shipment status',
   'review-refund': 'Review refund evidence',
@@ -31,11 +45,69 @@ export async function readQueue(workspace: string, filter: QueueFilter, before?:
       (result.nextBefore && result.nextBefore !== result.orders.at(-1)?.orderId)) throw new ContractFailure()
   return result
 }
+function checkOpeningDemand(detail: OrderDetail) {
+  const seen = new Set<string>()
+  for (const review of detail.openingDemandReviews) {
+    const { orders, positions, blockers, incrementalQuantity, eligibleUnclaimedQuantity, shortfall } = review
+    const current = orders.find(row => row.orderId === detail.order.orderId)
+    if (seen.has(review.inventoryId) || !current ||
+        new Set(orders.map(row => row.orderId)).size !== orders.length ||
+        new Set(positions.map(row => row.positionId)).size !== positions.length ||
+        [...orders, ...positions].some(row => row.blockers.some(reason => !blockers.includes(reason)))) throw new ContractFailure()
+    seen.add(review.inventoryId)
+    for (const row of orders) {
+      if (row.blockers.length) {
+        if (row.incrementalQuantity != null) throw new ContractFailure()
+      } else if (row.requestedQuantity == null || row.revision == null || row.requestedQuantity < row.protectedQuantity ||
+          row.incrementalQuantity !== row.requestedQuantity - row.protectedQuantity) throw new ContractFailure()
+    }
+    if (positions.some(p => p.binQuantity !== p.protectedQuantity + p.buildQuantity + p.unclaimedQuantity))
+      throw new ContractFailure()
+
+    const totals = [incrementalQuantity, eligibleUnclaimedQuantity, shortfall]
+    if (blockers.some(reason => reason !== 'count-shortage' && reason !== 'archived-bin')) {
+      if (totals.some(n => n != null)) throw new ContractFailure()
+      continue
+    }
+    // A blocked bin can be excluded without losing corroboration of the order.
+    if (!positions.length || orders.some(row => row.blockers.length) ||
+        blockers.some(reason => !positions.some(p => p.blockers.includes(reason))) ||
+        current.revision !== detail.order.revision ||
+        current.requestedQuantity !== detail.lines.find(line => line.inventoryId === review.inventoryId)?.quantity ||
+        current.protectedQuantity !== (detail.openingReservations.find(row => row.inventoryId === review.inventoryId)?.reserved ?? 0))
+      throw new ContractFailure()
+    const requested = orders.reduce((n, row) => n + row.incrementalQuantity!, 0)
+    const eligible = positions.reduce((n, p) => n + (p.blockers.length ? 0 : p.unclaimedQuantity), 0)
+    if (incrementalQuantity !== requested || eligibleUnclaimedQuantity !== eligible ||
+        shortfall !== Math.max(0, requested - eligible)) throw new ContractFailure()
+  }
+}
+
 export async function readOrder(workspace: string, orderId: string, before?: string) {
   const query = before ? '?' + new URLSearchParams({ before }) : ''
   const result = await read('fulfillment/orders/' + encodeURIComponent(orderId) + query, valid.FulfillmentOrderDetail,
     { headers: { 'X-Workspace-Id': workspace } })
   if (result.order.orderId !== orderId || (result.order.addressState === 'approved' && !result.addressReview) ||
+      new Set(result.openingReservations.map(row => row.inventoryId)).size !== result.openingReservations.length ||
+      result.openingReservations.some(row => row.inBin + row.inTote + row.packed !== row.reserved) ||
       new Set(result.lines.map(line => line.inventoryId)).size !== result.lines.length) throw new ContractFailure()
+  checkOpeningDemand(result)
+  const held = result.protection
+  if (!!held !== (result.order.nextAction === 'opening-protected') ||
+      (held && (result.reservationChoices.length || !result.openingReservations.some(
+        row => row.inventoryId === held.inventoryId && row.reserved === held.quantity && row.inBin === held.quantity))))
+    throw new ContractFailure()
+  if (new Set(result.reservationChoices.map(row => row.positionId)).size !== result.reservationChoices.length)
+    throw new ContractFailure()
+  for (const choice of result.reservationChoices) {
+    const view = result.openingDemandReviews[0]
+    const buyer = view?.orders.find(row => row.orderId === orderId)
+    const bin = view?.positions.find(row => row.positionId === choice.positionId)
+    if (result.openingDemandReviews.length !== 1 || !view || view.inventoryId !== choice.inventoryId ||
+        view.blockers.length || view.shortfall !== 0 || view.incrementalQuantity !== choice.quantity ||
+        choice.orderId !== orderId || !buyer || buyer.revision !== 1 || buyer.protectedQuantity !== 0 ||
+        buyer.incrementalQuantity !== choice.quantity || !bin || bin.unclaimedQuantity < choice.quantity)
+      throw new ContractFailure()
+  }
   return result
 }

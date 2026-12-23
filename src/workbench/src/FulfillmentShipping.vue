@@ -8,6 +8,7 @@ import { useFulfillmentCommand } from './useFulfillmentCommand'
 import ShipmentReview from './ShipmentReview.vue'
 import FulfillmentPending from './FulfillmentPending.vue'
 import IssuedDocumentPrint from './IssuedDocumentPrint.vue'
+import OpeningHandoff from './OpeningHandoff.vue'
 
 type Schema = components['schemas']
 type Shipping = Schema['FulfillmentShippingPage']
@@ -22,8 +23,8 @@ const refunds = shallowRef<Schema['FulfillmentRefundPage']>()
 const documents = ref<Shipping['documents']>([])
 const cursor = ref<string | null>()
 const parcelId = ref('')
-const parcel = computed(() => page.value?.parcels.find(p => p.id === parcelId.value))
 const activeParcels = computed(() => page.value?.parcels.filter(p => !p.handoffEventId && p.packedQuantity > 0) ?? [])
+const parcel = computed(() => activeParcels.value.find(p => p.id === parcelId.value))
 const revision = ref(0)
 const loading = ref(false)
 const moreBusy = ref(false)
@@ -37,6 +38,13 @@ const upload = ref<HTMLInputElement>()
 const checked = ref(false)
 type PostageRecord = Shipping['documents'][number]
 const selectedPostage = shallowRef<PostageRecord>()
+function historicalParcel(record: PostageRecord) {
+  const current = page.value
+  if (current?.missingOpeningClaim || current?.protectedOpening) return true
+  return current?.openingStock && record.parcelId && (!current.shippingEligible ||
+    record.orderRevision !== current.revision || record.addressReviewId !== current.addressReviewId ||
+    record.packVersion !== activeParcels.value.find(p => p.id === record.parcelId)?.packVersion)
+}
 const previousPostage = computed(() => {
   const rows = documents.value.filter(d => d.postageId && d.parcelId === parcelId.value)
   const selected = selectedPostage.value
@@ -94,7 +102,8 @@ async function save(path: string, kind: string, body: object) {
   error.value = ''; notice.value = ''
   try {
     await submit('fulfillment/' + path, 'fulfillment-' + kind, body)
-    notice.value = 'Saved to order ' + props.orderId + '.'
+    notice.value = kind === 'opening-handoff' ? 'Carrier handoff recorded for order ' + props.orderId + '.'
+      : 'Saved to order ' + props.orderId + '.'
     if (kind === 'postage') selectAfterSave = true
     revision.value++
   } catch(e) { failure(e) }
@@ -144,22 +153,27 @@ function confirmed(commandId: string) {
     <p v-if="error" class="warning" role="alert">{{ error }} <button @click="revision++">Refresh</button></p>
     <FulfillmentPending :journal="journal" :enabled="enabled" @confirmed="confirmed" @failure="failure" />
     <template v-if="page">
+      <p v-if="page.openingStock" class="message">Opening stock rehearsal · Use fictional tracking, postage and carrier evidence only. Shipment updates go only to the configured simulator.</p>
       <section class="panel" aria-label="Print documents"><h2>Print documents</h2>
-        <div class="print-options"><label>Paper size<select v-model="paper"><option>Letter</option><option>A4</option></select></label>
+        <p v-if="page.protectedOpening" class="warning" role="status">Opening stock is reserved. Shipping is on hold. Keep the pieces in their bin.</p>
+        <p v-else-if="page.missingOpeningClaim" class="warning" role="status">Shipping is on hold. This order includes an opening lot without a matching reservation. Review the order and confirm which pieces are reserved before picking or shipping.</p>
+        <div v-else class="print-options"><label>Paper size<select v-model="paper"><option>Letter</option><option>A4</option></select></label>
         <label v-if="activeParcels.length">Packed parcel<select v-model="parcelId"><option v-for="p in activeParcels" :key="p.id" :value="p.id">{{ p.label }} · {{ p.packedQuantity }} packed</option></select></label>
-        </div><div class="print-actions">
-          <button v-if="page.pickLines.length" :disabled="!ready" @click="issue('pick')">Issue pick list</button>
+        </div><div v-if="!page.missingOpeningClaim && !page.protectedOpening" class="print-actions">
+          <button v-if="page.pickLines.length" :disabled="!ready || (page.openingStock && !page.shippingEligible)" @click="issue('pick')">Issue pick list</button>
           <button v-if="parcel" :disabled="!ready || !page.shippingEligible" @click="issue('packing')">Issue packing slip</button>
         </div>
-        <p v-if="!page.pickLines.length">No pieces remain on this order’s pick list.</p>
+        <p v-if="page.openingStock && !page.shippingEligible" class="warning">Only saved copies are available. Check the current order and any carrier receipts before further work.</p>
+        <p v-else-if="!page.missingOpeningClaim && !page.protectedOpening && !page.pickLines.length">No pieces remain on this order’s pick list.</p>
       </section>
       <section v-if="parcel" class="panel" aria-label="Postage and tracking"><h2>Postage and tracking</h2>
-        <p v-if="!page.shippingEligible || !page.destination" class="warning">Review the shipping method and destination in the order details.</p>
+        <p v-if="!page.shippingEligible || !page.destination" class="warning">Review the order before recording postage.</p>
         <form v-else @submit.prevent="postage">
           <fieldset class="postage-fields" :disabled="!ready || preparing"><legend>Parcel {{ parcel.label }}</legend>
             <address class="wide">{{ page.destination.recipient }}<br>{{ page.destination.full }}<br>{{ page.destination.countryCode }}</address>
             <label v-if="previousPostage.length" class="wide">Postage record<select v-model="existing"><option value="">Enter a separate purchase</option>
               <option v-for="d in previousPostage" :key="d.id" :value="d.postageId!">Reuse {{ d.carrier }} · {{ d.purchaseReference }}</option></select></label>
+            <p v-if="selectedPostage && historicalParcel(selectedPostage)" class="warning wide">This purchase was recorded before a change. Verify the original label and service against the current parcel and address before reusing it.</p>
             <template v-if="!existing"><label>Carrier<input v-model="carrier" required maxlength="100"></label><label>Service<input v-model="service" required maxlength="120"></label>
               <label>Purchase reference<input v-model="purchase" required maxlength="160"></label><label>Tracking number<input v-model="tracking" required maxlength="150"></label>
               <label>Actual postage<input v-model="cost" required inputmode="decimal" pattern="[0-9]{1,9}(\.[0-9]{1,4})?"></label>
@@ -170,10 +184,14 @@ function confirmed(commandId: string) {
           </fieldset>
         </form>
       </section>
+      <OpeningHandoff v-if="page.openingStock" :page="page" :parcel-id="parcelId"
+        :disabled="!ready || preparing || !!error || !connected" @confirm="save('opening-handoffs', 'opening-handoff', $event)" />
       <section class="panel" aria-label="Issued documents"><h2>Issued documents</h2><p v-if="!documents.length">No documents issued.</p>
         <p v-if="!connected" role="status">Reconnect to reopen or download a saved document.</p>
         <ul class="documents"><li v-for="d in documents" :key="d.id"><strong>{{ { pick:'Pick list', packing:'Packing slip', postage:'Postage record' }[d.kind] ?? d.kind }}</strong> · {{ d.format }} · revision {{ d.orderRevision }}
           <span v-if="d.parcelId"> · {{ page.parcels.find(p => p.id === d.parcelId)?.label }}</span>
+          <span v-if="page.openingStock && d.kind === 'pick'" class="warning">Saved snapshot. Check current quantities in <a :href="'#fulfillment/' + orderId + '/custody'">Pick and pack</a> before moving pieces.</span>
+          <span v-if="historicalParcel(d)" class="warning">Historical copy only. Check the current order, address and parcel.</span>
           <small class="issued">{{ time(d.issuedAt) }}</small>
           <div v-if="d.trackingNumber">{{ d.carrier }} · {{ d.trackingNumber }} · {{ d.currency }} {{ d.actualCost }} · {{ d.purchaseReference }}</div>
           <IssuedDocumentPrint :workspace-id="workspaceId" :actor="actor" :order-id="orderId" :document-id="d.id"
@@ -182,7 +200,7 @@ function confirmed(commandId: string) {
             view="label" :connected="connected && !loading" @failure="emit('failure',$event)" /></li></ul>
         <button v-if="cursor" :disabled="moreBusy" @click="more">Earlier documents</button>
       </section>
-      <ShipmentReview v-if="dispatch && refunds" :dispatch="dispatch" :refunds="refunds" :enabled="ready" :revision="page.revision" :order-id="orderId" @save="save" />
+      <ShipmentReview v-if="dispatch && refunds" :opening-stock="page.openingStock" :opening-parcels="page.openingParcels" :dispatch="dispatch" :refunds="refunds" :enabled="ready" :revision="page.revision" :order-id="orderId" @save="save" />
     </template>
   </div>
 </template>
@@ -195,6 +213,7 @@ fieldset{border:0;padding:0}legend{font-weight:600;margin-bottom:.5rem}label{dis
 .postage-fields{grid-template-columns:repeat(2,minmax(0,1fr));max-width:60rem;gap:1rem}
 .postage-fields label{max-width:none}.postage-fields .wide{grid-column:1/-1}.postage-fields .check{justify-content:flex-start}
 .check input[type=checkbox]{width:1.05rem;height:1.05rem;min-height:0;flex:0 0 1.05rem;margin:0}
+.documents .warning{display:block;width:fit-content;max-width:100%;margin:.4rem 0;padding:.35rem .65rem}
 .documents{padding:0;list-style:none}.documents li+li{border-top:1px solid var(--line)}.issued{display:block;color:var(--muted)}
 @media(max-width:650px){.postage-fields{grid-template-columns:1fr}.print-options{display:grid}.print-options label{max-width:none}}
 </style>

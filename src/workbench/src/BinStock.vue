@@ -4,6 +4,7 @@ import { api, ContractFailure, explain } from './api'
 import type { BinTransferSnapshot, Catalog, Location, TransferControls, TransferPosition } from './api'
 import TransferForm from './TransferForm.vue'
 import CountWorkspace from './CountWorkspace.vue'
+import OpeningBinStock from './OpeningBinStock.vue'
 import { countPositionLink, holdPositionLink, draftBackingLink, quarantineLink, type CountLink } from './countLinks'
 import { itemLabel, receiptCost, recordedOfferPrice } from './receiving'
 import { time } from './presentation'
@@ -18,8 +19,17 @@ const loading = ref(false)
 const error = ref('')
 const shortageRead = ref<'loading' | 'current' | 'partial' | 'failed'>('loading')
 const retryShortages = ref(0)
+const retryBin = ref(0)
 const readingShortages = ref(false)
-const confirmedBin = computed(() => props.connected && !error.value && stock.value?.complete === true && shortageRead.value === 'current')
+const openingRows = computed(() => stock.value?.openingInventory)
+function sameLocation(row: Location) {
+  const location = props.location
+  return row.id === location.id && row.revision === location.revision && row.code === location.code && row.name === location.name
+}
+const currentRead = computed(() => props.connected && !error.value && stock.value?.complete === true &&
+  sameLocation(stock.value.location))
+const receiptUnits = computed(() => stock.value?.positions.reduce((sum, row) => sum + row.layer.quantity, 0))
+const confirmedBin = computed(() => currentRead.value && !openingRows.value && shortageRead.value === 'current')
 const ready = computed(() => confirmedBin.value && !loading.value && !readingShortages.value)
 const inspectingCount = computed(() => props.countLink?.binId === props.location.id && Boolean(props.countLink.positionId || props.countLink.receiptId))
 const selected = shallowRef<TransferPosition>()
@@ -144,22 +154,32 @@ async function closeTransfer() {
 }
 const arrivals = computed(() => new Map(stock.value?.movements.map(move => [move.destinationPlacementId, move])))
 
-const binScope = () => [props.location.id, props.location.revision, props.asOf, props.connected,
-  inspectingCount.value || Boolean(props.countLink?.recovery || props.countLink?.closure || props.countLink?.holdPositionId || props.countLink?.lossPositionId || props.countLink?.quarantinePositionId || props.countLink?.draftPositionId)] as const
+const inspecting = computed(() => inspectingCount.value || Boolean(props.countLink?.recovery || props.countLink?.closure ||
+  props.countLink?.holdPositionId || props.countLink?.lossPositionId || props.countLink?.quarantinePositionId || props.countLink?.draftPositionId))
+// The parent recreates the transfer controls while refreshing. Watch each
+// primitive so an unrelated render cannot replace an in-flight bin read.
+const binScope = [() => props.location.id, () => props.location.revision, () => props.asOf,
+  () => props.connected, inspecting, () => props.transfers.workspaceId, retryBin,
+  () => props.location.code, () => props.location.name] as const
 
-watch([binScope, retryShortages], async ([[id, revision, , connected, inspecting]], _, onCleanup) => {
+// A whole-bin count is only defined for receipt stock. Wait for this read to
+// establish the scope, including on refresh after a receipt-only snapshot.
+const receiptScope = shallowRef<BinTransferSnapshot | null>(null)
+watch([receiptScope, retryShortages], async ([snapshot], _, onCleanup) => {
   let current = true
   onCleanup(() => { current = false })
-  readingShortages.value = connected && !inspecting
-  if (!readingShortages.value) {
-    shortageRead.value = 'loading'
+  readingShortages.value = Boolean(snapshot)
+  if (!snapshot) {
+    // Refresh blocks submission through ready. Keep the last verified
+    // receipt draft editable until the new bin or shortage read disproves it.
+    if (!loading.value || !stock.value || openingRows.value) shortageRead.value = 'loading'
     return
   }
   try {
     // Open cases cover the whole bin independently of the observation history page.
-    const result = await api.binCounts(id, { limit: '1' })
+    const result = await api.binCounts(snapshot.location.id, { limit: '1' })
     if (!current) return
-    if (result.location.revision < revision) throw new ContractFailure()
+    if (result.location.revision < snapshot.location.revision) throw new ContractFailure()
     if (!result.complete) {
       shortageRead.value = 'partial'
       return
@@ -174,17 +194,38 @@ watch([binScope, retryShortages], async ([[id, revision, , connected, inspecting
 }, { immediate: true })
 
 watch(binScope,
-  async ([id, revision, , connected, countOnly], _, onCleanup) => {
+  async ([id, , , connected, countOnly, workspaceId], previous, onCleanup) => {
     let current = true
     onCleanup(() => { current = false })
-    if (stock.value?.location.id !== id) stock.value = null
+    receiptScope.value = null
+    if (stock.value && !sameLocation(stock.value.location)) stock.value = null
+    if (previous?.[0] !== id || previous?.[5] !== workspaceId) {
+      stock.value = null
+      selected.value = undefined
+      opening.value = undefined
+      fenced.value.clear()
+      transferError.value = ''
+    }
     error.value = ''
     loading.value = connected && !countOnly
     if (!loading.value) return
     try {
-      const result = await api.binTransfers(id)
+      const result = await api.binTransfers(id, workspaceId)
       if (!current) return
-      if (result.location.id !== id || result.location.revision < revision) throw new ContractFailure()
+      if (!sameLocation(result.location)) {
+        stock.value = null
+        error.value = 'Bin details have changed. Refresh Locations and verify the bin label.'
+        return
+      }
+      if (result.openingInventory) {
+        opening.value = undefined
+        transferError.value = ''
+        fenced.value.clear()
+        if (selected.value) void closeTransfer()
+      } else {
+        readingShortages.value = true
+        receiptScope.value = result
+      }
       stock.value = result
     } catch (reason) {
       if (!current) return
@@ -201,6 +242,7 @@ watch(binScope,
     <header class="panel-head"><h3 id="bin-stock-title" ref="heading" tabindex="-1">Stock in this bin</h3></header>
     <p v-if="error || !connected" class="warning" role="status">
       {{ error || 'The workspace is disconnected.' }} {{ stock ? 'Showing the last bin read.' : 'Bin stock is unavailable.' }}
+      <button v-if="connected && !inspecting" type="button" @click="retryBin++; heading?.focus()">Retry bin read</button>
     </p>
     <p v-else-if="loading && !stock" role="status">Reading bin stock…</p>
     <p v-if="connected && (shortageRead === 'partial' || shortageRead === 'failed')" class="warning" role="status">
@@ -215,12 +257,17 @@ watch(binScope,
           <span v-else>{{ error || !connected ? 'Last received' : stock.complete ? 'Complete read' : 'Partial read' }}</span></small>
       </p>
       <p v-if="!stock.complete" class="warning" role="status">Partial bin read. Quantities cover the returned layers.</p>
-      <p v-if="!stock.positions.length && stock.complete" class="bin-read">
+      <OpeningBinStock v-if="openingRows" :positions="openingRows" :physical="stock.physicalOnHand" />
+      <p v-else-if="!stock.positions.length && stock.complete" class="bin-read">
         {{ error || !connected || loading ? 'The last complete read contained no stock.' : 'No stock recorded in this bin.' }}
       </p>
       <template v-if="stock.positions.length">
+        <template v-if="openingRows">
+          <h4 class="receipt-title">Receipt stock</h4>
+          <p class="bin-read">Offer backing and count links cover receipt stock only. Transfers are unavailable in a bin with opening stock.</p>
+        </template>
         <dl class="details">
-          <dt>On hand</dt><dd>{{ stock.physicalOnHand }}</dd>
+          <template v-if="!openingRows"><dt>On hand</dt><dd>{{ receiptUnits }}</dd></template>
           <dt>Backed by offers</dt><dd>{{ stock.backedQuantity }}</dd>
           <template v-if="stock.positions.some(p => p.layer.quarantinedQuantity)"><dt>Quarantined in bin</dt><dd>{{ stock.positions.reduce((sum,p) => sum+(p.layer.quarantinedQuantity ?? 0),0) }}</dd></template>
           <dt>Unbacked</dt><dd>{{ stock.unbackedQuantity }}</dd>
@@ -242,7 +289,7 @@ watch(binScope,
             <small>Whole delivery of {{ layer.receiptQuantity }} · Item cost {{ receiptCost(layer.receiptItemCostMinor, layer.currency) }}<template v-if="layer.receiptItemCostMinor === null"> ({{ layer.currency }})</template></small>
             <details><summary>Placement details</summary><small>Placement {{ layer.placementId }}</small>
               <small>Receipt correlation ID {{ layer.receiptCorrelationId }}</small></details>
-            <button type="button" class="move-stock" :disabled="!ready || !transfers.enabled || locations.length < 2 || checking || fenced.has(layer.placementId)"
+            <button v-if="!openingRows" type="button" class="move-stock" :disabled="!ready || !transfers.enabled || locations.length < 2 || checking || fenced.has(layer.placementId)"
               :aria-label="['Transfer stock from ' + layer.purchaseReference, layer.deliveryReference, positionContents(layer)].filter(Boolean).join(' · ')"
               @click="openTransfer(stock.positions[index], $event)">Transfer stock</button>
             <a class="count-link" :href="countPositionLink(location.id, layer.placementId)" :aria-label="'Count stock for ' + layer.purchaseReference + ' · ' + layer.deliveryReference">Count stock</a>
@@ -286,6 +333,7 @@ watch(binScope,
 <style scoped>
 .bin-stock .panel-head { border-top: 1px solid var(--line); padding-bottom: 0 }
 .bin-stock h3 { margin: 0; font-size: 16px }
+.receipt-title { margin: 0; border-top: 1px solid var(--line); padding: 14px 16px 0; font-size: 14px }
 .bin-read, .bin-stock > [role="status"] { margin: 10px 16px; font-size: 13px }
 .stock-read-state { display: grid; overflow-wrap: anywhere }
 .stock-read-state::before, .stock-read-state > span { grid-area: 1 / 1 }

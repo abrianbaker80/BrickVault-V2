@@ -63,7 +63,7 @@ internal sealed partial class FulfillmentCustody(NpgsqlDataSource db)
             JOIN brickvault.current_placement_stock p ON p.id=m.position_id JOIN brickvault.purchases b ON b.id=p.purchase_id
             WHERE m.order_id=$1 AND m.basis_slots IS NOT NULL ORDER BY e.revision,m.id
             """,r=>new FulfillmentCost(r.GetGuid(0),r.GetGuid(1),r.GetGuid(2),r.GetGuid(3),r.GetGuid(4),r.GetGuid(5),
-                r.GetString(6),r.GetString(7),r.GetInt32(8),Optional<int>(r,9)),token,id);
+                r.GetString(6),r.GetString(7),r.GetInt32(8),Optional<decimal>(r,9)),token,id);
         var reviews=await Rows(c,tx,"""
             SELECT inventory_id,revision,cause,request_id,observation_id,state,finished_at,remote_scope,observed_quantity,backed_quantity
             FROM brickvault.fulfillment_restock_status WHERE order_id=$1 ORDER BY revision DESC,inventory_id,request_id
@@ -71,7 +71,10 @@ internal sealed partial class FulfillmentCustody(NpgsqlDataSource db)
                 r.GetString(5),Optional<DateTime>(r,6),Text(r,7),Optional<int>(r,8),r.GetInt32(9)),token,id);
         var amendments=await Rows(c,tx,"SELECT inventory_id,excess_quantity FROM brickvault.fulfillment_amendment_excess WHERE order_id=$1 ORDER BY inventory_id",
             r=>new FulfillmentAmendment(Decimal(r.GetInt64(0)),r.GetInt32(1)),token,id);
-        return new(orderId,order.Revision,order.Version,order.Status,order.Trusted,sources,balances,parcels,events,costs,reviews,amendments);
+        var opening = await OpeningPicks.ForOrder(c, tx, id, token);
+        var protectedStock = opening is null && await OpeningReservations.Protected(c, tx, id, token);
+        var missingClaim = opening is null && !protectedStock && await OpeningPicks.ReferencesAdmittedLot(c, tx, id, token);
+        return new(orderId,order.Revision,order.Version,order.Status,order.Trusted,missingClaim,sources,balances,parcels,events,costs,reviews,amendments,opening) { ProtectedOpening = protectedStock };
     }
 
     // The original accepted order line preserves the identity confirmed at pick even if catalog terms change later.
@@ -108,6 +111,8 @@ internal sealed partial class FulfillmentCustody(NpgsqlDataSource db)
         await using var tx=await c.BeginTransactionAsync(token);
         await Migration.CheckWithin(c,tx,token);
         if(await CommandJournal.Replay(c,tx,cmd.CommandId,digest,token) is {} replay) return replay;
+        var forward = cmd.Action is "pick" or "short" or "substitution" or "pack" or "handoff";
+        if (forward) await OpeningPicks.LockAdmission(c, tx, token);
         await using(var guard=Query(c,tx,"SELECT pg_advisory_xact_lock(471139,65)")) await guard.ExecuteNonQueryAsync(token);
         var order=await Order(c,tx,id,token);
         if(order.Revision!=cmd.ExpectedOrderRevision || order.Version!=cmd.ExpectedVersion) throw Stale();
@@ -117,8 +122,11 @@ internal sealed partial class FulfillmentCustody(NpgsqlDataSource db)
               SELECT FROM brickvault.fulfillment_movements m JOIN brickvault.placement_positions pos ON pos.id=m.position_id
               WHERE m.order_id=$1 AND pos.purchase_id=p.id) ORDER BY p.id FOR UPDATE
             """,id)) await guard.ExecuteNonQueryAsync(token);
-        if(cmd.Action is "pick" or "short" or "substitution" or "pack" or "handoff")
+        if (forward)
         {
+            var scope = await OpeningPicks.Scope(c, tx, id, token);
+            if (scope.Blocked || scope.OpeningReady.HasValue)
+                throw Blocked("Review the order's opening reservations before moving receipt stock or recording handoff.");
             await using var pickup=Query(c,tx,"SELECT pickup OR nullif(trim(shipping_method),'') IS NULL FROM brickvault.fulfillment_order_queue WHERE order_id=$1 AND revision=$2",id,order.Revision);
             if(await pickup.ExecuteScalarAsync(token) is not false) throw Blocked("Review this order's shipping method before proceeding. Pickup orders require separate handling.");
         }
@@ -142,6 +150,8 @@ internal sealed partial class FulfillmentCustody(NpgsqlDataSource db)
         catch(PostgresException e) when(e.ConstraintName=="location_capacity_exceeded") {throw LocationCapacities.Rejection(e);}
         catch(PostgresException e) when(e.ConstraintName is "fulfillment_bin" or "location_destination_archived")
         {throw Blocked("Scan the selected active return bin. Choose another verified bin if this one was archived.");}
+        catch(PostgresException e) when(e.ConstraintName=="opening_parcel_conflict")
+        {throw Blocked("This label is assigned to an opening parcel. Choose another label.");}
         catch(PostgresException e) when(e.ConstraintName=="fulfillment_movement_source")
         {throw Blocked("This source's remaining custody changed. Review the current stock and order before continuing.");}
         catch(PostgresException e) when(e.ConstraintName=="current_postage_required")

@@ -7,6 +7,17 @@ from instance import init
 from runtime import start, stop
 
 
+def opening_workbench(script, *args):
+    # Migration verifiers import this module and own their freshly initialized lab.
+    from pathlib import Path
+    import subprocess
+    import sys
+    from instance import NO_WINDOW
+    check = Path(__file__).resolve().parents[1] / "migration" / script
+    subprocess.run([sys.executable, "-B", check, *args], check=True,
+                   stdout=sys.stdout, stderr=sys.stderr, creationflags=NO_WINDOW)
+
+
 @contextmanager
 def isolated_instance(lab, label, port):
     instance = init(lab / label, lab / (label + "-keys"), port)
@@ -66,7 +77,9 @@ def run_project(lab, project, port, browser, run_tests, *, include_recovery=Fals
     if project == "add-part":
         from verify_add_part import qualify_add_part
         from verify_add_part_workbench import qualify_add_part_workbench
+        from verify_unit_costs import qualify_unit_costs
         qualify_add_part(lab, port, browser)
+        qualify_unit_costs(lab, port, browser)
         qualify_add_part_workbench(lab, port, browser, run_tests)
         return
     if project == "intake-station":
@@ -88,18 +101,26 @@ def run_project(lab, project, port, browser, run_tests, *, include_recovery=Fals
         qualify_financial_reports(lab, port, browser, run_tests, include_recovery=include_recovery)
         qualify_coupon_confirmation(lab, port, browser)
         qualify_receipt_precision(lab, port, browser)
+        opening_workbench("verify_opening_financials_workbench.py")
         return
     if project == "fulfillment-orders":
         from verify_fulfillment_orders import qualify_fulfillment_orders
         qualify_fulfillment_orders(lab, port, browser, run_tests)
+        opening_workbench("verify_opening_reservations.py", "--workbench")
         return
     if project == "fulfillment-custody":
         from verify_custody_workbench import qualify_custody_workbench
         qualify_custody_workbench(lab, port, browser, run_tests)
+        opening_workbench("verify_opening_stock.py", "--workbench")
+        opening_workbench("verify_opening_counts.py", "--workbench")
+        opening_workbench("verify_opening_recounts.py", "--workbench")
+        opening_workbench("verify_opening_picks.py", "--workbench")
         return
     if project == "fulfillment-shipping":
         from verify_fulfillment_shipping import qualify_shipping_workbench
         qualify_shipping_workbench(lab, port, browser, run_tests, include_recovery=include_recovery)
+        opening_workbench("verify_opening_shipping_workbench.py")
+        opening_workbench("verify_opening_freeze.py", "--workbench")
         return
     if project == "workstation":
         from verify_workstation import qualify_workstation

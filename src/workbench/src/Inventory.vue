@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { api, explain } from './api'
-import type { StockPage, StockQuery, TransferControls, Workspace } from './api'
+import type { RecountSelection, StockPage, StockQuery, TransferControls, Workspace } from './api'
 import { label, time } from './presentation'
 import PositionInspector from './PositionInspector.vue'
 import ReceiptLotInspector from './ReceiptLotInspector.vue'
@@ -11,6 +11,8 @@ import PartOut from './PartOut.vue'
 import SetInspection from './SetInspection.vue'
 import { positionContents } from './setContents'
 import SavedStockNotes from './SavedStockNotes.vue'
+import OpeningRegisterRow from './OpeningRegisterRow.vue'
+import OpeningCount from './OpeningCount.vue'
 
 const props = defineProps<{ workspace: Workspace; connected: boolean; controls: TransferControls; csrf: string }>()
 const emit = defineEmits<{ failure: [reason: unknown]; refresh: [] }>()
@@ -25,6 +27,14 @@ const criteria = shallowRef<StockQuery>({})
 const starts = ref<string[]>([''])
 const after = computed(() => starts.value[starts.value.length - 1])
 const result = shallowRef<StockPage | null>(null)
+const rows = computed(() => {
+  const receipts = (result.value?.rows ?? []).map(({ layer, location }) =>
+    ({ id: layer.placementId, layer, location, opening: null }))
+  const admitted = (result.value?.opening?.rows ?? []).map(opening =>
+    ({ id: opening.positionId, layer: null, location: null, opening }))
+  // Canonical UUID text sorts in PostgreSQL byte order without locale rules.
+  return [...receipts, ...admitted].sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+})
 const error = ref('')
 const loading = ref(false)
 const lotRoute = () => location.hash.startsWith('#inventory/lot/') ? location.hash.slice('#inventory/lot/'.length).toLowerCase() : ''
@@ -44,14 +54,26 @@ const setInspectionRoute = () => {
   return match ? { position: match[1].toLowerCase(), receipt: match[2]?.toLowerCase() } : undefined
 }
 const setInspection = ref(setInspectionRoute())
+const openingCountRoute = () => {
+  const match = /^#inventory\/opening-count\/([a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12})(?:\/([a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}))?$/i.exec(location.hash)
+  return match ? { position: match[1].toLowerCase(), command: match[2]?.toLowerCase() } : undefined
+}
+const openingCount = ref(openingCountRoute())
 const recountView = ref(recountRoute())
-const checked = ref(new Set<string>())
-const outsidePage = computed(() => checked.value.size - (result.value?.rows.filter(r => checked.value.has(r.layer.placementId)).length ?? 0))
-const preview = shallowRef<{ selected: string[]; filter: StockQuery; route: string }>()
+const checked = ref(new Map<string, (typeof rows.value)[number]['opening']>())
+const outsidePage = computed(() => checked.value.size - rows.value.filter(row => checked.value.has(row.id)).length)
+const preview = shallowRef<{ selected: RecountSelection; filter: StockQuery; route: string }>()
 const previewButton = ref<HTMLButtonElement>()
+const canPreview = computed(() => props.controls.enabled && result.value?.complete && !lastRead.value &&
+  (checked.value.size > 0 || (result.value.matchingPositions > 0 && (!result.value.opening || result.value.matchingUnits > 0))))
+function toggleSelection(id: string) {
+  if (lastRead.value || !result.value?.complete) return
+  const row = rows.value.find(row => row.id === id)
+  if (row && !checked.value.delete(id)) checked.value.set(id, row.opening)
+}
 function openPreview() {
-  if (!props.controls.enabled || !result.value?.complete || lastRead.value) return
-  preview.value = { selected:[...checked.value], filter:{...criteria.value}, route:location.hash }
+  if (!canPreview.value) return
+  preview.value = { selected:new Map(checked.value), filter:{...criteria.value}, route:location.hash }
 }
 async function closePreview() {
   const issuingRoute = preview.value?.route
@@ -62,7 +84,7 @@ async function closePreview() {
   if (opener && !opener.disabled) opener.focus()
   else search.value?.focus()
 }
-const routeId = () => !partOutRoute() && !setInspectionRoute() && !recountRoute() && !location.hash.startsWith('#inventory/lot/') && location.hash.startsWith('#inventory/')
+const routeId = () => !openingCountRoute() && !partOutRoute() && !setInspectionRoute() && !recountRoute() && !location.hash.startsWith('#inventory/lot/') && location.hash.startsWith('#inventory/')
   ? location.hash.slice('#inventory/'.length).toLowerCase() : ''
 const selected = ref(routeId())
 const selectedLot = ref(lotRoute())
@@ -74,6 +96,7 @@ const positionFromLot = ref<string>(history.state?.lotPosition === selected.valu
 const filters = computed(() => Boolean(criteria.value.q || criteria.value.itemType || criteria.value.locationId))
 const totalsKnown = computed(() => result.value?.complete === true)
 const lastRead = computed(() => !props.connected || loading.value || Boolean(error.value))
+const canCount = computed(() => props.controls.enabled && result.value?.complete && !lastRead.value)
 const itemTypes: NonNullable<StockQuery['itemType']>[] = ['part','set','minifigure','book','gear','instruction','original-box','catalog']
 let observer: ResizeObserver | undefined
 
@@ -87,23 +110,51 @@ function clear() {
   search.value?.focus()
 }
 let scope = ''
-watch(() => [criteria.value, after.value, props.workspace.asOf, props.connected] as const,
-  async ([query, cursor, , connected], _, onCleanup) => {
+watch(() => [criteria.value, after.value, props.workspace.asOf, props.connected, props.controls.workspaceId] as const,
+  async ([query, cursor, , connected, workspaceId], previous, onCleanup) => {
     let active = true
     onCleanup(() => { active = false })
-    const key = JSON.stringify([query, cursor])
+    if (previous && previous[4] !== workspaceId) {
+      checked.value.clear()
+      preview.value = undefined
+      starts.value = ['']
+      if (cursor) return
+    }
+    const key = JSON.stringify([workspaceId, query, cursor])
     if (scope !== key) result.value = null
     scope = key
     error.value = ''; loading.value = connected
     if (!connected) return
     try {
-      const data = await api.positions({ ...query, after: cursor || undefined, limit: 25 })
+      const data = await api.positions({ ...query, after: cursor || undefined, limit: 25 }, workspaceId)
       if (active) result.value = data
     } catch (reason) {
       if (active) { error.value = explain(reason); emit('failure', reason) }
     } finally { if (active) loading.value = false }
   }, { immediate: true })
 
+function countOpening(positionId: string) {
+  if (!canCount.value || !result.value?.opening?.rows.some(row => row.positionId === positionId)) return
+  window.location.hash = 'inventory/opening-count/' + positionId
+}
+async function closeOpeningCount() {
+  const position = openingCount.value?.position
+  openingCount.value = undefined
+  const origin = history.state?.recountOrigin
+  if (origin?.workspace === props.controls.workspaceId && origin.count === location.hash &&
+      /^#inventory\/recounts(?:\/[a-f0-9-]{36})?$/.test(origin.route)) {
+    history.replaceState({ ...history.state, recountOrigin: null }, '', origin.route)
+    routeChanged()
+    await nextTick()
+    document.querySelector<HTMLElement>('.recount-work h2')?.focus()
+    return
+  }
+  history.replaceState(history.state, '', '#inventory')
+  await nextTick()
+  const button = host.value?.querySelector<HTMLButtonElement>('[data-opening-position="' + position + '"] button')
+  if (button && !button.disabled) button.focus()
+  else search.value?.focus()
+}
 function inspect(id: string) {
   selected.value = id
   previousPosition.value = ''
@@ -137,6 +188,13 @@ async function close() {
   else search.value?.focus()
 }
 function routeChanged() {
+  openingCount.value = openingCountRoute()
+  if (openingCount.value && recountView.value) {
+    const route = '#inventory/recounts' + (recountView.value === 'queue' ? '' : '/' + recountView.value)
+    history.replaceState({ ...history.state, recountOrigin: {
+      workspace: props.controls.workspaceId, count: location.hash, route
+    } }, '', location.hash)
+  }
   partOut.value = partOutRoute()
   setInspection.value = setInspectionRoute()
   recountView.value = recountRoute()
@@ -180,11 +238,14 @@ onBeforeUnmount(() => {
   <PartOut v-if="partOut" :key="[controls.workspaceId,partOut.source,partOut.receipt].join('/')" :source="partOut.source" :receipt-id="partOut.receipt" :workspace="workspace" :connected="connected" :controls="controls" @failure="emit('failure',$event)" @refresh="emit('refresh')" />
   <SetInspection v-else-if="setInspection" :key="[controls.workspaceId,setInspection.position,setInspection.receipt].join('/')"
     :position="setInspection.position" :receipt-id="setInspection.receipt" :workspace="workspace" :connected="connected" :controls="controls" @failure="emit('failure',$event)" />
-  <RecountWork v-else-if="recountView" :key="recountView" :route="recountView" :as-of="workspace.asOf" :state="connected ? 'ready' : 'unavailable'" @failure="emit('failure',$event)" />
+  <RecountWork v-else-if="recountView" :key="controls.workspaceId + '/' + recountView" :route="recountView"
+    :workspace-id="controls.workspaceId" :as-of="workspace.asOf" :state="connected ? 'ready' : 'unavailable'" @failure="emit('failure',$event)" />
   <template v-else>
   <div class="metrics inventory-metrics" role="group" :aria-label="lastRead ? 'Last received matching totals' : 'Matching inventory totals'">
-    <div><span>Matching positions</span><strong>{{ totalsKnown ? result?.matchingPositions : '—' }}</strong></div>
-    <div><span>Units in matching positions</span><strong>{{ totalsKnown ? result?.matchingUnits : '—' }}</strong></div>
+    <div><span>Matching positions</span><strong>{{ totalsKnown ? result?.matchingPositions : '—' }}</strong>
+      <small v-if="totalsKnown && result?.opening">{{ result.opening.matchingPositions }} from opening stock</small></div>
+    <div><span>Units in matching positions</span><strong>{{ totalsKnown ? result?.matchingUnits : '—' }}</strong>
+      <small v-if="totalsKnown && result?.opening">{{ result.opening.matchingUnits }} from opening stock in bins</small></div>
   </div>
   <div ref="host" class="register-workspace" :class="{ docked: inspectorOpen && !compact }">
     <section class="panel inventory-register" role="region" aria-label="Stock register">
@@ -193,7 +254,7 @@ onBeforeUnmount(() => {
       <form class="inventory-filters" aria-label="Inventory search" @submit.prevent="apply">
         <label class="search"><span class="lens" aria-hidden="true"></span>
           <input ref="search" v-model="term" type="search" maxlength="160" aria-label="Search stock positions"
-            placeholder="Item, bin label, purchase, delivery or ID" /><kbd aria-hidden="true">/</kbd></label>
+            placeholder="Item, bin, listing, purchase, delivery or ID" /><kbd aria-hidden="true">/</kbd></label>
         <label>Item type<select v-model="type" @change="apply"><option :value="undefined">All types</option>
           <option v-for="t in itemTypes" :key="t" :value="t">{{ label(t) }}</option></select></label>
         <label>Bin<select v-model="bin" @change="apply"><option value="">All bins</option>
@@ -209,16 +270,20 @@ onBeforeUnmount(() => {
       <p v-if="result && !result.complete" role="status" class="warning inventory-note">Partial stock read. Matching totals are unavailable.</p>
       <div class="recount-actions">
         <a href="#inventory/recounts">Recount queue</a>
-        <button ref="previewButton" :disabled="lastRead || !result?.complete || !controls.enabled || (!checked.size && !result.matchingPositions)" @click="openPreview">Preview recount</button>
+        <button ref="previewButton" :disabled="!canPreview" @click="openPreview">Preview recount</button>
         <span v-if="checked.size" aria-live="polite">{{ checked.size }} selected · {{ outsidePage }} outside this page</span>
         <button v-if="checked.size" @click="checked.clear()">Clear selection</button>
       </div>
-      <div v-if="result?.rows.length" class="table-wrap">
+      <p v-if="result?.opening" class="inventory-note">Count opening stock one position at a time. A recount can include both opening stock and receipt positions.</p>
+      <div v-if="result && rows.length" class="table-wrap">
         <table class="position-table"><caption class="sr">Stock positions</caption>
-          <thead><tr><th scope="col">Catalog item</th><th scope="col" class="bin-col">Bin</th><th scope="col" class="receipt-col">Receipt</th><th scope="col">Stock</th></tr></thead>
-          <tbody><tr v-for="{ layer, location } in result.rows" :key="layer.placementId" :class="{ inspecting: layer.placementId === selected }">
+          <thead><tr><th scope="col">Catalog item</th><th scope="col" class="bin-col">Bin</th><th scope="col" class="receipt-col">{{ result.opening ? 'Source' : 'Receipt' }}</th><th scope="col">Stock</th></tr></thead>
+          <tbody><template v-for="{ id, layer, location, opening } in rows" :key="id">
+          <OpeningRegisterRow v-if="opening" :row="opening" :count-disabled="!canCount" @count="countOpening(id)"
+            :checked="checked.has(id)" :selection-disabled="lastRead || !result.complete" @select="toggleSelection(id)" />
+          <tr v-else-if="layer && location" :class="{ inspecting: layer.placementId === selected }">
             <td><label class="recount-check"><input type="checkbox" :checked="checked.has(layer.placementId)" :disabled="lastRead || !result.complete"
-              :aria-label="'Select position '+layer.placementId+' for recount · '+layer.currentCatalog.name+' in '+location.code" @change="checked.has(layer.placementId) ? checked.delete(layer.placementId) : checked.add(layer.placementId)" /></label>
+              :aria-label="'Select position '+layer.placementId+' for recount · '+layer.currentCatalog.name+' in '+location.code" @change="toggleSelection(id)" /></label>
               <button class="row-link" :data-position="layer.placementId"
               :aria-label="'Inspect ' + layer.currentCatalog.name + ' in ' + location.code + ', position ' + layer.placementId" :aria-current="layer.placementId === selected || undefined"
               @click="inspect(layer.placementId)"><strong>{{ layer.currentCatalog.name }}</strong>
@@ -230,13 +295,13 @@ onBeforeUnmount(() => {
               <small v-if="layer.catalogRevision !== layer.currentCatalog.revision" class="identity-note">Catalog revision changed</small></td>
             <td class="bin-col">{{ location.code }}</td><td class="receipt-col">{{ layer.purchaseReference }}<small>{{ layer.deliveryReference }}</small></td>
             <td><strong>{{ layer.quantity }} on hand</strong><small>{{ layer.backedQuantity }} backed</small><small v-if="layer.quarantinedQuantity">{{ layer.quarantinedQuantity }} quarantined</small></td>
-          </tr></tbody></table>
+          </tr></template></tbody></table>
       </div>
       <div v-else-if="result && !lastRead && result.complete" class="empty">
         <strong>{{ after && result.matchingPositions ? 'No positions remain on this page.' : filters ? 'No matching stock positions.' : 'No current stock positions.' }}</strong>
       </div>
       <div v-if="result || after" class="inventory-paging">
-        <span class="count" aria-live="polite">{{ result ? result.rows.length + ' shown' : 'Page unavailable' }} · Page {{ starts.length }}</span>
+        <span class="count" aria-live="polite">{{ result ? rows.length + ' shown' : 'Page unavailable' }} · Page {{ starts.length }}</span>
         <button :disabled="starts.length === 1 || !connected || loading" @click="starts = starts.slice(0, -1)">Previous</button>
         <button :disabled="!connected || loading || !!error || !result?.complete || !result.nextAfter" @click="result?.nextAfter && starts.push(result.nextAfter)">Next</button>
       </div>
@@ -257,6 +322,10 @@ onBeforeUnmount(() => {
       </template>
     </component>
   </div>
+  <OpeningCount v-if="openingCount" :key="openingCount.position + '/' + openingCount.command"
+    :position-id="openingCount.position" :command-id="openingCount.command" :controls="controls"
+    :as-of="workspace.asOf" :connected="connected" :register-current="!!result?.complete && !lastRead"
+    @close="closeOpeningCount" @failure="emit('failure', $event)" @refresh="emit('refresh')" />
   <RecountPreview v-if="preview" :selected="preview.selected" :filter="preview.filter" :csrf="csrf" :controls="controls" :connected="connected"
     @close="closePreview" @failure="emit('failure',$event)" />
   </template>
@@ -264,11 +333,12 @@ onBeforeUnmount(() => {
 <style scoped>
 .recount-actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:4px 16px 12px; font-size:13px }
 .recount-actions a { color:#355340 }
-.recount-check { display:inline-block; vertical-align:top }
-.recount-check input { width:16px; height:16px; margin:8px 4px 4px 0 }
+:deep(.recount-check) { display:inline-block; vertical-align:top }
+:deep(.recount-check input) { width:16px; height:16px; margin:8px 4px 4px 0 }
 .previous-position a { color: #355340 }
 .previous-position { margin: 8px 16px; font-size: 13px }
 .inventory-metrics { grid-template-columns: repeat(2,minmax(0,1fr)) }
+.inventory-metrics small { display: block; color: var(--muted); font-size: 12px }
 .inventory-register { container-type: inline-size }
 .inventory-filters, .inventory-paging { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; padding: 0 16px 14px }
 .inventory-filters .search { min-width: 160px; flex: 2 1 195px; min-height: 34px }

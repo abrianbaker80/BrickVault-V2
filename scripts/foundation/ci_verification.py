@@ -36,6 +36,7 @@ SCREENS = {
     "Pricing.vue": ("pricing",),
     "PricingLotEvidence.vue": ("pricing",),
     "Financials.vue": ("financials",),
+    "OpeningValuation.vue": ("financials",),
     "FinancialSettlement.vue": ("financials",),
     "FinancialInvoiceAllocation.vue": ("financials",),
     "FulfillmentCustodyForm.vue": ("financials", "fulfillment-custody", "workstation"),

@@ -7,6 +7,8 @@ import { actionLabels, readOrder, type OrderDetail } from './fulfillmentOrders'
 import { balanceStates, custodyActions, custodyPath, readCustody, type Custody, type CustodyCommand, type CustodyTarget } from './fulfillmentCustody'
 import FulfillmentPending from './FulfillmentPending.vue'
 import FulfillmentCustodyForm from './FulfillmentCustodyForm.vue'
+import OpeningPicks from './OpeningPicks.vue'
+import type { components } from './schema'
 import { useFulfillmentCommand } from './useFulfillmentCommand'
 
 const props = defineProps<{ orderId: string; workspaceId: string; csrf: string; connected: boolean; enabled: boolean; refreshKey: number }>()
@@ -17,9 +19,27 @@ const conditionNames: Record<string,string> = { N:'New', U:'Used', damaged:'Dama
 const journal = useFulfillmentCommand(props)
 const { submit, pending, busy, storageError } = journal
 const canWrite = computed(() => props.enabled && !error.value && !loading.value && !busy.value && !storageError.value && !pending.value)
-const canPickPack = computed(() => page.value?.current && !detail.value?.order.pickup &&
+const canPickPack = computed(() => page.value?.current && !page.value.missingOpeningClaim && !page.value.protectedOpening && !page.value.opening && !detail.value?.order.pickup &&
   ['PENDING','UPDATED','PROCESSING','READY','PAID'].includes(page.value.providerStatus))
 const route = computed(() => '#fulfillment/' + props.orderId)
+// A concurrent scan can change custody without changing the order revision.
+const custodyAction = computed(() => {
+  const opening = page.value?.opening
+  if (!opening?.sources.length) return detail.value?.order.nextAction ?? ''
+  const { sources, parcels } = opening
+  if (opening.shipmentAction === 'opening-dispatch-review') return opening.shipmentAction
+  if (sources.every(s => s.shipped > 0 && !s.reserved))
+    return opening.shipmentAction ?? 'opening-reconcile'
+  if (sources.every(s => s.status === 'ready')) {
+    if (sources.some(s => !s.countShortageOpen && s.pickable)) return 'opening-pick'
+    if (sources.some(s => s.inTote)) return 'opening-pack'
+    if (!sources.some(s => s.packed) && sources.some(s => s.reserved && s.countShortageOpen)) return 'opening-count-review'
+    return parcels.some(p => !p.handoffId && p.quantity && p.documentId && p.trackingNumber)
+      ? 'opening-handoff' : 'opening-packed'
+  }
+  if (sources.some(s => s.packed)) return 'opening-unpack'
+  return sources.some(s => s.inTote) ? 'opening-inspect' : 'opening-review'
+})
 const totalRemaining = computed(() => page.value?.sources.reduce((total, row) => total+row.quantity,0) ?? 0)
 
 watch([() => props.workspaceId, () => props.orderId], () => {
@@ -37,7 +57,8 @@ watch([() => props.workspaceId, () => props.orderId, () => props.connected, () =
   try {
     const [result, order] = await Promise.all([readCustody(props.workspaceId, props.orderId),readOrder(props.workspaceId, props.orderId)])
     if (!active) return
-    if (order.order.revision !== result.orderRevision) throw new Error('The order changed during this read. Refresh custody.')
+    if (order.order.revision !== result.orderRevision || !!order.protection !== !!result.protectedOpening)
+      throw new Error('The order changed during this read. Refresh custody.')
     page.value = result
     detail.value = order
   } catch (e) {
@@ -54,6 +75,26 @@ async function save(command: CustodyCommand) {
   } catch (e) { message.value=explain(e); emit('failure',e) }
   finally { ++refresh.value }
 }
+async function saveOpening(command: Omit<components['schemas']['OpeningPickCommand'], 'commandId'>) {
+  if (!canWrite.value || !page.value?.opening) return
+  try {
+    const saved = await submit('fulfillment/opening-picks', 'fulfillment-opening-pick', command)
+    message.value = command.action === 'pick' ? 'Pick recorded. The pieces remain reserved.' : 'Return inspected. The pieces remain reserved.'
+    message.value += ' Receipt ' + saved.commandId
+  } catch (e) { message.value = explain(e); emit('failure', e) }
+  finally { ++refresh.value }
+}
+
+async function saveParcel(command: Omit<components['schemas']['OpeningPackCommand'], 'commandId'>) {
+  if (!canWrite.value || !page.value?.opening) return
+  try {
+    const saved = await submit('fulfillment/opening-packs', 'fulfillment-opening-pack', command)
+    message.value = command.action === 'pack' ? 'Packed and still reserved.' : 'Returned to the tote and still reserved.'
+    message.value += ' Receipt ' + saved.commandId
+  } catch (e) { message.value = explain(e); emit('failure', e) }
+  finally { ++refresh.value }
+}
+
 function confirmed(id: string) {
   message.value = 'Saved receipt confirmed. ' + id
   selected.value = undefined
@@ -72,15 +113,20 @@ function confirmed(id: string) {
       <section class="panel" aria-label="Order custody">
         <header class="panel-head"><h2>Order {{ orderId }} custody</h2><span>{{ page.providerStatus }}</span></header>
         <div class="body">
-          <strong>{{ actionLabels[detail.order.nextAction] ?? detail.order.nextAction }}</strong>
-          <p>{{ totalRemaining }} reserved in bins · Order revision {{ page.orderRevision }} · Custody version {{ page.version }}</p>
+          <strong>{{ actionLabels[custodyAction] ?? custodyAction }}</strong>
+          <p v-if="page.opening">Order revision {{ page.orderRevision }} · Opening custody version {{ page.opening.version }}</p>
+          <p v-else-if="detail.protection">{{ detail.protection.quantity }} reserved in bin {{ detail.protection.binCode }} · Order revision {{ page.orderRevision }}</p>
+          <p v-else>{{ totalRemaining }} reserved in bins · Order revision {{ page.orderRevision }} · Custody version {{ page.version }}</p>
           <p v-if="detail.order.pickup" class="warning">Local pickup requires operator review.</p>
-          <p v-if="!page.current" class="warning">Review the current order contents and buyer reservations before picking or packing.</p>
+          <p v-if="page.protectedOpening" class="warning" role="status">Opening stock is reserved. Keep the pieces in their bin. Picking, packing and carrier handoff are on hold.</p>
+          <p v-else-if="page.missingOpeningClaim" class="warning" role="status">Picking, packing and carrier handoff are on hold. This order includes an opening lot without a matching reservation. Review the order before moving any pieces.</p>
+          <p v-else-if="!page.current" class="warning">Review the current order contents and buyer reservations before picking or packing.</p>
         </div>
       </section>
+      <OpeningPicks v-if="page.opening" :page="page.opening" :disabled="!canWrite || !!selected" @confirm="saveOpening" @parcel="saveParcel" />
       <FulfillmentCustodyForm v-if="selected && !pending" :key="selected.action" :page="page" :target="selected" :disabled="!canWrite"
         @cancel="selected=undefined" @confirm="save" />
-      <section class="panel" aria-label="Pick by bin">
+      <section v-if="!page.protectedOpening && (!page.opening || page.sources.length)" class="panel" aria-label="Pick by bin">
         <header class="panel-head"><h2>Pick by bin</h2><span>{{ totalRemaining }} remaining</span></header>
         <p v-if="!page.sources.length" class="empty">No remaining bin reservations.</p>
         <article class="body" v-for="s in page.sources" :key="s.inventoryId+'.'+s.positionId">
@@ -96,7 +142,7 @@ function confirmed(id: string) {
           </div>
         </article>
       </section>
-      <section class="panel" aria-label="Stock custody and handoff">
+      <section v-if="(!page.opening && !page.protectedOpening) || page.balances.length" class="panel" aria-label="Stock custody and handoff">
         <header class="panel-head"><h2>Stock custody and handoff</h2></header>
         <p v-if="!page.balances.length" class="empty">No units in totes, parcels or recovery.</p>
         <article class="body" v-for="b in page.balances" :key="[b.pickId,b.state,b.parcelId].join('.')">
@@ -114,18 +160,18 @@ function confirmed(id: string) {
           </div>
         </article>
       </section>
-      <section class="panel" aria-label="Parcels">
+      <section v-if="(!page.opening && !page.protectedOpening) || page.parcels.length" class="panel" aria-label="Parcels">
         <header class="panel-head"><h2>Parcels</h2></header>
         <p v-if="!page.parcels.length" class="empty">No parcels recorded.</p>
         <article class="body" v-for="p in page.parcels" :key="p.id">
           <h3>{{ p.label }} · {{ p.handoffEventId ? 'Handed to carrier' : 'On hand' }}</h3>
           <p>Tote {{ p.toteCode }} · {{ p.packedQuantity }} {{ p.handoffEventId ? 'on the handoff manifest' : 'packed on hand' }} · Pack version {{ p.packVersion }}</p>
           <div class="buttons"><a :href="route+'/shipping'">Shipping documents and postage</a>
-            <button v-if="!p.handoffEventId && p.packedQuantity && !selected" :disabled="!canWrite || !canPickPack"
+            <button v-if="!page.opening && !p.handoffEventId && p.packedQuantity && !selected" :disabled="!canWrite || !canPickPack"
               @click="selected={action:'handoff',parcel:p}">Record carrier handoff</button></div>
         </article>
       </section>
-      <section class="panel" aria-label="Item cost movements">
+      <section v-if="!page.opening || page.costs.length" class="panel" aria-label="Item cost movements">
         <header class="panel-head"><h2>Item cost movements</h2></header>
         <p v-if="!page.costs.length" class="empty">No item costs have moved through handoff or return.</p>
         <ul v-else class="body rows"><li v-for="c in page.costs" :key="c.eventId+'.'+c.pickId">
@@ -142,7 +188,7 @@ function confirmed(id: string) {
           <a :href="'#observations/reconciliation/'+review.observationId">Review targeted inventory observation</a>
         </article>
       </section>
-      <section class="panel" aria-label="Custody history">
+      <section v-if="!page.opening || page.events.length" class="panel" aria-label="Custody history">
         <header class="panel-head"><h2>Custody history</h2></header>
         <p v-if="!page.events.length" class="empty">No custody actions recorded.</p>
         <ol v-else class="body rows"><li v-for="event in page.events" :key="event.id">

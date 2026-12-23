@@ -44,7 +44,7 @@ const BinLockSettings = defineAsyncComponent(() => import('./BinLockSettings.vue
 const pages = {
   fulfillment: { title: 'Orders', icon: listChecks, description: 'Review orders, pick reserved stock and prepare parcels for handoff.' },
   catalog: { title: 'Catalog', icon: boxes, description: 'Inspect item identity, source rights and catalog mappings.' },
-  inventory: { title: 'Inventory', icon: stockIcon, description: 'Find receipt-layer stock across bins and trace its custody.' },
+  inventory: { title: 'Inventory', icon: stockIcon, description: 'Find stock across bins and see which pieces are held, reserved or unclaimed.' },
   locations: { title: 'Locations', icon: locations, description: 'Register storage locations and inspect the stock confirmed in each bin.' },
   'add-part': { title: 'Add Part', icon: intake, description: 'Identify, count and put away stock in one save.' },
   receiving: { title: 'Receiving', icon: intake, description: 'Receive deliveries, confirm bin counts and prepare unpublished offers.' },
@@ -249,6 +249,7 @@ function openBenchCatalog(seed: import('./addPart').CatalogSeed) {
             <a v-if="notice.quarantineReceipt" :href="notice.quarantineReceipt">View quarantine receipt</a>
             <a v-if="notice.withdrawalLink" :href="notice.withdrawalLink">View withdrawal receipt</a>
             <a v-if="notice.recountLink" :href="notice.recountLink">View recount receipt</a>
+            <a v-if="notice.openingCountLink" :href="notice.openingCountLink">View opening count receipt</a>
             <a v-if="notice.capacityReceipt" :href="notice.capacityReceipt">View piece limit receipt</a>
             <a v-if="notice.registryReceipt" :href="notice.registryReceipt">View bin registry receipt</a>
             <a v-if="notice.partOutReceipt" :href="notice.partOutReceipt">View part-out receipt</a>

@@ -22,6 +22,14 @@ Repeat with the same part in another color. Verify which fields carry over and w
 
 Check the minifigure and set paths independently. Reopen a minifigure label from the saved receipt after a lost response and a reload. Release the held job only after verifying the media. Reconcile output before issuing another copy of the same label. Check that a catalog edit leaves the original receipt and label available. Record actual box and instructions with each set.
 
+### Check exact item costs
+
+Enter up to three decimal places in Cost per piece. Leave it blank when unknown. An explicit zero records a known cost. Review the extended amount before saving. Three pieces at USD 0.001 cost USD 0.003 in total. The selling price has its own currency rules.
+
+Run the focused `add-part` workflow against fictional stock. Verify that a fourth decimal is rejected, fractional totals survive a lost response and retry, and the database distinguishes zero from a blank. [The signed-in cost test](../../scripts/foundation/verify_unit_costs.py) follows one piece through shipment and return and checks loss recovery, the invoice, realized cost and CSV. For an additional check, receive ten pieces at USD 0.001. Although the receipt totals one cent, a single piece still carries USD 0.001.
+
+Schema 41 stores the exact total in currency minor units and records the allocation precision on each receipt. A known per-piece entry uses amount scale version 2. The server checks that dividing an Add Part total by the quantity yields an exact multiple of one thousandth in the purchase currency. Receive Delivery accepts a documented batch total to the same precision or the currency scale if finer. When the total does not divide evenly, each piece receives the change in cumulative allocated cost measured in the smallest recorded unit. The shares always add back to the batch total. Historical amounts whose currency precision is unknown retain whole raw units through repeated part-outs. Receipts using the previous whole-minor-unit convention keep their original allocation boundaries, including open quantities. D22 applies rounding only to settlement. Existing whole-currency-minor charges and selling prices keep their separate rules.
+
 ### Compare a piece with its catalog reference
 
 Select a confirmed catalog variant. Check the catalog source and completeness when two results share a number and color. **Name color** saves the catalog's color name and an optional hex swatch for all eligible parts that share the exact catalog source and color ID, including ID zero. Enter the source and your rights to use the reference. Search by name or combine the part number and color name. Colors without a reference retain their numeric ID. A camera suggestion still needs physical review.

@@ -29,6 +29,8 @@ internal sealed partial class FinancialReports(NpgsqlDataSource db)
         await using var connection = await db.OpenConnectionAsync(token);
         await using var tx = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
         await Migration.CheckWithin(connection, tx, token);
+        var opening = new List<FinancialOpeningPosition>();
+        await foreach (var row in OpeningValuation.Read(connection, tx, token)) opening.Add(row.Position);
         var (asOf,facts,orderIds,orders,commercial) = await ReadOrders(connection,tx,start,end,token);
         var attributed = await AllocateShared(connection, tx, facts, commercial,orderIds, end, token);
         var (purchases, batches) = LayerTotals(facts, attributed, orders);
@@ -41,7 +43,7 @@ internal sealed partial class FinancialReports(NpgsqlDataSource db)
         var invoices = await InvoiceCandidates(connection,tx,token);
         await tx.CommitAsync(token);
         return new(from, through, asOf, facts.OrderBy(f => f.OccurredAt).ThenBy(f => f.EvidenceId).ThenBy(f => f.Kind).ToArray(),
-            orders, purchases, batches, totals, inventory, estimates, contexts,invoices);
+            orders, purchases, batches, totals, inventory, opening, estimates, contexts,invoices);
     }
 
     internal async Task<(DateTime AsOf,IReadOnlyList<FinancialOrderTotal> OrderTotals)> ReadOrderTotals(
@@ -125,8 +127,8 @@ internal sealed partial class FinancialReports(NpgsqlDataSource db)
 
     private static Task<List<FinancialOrderContext>> Contexts(NpgsqlConnection connection, NpgsqlTransaction tx,
         long[] orders, CancellationToken token) => Rows(connection, tx, """
-        SELECT q.order_id,q.revision,EXISTS(SELECT FROM brickvault.fulfillment_events e
-            WHERE e.order_id=q.order_id AND e.kind='handoff')
+        SELECT q.order_id,q.revision,EXISTS(SELECT FROM brickvault.financial_order_handoffs e
+            WHERE e.order_id=q.order_id)
         FROM brickvault.fulfillment_order_queue q WHERE q.order_id=ANY($1::bigint[]) AND q.revision IS NOT NULL
         ORDER BY q.order_id DESC
         """, r => new FinancialOrderContext(Id(r.GetInt64(0)), r.GetInt32(1), r.GetBoolean(2)), token, orders);

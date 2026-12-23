@@ -228,4 +228,13 @@ def qualify_intake_receiving(lab, port, browser, run_tests):
         current = owner.call("receiving/current?holds=true&losses=true")["purchases"]
         saved = next(row for row in current if row["id"] == browser_purchase)
         assert saved["revision"] == 3 and len(saved["deliveries"]) == 2
+        batch = next(row for row in saved["deliveries"] if row["catalogId"] == part)
+        assert batch["quantity"] == 3 and batch["itemCostMinor"] == 0.5
+        # The documented total is five thousandths. All three shares reconcile.
+        assert instance.sql(f"""
+            SELECT array_agg(brickvault.basis_slot_amount(int4multirange(int4range(i,i+1)),
+                d.quantity,d.item_cost_minor,d.item_cost_extra_digits) ORDER BY i) = ARRAY[0.1,0.2,0.2]
+            FROM brickvault.deliveries d CROSS JOIN LATERAL generate_series(0,d.quantity-1) i
+            WHERE d.id='{batch["id"]}'
+        """) == "t"
         assert any(row["id"] == receipt and row["catalogId"] == mini and row["quantity"] == 1 for row in saved["deliveries"])

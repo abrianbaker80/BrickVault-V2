@@ -521,6 +521,7 @@ class Instance:
                     GRANT INSERT ON brickvault.fulfillment_events,brickvault.fulfillment_movements,brickvault.fulfillment_parcels TO bv_api;
                     GRANT SELECT ON brickvault.fulfillment_line_progress TO bv_worker;
                     GRANT EXECUTE ON FUNCTION brickvault.reconcile_fulfillment_custody(bigint,integer) TO bv_api,bv_worker;
+                    REVOKE ALL ON FUNCTION brickvault.fulfillment_cost_slots() FROM PUBLIC, bv_api, bv_worker;
                 END IF;
                 IF (SELECT max(version) FROM brickvault.schema_version) >= 29 THEN
                     GRANT INSERT ON brickvault.fulfillment_address_reviews TO bv_api;
@@ -582,6 +583,139 @@ class Instance:
                 END IF;
                 IF (SELECT max(version) FROM brickvault.schema_version) >= 39 THEN
                     GRANT INSERT ON brickvault.figure_bags,brickvault.figure_repairs,brickvault.figure_inputs TO bv_api;
+                END IF;
+                IF (SELECT max(version) FROM brickvault.schema_version) >= 40 THEN
+                    REVOKE ALL ON brickvault.opening_runs, brickvault.opening_sources, brickvault.opening_lots,
+                        brickvault.opening_positions, brickvault.opening_orders, brickvault.opening_lines,
+                        brickvault.opening_claims, brickvault.opening_seals FROM bv_api, bv_worker;
+                    -- Restoring without ACLs restores the default PUBLIC execute privilege.
+                    REVOKE ALL ON FUNCTION brickvault.protect_opening(), brickvault.validate_opening()
+                        FROM PUBLIC, bv_api, bv_worker;
+                END IF;
+                IF (SELECT max(version) FROM brickvault.schema_version) >= 42 THEN
+                    REVOKE ALL ON brickvault.opening_cost_declarations, brickvault.opening_cost_layers,
+                        brickvault.opening_cost_balances FROM PUBLIC, bv_api, bv_worker;
+                    REVOKE ALL ON FUNCTION brickvault.opening_cost_object(jsonb), brickvault.validate_opening_cost()
+                        FROM PUBLIC, bv_api, bv_worker;
+                END IF;
+                IF (SELECT max(version) FROM brickvault.schema_version) >= 43 THEN
+                    REVOKE ALL ON brickvault.opening_claim_assignments, brickvault.opening_position_custody
+                        FROM PUBLIC, bv_api, bv_worker;
+                END IF;
+                IF (SELECT max(version) FROM brickvault.schema_version) >= 44 THEN
+                    REVOKE ALL ON brickvault.opening_fulfillment_sources, brickvault.opening_fulfillment_basis
+                        FROM PUBLIC, bv_api, bv_worker;
+                    REVOKE ALL ON FUNCTION brickvault.fulfillment_basis_slice(uuid,uuid,uuid,int4multirange,integer)
+                        FROM PUBLIC, bv_api, bv_worker;
+                END IF;
+                IF (SELECT max(version) FROM brickvault.schema_version) >= 45 THEN
+                    REVOKE ALL ON brickvault.opening_stock_admissions, brickvault.opening_stock_candidates,
+                        brickvault.physical_stock_positions FROM PUBLIC, bv_api, bv_worker;
+                    REVOKE ALL ON FUNCTION brickvault.guard_opening_stock(), brickvault.location_physical_stock(uuid)
+                        FROM PUBLIC, bv_api, bv_worker;
+                    GRANT SELECT ON brickvault.physical_stock_positions TO bv_api;
+                    GRANT EXECUTE ON FUNCTION brickvault.location_physical_stock(uuid) TO bv_api;
+                END IF;
+                IF (SELECT max(version) FROM brickvault.schema_version) >= 46 THEN
+                    REVOKE ALL ON brickvault.opening_pick_events, brickvault.opening_pick_sources,
+                        brickvault.opening_pick_balances, brickvault.opening_stock_scopes,
+                        brickvault.opening_pick_history FROM PUBLIC, bv_api, bv_worker;
+                    REVOKE ALL ON FUNCTION brickvault.guard_opening_pick(), brickvault.require_opening_pick_receipt(),
+                        brickvault.guard_opening_binding(), brickvault.guard_receipt_pick_tote(),
+                        brickvault.pick_tote_conflict(bigint,text,boolean),
+                        brickvault.post_opening_pick(uuid,uuid,uuid,uuid,uuid,uuid,integer,integer,text,text,text,text,integer,uuid,text,integer)
+                        FROM PUBLIC, bv_api, bv_worker;
+                    GRANT SELECT ON brickvault.opening_pick_sources, brickvault.opening_pick_balances,
+                        brickvault.opening_stock_scopes, brickvault.opening_pick_history TO bv_api;
+                    GRANT EXECUTE ON FUNCTION brickvault.pick_tote_conflict(bigint,text,boolean),
+                        brickvault.post_opening_pick(uuid,uuid,uuid,uuid,uuid,uuid,integer,integer,text,text,text,text,integer,uuid,text,integer)
+                        TO bv_api;
+                END IF;
+                IF (SELECT max(version) FROM brickvault.schema_version) >= 47 THEN
+                    REVOKE ALL ON brickvault.opening_parcel_balances, brickvault.opening_loose_balances,
+                        brickvault.opening_pack_sources FROM PUBLIC, bv_api, bv_worker;
+                    REVOKE ALL ON FUNCTION brickvault.guard_receipt_parcel_label(),
+                        brickvault.post_opening_pack(uuid,uuid,uuid,uuid,uuid,uuid,integer,integer,text,bigint,text,text,integer,text,integer,uuid,uuid,uuid,text)
+                        FROM PUBLIC, bv_api, bv_worker;
+                    GRANT SELECT ON brickvault.opening_pack_sources TO bv_api;
+                    GRANT EXECUTE ON FUNCTION
+                        brickvault.post_opening_pack(uuid,uuid,uuid,uuid,uuid,uuid,integer,integer,text,bigint,text,text,integer,text,integer,uuid,uuid,uuid,text)
+                        TO bv_api;
+                END IF;
+                IF (SELECT max(version) FROM brickvault.schema_version) >= 48 THEN
+                    REVOKE ALL ON brickvault.opening_shipping_orders, brickvault.opening_shipping_parcels,
+                        brickvault.opening_shipping_lines FROM PUBLIC, bv_api, bv_worker;
+                    REVOKE ALL ON FUNCTION brickvault.guard_shipping_origin() FROM PUBLIC, bv_api, bv_worker;
+                    GRANT SELECT ON brickvault.opening_shipping_orders, brickvault.opening_shipping_parcels,
+                        brickvault.opening_shipping_lines TO bv_api;
+                END IF;
+                IF (SELECT max(version) FROM brickvault.schema_version) >= 49 THEN
+                    REVOKE ALL ON brickvault.opening_handoffs, brickvault.opening_custody_versions,
+                        brickvault.opening_net_packs, brickvault.opening_handoff_lines, brickvault.opening_current_stock,
+                        brickvault.opening_parcel_details FROM PUBLIC, bv_api, bv_worker;
+                    REVOKE ALL ON FUNCTION brickvault.protect_opening_handoff(), brickvault.require_opening_handoff_receipt(),
+                        brickvault.post_opening_handoff(uuid,uuid,bigint,integer,integer,integer,uuid,uuid,uuid,text,text,text,integer,text,boolean)
+                        FROM PUBLIC, bv_api, bv_worker;
+                    GRANT SELECT ON brickvault.opening_parcel_details, brickvault.opening_custody_versions TO bv_api;
+                    GRANT EXECUTE ON FUNCTION
+                        brickvault.post_opening_handoff(uuid,uuid,bigint,integer,integer,integer,uuid,uuid,uuid,text,text,text,integer,text,boolean)
+                        TO bv_api;
+                END IF;
+                IF (SELECT max(version) FROM brickvault.schema_version) >= 50 THEN
+                    REVOKE ALL ON brickvault.dispatch_handoff_sequence, brickvault.dispatch_shipped_lines,
+                        brickvault.opening_dispatch_status FROM PUBLIC, bv_api, bv_worker;
+                    REVOKE ALL ON FUNCTION brickvault.record_opening_dispatch(), brickvault.enqueue_shipment(uuid,bigint)
+                        FROM PUBLIC, bv_api, bv_worker;
+                    GRANT SELECT ON brickvault.opening_dispatch_status TO bv_api;
+                END IF;
+                IF (SELECT max(version) FROM brickvault.schema_version) >= 51 THEN
+                    REVOKE ALL ON brickvault.financial_order_handoffs, brickvault.financial_order_custody
+                        FROM PUBLIC, bv_api, bv_worker;
+                    GRANT SELECT ON brickvault.financial_order_handoffs, brickvault.financial_order_custody TO bv_api;
+                END IF;
+                IF (SELECT max(version) FROM brickvault.schema_version) >= 52 THEN
+                    REVOKE ALL ON brickvault.financial_opening_inventory, brickvault.financial_opening_controls
+                        FROM PUBLIC, bv_api, bv_worker;
+                    GRANT SELECT ON brickvault.financial_opening_inventory, brickvault.financial_opening_controls TO bv_api;
+                END IF;
+                IF (SELECT max(version) FROM brickvault.schema_version) >= 54 THEN
+                    REVOKE ALL ON brickvault.opening_count_events, brickvault.opening_count_state,
+                        brickvault.opening_count_history, brickvault.opening_count_shortages FROM PUBLIC, bv_api, bv_worker;
+                    REVOKE ALL ON FUNCTION brickvault.guard_opening_count(), brickvault.require_opening_count_receipt(),
+                        brickvault.guard_opening_count_pick(),
+                        brickvault.post_opening_count(uuid,uuid,uuid,uuid,uuid,integer,integer,integer,integer,text,text,integer,text,uuid,uuid)
+                        FROM PUBLIC, bv_api, bv_worker;
+                    GRANT SELECT ON brickvault.opening_count_state, brickvault.opening_count_history,
+                        brickvault.opening_count_shortages TO bv_api;
+                    GRANT EXECUTE ON FUNCTION
+                        brickvault.post_opening_count(uuid,uuid,uuid,uuid,uuid,integer,integer,integer,integer,text,text,integer,text,uuid,uuid)
+                        TO bv_api;
+                END IF;
+                IF (SELECT max(version) FROM brickvault.schema_version) >= 55 THEN
+                    REVOKE ALL ON brickvault.opening_recount_targets, brickvault.opening_recount_resolutions
+                        FROM PUBLIC, bv_api, bv_worker;
+                    REVOKE ALL ON FUNCTION brickvault.guard_opening_recount_targets(),
+                        brickvault.protect_opening_recount(), brickvault.resolve_opening_recount()
+                        FROM PUBLIC, bv_api, bv_worker;
+                    GRANT SELECT, INSERT ON brickvault.opening_recount_targets TO bv_api;
+                END IF;
+                IF (SELECT max(version) FROM brickvault.schema_version) >= 56 THEN
+                    REVOKE ALL ON brickvault.opening_demand_proof FROM PUBLIC, bv_api, bv_worker;
+                    GRANT SELECT ON brickvault.opening_demand_proof TO bv_api;
+                END IF;
+                IF (SELECT max(version) FROM brickvault.schema_version) >= 57 THEN
+                    REVOKE ALL ON brickvault.opening_reservation_evidence, brickvault.opening_reservations
+                        FROM PUBLIC, bv_api, bv_worker;
+                    REVOKE ALL ON FUNCTION brickvault.opening_admission_boundary(), brickvault.order_hint_boundary(),
+                        brickvault.guard_opening_reservation(),
+                        brickvault.require_opening_reservation_receipt(), brickvault.protect_reserved_order(),
+                        brickvault.post_opening_reservation(uuid,uuid,uuid,uuid,text,bigint,integer,integer,integer,integer,integer,integer,uuid,uuid,uuid,uuid,uuid)
+                        FROM PUBLIC, bv_api, bv_worker;
+                    GRANT SELECT ON brickvault.opening_reservation_evidence, brickvault.opening_reservations TO bv_api;
+                    GRANT SELECT (remote_order) ON brickvault.opening_reservations TO bv_worker;
+                    GRANT EXECUTE ON FUNCTION
+                        brickvault.post_opening_reservation(uuid,uuid,uuid,uuid,text,bigint,integer,integer,integer,integer,integer,integer,uuid,uuid,uuid,uuid,uuid)
+                        TO bv_api;
                 END IF;
             END $grants$;
             COMMIT;

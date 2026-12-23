@@ -147,10 +147,13 @@ try
     var publication = new Publication(db);
     var fulfillment = new FulfillmentOrders(db);
     var custody = new FulfillmentCustody(db);
+    var openingPicks = new OpeningPicks(db);
+    var reservations = new OpeningReservations(db);
     var shipping = new FulfillmentShipping(db);
     var customerDemand = new CustomerDemand(db);
     var setInspections = new SetPositionInspections(db);
     var counts = new StockCounts(db);
+    var openingCounts = new OpeningCounts(db);
     var closeShortages = new StockShortageClosures(db);
     var holds = new BuildHolds(db);
     var adjustmentReviews = new StockAdjustmentReviews(db);
@@ -266,6 +269,16 @@ try
         ((Session)http.Items[typeof(Session)]!).RequireWorkspace(http.Request.Headers);
         return await next(context);
     });
+    fulfillmentReads.MapGet("/opening-picks/{runId:guid}/{orderId:guid}",
+        (Guid runId, Guid orderId, CancellationToken ct) => openingPicks.Get(runId, orderId, ct));
+    api.MapPost("/fulfillment/opening-handoffs", (HttpContext c, CancellationToken ct) =>
+        Save<OpeningHandoffCommand>(c, openingPicks.Handoff, ct));
+    api.MapPost("/fulfillment/opening-packs", (HttpContext c, CancellationToken ct) =>
+        Save<OpeningPackCommand>(c, openingPicks.Pack, ct));
+    api.MapPost("/fulfillment/opening-reservations", (HttpContext c, CancellationToken ct) =>
+        Save<OpeningReservationCommand>(c, reservations.Save, ct));
+    api.MapPost("/fulfillment/opening-picks", (HttpContext c, CancellationToken ct) =>
+        Save<OpeningPickCommand>(c, openingPicks.Save, ct));
     fulfillmentReads.MapGet("/orders", (string? filter,string? before,int? limit,CancellationToken ct) => fulfillment.Queue(filter,before,limit,ct));
     fulfillmentReads.MapGet("/orders/{orderId}", (string orderId,string? before,CancellationToken ct) => fulfillment.Detail(orderId,before,ct));
     api.MapPost("/fulfillment/address-reviews",(HttpContext c,CancellationToken ct)=>Save<FulfillmentAddressCommand>(c,fulfillment.ReviewAddress,ct));
@@ -488,9 +501,20 @@ try
     api.MapGet("/receiving/bins/{locationId:guid}/positions/{positionId:guid}/posted-loss/{postingId:guid}/recovery-receipt",
         (Guid locationId, Guid positionId, Guid postingId, Guid? recoveryId, Guid? commandId, string? after, int? limit, CancellationToken ct) =>
             recoverLoss.Evidence(locationId, positionId, postingId, recoveryId, commandId, after, limit ?? 25, ct)).WithSetDetails();
+    api.MapGet("/inventory/opening-positions/{positionId:guid}/counts",
+        (Guid positionId, int? before, Guid? commandId, HttpContext c, CancellationToken ct) =>
+        {
+            ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
+            return openingCounts.Read(positionId, before, commandId, ct);
+        });
+    api.MapPost("/inventory/opening-counts", (HttpContext c, CancellationToken ct) =>
+        Save<OpeningCountCommand>(c, openingCounts.Save, ct));
     api.MapGet("/inventory/positions", (string? q, string? itemType, Guid? locationId, Guid? positionId, Guid? after, int? limit,
-        bool? quarantine, CancellationToken ct) =>
-        inventory.Search(q, itemType, locationId, positionId, after, limit ?? 25, ct, quarantine == true)).WithSetDetails();
+        bool? quarantine, bool? opening, HttpContext c, CancellationToken ct) =>
+    {
+        if (opening == true) ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
+        return inventory.Search(q, itemType, locationId, positionId, after, limit ?? 25, ct, quarantine == true, opening == true);
+    }).WithSetDetails();
     api.MapGet("/inventory/positions/{positionId:guid}/movements", (Guid positionId, Guid? after, int? limit, CancellationToken ct) =>
         inventory.History(positionId, after, limit ?? 25, ct));
     api.MapGet("/inventory/positions/{positionId:guid}/timeline",
@@ -511,8 +535,11 @@ try
             quarantines.Evidence(positionId, receiptId, commandId, ct, recoveries == true, partOuts == true));
     api.MapPost("/inventory/quarantines", (HttpContext c, CancellationToken ct) => Save<StockQuarantineCommand>(c, quarantines.Save, ct));
     api.MapPost("/inventory/quarantine-releases", (HttpContext c, CancellationToken ct) => Save<StockQuarantineReleaseCommand>(c, quarantines.Save, ct));
-    api.MapGet("/receiving/bins/{locationId:guid}", (Guid locationId, bool? quarantine, CancellationToken ct) =>
-        bins.Snapshot(locationId, ct, quarantine == true)).WithSetDetails();
+    api.MapGet("/receiving/bins/{locationId:guid}", (Guid locationId, bool? quarantine, bool? opening, HttpContext c, CancellationToken ct) =>
+    {
+        if (opening == true) ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
+        return bins.Snapshot(locationId, ct, quarantine == true, opening == true);
+    }).WithSetDetails();
     api.MapGet("/inventory/positions/{positionId:guid}/draft-backing", (HttpContext c, Guid positionId, string? after, int? limit, bool? quarantine, CancellationToken ct) =>
         draftBacking.Snapshot(positionId, after, limit ?? 25, ct, quarantine == true, PooledOffers.Supported(c.Request))).WithSetDetails().WithPoolProof().WithOfferPrices().WithBuyerStock();
     api.MapGet("/inventory/positions/{positionId:guid}/draft-backing/{offerId:guid}/history",
@@ -525,7 +552,11 @@ try
     api.MapPost("/inventory/draft-backing-withdrawals", (HttpContext c, CancellationToken ct) =>
         Save<DraftBackingWithdrawalCommand>(c, draftBacking.Save, ct));
     api.MapGet("/receiving/bins/{locationId:guid}/movements",
-        (Guid locationId, bool? quarantine, CancellationToken ct) => bins.Movements(locationId, ct, quarantine == true)).WithSetDetails().WithOfferPrices();
+        (Guid locationId, bool? quarantine, bool? opening, HttpContext c, CancellationToken ct) =>
+        {
+            if (opening == true) ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
+            return bins.Movements(locationId, ct, quarantine == true, opening == true);
+        }).WithSetDetails().WithOfferPrices();
     api.MapPost("/receiving/transfers", (HttpContext c, CancellationToken ct) =>
         Save<TransferCommand>(c, transfers.Save, ct, TransferCommand.MaxRequestBodyBytes));
     api.MapPost("/receiving/purchases", (HttpContext c, CancellationToken ct) => Save<PurchaseCommand>(c,
@@ -601,11 +632,36 @@ try
         var request = await c.Request.ReadFromJsonAsync<RecountPreviewRequest>(Wire.Json, ct) ?? throw new Fault(400, "invalid_recount", "Choose a recount scope.");
         return await recounts.Freeze(request, ct);
     });
-    recount.MapGet("/previews/{id:guid}", (Guid id, Guid? after, int? limit, CancellationToken ct) => recounts.Preview(id, after, limit ?? 25, ct));
+    static void CheckRecountWorkspace(HttpContext c, bool hasOpening)
+    {
+        if (hasOpening || c.Request.Headers.ContainsKey("X-Workspace-Id"))
+            ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
+    }
+    recount.MapGet("/previews/{id:guid}", async (HttpContext c, Guid id, Guid? after, int? limit, CancellationToken ct) =>
+    {
+        var page = await recounts.Preview(id, after, limit ?? 25, ct);
+        CheckRecountWorkspace(c, page.Rows.Any(row => row.Opening is not null));
+        return page;
+    });
     recount.MapPost("/batches", (HttpContext c, CancellationToken ct) => Save<RecountCommand>(c, recounts.Confirm, ct));
-    recount.MapGet("/batches/{id:guid}", (Guid id, Guid? after, int? limit, CancellationToken ct) => recounts.Batch(id, after, limit ?? 25, ct));
-    recount.MapGet("/batches", (Guid? after, int? limit, CancellationToken ct) => recounts.Batches(after, limit ?? 25, ct));
-    recount.MapGet("/queue", (Guid? after, int? limit, CancellationToken ct) => recounts.Queue(after, limit ?? 25, ct));
+    recount.MapGet("/batches/{id:guid}", async (HttpContext c, Guid id, Guid? after, int? limit, CancellationToken ct) =>
+    {
+        var page = await recounts.Batch(id, after, limit ?? 25, ct);
+        CheckRecountWorkspace(c, page.Rows.Any(row => row.Target.Opening is not null));
+        return page;
+    });
+    recount.MapGet("/batches", async (HttpContext c, Guid? after, int? limit, CancellationToken ct) =>
+    {
+        var page = await recounts.Batches(after, limit ?? 25, ct);
+        CheckRecountWorkspace(c, false);
+        return page;
+    });
+    recount.MapGet("/queue", async (HttpContext c, Guid? after, int? limit, CancellationToken ct) =>
+    {
+        var page = await recounts.Queue(after, limit ?? 25, ct);
+        CheckRecountWorkspace(c, page.Rows.Any(row => row.Target.Opening is not null));
+        return page;
+    });
     api.MapGet("/diagnostics", async (CancellationToken ct) =>
     {
         await using var conn = await db.OpenConnectionAsync(ct);

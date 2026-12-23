@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace BrickVault.Api;
 
 internal sealed record FinancialFact(
@@ -5,7 +7,7 @@ internal sealed record FinancialFact(
     Guid EvidenceId, string Evidence, string? ExternalReference = null, string? OrderId = null,
     int? OrderRevision = null, Guid? PurchaseId = null, Guid? DeliveryId = null, Guid? PositionId = null,
     Guid? ParcelId = null, string? InventoryId = null, Guid? OfferId = null, int? Quantity = null, string? Slots = null,
-    int? RecordedMinor = null, string? AmountPrecision = null)
+    decimal? RecordedMinor = null, string? AmountPrecision = null)
 {
     internal DateTime? AllocateBefore { get; init; }
     internal DateTime? MerchandiseThrough { get; init; }
@@ -29,8 +31,21 @@ internal sealed record FinancialCurrencyTotal(
 internal sealed record FinancialInventoryPosition(
     Guid PurchaseId, Guid DeliveryId, string Reference, string Currency, int OriginalQuantity, int OpenQuantity,
     decimal? OriginalItemCost, decimal? RemainingItemCost, decimal? RemainingLandedAdjustment, decimal? KnownLostAdjustment,
-    decimal? UnallocatedTransformAdjustment, bool LandedCoverageComplete, Guid? SourceDeliveryId, int? RecordedItemCostMinor,
+    decimal? UnallocatedTransformAdjustment, bool LandedCoverageComplete, Guid? SourceDeliveryId, decimal? RecordedItemCostMinor,
     string ItemCostPrecision, Guid BasisRootDeliveryId, int KnownBasisQuantity);
+
+internal sealed record FinancialOpeningPosition(
+    Guid RunId, Guid PositionId, Guid LocationId, string BinCode, string InventoryId, string ItemNumber,
+    int ColorId, string Condition, string Currency, int OriginalQuantity, int OpenQuantity, int ShippedQuantity,
+    int BuildQuantity, int CustomerQuantity, int UnclaimedQuantity,
+    [property: JsonNumberHandling(JsonNumberHandling.WriteAsString)] decimal UnitCost,
+    [property: JsonNumberHandling(JsonNumberHandling.WriteAsString)] decimal OriginalItemCost,
+    [property: JsonNumberHandling(JsonNumberHandling.WriteAsString)] decimal RemainingItemCost,
+    [property: JsonNumberHandling(JsonNumberHandling.WriteAsString)] decimal ShippedItemCost, int BinQuantity,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool CountShortageOpen = false)
+{
+    internal long ReservedInBin => (long)BinQuantity - BuildQuantity - UnclaimedQuantity;
+}
 
 internal sealed record FinancialEstimate(string Currency, decimal? AskingValue, int Quantity, int UnverifiedQuantity);
 internal sealed record FinancialOrderContext(string OrderId, int Revision, bool HandedOff);
@@ -43,7 +58,8 @@ internal sealed record FinancialReport(
     DateOnly From, DateOnly Through, DateTime AsOf, IReadOnlyList<FinancialFact> Facts,
     IReadOnlyList<FinancialOrderTotal> OrderTotals, IReadOnlyList<FinancialLayerTotal> PurchaseTotals,
     IReadOnlyList<FinancialLayerTotal> BatchTotals, IReadOnlyList<FinancialCurrencyTotal> Totals,
-    IReadOnlyList<FinancialInventoryPosition> Inventory, IReadOnlyList<FinancialEstimate> Estimates,
+    IReadOnlyList<FinancialInventoryPosition> Inventory, IReadOnlyList<FinancialOpeningPosition> OpeningInventory,
+    IReadOnlyList<FinancialEstimate> Estimates,
     IReadOnlyList<FinancialOrderContext> Orders, IReadOnlyList<FinancialInvoiceCandidate> InvoiceCandidates);
 
 internal sealed record FinancialSettlementCommand(Guid CommandId, string OrderId, int ExpectedRevision, string Kind,

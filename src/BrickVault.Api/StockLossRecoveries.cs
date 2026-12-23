@@ -65,22 +65,22 @@ internal sealed record StockLossRecoveryCommand
 internal sealed record StockLossRecoverySelection([property: JsonRequired] Guid? QuarantineId,
     [property: JsonRequired] int SaleableQuantity, [property: JsonRequired] int QuarantineQuantity);
 internal sealed record StockLossRecoverySource(Guid? QuarantineId, int OriginalQuantity, int RecoveredQuantity, int RemainingQuantity,
-    int? OriginalItemCostMinor, int? RestoredItemCostMinor, int? RemainingItemCostMinor, string? OriginalQuarantineReason);
+    decimal? OriginalItemCostMinor, decimal? RestoredItemCostMinor, decimal? RemainingItemCostMinor, string? OriginalQuarantineReason);
 internal sealed record StockLossRecoveryHistory(Guid Id, Guid CommandId, DateTime RecordedAt, int SaleableQuantity,
-    int QuarantineQuantity, int? RestoredItemCostMinor, Guid? RecoveredQuarantineId);
-internal sealed record StockLossRecoveryAllocation(Guid? QuarantineId, int SaleableQuantity, int QuarantineQuantity, int? RestoredItemCostMinor);
+    int QuarantineQuantity, decimal? RestoredItemCostMinor, Guid? RecoveredQuarantineId);
+internal sealed record StockLossRecoveryAllocation(Guid? QuarantineId, int SaleableQuantity, int QuarantineQuantity, decimal? RestoredItemCostMinor);
 
 internal sealed record StockLossRecoveryReview(string Scope, DateTime AsOf, bool Complete, Guid PostingId,
     int PurchaseRevision, StockRegisterRow Position, AdjustmentReceiptEvidence Receipt, bool HasOpenShortage,
-    int OriginalLostQuantity, int RecoveredQuantity, int RemainingQuantity, int? OriginalAllocatedItemCostMinor,
-    int? RestoredItemCostMinor, int? RemainingLostItemCostMinor, string OriginalReason, DateTime OriginalPostedAt,
+    int OriginalLostQuantity, int RecoveredQuantity, int RemainingQuantity, decimal? OriginalAllocatedItemCostMinor,
+    decimal? RestoredItemCostMinor, decimal? RemainingLostItemCostMinor, string OriginalReason, DateTime OriginalPostedAt,
     IReadOnlyList<StockLossRecoverySource> Sources, string? NextAfter,
     IReadOnlyList<StockLossRecoveryHistory> Recoveries, Guid? NextHistoryAfter);
 
 internal sealed record StockLossRecoveryEvidence(string Scope, DateTime AsOf, bool Complete, Guid Id, Guid CommandId,
     Guid CorrelationId, int Revision, Guid PurchaseId, Guid PositionId, Guid PostingId, LocationRow Location,
     string ConfirmedLocationCode, CatalogRow RecordedCatalog, AdjustmentReceiptEvidence Receipt,
-    string Reason, DateTime RecordedAt, int SaleableQuantity, int QuarantineQuantity, int? RestoredItemCostMinor,
+    string Reason, DateTime RecordedAt, int SaleableQuantity, int QuarantineQuantity, decimal? RestoredItemCostMinor,
     Guid? RecoveredQuarantineId, IReadOnlyList<StockLossRecoveryAllocation> Allocations, string? NextAfter,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SetContents? SetContents = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? ResultPositionId = null);
@@ -169,7 +169,7 @@ internal sealed class StockLossRecoveries(NpgsqlDataSource db)
         var position = positions.SingleOrDefault();
         var original = (await Rows(connection, tx, """
             SELECT transaction_timestamp(),l.lost_quantity,l.allocated_item_cost_minor,l.reason,a.occurred_at,
-                COALESCE(returned.quantity,0)::integer,CASE WHEN d.item_cost_minor IS NOT NULL THEN COALESCE(returned.basis,0)::integer END,
+                COALESCE(returned.quantity,0)::integer,CASE WHEN d.item_cost_minor IS NOT NULL THEN COALESCE(returned.basis,0) END,
                 d.id,d.reference,d.quantity,d.item_cost_minor,p.currency,stock.origin_placement_id,stock.catalog_id,stock.catalog_revision
             FROM brickvault.stock_loss_postings l
             JOIN brickvault.audit a ON a.command_id=l.command_id
@@ -180,8 +180,8 @@ internal sealed class StockLossRecoveries(NpgsqlDataSource db)
                 FROM brickvault.stock_loss_recoveries r WHERE r.loss_id=l.id
             ) returned ON true
             WHERE l.id=$1 AND l.position_id=$2 AND l.location_id=$3
-            """, r => (AsOf:r.GetDateTime(0), Lost:r.GetInt32(1), Basis:Optional<int>(r,2), Reason:r.GetString(3),
-                At:r.GetDateTime(4), Recovered:r.GetInt32(5), Restored:Optional<int>(r,6), Receipt:ReadReceipt(r,7)),
+            """, r => (AsOf:r.GetDateTime(0), Lost:r.GetInt32(1), Basis:Optional<decimal>(r,2), Reason:r.GetString(3),
+                At:r.GetDateTime(4), Recovered:r.GetInt32(5), Restored:Optional<decimal>(r,6), Receipt:ReadReceipt(r,7)),
             token, postingId, positionId, locationId)).SingleOrDefault();
         if (position.Value is null || original.Receipt is null)
             throw new Fault(404, "unknown_stock_loss", "No matching posted loss belongs to this position and bin.");
@@ -213,9 +213,10 @@ internal sealed class StockLossRecoveries(NpgsqlDataSource db)
                 ORDER BY s.quarantine_id NULLS FIRST LIMIT $3
             )
             SELECT s.quarantine_id,s.original_quantity,COALESCE(returned.quantity,0)::integer,
-                brickvault.basis_slot_amount(brickvault.slice_basis_slots(original.basis_slots,s.source_offset,s.original_quantity),$4,$5),
-                CASE WHEN $5::integer IS NOT NULL THEN COALESCE(returned.basis,0)::integer END,q.reason
+                brickvault.basis_slot_amount(brickvault.slice_basis_slots(original.basis_slots,s.source_offset,s.original_quantity),$4,$5,layer.item_cost_extra_digits),
+                CASE WHEN $5::numeric IS NOT NULL THEN COALESCE(returned.basis,0) END,q.reason
             FROM page s JOIN brickvault.original_stock_loss_basis original ON original.loss_id=$1
+            JOIN brickvault.deliveries layer ON layer.id=original.delivery_id
             LEFT JOIN brickvault.stock_quarantines q ON q.id=s.quarantine_id
             LEFT JOIN LATERAL (
                 SELECT sum(a.saleable_quantity+a.quarantine_quantity) AS quantity,sum(a.restored_item_cost_minor) AS basis
@@ -226,11 +227,11 @@ internal sealed class StockLossRecoveries(NpgsqlDataSource db)
             """, r =>
         {
             var initial=r.GetInt32(1); var recovered=r.GetInt32(2);
-            var basis=Optional<int>(r,3); var reversed=Optional<int>(r,4);
+            var basis=Optional<decimal>(r,3); var reversed=Optional<decimal>(r,4);
             return new StockLossRecoverySource(Optional<Guid>(r,0),initial,recovered,initial-recovered,basis,reversed,basis-reversed,
                 r.IsDBNull(5)?null:r.GetString(5));
         }, token, postingId, Nullable(NpgsqlDbType.Uuid,anchor), limit+1, original.Receipt.DeliveryQuantity,
-            Nullable(NpgsqlDbType.Integer,original.Receipt.ItemCostMinor));
+            Nullable(NpgsqlDbType.Numeric,original.Receipt.ItemCostMinor));
 
         string? next = null;
         if (sourceRows.Count > limit)
@@ -252,7 +253,7 @@ internal sealed class StockLossRecoveries(NpgsqlDataSource db)
             WHERE r.loss_id=$1 AND ($2::integer IS NULL OR r.expected_purchase_revision<$2)
             ORDER BY r.expected_purchase_revision DESC LIMIT $3
             """, r => new StockLossRecoveryHistory(r.GetGuid(0),r.GetGuid(1),r.GetDateTime(2),r.GetInt32(3),r.GetInt32(4),
-                Optional<int>(r,5),r.GetInt32(4)>0?r.GetGuid(0):null), token, postingId,
+                Optional<decimal>(r,5),r.GetInt32(4)>0?r.GetGuid(0):null), token, postingId,
             Nullable(NpgsqlDbType.Integer,previous),historyLimit+1);
         Guid? nextHistory = null;
         if (history.Count > historyLimit)
@@ -291,7 +292,7 @@ internal sealed class StockLossRecoveries(NpgsqlDataSource db)
                 r.GetGuid(2),r.GetGuid(3),r.GetInt32(4),r.GetGuid(5),r.GetGuid(26),postingId,
                 new LocationRow(locationId,r.GetInt32(6),r.GetString(7),r.GetString(8)),r.GetString(9),
                 JsonSerializer.Deserialize<CatalogRow>(r.GetString(10),Wire.Json)!,ReadReceipt(r,16),r.GetString(11),r.GetDateTime(12),
-                r.GetInt32(13),r.GetInt32(14),Optional<int>(r,15),r.GetInt32(14)>0?r.GetGuid(1):null,[],null,SetContents.Read(r,24),Optional<Guid>(r,25)),
+                r.GetInt32(13),r.GetInt32(14),Optional<decimal>(r,15),r.GetInt32(14)>0?r.GetGuid(1):null,[],null,SetContents.Read(r,24),Optional<Guid>(r,25)),
             token, locationId, positionId, postingId, (recoveryId ?? commandId)!.Value)).SingleOrDefault() ??
             throw new Fault(404, "unknown_stock_loss_recovery", "No matching recovery receipt belongs to this loss and position.");
 
@@ -312,7 +313,7 @@ internal sealed class StockLossRecoveries(NpgsqlDataSource db)
             FROM brickvault.stock_loss_recovery_allocations
             WHERE recovery_id=$1 AND ($2::uuid IS NULL OR quarantine_id>$2)
             ORDER BY quarantine_id NULLS FIRST LIMIT $3
-            """, r => new StockLossRecoveryAllocation(Optional<Guid>(r,0),r.GetInt32(1),r.GetInt32(2),Optional<int>(r,3)),
+            """, r => new StockLossRecoveryAllocation(Optional<Guid>(r,0),r.GetInt32(1),r.GetInt32(2),Optional<decimal>(r,3)),
             token,result.Id,Nullable(NpgsqlDbType.Uuid,anchor),limit+1);
         string? next = null;
         if (allocations.Count > limit)
@@ -324,6 +325,6 @@ internal sealed class StockLossRecoveries(NpgsqlDataSource db)
     }
 
     private static AdjustmentReceiptEvidence ReadReceipt(NpgsqlDataReader r,int index) =>
-        new(r.GetGuid(index),r.GetString(index+1),r.GetInt32(index+2),Optional<int>(r,index+3),r.GetString(index+4),
+        new(r.GetGuid(index),r.GetString(index+1),r.GetInt32(index+2),Optional<decimal>(r,index+3),r.GetString(index+4),
             r.GetGuid(index+5),r.GetGuid(index+6),r.GetInt32(index+7));
 }

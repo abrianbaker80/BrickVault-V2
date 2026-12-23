@@ -14,10 +14,15 @@ internal sealed record ParcelPostageCommand(Guid CommandId, string OrderId, int 
     string? TrackingNumber, byte[]? LabelPdf);
 internal sealed record ShippingDocumentRow(Guid Id, string Kind, string Format, Guid? ParcelId, int OrderRevision,
     int? PackVersion, DateTime IssuedAt, string Digest, Guid? PostageId, string? Carrier, string? Service,
-    string? PurchaseReference, decimal? ActualCost, string? Currency, string? TrackingNumber, bool LabelAvailable);
+    string? PurchaseReference, decimal? ActualCost, string? Currency, string? TrackingNumber, bool LabelAvailable, Guid? AddressReviewId);
 internal sealed record ShippingLine(string LotId, string Bin, string Item, string Name, int Color, string Condition, int Quantity,
     Guid PositionId, string VariantDetails);
 internal sealed record FulfillmentShippingPage(string OrderId, int Revision, string AddressState, Guid? AddressReviewId,
-    bool ShippingEligible, FulfillmentAddress? Destination, string PickBasis, IReadOnlyList<ShippingLine> PickLines, IReadOnlyList<FulfillmentParcel> Parcels,
-    IReadOnlyList<ShippingDocumentRow> Documents, Guid? NextBefore);
+    bool ShippingEligible, bool OpeningStock, bool MissingOpeningClaim, int OpeningVersion, IReadOnlyList<OpeningParcel> OpeningParcels,
+    FulfillmentAddress? Destination, string PickBasis, IReadOnlyList<ShippingLine> PickLines, IReadOnlyList<FulfillmentParcel> Parcels,
+    IReadOnlyList<ShippingDocumentRow> Documents, Guid? NextBefore)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ProtectedOpening { get; init; }
+}
 internal sealed record ShippingFile(byte[] Bytes, string Type, string? DownloadName);

@@ -210,6 +210,9 @@ internal sealed partial class Publication
         var confirmed = exact && outcome.Code == "acknowledged" && clean && bindingStillCurrent && receiptIdentifies && newlyCreated;
         if (confirmed && current.Command.Operation == "create")
         {
+            // Ownership, reservations and binding readback must all take
+            // allocation before the sweep lock.
+            await Exec(connection, tx, "SELECT pg_advisory_xact_lock(471139,66)", token);
             var sweep = await RecordBindingSweep(connection, tx, reading, token);
             await LotOwnership.BindPublication(connection, tx, current.Command.OfferId, sweep, id!, current.AttemptId!.Value, token);
         }
