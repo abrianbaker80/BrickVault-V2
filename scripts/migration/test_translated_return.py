@@ -3,7 +3,7 @@
 from copy import deepcopy
 from decimal import Decimal
 from unittest import TestCase
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import verify_opening_reservation_volume as volume
 from opening import opening_plan
@@ -11,11 +11,22 @@ from opening_return import project
 from opening_return_market import _sale, reconcile
 from snapshot import digest, encode, identity
 from test_effect_boundary import sample
-from verify_opening_return import _read, _seed, boundary, check_window, compare_positions
+from verify_opening_return import _read, _seed, boundary, check_labels, check_window, compare_positions
 from verify_volume import fixture
 
 
 class ReturnBoundaryTests(TestCase):
+    def test_registry_labels_match_each_bin_and_location_id(self):
+        lab = Mock()
+        bins = [dict(locationId=str(n), binCode=f"B-{n:04d}") for n in range(1, 201)]
+        labels = [row["locationId"] + "|" + row["binCode"] for row in bins]
+        lab.sql.return_value = "\n".join(reversed(labels))
+        check_labels(lab, bins)
+        for changes in ([], [labels[0]], ["200|B-0001"], [labels[-1], labels[-1]]):
+            lab.sql.return_value = "\n".join(labels[:-1] + changes)
+            with self.assertRaises(ValueError):
+                check_labels(lab, bins)
+
     def test_payment_must_predate_protection_and_match_the_injected_sale(self):
         sale = dict(header=dict(date_ordered="1970-01-01T00:00:01Z",
                                 payment=dict(date_paid="1970-01-01T00:00:03Z")), line=dict(quantity=3))
@@ -35,8 +46,16 @@ class ReturnBoundaryTests(TestCase):
         for name in ("opening_positions", "opening_claims", "opening_stock_admissions",
                      "opening_reservations", "opening_cost_declarations"):
             after["facts"][name] = [1, "c"*64]
+        for name in ("locations", "location_labels"):
+            before["facts"][name][0] = 0
+            after["facts"][name][0] = 200
         after["gates"].update(opening_stock_admissions=1, opening_reservations=1)
         self.assertEqual(boundary(before, after, preserved=True)["branch"], "preserve")
+        for count in (199, 201):
+            drift = deepcopy(after)
+            drift["facts"]["location_labels"][0] = count
+            with self.assertRaises(ValueError):
+                boundary(before, drift, preserved=True)
         with self.assertRaises(ValueError):
             boundary(before, after, preserved=False)
         for gate in ("write_calls", "pending_writes", "publisher", "active_jobs", "pending_dispatches"):

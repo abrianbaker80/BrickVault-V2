@@ -28,7 +28,7 @@ from volume_restore import _disconnected
 # effect outside that scope requires separate reconstruction.
 _EXPECTED = {
     "catalog", "locations", "commands", "audit", "jobs", "job_effects",
-    "location_registry_events", "location_capacity_events", "location_capacity_fences",
+    "location_registry_events", "location_labels", "location_capacity_fences",
     "opening_runs", "opening_sources", "opening_lots", "opening_positions", "opening_orders",
     "opening_lines", "opening_claims", "opening_seals", "opening_cost_declarations",
     "opening_stock_admissions", "opening_reservations", "fulfillment_order_terms",
@@ -50,10 +50,24 @@ def boundary(baseline, frozen, *, preserved):
     require(gates == (dict(opening_stock_admissions=1, opening_reservations=1) if preserved else {}))
     if preserved:
         require({"opening_positions", "opening_claims", "opening_stock_admissions", "opening_reservations",
-                 "opening_cost_declarations"} <= set(decision["changed"]) <= _EXPECTED)
+                 "opening_cost_declarations", "locations", "location_labels"} <= set(decision["changed"]) <= _EXPECTED)
+        for table in ("locations", "location_labels"):
+            require(baseline["facts"][table][0] == 0 and frozen["facts"][table][0] == 200)
     else:
         require(ledger(baseline) == ledger(frozen))
     return decision
+
+
+def check_labels(lab, positions):
+    # Creating a bin claims its canonical label in the location registry.
+    # No aliases, renames or reassignments belong to this opening.
+    labels = lab.sql("""
+        SELECT b.id, b.code
+        FROM brickvault.locations b JOIN brickvault.location_labels l ON l.location_id=b.id
+        WHERE b.code=l.label AND b.code=l.label_key AND l.claimed_revision=1 AND b.revision=1
+    """, lab.database, "bv_migrator").splitlines()
+    expected = {p["locationId"] + "|" + p["binCode"] for p in positions}
+    require(len(labels) == len(expected) == 200 and set(labels) == expected)
 
 
 def _seed(bundle):
@@ -208,6 +222,7 @@ def run():
             positions = volume.report(owner, volume.day(), volume.day())["openingInventory"]
             protection = owner.call(volume.ORDER)["protection"]
             attested = capture(lab)
+            check_labels(lab, positions)
             volume.stop(lab)
             keep = _exercise(lab, bundle, archive, baseline, orders, market, expected,
                              installed=(plan, positions, choice, receipt, protection, attested))
