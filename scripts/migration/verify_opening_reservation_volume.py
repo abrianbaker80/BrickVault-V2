@@ -21,6 +21,11 @@ from volume_restore import _disconnected, restore_volume
 ORDER = "fulfillment/orders/80102"
 
 
+def opening_sales(orders, market):
+    # The invented volume source uses UTC wall times. Re-observe those same orders.
+    sales(orders, market, opening_time="2026-01-03T10:00:00+00:00")
+
+
 def new_sale(orders, market):
     header, items = order_documents(80102)
     for doc in (header, items):
@@ -28,14 +33,16 @@ def new_sale(orders, market):
     when = datetime.now(timezone.utc).isoformat()
     header["data"].update(date_ordered=when, unique_count=1, total_count=3)
     header["data"]["payment"]["date_paid"] = when
-    header["data"]["cost"]["subtotal"] = "3.7500"
+    header["data"]["cost"].update(subtotal="3.7500", grand_total="3.7500")
     items["data"] = [[dict(inventory_id=90041, item={"type": "PART", "no": "Training-41"},
                            color_id=2, new_or_used="U", quantity=3, description="Used blue brick",
                            unit_price="1.2500", currency_code="USD")]]
+    expected = digest([header["data"], items["data"][0][0]])
     orders.set_documents(80102, header, items)
     orders.record(80102, filed=True)
     with market.lock:
         market.lots[90041]["quantity"] -= 3
+    return expected
 
 
 def read_all(lab, owner, orders, market, step):
@@ -117,19 +124,20 @@ def check_orders(owner, body, receipt):
     return digest([queue, protection])
 
 
-def _switch(lab):
+def exercise_switch(lab):
+    """Keep the actual opening, simulator and reservation for an isolated return check."""
     if not __debug__:
         raise RuntimeError("Run the fictional volume rehearsal with assertions enabled.")
     _disconnected(lab, restored=False)
     started = monotonic_ns()
-    populate(lab)
+    plan = populate(lab)
     admitted = monotonic_ns()
     orders = SimulatedOrders()
     orders.filed.clear()
     market = store()
-    sales(orders, market)
+    opening_sales(orders, market)
     stop(lab)
-    new_sale(orders, market)
+    expected_sale = new_sale(orders, market)
     offline = monotonic_ns()
     start(lab)
     owner = signed_in(Browser, lab)
@@ -186,7 +194,11 @@ def _switch(lab):
         for key, expected in sweeps:
             require(digest(detail(restored, key)) == expected)
 
-    return measured, reconcile
+    return measured, reconcile, plan, orders, market, body, receipt, expected_sale
+
+
+def _switch(lab):
+    return exercise_switch(lab)[:2]
 
 
 def verify(lab):

@@ -87,8 +87,8 @@ def receive(client, parts, sweep_id):
     return result
 
 
-def sales(orders, inventory):
-    when = datetime.now(timezone.utc).isoformat()
+def sales(orders, inventory, *, opening_time=None):
+    when = opening_time or datetime.now(timezone.utc).isoformat()
     for i in range(41, 101):
         key = 80000+i
         header, items = order_documents(key)
@@ -97,6 +97,8 @@ def sales(orders, inventory):
         header["data"].update(date_ordered=when, unique_count=1, total_count=2)
         header["data"]["payment"]["date_paid"] = when
         header["data"]["cost"]["subtotal"] = "2.5000"
+        if opening_time:
+            header["data"]["cost"]["grand_total"] = "2.5000"
         items["data"] = [[dict(inventory_id=90000+i, item={"type": "PART", "no": f"Training-{i}"},
                                color_id=2, new_or_used="U", quantity=2, description="Used blue brick",
                                unit_price="1.2500", currency_code="USD")]]

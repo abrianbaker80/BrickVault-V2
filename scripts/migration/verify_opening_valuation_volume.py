@@ -41,6 +41,7 @@ def populate(lab):
     proof = preview(lab, run)
     require((proof["included"], proof["excluded"], len(proof["positions"])) == (31920, 0, 2000))
     admit(lab, run, proof["reviewed_sha256"])
+    return plan
 
 
 def ship(lab, owner):

@@ -1,8 +1,8 @@
 """Single-use fictional fallback for verify_postgres.disposable, never a V1 writer.
 
-Only the seven relations exercised by the set sale exist here. The caller
-reconciles business facts independently. This target enforces exact images,
-atomic replacement and one immutable evidence record, including on replay.
+The two supported seeds are a set sale and a translated parts opening. The
+caller reconciles business facts independently. This target enforces exact
+images, atomic replacement and one immutable evidence record, including on replay.
 """
 
 from subprocess import CalledProcessError
@@ -11,37 +11,52 @@ from snapshot import FIELDS, decode, encode
 from values import integer, require, stamp
 
 
-TABLES = ("sets", "locations", "inventory_items", "inventory_locations",
-          "orders", "order_items", "order_item_allocations")
-FLAGS = {"is_archived", "has_box", "has_instructions", "is_primary", "drive_thru_sent", "is_substitution"}
+TABLES = ("parts", "colors", "sets", "locations", "inventory_items", "inventory_locations",
+          "orders", "order_items", "order_item_allocations", "sync_queue")
+HISTORY = ("parts", "colors", "sync_queue")
+FLAGS = {"is_archived", "has_box", "has_instructions", "is_primary", "drive_thru_sent", "is_substitution",
+         "has_dispatch_attempt", "has_remote_result", "has_processed_at"}
 TIMES = {"date_added", "date_ordered", "packed_at", "shipped_at", "released_at", "consumed_at"}
 MONEY = {"price_per_unit", "cost_per_unit", "price_paid", "total_amount", "shipping_cost"}
 REFERENCES = {
+    "part_id": "parts", "color_id": "colors",
     "parent_location_id": "locations", "location_id": "locations", "inventory_id": "inventory_items",
     "inventory_location_id": "inventory_locations", "order_id": "orders", "order_item_id": "order_items",
 }
 
 
-def _projection(tables):
+def _projection(tables, *, part_opening=False):
     require(isinstance(tables, dict) and tables.keys() == FIELDS.keys())
-    result = {}
+    # Keep the set projection closed to additional streams. Only a parts seed
+    # can introduce the catalog and historical queue, never the return payload.
+    excluded = ("sets",) if part_opening else HISTORY
+    result = {name: [] for name in TABLES}
     for name, rows in tables.items():
         require(isinstance(rows, list))
-        if name not in TABLES:
+        if name not in TABLES or name in excluded:
             require(not rows)
             continue
         fields = FIELDS[name]
         index = {}
         for row in rows:
             require(isinstance(row, dict) and row.keys() == set(fields))
-            key = integer(row[fields[0]])
+            key = integer(row[fields[0]], 0 if name == "colors" else 1)
             require(key not in index)
+            for field in FLAGS.intersection(row):
+                require(type(row[field]) is bool)
+            if name == "sync_queue":
+                integer(row["retry_count"], 0)
             for field in TIMES.intersection(row):
                 if row[field] is not None:
                     stamp(row[field])
             index[key] = row
         result[name] = [index[key] for key in sorted(index)]
     return result
+
+
+def _seed_image(seed):
+    require(isinstance(seed, dict))
+    return _projection(seed, part_opening=bool(seed.get("parts")))
 
 
 def _column(field, primary):
@@ -51,7 +66,7 @@ def _column(field, primary):
         return f"{field} bigint REFERENCES backout.{REFERENCES[field]}"
     if field.endswith("_id"):
         return f"{field} bigint"
-    if field.startswith("quantity"):
+    if field.startswith("quantity") or field == "retry_count":
         return f"{field} bigint NOT NULL CHECK ({field} >= 0)"
     if field in FLAGS:
         return f"{field} boolean NOT NULL"
@@ -93,7 +108,7 @@ def _insert(image):
 
 def initialize(sql, seed):
     """Anchor an exact before-image in a fresh, dedicated fixture schema."""
-    original = _literal(_projection(seed))
+    original = _literal(_seed_image(seed))
     ddl, image = [], []
     for name in TABLES:
         fields = FIELDS[name]
@@ -132,12 +147,18 @@ def initialize(sql, seed):
 def apply(sql, seed, recovered, evidence):
     """Accept the first exact transition or a replay with the same proof and unchanged state."""
     require(isinstance(evidence, dict))
+    original = _seed_image(seed)
+    desired = _projection(recovered, part_opening=bool(original["parts"]))
+    # The original requests and their outcomes stay historical, even when
+    # the store has moved on. Never retarget or enqueue them during recovery.
+    for name in HISTORY:
+        require(encode(original[name]) == encode(desired[name]))
     relations = ", ".join("backout." + name for name in (*TABLES, "origin", "proof"))
     clear = " ".join(f"DELETE FROM backout.{name};" for name in reversed(TABLES))
     accepted = _run(sql, f"""
         LOCK TABLE {relations} IN EXCLUSIVE MODE;
-        CREATE TEMP TABLE request AS SELECT {_literal(_projection(seed))} AS original,
-            {_literal(_projection(recovered))} AS desired, {_literal(evidence)} AS receipt;
+        CREATE TEMP TABLE request AS SELECT {_literal(original)} AS original,
+            {_literal(desired)} AS desired, {_literal(evidence)} AS receipt;
         DO $$
         DECLARE desired_image jsonb;
         BEGIN
