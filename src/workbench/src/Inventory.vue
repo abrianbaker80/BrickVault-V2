@@ -122,9 +122,10 @@ function clear() {
   search.value?.focus()
 }
 let scope = ''
-// Session refreshes replace the controls object before the directory read
-// completes. Compare the actual query inputs so that one refresh issues one read.
-watch([criteria, after, () => props.workspace.asOf, () => props.connected, () => props.controls.workspaceId] as const,
+// A session refresh replaces controls before the directory read completes.
+// Watch the query value through a getter. A direct shallow ref would force
+// the multi-source watcher to run even when these five inputs are unchanged.
+watch([() => criteria.value, after, () => props.workspace.asOf, () => props.connected, () => props.controls.workspaceId] as const,
   async ([query, cursor, , connected, workspaceId], previous, onCleanup) => {
     let active = true
     onCleanup(() => { active = false })
