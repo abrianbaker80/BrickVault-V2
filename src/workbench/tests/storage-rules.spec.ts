@@ -87,7 +87,7 @@ test('measured settings persist, and Add Part, putaway and transfers show curren
     await bin.getByLabel('Usable height (mm)').fill('40')
     await bin.getByLabel('Allowed item type').selectOption('part')
     await bin.getByLabel('Mix items').selectOption('false')
-    await bin.getByLabel('Reserve separate space for different shapes').check()
+    await bin.getByLabel('Reserve separate space for each piece').check()
     await saveBin.click()
     await expect(bin).toContainText('Storage settings saved.')
     const saved = await readRules()

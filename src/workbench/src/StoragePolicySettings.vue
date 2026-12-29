@@ -18,6 +18,10 @@ const changed = computed(() => policy.value && (
   Object.entries(draft.value) as [keyof typeof draft.value, string | boolean | number][]
 ).some(([key, value]) => policy.value?.[key] !== value))
 
+function prepareSeparation() {
+  draft.value = { ...draft.value, mixParts: false, mixColors: false, mixConditions: false }
+}
+
 function submit() {
   if (canEdit.value && changed.value && policy.value)
     void save({ commandId: crypto.randomUUID(), expectedVersion: policy.value.version, ...draft.value })
@@ -47,7 +51,8 @@ function submit() {
         <label class="check"><input v-model="draft.mixParts" type="checkbox"> Allow different items in one bin</label>
         <label class="check"><input v-model="draft.mixColors" type="checkbox"> Allow different colors in one bin</label>
         <label class="check"><input v-model="draft.mixConditions" type="checkbox"> Allow new and used stock in one bin</label>
-        <p class="field-hint">Individual bins can set their own mixing rules. Enter usable bin dimensions in Locations and item measurements in Catalog.</p>
+        <button type="button" @click="prepareSeparation">Separate items, colors and conditions</button>
+        <p class="field-hint">Review your choices before saving. Individual bins can set their own mixing rules. Enter usable bin dimensions in Locations and item measurements in Catalog.</p>
         <button class="primary" :disabled="!canEdit || !changed">Save placement policy</button>
       </fieldset>
     </form>

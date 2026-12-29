@@ -18,6 +18,9 @@ function currentAddresses(settings: StorageRules, source: Location, destinations
 }
 
 function orderedCandidates(source: Location, destinations: Location[], settings: StorageRules) {
+  const cabinets = new Map(settings.bins.map(row => [row.locationId, row.cabinet ?? '']))
+  destinations = destinations.filter(bin => [bin.code, bin.name, cabinets.get(bin.id) ?? ''].every(label =>
+    label.trim().toLowerCase() !== 'unassigned' && !/smoke-bin-|smk-/i.test(label)))
   const addresses = currentAddresses(settings, source, destinations)
   const origin = addresses.get(source.id)
   const compareAddress = (a: Address, b: Address) => a.drawer - b.drawer || a.slot - b.slot

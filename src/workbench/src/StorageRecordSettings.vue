@@ -81,6 +81,7 @@ function submit() {
             <label>Sort order<input v-model.number="rules.sortOrder" required type="number" min="0" max="999999" step="1"></label>
             <label>Allowed item type<select v-model="rules.storageType">
               <option value="any">Any</option><option value="part">Part</option><option value="set">Set</option><option value="minifigure">Minifigure</option>
+              <option value="container">Grouping only (room, cabinet or shelf)</option>
             </select></label>
             <label>Allowed condition<select v-model="rules.condition">
               <option value="any">Any</option><option value="new">New</option><option value="used">Used</option>
@@ -90,8 +91,8 @@ function submit() {
             <label>Mix colors<select v-model="rules.mixColors"><option value="">Use workspace rule</option><option value="true">Allow</option><option value="false">Prevent</option></select></label>
             <label>Mix conditions<select v-model="rules.mixConditions"><option value="">Use workspace rule</option><option value="true">Allow</option><option value="false">Prevent</option></select></label>
           </div>
-          <label class="upright"><input type="checkbox" v-model="rules.separateSpace"> Reserve separate space for different shapes</label>
-          <p class="field-hint">Choose this for items that cannot nest. Otherwise check mixed shapes by hand. The fill limit always applies.</p>
+          <label class="upright"><input type="checkbox" v-model="rules.separateSpace"> Reserve separate space for each piece</label>
+          <p class="field-hint">Choose this for items that cannot nest. Check mixed shapes and nesting by hand. The fill limit always applies.</p>
         </template>
         <StorageMeasurements v-model:length="common.length" v-model:width="common.width" v-model:height="common.height" :scope="bin ? 'Usable' : 'Item'" />
         <template v-if="!bin">

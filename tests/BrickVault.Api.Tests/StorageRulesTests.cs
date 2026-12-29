@@ -314,7 +314,7 @@ public sealed class StorageRulesTests
         var bin = await fixture.Bin("Tall drawer");
         var rule = ItemRule(item, 60, 20, 10);
         await fixture.Rules.Save(rule, Guid.NewGuid(), fixture.Token);
-        await fixture.Rules.Save(BinRule(bin, 30, 20, 65), Guid.NewGuid(), fixture.Token);
+        await fixture.Rules.Save(BinRule(bin, 30, 20, 65) with { SeparateSpace = true }, Guid.NewGuid(), fixture.Token);
         Assert.False((await fixture.Check(bin, item, 1)).Allowed);
         await fixture.Rules.Save(rule with
         {
@@ -390,6 +390,124 @@ public sealed class StorageRulesTests
         Assert.False(result.Allowed);
         Assert.False(result.Verified);
         await RejectSql("storage_fit_conflict", async () => await fixture.Add(await fixture.Draft(second, bin, 1)));
+    }
+
+    [Fact]
+    [Trait("Requires", "PostgreSQL")]
+    public async Task NestingNeedsHandCheckUnlessEachPieceRequiresSeparateSpace()
+    {
+        await using var fixture = Fixture.Create();
+        var item = await fixture.Catalog("Tapered cup");
+        var bin = await fixture.Bin("Nesting tray");
+        var rule = BinRule(bin, 100, 100, 100);
+        await fixture.Rules.Save(rule, Guid.NewGuid(), fixture.Token);
+        await fixture.Rules.Save(ItemRule(item, 60, 60, 60), Guid.NewGuid(), fixture.Token);
+        await fixture.Add(await fixture.Draft(item, bin, 1));
+        var fit = await fixture.Check(bin, item, 1);
+        Assert.True(fit.Allowed);
+        Assert.False(fit.Verified);
+        Assert.Equal(33.23m, fit.CurrentFill);
+        Assert.Equal(66.46m, fit.ProjectedFill);
+        Assert.Contains(fit.Reasons, r => r.Contains("nest", StringComparison.Ordinal));
+        var draft = await fixture.Draft(item, bin, 1);
+        await fixture.Rules.Save(rule with { CommandId = Guid.NewGuid(), ExpectedVersion = 1, SeparateSpace = true },
+            Guid.NewGuid(), fixture.Token);
+        Assert.False((await fixture.Check(bin, item, 1)).Allowed);
+        await RejectSql("storage_fit_conflict", () => fixture.Add(draft));
+        await fixture.AssertNoIntake(draft);
+    }
+
+    [Fact]
+    [Trait("Requires", "PostgreSQL")]
+    public async Task MeasurementToleranceNeverConfirmsClearanceAndExtremeRejectionIsReadable()
+    {
+        await using var fixture = Fixture.Create();
+        var bin = await fixture.Bin("Clearance test");
+        await fixture.Rules.Save(BinRule(bin, 20, 10, 10), Guid.NewGuid(), fixture.Token);
+        foreach (var excess in new[] { 0m, 0.01m, 0.40m, 0.50m, 0.51m })
+        {
+            var item = await fixture.Catalog("Clearance strip");
+            await fixture.Rules.Save(ItemRule(item, 20 + excess, 5, 5), Guid.NewGuid(), fixture.Token);
+            var fit = await fixture.Check(bin, item, 1);
+            Assert.Equal(excess <= 0.5m, fit.Allowed);
+            Assert.Equal(excess == 0m, fit.Verified);
+            if (excess is > 0 and <= 0.50m)
+                Assert.Contains(fit.Reasons, r => r.Contains("tolerance", StringComparison.Ordinal));
+            if (excess > 0.50m)
+                await RejectSql("storage_fit_conflict", async () => await fixture.Add(await fixture.Draft(item, bin, 1)));
+        }
+        var tall = await fixture.Catalog("Upright only");
+        await fixture.Rules.Save(ItemRule(tall, 5, 5, 10.40m), Guid.NewGuid(), fixture.Token);
+        var upright = await fixture.Check(bin, tall, 1);
+        Assert.True(upright.Allowed);
+        Assert.False(upright.Verified);
+        var tiny = await fixture.Bin("Minimum dimensions");
+        await fixture.Rules.Save(BinRule(tiny, 0.01m, 0.01m, 0.01m), Guid.NewGuid(), fixture.Token);
+        var giant = await fixture.Catalog("Maximum dimensions");
+        await fixture.Rules.Save(ItemRule(giant, 100000, 100000, 100000) with { LoosePercent = 1 },
+            Guid.NewGuid(), fixture.Token);
+        var denied = await fixture.Check(tiny, giant, 1000000);
+        Assert.False(denied.Allowed);
+        Assert.Null(denied.ProjectedFill);
+        Assert.Contains(denied.Reasons, reason => reason.Contains("fill limit", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    [Trait("Requires", "PostgreSQL")]
+    public async Task RankingRewardsExactStockAndNearbyColorsAndDemotesExcessSpace()
+    {
+        await using var fixture = Fixture.Create();
+        var number = Guid.NewGuid().ToString("N");
+        var red = await fixture.Catalog("Red cube", number, 5);
+        var blue = await fixture.Catalog("Blue cube", number, 7);
+        var bin = await fixture.Bin("Color drawer");
+        var large = await fixture.Bin("Excess space");
+        foreach (var cube in new[] { red, blue })
+            await fixture.Rules.Save(ItemRule(cube, 10, 10, 10) with { LoosePercent = 100 }, Guid.NewGuid(), fixture.Token);
+        await fixture.Rules.Save(BinRule(bin, 20, 20, 10), Guid.NewGuid(), fixture.Token);
+        await fixture.Rules.Save(BinRule(large, 100, 100, 100), Guid.NewGuid(), fixture.Token);
+        await fixture.Add(await fixture.Draft(red, bin, 1));
+        var exact = await fixture.Check(bin, red, 1);
+        var neighbor = await fixture.Check(bin, blue, 1);
+        Assert.Equal(535, exact.Score);
+        Assert.Equal(55, neighbor.Score);
+        Assert.Equal(25m, exact.CurrentFill);
+        Assert.Equal(50m, exact.ProjectedFill);
+        var spare = await fixture.Check(large, red, 1);
+        Assert.True(spare.Allowed);
+        Assert.Equal(0, spare.Score);
+        Assert.Contains(spare.Reasons, r => r.Contains("Oversized", StringComparison.Ordinal));
+        var page = await fixture.Receiving.SuggestAddPartBins(red.EntityId, red.Revision, 1, 10,
+            fixture.Token, includeFit: true);
+        Assert.Equal(bin.Id, page.Bins[0].Location.Id);
+        Assert.DoesNotContain(page.Bins, row => row.Location.Id == large.Id);
+    }
+
+    [Fact]
+    [Trait("Requires", "PostgreSQL")]
+    public async Task GroupingLocationsAndPlaceholderLabelsAreNeverOffered()
+    {
+        await using var fixture = Fixture.Create();
+        var item = await fixture.Catalog("Wide block");
+        await fixture.Rules.Save(ItemRule(item, 150, 50, 50), Guid.NewGuid(), fixture.Token);
+        var container = await fixture.Bin("Training cabinet");
+        await fixture.Rules.Save(BinRule(container, 160, 75, 75) with { StorageType = "container" },
+            Guid.NewGuid(), fixture.Token);
+        var excluded = new List<Guid> { container.Id };
+        foreach (var name in new[] { "Unassigned", "Test SmK-08", "Outer smoke-BIN-99" })
+        {
+            var placeholder = await fixture.Bin(name);
+            await fixture.Rules.Save(BinRule(placeholder, 160, 75, 75), Guid.NewGuid(), fixture.Token);
+            excluded.Add(placeholder.Id);
+        }
+        var valid = await fixture.Bin("Training drawer");
+        await fixture.Rules.Save(BinRule(valid, 160, 75, 75), Guid.NewGuid(), fixture.Token);
+        var result = await fixture.Receiving.SuggestAddPartBins(item.EntityId, item.Revision, 1, 10,
+            fixture.Token, includeFit: true);
+        Assert.Contains(result.Bins, row => row.Location.Id == valid.Id);
+        Assert.DoesNotContain(result.Bins, row => excluded.Contains(row.Location.Id));
+        Assert.False((await fixture.Check(container, item, 1)).Allowed);
+        await RejectSql("storage_fit_conflict", async () => await fixture.Add(await fixture.Draft(item, container, 1)));
     }
 
     private static StorageBinCommand BinRule(LocationRow bin, decimal? length = null, decimal? width = null, decimal? height = null) => new()

@@ -10174,7 +10174,7 @@
           "drawer": {"anyOf":[{"type":"integer","minimum":1,"maximum":999999},{"type":"null"}],"description":"Set drawer and slot together."},
           "slot": {"anyOf":[{"type":"integer","minimum":1,"maximum":999999},{"type":"null"}],"description":"Set drawer and slot together."},
           "sortOrder": {"type":"integer","minimum":0,"maximum":999999},
-          "storageType": {"type":"string","enum":["any","part","set","minifigure"]},
+          "storageType": {"type":"string","enum":["any","part","set","minifigure","container"]},
           "condition": {"type":"string","enum":["any","new","used"]},
           "mixParts": {"anyOf":[{"type":"boolean"},{"type":"null"}],"description":"Null uses the workspace mixing rule."},
           "mixColors": {"anyOf":[{"type":"boolean"},{"type":"null"}],"description":"Null uses the workspace mixing rule."},
@@ -10200,7 +10200,7 @@
           "drawer": {"anyOf":[{"type":"integer","minimum":1,"maximum":999999},{"type":"null"}],"description":"Set drawer and slot together."},
           "slot": {"anyOf":[{"type":"integer","minimum":1,"maximum":999999},{"type":"null"}],"description":"Set drawer and slot together."},
           "sortOrder": {"type":"integer","minimum":0,"maximum":999999},
-          "storageType": {"type":"string","enum":["any","part","set","minifigure"]},
+          "storageType": {"type":"string","enum":["any","part","set","minifigure","container"]},
           "condition": {"type":"string","enum":["any","new","used"]},
           "mixParts": {"anyOf":[{"type":"boolean"},{"type":"null"}],"description":"Null uses the workspace mixing rule."},
           "mixColors": {"anyOf":[{"type":"boolean"},{"type":"null"}],"description":"Null uses the workspace mixing rule."},
@@ -10252,11 +10252,12 @@
         "description": "Current placement eligibility and ranking evidence. Check results describe the read snapshot, and writes check current stock and applicable rules again.",
         "type": "object",
         "additionalProperties": false,
-        "required": ["allowed","verified","projectedFill","score","reasons"],
+        "required": ["allowed","verified","projectedFill","score","reasons","currentFill"],
         "properties": {
           "allowed": {"type":"boolean"},
           "verified": {"type":"boolean","description":"The measured arrangement passes the placement model without requiring a manual fit review."},
-          "projectedFill": {"anyOf":[{"type":"number","minimum":0},{"type":"null"}],"description":"Projected percent filled after placement. May exceed 100. Null when full measurement coverage is unavailable."},
+          "currentFill": {"anyOf":[{"type":"number","minimum":0},{"type":"null"}],"description":"Estimated percent occupied before this addition. Null for unknown or unrepresentable measurements."},
+          "projectedFill": {"anyOf":[{"type":"number","minimum":0},{"type":"null"}],"description":"Projected percent filled after placement. May exceed 100. Null for unknown or unrepresentable measurements."},
           "score": {"type":"integer"},
           "reasons": {"type":"array","items":{"type":"string"}}
         }

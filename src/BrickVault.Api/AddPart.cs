@@ -172,12 +172,15 @@ internal sealed partial class Receiving
         if (await item.ExecuteScalarAsync(token) is null)
             throw Rejected("catalog_reconfirmation_required", "Review the current catalog identity before choosing a destination.");
         var bins = await Rows(connection, tx, """
+            WITH eligible AS MATERIALIZED (
+                SELECT * FROM brickvault.storage_candidates($1,$2,$3,NULL) WHERE allowed
+            )
             SELECT bin_id,bin_revision,code,name,matching,occupied,piece_limit,remaining,
-                allowed,verified,projected_fill,score,reasons
-            FROM brickvault.storage_candidates($1,$2,$3,NULL)
-            WHERE allowed
-            ORDER BY verified DESC,score DESC,(remaining IS NOT NULL) DESC,
-                remaining DESC NULLS LAST,occupied,code,bin_id
+                allowed,verified,projected_fill,score,reasons,current_fill
+            FROM eligible
+            WHERE NOT oversized OR NOT EXISTS (SELECT FROM eligible WHERE NOT oversized AND verified)
+            ORDER BY verified DESC,score DESC,(matching>0) DESC,same_part DESC,cabinet_match DESC,
+                (remaining IS NOT NULL) DESC,sort_rank NULLS LAST,code,name,bin_id
             LIMIT least($4,coalesce((SELECT result_count FROM brickvault.storage_policies ORDER BY version DESC LIMIT 1),5))
             """, row => new AddPartBin(new LocationRow(row.GetGuid(0), row.GetInt32(1), row.GetString(2), row.GetString(3)),
                 row.GetInt64(4), row.GetInt64(5), Optional<long>(row, 6), Optional<long>(row, 7),

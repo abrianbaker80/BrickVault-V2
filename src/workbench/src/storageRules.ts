@@ -56,6 +56,7 @@ const percent = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 })
 export function storageFitLabel(fit: StorageCheck) {
   if (fit.projectedFill !== null) return 'Projected fill ' + percent.format(fit.projectedFill) + '%' +
     (fit.allowed && !fit.verified ? ' · Check fit by hand' : '')
+  if (!fit.allowed) return 'Does not meet storage rules'
   if (!fit.verified) return 'Measurement coverage incomplete'
-  return fit.allowed ? 'Measured fit' : 'Does not meet storage rules'
+  return 'Measured fit'
 }

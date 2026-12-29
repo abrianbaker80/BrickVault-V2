@@ -59,7 +59,7 @@ internal sealed record StorageBinCommand : StorageChange
     internal override bool Valid => LocationId != Guid.Empty && LocationRevision > 0 &&
         (Cabinet is null || Cabinet.Length is >= 1 and <= 48 && Cabinet.Trim() == Cabinet && !Cabinet.Any(char.IsControl)) &&
         (Drawer is null && Slot is null || Cabinet is not null && Drawer is >= 1 and <= 999999 && Slot is >= 1 and <= 999999) &&
-        SortOrder is >= 0 and <= 999999 && StorageType is "any" or "part" or "set" or "minifigure" &&
+        SortOrder is >= 0 and <= 999999 && StorageType is "any" or "part" or "set" or "minifigure" or "container" &&
         Condition is "any" or "new" or "used" && SkuLimit is null or >= 1 and <= 1000000 &&
         Dimensions(LengthMm, WidthMm, HeightMm);
 }
@@ -86,7 +86,8 @@ internal sealed record StorageBin(Guid CommandId, int Version, Guid LocationId, 
 internal sealed record StorageItem(Guid CommandId, int Version, Guid CatalogId, int CatalogRevision, decimal? LengthMm,
     decimal? WidthMm, decimal? HeightMm, int LoosePercent, int StackedPercent, bool KeepUpright);
 internal sealed record StorageSnapshot(StoragePolicy Policy, List<StorageBin> Bins, List<StorageItem> Items);
-internal sealed record StorageCheck(bool Allowed, bool Verified, decimal? ProjectedFill, int Score, string[] Reasons);
+internal sealed record StorageCheck(bool Allowed, bool Verified, decimal? ProjectedFill, int Score, string[] Reasons,
+    decimal? CurrentFill);
 
 internal sealed class StorageRules(NpgsqlDataSource db)
 {
@@ -103,7 +104,8 @@ internal sealed class StorageRules(NpgsqlDataSource db)
         r.GetString(9), Optional<bool>(r, 10), Optional<bool>(r, 11), Optional<bool>(r, 12), r.GetBoolean(13), Optional<int>(r, 14),
         Optional<decimal>(r, 15), Optional<decimal>(r, 16), Optional<decimal>(r, 17));
     internal static StorageCheck Fit(NpgsqlDataReader r, int offset) => new(r.GetBoolean(offset), r.GetBoolean(offset + 1),
-        Optional<decimal>(r, offset + 2), r.GetInt32(offset + 3), r.GetFieldValue<string[]>(offset + 4));
+        Optional<decimal>(r, offset + 2), r.GetInt32(offset + 3), r.GetFieldValue<string[]>(offset + 4),
+        Optional<decimal>(r, offset + 5));
 
     public async Task<StorageSnapshot> Snapshot(CancellationToken token)
     {
@@ -130,7 +132,7 @@ internal sealed class StorageRules(NpgsqlDataSource db)
         await using var tx = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
         await LocationRegistry.BeginRead(connection, tx, token);
         return (await Rows(connection, tx, """
-            SELECT allowed,verified,projected_fill,score,reasons FROM brickvault.storage_candidates($1,$2,$3,$4)
+            SELECT allowed,verified,projected_fill,score,reasons,current_fill FROM brickvault.storage_candidates($1,$2,$3,$4)
             """, r => Fit(r, 0), token, catalogId, catalogRevision, quantity, locationId)).SingleOrDefault()
             ?? throw new Fault(409, "storage_rule_stale", "Refresh the item and bin before checking this placement.");
     }

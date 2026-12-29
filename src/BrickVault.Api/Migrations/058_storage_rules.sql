@@ -67,7 +67,7 @@ CREATE TABLE brickvault.storage_bins (
     drawer integer CHECK (drawer BETWEEN 1 AND 999999),
     slot integer CHECK (slot BETWEEN 1 AND 999999),
     sort_order integer NOT NULL CHECK (sort_order BETWEEN 0 AND 999999),
-    storage_type text NOT NULL CHECK (storage_type IN ('any','part','set','minifigure')),
+    storage_type text NOT NULL CHECK (storage_type IN ('any','part','set','minifigure','container')),
     condition text NOT NULL CHECK (condition IN ('any','new','used')),
     mix_parts boolean, mix_colors boolean, mix_conditions boolean,
     separate_space boolean NOT NULL,
@@ -161,12 +161,15 @@ CREATE CONSTRAINT TRIGGER require_storage_event AFTER INSERT ON brickvault.comma
     EXECUTE FUNCTION brickvault.require_storage_event();
 
 -- The uniform grid is a lower bound on the best possible packing. The
+-- first two entries use the legacy 0.5 mm tolerance. Entry three is the
+-- nominal capacity. Only the nominal grid can support a verified fit. The
 -- componentwise minima over all viable orientations give an enclosing upper
 -- bound on the count, since each occupied box contains that smaller cuboid.
 CREATE FUNCTION brickvault.storage_grid(x numeric,y numeric,z numeric,a numeric,b numeric,c numeric,upright boolean)
 RETURNS numeric[] LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE SET search_path=pg_catalog AS $$
     SELECT ARRAY[coalesce(max(floor((x+0.5)/u)*floor((y+0.5)/v)*floor((z+0.5)/w)),0),
-        coalesce(floor((x+0.5)/min(u))*floor((y+0.5)/min(v))*floor((z+0.5)/min(w)),0)]
+        coalesce(floor((x+0.5)/min(u))*floor((y+0.5)/min(v))*floor((z+0.5)/min(w)),0),
+        coalesce(max(floor(x/u)*floor(y/v)*floor(z/w)),0)]
     FROM (VALUES (a,b,c),(a,c,b),(b,a,c),(b,c,a),(c,a,b),(c,b,a)) AS orient(u,v,w)
     WHERE (NOT upright OR w=c) AND u<=x+0.5 AND v<=y+0.5 AND w<=z+0.5
 $$;
@@ -178,7 +181,8 @@ REVOKE ALL ON FUNCTION brickvault.storage_grid(numeric,numeric,numeric,numeric,n
 CREATE FUNCTION brickvault.storage_candidates(wanted uuid, recorded integer, incoming integer, target uuid)
 RETURNS TABLE(bin_id uuid, bin_revision integer, code text, name text, matching bigint, occupied bigint,
     piece_limit bigint, remaining bigint, allowed boolean, verified boolean, projected_fill numeric,
-    score integer, reasons text[], result_count integer)
+    score integer, reasons text[], result_count integer, current_fill numeric, oversized boolean,
+    same_part boolean, cabinet_match boolean, sort_rank integer)
 LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
 WITH policy AS (
     SELECT coalesce(p.result_count,5) AS page_size,coalesce(p.consolidate,true) AS consolidate,
@@ -233,16 +237,28 @@ WITH policy AS (
         bool_or(s.same_part IS NULL) AS unknown_identity,
         sum(s.volume*s.quantity) AS used_volume,bool_or(s.volume IS NULL) AS missing_volume
     FROM stock s GROUP BY s.location_id
+), places AS (
+    -- Placeholder and test labels are never automatic destinations. A
+    -- historical label can still be inspected explicitly by its identifier.
+    SELECT l.* FROM brickvault.locations l
+    LEFT JOIN profile b ON b.location_id=l.id
+    WHERE l.id=target OR (target IS NULL
+        AND lower(btrim(l.name))<>'unassigned' AND lower(btrim(l.code))<>'unassigned'
+        AND lower(coalesce(b.cabinet,''))<>'unassigned'
+        AND concat_ws(' ',l.code,l.name,b.cabinet) !~* '(smoke-bin-|smk-)')
 ), preferred AS (
     SELECT upper(b.cabinet) AS cabinet,max(b.drawer::bigint*1000000+b.slot) AS last_slot
     FROM totals t JOIN profile b ON b.location_id=t.location_id
-    WHERE target IS NULL AND t.neighbor AND b.cabinet IS NOT NULL AND NOT EXISTS (
+    JOIN places l ON l.id=t.location_id
+    WHERE target IS NULL AND t.neighbor AND b.cabinet IS NOT NULL AND b.storage_type<>'container' AND NOT EXISTS (
         SELECT FROM brickvault.location_registry_events e WHERE e.location_id=b.location_id AND e.kind='archived')
     GROUP BY upper(b.cabinet) ORDER BY count(*) DESC,upper(b.cabinet) LIMIT 1
 ), inputs AS (
     SELECT l.id,l.revision,l.code::text,l.name::text,
         coalesce(t.identical,0) AS matched,coalesce(t.units,0) AS units,cap.piece_limit AS lim,
         t.other_side IS NOT NULL AND i.volume IS NOT NULL AS mixed_shapes,
+        b.separate_space,coalesce(t.neighbor,false) AS same_part,
+        CASE WHEN NOT coalesce(t.missing_volume,false) THEN coalesce(t.used_volume,0) END AS current_volume,
         b.separate_space AND t.other_side+least(i.a,i.b,i.c)>greatest(b.length_mm,b.width_mm,b.height_mm)+0.5 AS overlap,
         coalesce(t.kinds,0) AS kinds,coalesce(t.like_units,0) AS like_units,
         p.page_size,p.consolidate,p.fill_limit,b.sort_order,b.sku_limit,b.cabinet,b.drawer,b.slot,
@@ -256,12 +272,13 @@ WITH policy AS (
         EXISTS (SELECT FROM brickvault.location_registry_events e WHERE e.location_id=l.id AND e.kind='archived') AS archived,
         NOT brickvault.bin_allows_part(l.id,wanted,recorded) AS locked,
         NOT i.known_identity OR coalesce(t.unknown_identity,false) AS unknown_identity,
-        b.storage_type<>'any' AND (NOT i.known_identity OR b.storage_type<>i.item_type) AS wrong_type,
+        b.storage_type='container' AS container,
+        b.storage_type NOT IN ('any','container') AND (NOT i.known_identity OR b.storage_type<>i.item_type) AS wrong_type,
         b.condition<>'any' AND (NOT i.known_identity OR b.condition<>i.condition) AS wrong_condition,
         t.other_part AND NOT coalesce(b.mix_parts,p.mix_parts) AS part_conflict,
         t.other_color AND NOT coalesce(b.mix_colors,p.mix_colors) AS color_conflict,
         t.other_condition AND NOT coalesce(b.mix_conditions,p.mix_conditions) AS condition_conflict
-    FROM brickvault.locations l CROSS JOIN item i CROSS JOIN policy p
+    FROM places l CROSS JOIN item i CROSS JOIN policy p
     LEFT JOIN totals t ON t.location_id=l.id LEFT JOIN profile b ON b.location_id=l.id
     LEFT JOIN preferred pref ON true
     LEFT JOIN LATERAL (SELECT e.piece_limit FROM brickvault.location_capacity_events e
@@ -271,10 +288,12 @@ WITH policy AS (
     -- One uniform grid is a sufficient arrangement, not an impossibility
     -- proof for mixed orientations. Preserve a hard single-piece rejection.
     SELECT v.*,v.capacity IS NOT NULL AND NOT v.incomplete AND NOT v.unknown_identity AND NOT v.mixed_shapes
-                AND v.like_units+incoming<=v.grid_limit[1] AS measured,
+                AND v.like_units+incoming<=v.grid_limit[3] AS measured,
+        CASE WHEN v.capacity IS NOT NULL THEN v.current_volume*100/v.capacity END AS current_pct,
         CASE WHEN NOT v.incomplete THEN v.projected*100/v.capacity END AS fill,
         array_remove(ARRAY[
             CASE WHEN v.archived THEN 'This bin is archived.' END,
+            CASE WHEN v.container THEN 'Choose a storage bin inside this location.' END,
             CASE WHEN v.locked THEN 'The bin lock excludes this part or color.' END,
             -- Existing piece-capacity guards check the net change before posting.
             -- A transformation that reduces an already overfull bin remains valid.
@@ -291,7 +310,7 @@ WITH policy AS (
                 THEN 'The distinct item limit would be exceeded.' END,
             CASE WHEN v.overlap THEN 'This bin requires separate space. The two item envelopes cannot fit side by side.'
                 WHEN v.grid_limit[1]=0 THEN 'The item cannot fit in any permitted orientation.'
-                WHEN v.like_units+incoming>v.grid_limit[2] THEN 'The combined quantity exceeds the available dimensions.'
+                WHEN v.separate_space AND v.like_units+incoming>v.grid_limit[2] THEN 'The combined quantity exceeds the available dimensions.'
             END,
             CASE WHEN v.projected*100>v.capacity*v.fill_limit THEN
                 'Known contents require '||round(v.projected/1000,2)||' ml. The '||v.fill_limit||
@@ -299,17 +318,19 @@ WITH policy AS (
         ],NULL) AS failures
     FROM inputs v
 ), ranked AS (
-    SELECT v.*,CASE WHEN v.next_slot IS NOT NULL AND cardinality(v.failures)=0 THEN
+    SELECT v.*,coalesce(v.fill<5 AND v.capacity>300000 AND v.grid_limit[1]>50,false) AS too_large,
+        CASE WHEN v.next_slot IS NOT NULL AND cardinality(v.failures)=0 THEN
         row_number() OVER (ORDER BY (cardinality(v.failures)=0) DESC,v.next_slot NULLS LAST,v.code,v.id) END AS sequence
     FROM assessed v
 ), scored AS (
     SELECT v.*,
-        CASE WHEN v.matched>0 AND v.consolidate THEN 100 ELSE 0 END +
+        CASE WHEN v.matched>0 AND v.consolidate THEN 500
+            WHEN v.same_part AND v.consolidate THEN 20 ELSE 0 END +
         CASE WHEN v.lim IS NULL THEN 0 WHEN v.units*2<=v.lim THEN 10 WHEN v.units*4<=v.lim*3 THEN 7
             WHEN v.units*10<=v.lim*9 THEN 4 ELSE 1 END +
         CASE WHEN v.fill IS NULL THEN 0 WHEN v.fill BETWEEN 30 AND 70 THEN 20
-            WHEN v.fill BETWEEN 20 AND 80 THEN 12 WHEN v.fill BETWEEN 10 AND 90 THEN 5
-            WHEN v.fill<5 AND v.capacity>300000 AND v.units=0 THEN -1000 ELSE -10 END +
+            WHEN v.fill BETWEEN 20 AND 85 THEN 12 WHEN v.fill BETWEEN 10 AND 105 THEN 5
+            WHEN v.too_large THEN -1000 WHEN v.fill>105 THEN -20 ELSE -10 END +
         CASE WHEN v.kinds<=1 THEN 5 ELSE 0 END +
         CASE WHEN v.sort_order<=10 THEN 10 WHEN v.sort_order<=50 THEN 5 ELSE 2 END +
         CASE WHEN v.sequence IS NOT NULL THEN greatest(25,80-(v.sequence-1)*10)
@@ -317,21 +338,31 @@ WITH policy AS (
     FROM ranked v
 )
 SELECT v.id,v.revision,v.code,v.name,v.matched,v.units,v.lim,v.lim-v.units,
-    cardinality(v.failures)=0,v.measured,round(v.fill,2),greatest(0,v.points)::integer,
+    cardinality(v.failures)=0,v.measured AND cardinality(v.failures)=0,
+    -- Apply exact limits above. Avoid serializing unrepresentable decimal
+    -- percentages for extreme measurements on a rejected destination.
+    CASE WHEN v.fill<1e26 THEN round(v.fill,2) END,greatest(0,v.points)::integer,
     v.failures||array_remove(ARRAY[
         CASE WHEN v.mixed_shapes AND NOT coalesce(v.overlap,false) THEN 'Verify how the different shapes fit together.'
+            WHEN v.like_units+incoming>v.grid_limit[3] AND v.like_units+incoming<=v.grid_limit[1] THEN
+                'Fit depends on the 0.5 mm tolerance. Check the actual clearance.'
+            WHEN v.grid_limit[1]>0 AND v.like_units+incoming>v.grid_limit[2] AND NOT coalesce(v.separate_space,false) THEN
+                'Check by hand that these pieces nest inside the bin.'
             WHEN v.grid_limit[1]>0 AND v.like_units+incoming>v.grid_limit[1] AND v.like_units+incoming<=v.grid_limit[2] THEN
                 'One orientation holds up to '||v.grid_limit[1]||'. Verify mixed orientations by hand.'
             WHEN NOT v.measured THEN 'Fit unverified. Check the item, bin and existing contents.'
             ELSE 'Measured dimensions and estimated packing.' END,
         CASE WHEN v.cabinet IS NOT NULL THEN 'Cabinet '||v.cabinet||
             coalesce(' · drawer '||v.drawer||' · slot '||v.slot,'') END,
-        CASE WHEN v.matched>0 AND v.consolidate THEN 'Already stores this item.' END,
+        CASE WHEN v.matched>0 AND v.consolidate THEN 'Already stores this item.'
+            WHEN v.same_part AND v.consolidate THEN 'Already stores this part in another color.' END,
+        CASE WHEN v.too_large THEN 'Oversized for this quantity. Use only if smaller bins are unsuitable.' END,
         CASE WHEN v.sequence=1 THEN 'Next slot in the active cabinet.'
             WHEN v.nearby THEN 'Near the same part in its cabinet.' END,
         CASE WHEN v.fill BETWEEN 30 AND 70 THEN 'Good projected use of space.' END,
         CASE WHEN v.sort_order<=10 THEN 'Near the front.' END
-    ],NULL),v.page_size
+    ],NULL),v.page_size,CASE WHEN v.current_pct<1e26 THEN round(v.current_pct,2) END,
+    v.too_large,v.same_part,coalesce(v.nearby,false),v.sort_order
 FROM scored v
 $$;
 REVOKE ALL ON FUNCTION brickvault.storage_candidates(uuid,integer,integer,uuid) FROM PUBLIC;
