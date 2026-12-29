@@ -1335,6 +1335,9 @@ export const api = {
     const expectedKind = command.kind === 'pooled-offer' ? 'offer' : command.kind === 'customer-demand-hold-release' ? 'hold-release' : command.kind
     if (receipt.commandId !== command.body.commandId || receipt.kind !== expectedKind ||
         ((command.kind === 'pooled-offer' || command.kind === 'invoice-component') && receipt.revision !== command.body.expectedRevision + 1) ||
+        (command.kind === 'putaway' && (receipt.revision !== command.body.expectedRevision + 1 || receipt.entityId === emptyId)) ||
+        (command.kind === 'transfer' && (receipt.revision !== command.body.expectedRevision + 1 ||
+          receipt.entityId === command.body.sourcePlacementId || receipt.entityId === emptyId)) ||
         (command.kind === 'set-inspection' && receipt.revision !== command.body.expectedRevision + 1) ||
         ((command.kind === 'quarantine' || command.kind === 'quarantine-release') && receipt.revision !== command.body.expectedRevision + 1) ||
         ((command.kind === 'location-capacity' || command.kind === 'location-label' || command.kind === 'location-archive' || command.kind === 'part-out' || command.kind === 'stock-loss-recovery' || command.kind === 'shortage-closure' || command.kind === 'offer-withdrawal') && receipt.revision !== command.body.expectedRevision + 1) ||

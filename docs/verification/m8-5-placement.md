@@ -23,6 +23,8 @@ Open **Receiving** and choose the purchase. Use **Resume putaway** beside the de
 3. For five units split two and three, the first save leaves three on the same delivery even if a different box is waiting or more are due. Reload the page or follow its receipt link to continue. Only the receipt identity travels in the link. Verify the next group, bin and count again.
 4. If another operator placed some of that stock, check the latest balance before continuing. For a lost reply use **Retry command**. It repeats the original command ID. Check **Inspect receipt** for the original cost, remaining units, positions and movement history before moving more pieces.
 
+If a retry exceeds the service’s size limit, Workbench looks up the original placement and its timeline. An unconfirmed command stays pending, even when no record is visible yet. Use **Inspect putaway position** after confirmation to see the original count and subsequent activity. The [recovery scenarios](../../src/workbench/tests/putaway-recovery.spec.ts) check delayed saves and conflicting counts.
+
 The [split scenarios](../../src/workbench/tests/putaway-splits.spec.ts) cover a lost reply, concurrent placement, preserved basis and a narrow screen. The [resumption scenarios](../../src/workbench/tests/putaway-resumption.spec.ts) cover mixed intake, receipt inspection, wrong-purchase links and closed receipts.
 
 ## How ranking works

@@ -49,6 +49,14 @@ Open the source bin in **Locations** and select the receipt layer that physicall
 
 Check the source and destination after saving. Transfers appear in both bins’ movement history with the same command receipt. A later move from the destination keeps the original delivery. The purchase's physical, quarantined, reserved and free totals and its offer quantities stay consistent across the move. [Transfer qualification](https://github.com/abrianbaker80/BrickVault-V2/issues/18)
 
+### Recover a transfer
+
+Use **Inspect transfer destination** after a save to open the destination position. Check the arrival, offer backing, source link and event references. A later move can leave the original destination empty. Its timeline still shows the arrival.
+
+If the reply is lost, leave the pieces where you put them. Use **Retry command** in **Pending confirmations**. This submits the original count, labels, offer allocations and command ID. If the service refuses the size of the retry, Workbench checks the original movement against the source history and command receipt. For a whole-position transfer, it compares the recorded allocations at both ends. A missing movement may still be in flight. Missing, incomplete or conflicting evidence keeps the command pending. Reconnect or refresh if needed and retry the same command before making another physical move.
+
+The [transfer recovery scenarios](../../src/workbench/tests/transfer-recovery.spec.ts) exercise delayed saves, failed acknowledgements, size limits and mismatched evidence against isolated inventory.
+
 ## Locate a stock position
 
 Open **Inventory** and search for an item number, catalog name, purchase or delivery reference, bin code, build-hold ID or active project name. Enter a complete registered alternate or former label to find stock still in that bin, including after archive. Text search also matches other stock details. Choose the bin filter to limit results to one shelf, and use the item type filter to narrow them further. **All matching positions** in a recount uses the same filters across every page. The matching position count and total units cover the whole result, including subsequent pages. Each row represents one physical position from a specific delivery. Open the row to inspect its current catalog identity, recorded revision, quantity, offer backing, bin and movement history.
