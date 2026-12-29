@@ -43,6 +43,30 @@ def verify_storage_review(sql):
         UPDATE public.category_packing_ratios SET packing_efficiency_loose=0.735;""")
     after = sql(_query())
     require(before != after and b"smk-omitted" not in after)
+    nested = _rows(before.decode())
+    layout = nested["locations"]
+    layout.append(dict(layout[0], location_id=110, location_name="Area", location_type="area",
+                       location_code="FIX-A01", full_path="Fixture room/Area", parent_location_id=100))
+    for row in layout:
+        if row["location_id"] == 101:
+            row["parent_location_id"] = 110
+        row["full_path"] = row["full_path"].replace("Fixture room/Fixture", "Fixture room/Area/Fixture")
+    candidate = _classify(nested, identify)["locations"][3]
+    require(candidate["legacy_cabinet_key"] == "Area" and candidate["cabinet_ancestors"] == ["Fixture cabinet"])
+    require(candidate["address"] is None and "review_cabinet_hierarchy" in candidate["issues"])
+    incomplete = _rows(before.decode())
+    incomplete["app_settings"][0]["setting_value"] = None
+    incomplete["category_packing_ratios"][0].update(packing_efficiency=None, packing_efficiency_loose=None)
+    incomplete["locations"][5].update(location_name=None, location_type=None, full_path=None)
+    incomplete["locations"][2]["location_code"] = "FIX-C01-D02"
+    incomplete["location_code_aliases"][3]["alias_code"] = None
+    candidate = _classify(incomplete, identify)
+    require(candidate["locations"][3]["address"] is None)
+    require("review_drawer_hierarchy" in candidate["locations"][3]["issues"])
+    require("incomplete_location" in candidate["locations"][5]["issues"])
+    require(candidate["aliases"][3]["status"] == "invalid_label")
+    require(candidate["parts"][0]["loose_percent"] == candidate["parts"][0]["stacked_percent"] == 65)
+    require(candidate["settings"][incomplete["app_settings"][0]["setting_key"]]["source"] == "review")
     rows = _rows(after.decode())
     # The source FK forbids a missing color. Inject an incomplete projection
     # at the report boundary to verify it never resolves a different color.

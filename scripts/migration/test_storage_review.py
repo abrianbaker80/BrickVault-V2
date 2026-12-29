@@ -58,6 +58,7 @@ class StorageReviewTests(FictionalRestore):
         report = review_storage(self._read, self.capture, release=self.release)
         self.assertEqual(self.calls, {"storage": 2, "archive": 2, "probe": 2})
         self.assertEqual(report["release"], self.release)
+        self.assertEqual(report["release_source"], "caller")
         self.assertFalse(report["active"] or report["publish_allowed"])
         self.assertEqual(report["dispositions"], {"bin": 2})
         self.assertEqual(report["parts"][0]["loose_percent"], 65)

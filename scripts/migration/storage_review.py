@@ -70,7 +70,7 @@ def _settings(rows):
         source = "absent"
         if key in values:
             source = "stored"
-            text = values[key].strip().casefold()
+            text = (values[key] or "").strip().casefold()
             if type(fallback) is bool:
                 if text in ("true", "false", "1", "0", "yes", "no", "on", "off"):
                     value = text in ("true", "1", "yes", "on")
@@ -113,8 +113,9 @@ def _dimensions(row, warnings):
 def _ratio(row):
     original = row["packing_efficiency"]
     loose = row["packing_efficiency_loose"]
-    return dict(base=original, loose=loose, stacked_percent=_exact(original, Decimal("0.01"), 1, 100),
-                loose_percent=_exact(original if loose is None else loose, Decimal("0.01"), 1, 100))
+    base = "0.65" if original is None else original
+    return dict(base=original, loose=loose, stacked_percent=_exact(base, Decimal("0.01"), 1, 100),
+                loose_percent=_exact(base if loose is None else loose, Decimal("0.01"), 1, 100))
 
 
 def _classify(tables, identify):
@@ -128,7 +129,7 @@ def _classify(tables, identify):
         if row["location_code"]:
             codes[row["location_code"].strip().upper()].add(key)
     for alias in aliases:
-        if alias["retired_at"] is None:
+        if alias["retired_at"] is None and alias["alias_code"]:
             codes[alias["alias_code"].strip().upper()].add(alias["location_id"])
 
     def reference(key):
@@ -136,7 +137,8 @@ def _classify(tables, identify):
 
     def location(key, row):
         warnings = []
-        path, seen = [], set()
+        path, cabinets, drawers, seen = [], [], [], set()
+        cabinet_code = None
         cursor = key
         while cursor is not None:
             if cursor in seen or cursor not in locations:
@@ -146,10 +148,21 @@ def _classify(tables, identify):
             node = locations[cursor]
             if node["is_archived"] and cursor != key:
                 warnings.append("archived_parent")
-            path.append(node["location_name"])
+            name, role = node["location_name"] or "", (node["location_type"] or "").casefold()
+            if not name.strip() or not role.strip() or node["is_archived"] is None:
+                warnings.append("incomplete_location")
+            if cursor != key and role == "cabinet":
+                cabinets.append(name)
+                cabinet_code = (node["location_code"] or "").strip().upper()
+            if cursor != key and role == "drawer":
+                if cabinets:
+                    warnings.append("invalid_ancestry")
+                drawers.append(((node["location_code"] or "").strip().upper(), name))
+            path.append(name)
             cursor = node["parent_location_id"]
         path.reverse()
-        if "/".join(path) != row["full_path"] or any("/" in segment for segment in path):
+        stored_path = row["full_path"] or ""
+        if "/".join(path) != stored_path or any("/" in segment for segment in path):
             warnings.append("review_path")
         code = (row["location_code"] or "").strip().upper()
         if not re.fullmatch("[A-Z0-9][A-Z0-9._-]{0,47}", code):
@@ -158,9 +171,9 @@ def _classify(tables, identify):
             warnings.append("conflicting_label")
         if row["is_archived"]:
             kind = "archived"
-        elif row["test_marker"] or "unassigned" in (row["location_name"].casefold(), row["full_path"].casefold()):
+        elif row["test_marker"] or "unassigned" in ((row["location_name"] or "").casefold(), stored_path.casefold()):
             kind = "placeholder"
-        elif key in parents or row["location_type"].casefold() in _GROUPS:
+        elif key in parents or (row["location_type"] or "").casefold() in _GROUPS:
             kind = "container"
         else:
             kind = "bin"
@@ -170,8 +183,24 @@ def _classify(tables, identify):
         conditions = [k for k in ("new", "used") if row["allow_" + k] is not False]
         coords = re.search(r"-D([0-9]{1,6})-B([0-9]{1,6})$", code)
         address = None
-        if coords and len(path) > 2 and "review_path" not in warnings and all(int(x) > 0 for x in coords.groups()):
-            address = dict(cabinet=path[1], drawer=int(coords[1]), slot=int(coords[2]))
+        # V1 ranked by path segment two, even if that segment was an area.
+        # Retain that observation separately from the physical cabinet.
+        legacy_key = stored_path.split("/")[1] if "/" in stored_path else None
+        if kind == "bin" and coords:
+            drawer_code = code.rsplit("-B", 1)[0]
+            drawer_number = re.fullmatch(r"drawer[ _-]*([0-9]{1,6})", drawers[0][1], re.I) if drawers else None
+            if (len(drawers) != 1 or drawers[0][0] != drawer_code or cabinet_code != code[:coords.start()]
+                    or drawer_number and int(drawer_number[1]) != int(coords[1])):
+                warnings.append("review_drawer_hierarchy")
+        if kind == "bin" and (len(cabinets) != 1 or cabinets[0] != legacy_key):
+            warnings.append("review_cabinet_hierarchy")
+        if (kind == "bin" and coords and len(cabinets) == 1 and cabinets[0] == legacy_key
+                and not {"incomplete_location", "invalid_ancestry", "archived_parent", "review_path",
+                         "review_drawer_hierarchy", "review_label",
+                         "conflicting_label"}.intersection(warnings)
+                and len(cabinets[0]) <= 48 and cabinets[0].strip() == cabinets[0] and cabinets[0]
+                and all(int(x) > 0 for x in coords.groups())):
+            address = dict(cabinet=cabinets[0], drawer=int(coords[1]), slot=int(coords[2]))
         if kind == "bin":
             if len(accepted) != 1:
                 warnings.append("review_storage_profile")
@@ -192,6 +221,7 @@ def _classify(tables, identify):
             mixing[axis] = dict(override=override, effective=settings["location_" + field]["value"]
                                 if override is None else override)
         return dict(source=reference(key), kind=kind, path=path, code=row["location_code"],
+                    legacy_cabinet_key=legacy_key, cabinet_ancestors=list(reversed(cabinets)),
                     address=address, dimensions_mm=_dimensions(row, warnings),
                     piece_limit=row["capacity_quantity"], sku_limit=row["max_skus"],
                     sort_order=row["sort_order"], storage_types=accepted, conditions=conditions,
@@ -221,7 +251,8 @@ def _classify(tables, identify):
         if ratio and None in (ratio["loose_percent"], ratio["stacked_percent"]):
             warnings.append("review_packing_precision")
         parts.append(dict(source=source, category=category, dimensions_mm=_dimensions(row, warnings),
-                          ratio_source="category" if ratio else "fallback",
+                          ratio_source="category" if ratio and (ratio["base"] is not None or ratio["loose"] is not None)
+                          else "fallback",
                           loose_percent=ratio["loose_percent"] if ratio else 65,
                           stacked_percent=ratio["stacked_percent"] if ratio else 65, issues=warnings))
 
@@ -253,7 +284,10 @@ def _classify(tables, identify):
         state = ("retired" if row["retired_at"] else "review_expiry" if row["expires_at"] else "review")
         if target not in active_bins:
             state = "inactive"
-        if state not in ("retired", "inactive") and len(codes[row["alias_code"].strip().upper()]) > 1:
+        label = (row["alias_code"] or "").strip().upper()
+        if not re.fullmatch("[A-Z0-9][A-Z0-9._-]{0,47}", label):
+            state = "invalid_label"
+        elif state not in ("retired", "inactive") and len(codes[label]) > 1:
             state = "conflict"
         labels.append(dict(source=identify("location_code_aliases", row["alias_id"]), location=target,
                            label=row["alias_code"], status=state))
@@ -288,6 +322,6 @@ def review_storage(read, capture, *, release):
     for name, rows in tables.items():
         if name != "app_settings":
             require(len(rows) == entries[name]["count"])
-    return dict(format="brickvault-storage-review-v1", release=release,
+    return dict(format="brickvault-storage-review-v1", release=release, release_source="caller",
                 plan_sha256=plan["runs"][0]["plan_sha256"], archive_roots=expected,
                 **_classify(tables, identity(bundle["installation"])))
