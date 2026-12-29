@@ -639,6 +639,14 @@ The ledger check above also runs the [paired rehearsal](../../scripts/migration/
 
 Both ledgers must keep the two requests blocked, flag tracking on the affected line, and retain one customer reservation and one build hold. Compare each placement, bin, lot, line and claim with its original key. Both hold 41 and allocation 71 belong to placement 31. Moving either one to placement 32 must fail even if the totals stay the same. Check each position's cost and paid amount, five recorded pieces, 3.6960 in legacy cost with no assumed currency and two pieces of unknown cost. The shipment must produce zero new deductions. Verify zero operational postings. These small databases come from a common fictional template. Their generated fingerprints do not establish archive provenance, production scale, physical custody or provider outcomes.
 
+## Keep the source stopped during recovery
+
+The [recovery guard](../../scripts/migration/recovery_exclusion.py) applies to order catch-up, the translated opening and the larger V2 restore. It checks the selected local instance and database, takes the lifecycle lock before shutdown and verifies the running service. It holds the supervisor lock once shutdown finishes. The app cannot restart through the management commands while the recovery target is being restored or checked. The same lock covers manual marketplace actions, including simulated order notifications.
+
+Only the guard starts the original database for the source checks. An unexpected running database, a changed selection or a busy lock stops the exercise. Investigate the conflicting operation before trying again. Leave its locks and database files alone.
+
+Run `python -B -m unittest discover -s scripts/migration -p test_recovery_exclusion.py` to check competing processes and cleanup after an error. Run the three installed exercises when changing how the guard works. The final source check must still agree after reading the target. These locks cover the local V2 rehearsal. A live handover requires separate proof for V1, scheduled jobs, other clients and the marketplace.
+
 ## Rehearse order catch-up and shipment recovery
 
 After building the foundation, run the [installed rehearsal](../../scripts/migration/verify_catchup.py) with Python assertions enabled.

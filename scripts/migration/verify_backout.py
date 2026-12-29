@@ -9,11 +9,10 @@ from backout_market import LATER_ORDER, observe, sale
 from backout_projection import exercise_target, seed_rows
 from backout_readback import ledger
 from backout_shipment import decimal_text, verify_shipment
-from effect_boundary import assess, capture, check_shipment
+from effect_boundary import assess, check_shipment
 from fixture_archive import restore_seed
 from instance import PG_BIN
 from order_simulator import READBACK_ORDER, SimulatedOrders
-from runtime import running
 from snapshot import digest, encode
 from values import require
 from verify_handoff import CUSTODY, ROOT, check_receipt_layer
@@ -79,15 +78,6 @@ def _later_sale(inventory):
     return when
 
 
-def _frozen(instance):
-    require(not running(instance))
-    instance.pg_start()
-    try:
-        return capture(instance)
-    finally:
-        instance.pg_stop()
-
-
 def check_unchanged(before, after, *, preserved):
     decision = assess(before, after)
     expected = ["baseline_not_clear", "current_not_clear"] if preserved else []
@@ -101,11 +91,11 @@ def _sample(frozen, market, requests):
                 pending_writes=checkpoint["pendingWrites"], publisher_disabled=frozen["gates"]["publisher"] == 0)
 
 
-def rehearse_return(instance, baseline, inventory, port, initial_lots, ordered_at, archive, *, order_port=None,
+def rehearse_return(source, baseline, inventory, port, initial_lots, ordered_at, archive, *, order_port=None,
                     proof=None, attested=None, readback=None):
     started = monotonic()
     saved_writes = writes(inventory)
-    frozen = _frozen(instance)
+    frozen = source.sample()
     decision = assess(baseline, frozen) if proof is None else check_shipment(baseline, frozen, proof)
     require(not decision["publish_allowed"])
     store_id = inventory.store_id
@@ -142,10 +132,10 @@ def rehearse_return(instance, baseline, inventory, port, initial_lots, ordered_a
         require(encode(saved["boundary"]) == encode(evidence))
         repeated = read()
         require(encode(repeated) == encode(observed))
-    final = _frozen(instance)
+    final = source.sample()
     check_unchanged(frozen, final, preserved=proof is not None)
     final_writes = writes(inventory)
-    require(final_writes == saved_writes and not running(instance))
+    require(final_writes == saved_writes)
     after = _sample(final, repeated, final_writes)
     require(before == after)
     outcome = dict(on_hand=sum(row["quantity"] for row in rows["inventory_items"]),

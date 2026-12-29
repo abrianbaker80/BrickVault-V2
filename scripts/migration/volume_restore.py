@@ -6,6 +6,7 @@ from time import monotonic_ns
 from uuid import UUID
 
 from effect_boundary import GATES, assess, capture
+from recovery_exclusion import frozen_source
 from rehearsal import local_port
 from snapshot import digest
 from values import require
@@ -61,7 +62,7 @@ def restore_volume(source, reconcile):
     """Use the disposable instance's own independent key. Never select a database on the source."""
     from instance import init, probe_listener
     from recovery import activate, backup, restore
-    from runtime import running, start, stop
+    from runtime import start, stop
 
     _disconnected(source, restored=False)
     port = local_port(probe_listener)
@@ -73,51 +74,50 @@ def restore_volume(source, reconcile):
         root = Path(directory)
         archive = root / "volume.age"
         begun = monotonic_ns()
-        stop(source)
-        require(not running(source))
-        source.pg_start()
-        try:
-            origin = _cluster(source)
-            frozen = capture(source)
-            manifest = backup(source, archive)
-            source_sha256 = unchanged(frozen, capture(source), restored=False)
-        finally:
-            source.pg_stop()
-        restoring = monotonic_ns()
-        rescue = init(root / "rescue", None, port, recipient=source.config["recipient"])
-        require(rescue.config["id"] != source.config["id"] and rescue.cluster != source.cluster)
-        rescue.pg_start()
-        try:
-            require(_cluster(rescue) != origin)
-            verified = restore(rescue, archive, identity, target)
-            require(verified == manifest and verified["sourceInstanceId"] == str(UUID(source.config["id"])))
-        finally:
-            rescue.pg_stop()
+        with frozen_source(source) as stopped:
+            _disconnected(source, restored=False)
+            with stopped.database() as db:
+                origin = _cluster(db)
+                frozen = capture(db)
+                manifest = backup(db, archive)
+                source_sha256 = unchanged(frozen, capture(db), restored=False)
+            restoring = monotonic_ns()
+            rescue = init(root / "rescue", None, port, recipient=source.config["recipient"])
+            require(rescue.config["id"] != source.config["id"] and rescue.cluster != source.cluster)
+            rescue.pg_start()
+            try:
+                require(_cluster(rescue) != origin)
+                verified = restore(rescue, archive, identity, target)
+                require(verified == manifest and verified["sourceInstanceId"] == str(UUID(source.config["id"])))
+            finally:
+                rescue.pg_stop()
 
-        activate(rescue, target)
-        require(rescue.database == target and rescue.config["workspaceId"] == verified["workspaceId"])
-        _disconnected(rescue, restored=True)
-        # Sample with only PostgreSQL running on either side of signed-in replay.
-        rescue.pg_start()
-        try:
-            before = capture(rescue)
-            require(before["lineage"] != frozen["lineage"] and before["facts"] == frozen["facts"])
-            verify_volume_rows(rescue, target, later=True)
-        finally:
-            rescue.pg_stop()
-        try:
-            start(rescue)
-            reconcile(rescue)
-        finally:
-            stop(rescue)
-        _disconnected(rescue, restored=True)
-        rescue.pg_start()
-        try:
-            restored_sha256 = unchanged(before, capture(rescue), restored=True)
-            require(restored_sha256 == source_sha256 and not running(source))
+            activate(rescue, target)
+            require(rescue.database == target and rescue.config["workspaceId"] == verified["workspaceId"])
+            _disconnected(rescue, restored=True)
+            # Sample with only PostgreSQL running on either side of signed-in replay.
+            rescue.pg_start()
+            try:
+                before = capture(rescue)
+                require(before["lineage"] != frozen["lineage"] and before["facts"] == frozen["facts"])
+                verify_volume_rows(rescue, target, later=True)
+            finally:
+                rescue.pg_stop()
+            try:
+                start(rescue)
+                reconcile(rescue)
+            finally:
+                stop(rescue)
+            _disconnected(rescue, restored=True)
+            rescue.pg_start()
+            try:
+                restored_sha256 = unchanged(before, capture(rescue), restored=True)
+                require(restored_sha256 == source_sha256)
+            finally:
+                rescue.pg_stop()
+            _disconnected(source, restored=False)
+            require(unchanged(frozen, stopped.sample(), restored=False) == source_sha256)
             finished = monotonic_ns()
-        finally:
-            rescue.pg_stop()
     return dict(scope="fictional", outcome="hold", branch="preserve", publish_allowed=False,
                 capture_us=(restoring - begun) // 1000, restore_us=(finished - restoring) // 1000,
                 source_sha256=source_sha256, restored_sha256=restored_sha256,

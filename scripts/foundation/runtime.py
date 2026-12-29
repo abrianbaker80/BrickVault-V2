@@ -462,7 +462,8 @@ def _start(s):
     raise RuntimeError("Private foundation did not become ready.")
 
 
-def _stop(s):
+def stop_supervisor(s):
+    """Request shutdown and wait for the supervisor to exit under the caller's operation lease."""
     if running(s):
         (s.path / "stop.request").touch()
         for _ in range(160):
@@ -471,6 +472,10 @@ def _stop(s):
             time.sleep(0.25)
         else:
             raise RuntimeError("Timed out waiting for private foundation to stop.")
+
+
+def _stop(s):
+    stop_supervisor(s)
     s.pg_stop()
 
 

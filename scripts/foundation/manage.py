@@ -246,8 +246,8 @@ def main():
             marketplace_command(s, args.action, options)
             print("Restored store policy confirmed." if args.confirm_restored_policy else "Simulator admission policy saved.")
         elif args.action == "hint-simulated-order":
-            print(execute([DOTNET, s.path / "release/BrickVault.Api.dll", args.action, "--order-id", str(args.order_id),
-                           "--hint-id", str(args.hint_id)], env=s.app_env("bv_worker"), cwd=s.path / "release"))
+            options = ["--order-id", str(args.order_id), "--hint-id", str(args.hint_id)]
+            print(marketplace_command(s, args.action, options))
         elif args.action == "start":
             start(s)
             print("Private Workbench ready at " + s.origin)
