@@ -344,6 +344,12 @@ async function save() {
     <p v-if="labelMessage" role="status">{{ labelMessage }}</p>
     <div v-if="stale" class="warning revision" role="status">{{ catalogChanged && step === 'offer' ? 'The selected catalog identity changed. Review the current item and stock.' : 'The purchase changed. Review its current balances before recording another action.' }}
       <button @click="change(step)">Review current balance</button></div>
+    <p v-if="step === 'putaway' && deliveryId && !line" class="field-hint receipt-status" role="status">
+      <template v-if="!receipt">This delivery is unavailable for this purchase.</template>
+      <template v-else-if="receipt.awaitingParts">{{ receipt.reference }} is in Awaiting Parts. Inspect the figure before placement.</template>
+      <template v-else><strong>{{ receipt.reference }}</strong> · <span>No units remain for this delivery.</span></template>
+      <template v-if="pendingLines.length"> Choose another delivery to continue.</template>
+    </p>
     <form v-if="!repairOnly" class="form-body" @submit.prevent="save">
       <template v-if="step === 'receive'">
         <h3>Receive a delivery</h3>
@@ -378,13 +384,7 @@ async function save() {
         <p v-if="line" class="receipt-progress" role="status">
           <strong>{{ line.reference }}</strong> · {{ line.intakeQuantity }} of {{ line.quantity }} left to put away
         </p>
-        <p v-else-if="deliveryId" class="field-hint" role="status">
-          <template v-if="!receipt">This delivery is unavailable for this purchase.</template>
-          <template v-else-if="receipt.awaitingParts">{{ receipt.reference }} is in Awaiting Parts. Inspect the figure before placement.</template>
-          <template v-else><strong>{{ receipt.reference }}</strong> · <span>No units remain for this delivery.</span></template>
-          <template v-if="pendingLines.length"> Choose another delivery to continue.</template>
-        </p>
-        <p v-else-if="!pendingLines.length" class="field-hint">No units are waiting for putaway.</p>
+        <p v-else-if="!deliveryId && !pendingLines.length" class="field-hint">No units are waiting for putaway.</p>
         <label v-if="pendingLines.length">Delivery to put away
           <select :value="line?.id || ''" :disabled="!enabled || stale" required
             @change="selectDelivery(($event.target as HTMLSelectElement).value)">
@@ -508,6 +508,7 @@ async function save() {
 .buyer-choices input[type=radio] { width: 16px; min-height: 16px; margin: 2px 0 }
 .buyer-choices span, .buyer-description { white-space: pre-wrap; overflow-wrap: anywhere }
 .buyer-description { margin: 0; font-size: 13px }
+.receipt-status { padding: 0 17px 14px; overflow-wrap: anywhere }
 .receipt-progress { margin: 0; overflow-wrap: anywhere; font-size: .95rem }
 .ranked-putaway { display: grid; gap: .45rem; min-width: 0 }
 .ranked-putaway:empty { display: none }
