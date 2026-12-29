@@ -197,7 +197,11 @@ test('measured settings persist, and Add Part, putaway and transfers show curren
     await expect(alternative).toBeVisible()
     await expect(destination).toContainText('Choose a different destination')
     await expect(save).toBeDisabled()
-    // A manual selection by cabinet path is still subject to the current quantity.
+    // First move to an allowed alternative. Selecting the blocked bin by
+    // path must check its own ID and cannot inherit the successful check.
+    await alternative.click()
+    await expect(save).toHaveText('Save 2 to ' + f.a.code)
+    await expect(save).toBeEnabled()
     const browse = destination.getByText('Choose by cabinet or drawer', { exact: true })
     await browse.click()
     const explorer = destination.getByRole('region', { name: 'Storage capacity browser' })
@@ -206,7 +210,13 @@ test('measured settings persist, and Add Part, putaway and transfers show curren
     await explorer.getByRole('button', { name: 'Drawer 2', exact: true }).click()
     const pathBin = explorer.getByRole('button', { name: new RegExp('^' + f.b.code) })
     await expect(pathBin).toBeVisible()
+    const checkedDestination = page.waitForRequest(request => {
+      const url = new URL(request.url())
+      return url.pathname === '/api/v1/storage-rules/check' &&
+        url.searchParams.get('locationId') === f.b.id && url.searchParams.get('quantity') === '2'
+    })
     await pathBin.click()
+    await checkedDestination
     await expect(browse).toBeFocused()
     await expect(explorer).toBeHidden()
     await expect(destination).toContainText('Choose a different destination')
