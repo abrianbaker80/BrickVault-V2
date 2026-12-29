@@ -9,6 +9,7 @@ import { useDestinationLock } from './useDestinationLock'
 import { useStoragePlacement } from './useStoragePlacement'
 import { useRankedBins } from './useRankedBins'
 import RankedBinCards from './RankedBinCards.vue'
+import StorageCapacityBrowser from './StorageCapacityBrowser.vue'
 import StoragePlacementStatus from './StoragePlacementStatus.vue'
 
 const props = defineProps<{ workspaceId: string; catalog?: Catalog; quantity?: number; connected: boolean; asOf: string; reset: number }>()
@@ -60,6 +61,7 @@ watch(validChoice, selection => emit('choice', selection), { immediate: true })
 watch(() => props.reset, () => { scan.value = ''; filter.value = '' })
 
 function choose(bin: Location) {
+  if (selected.value === bin.id) placement.refresh()
   selected.value = bin.id
   scan.value = ''
   filter.value = ''
@@ -96,6 +98,9 @@ defineExpose({
       :disabled="!bins.confirmed.value"
       :lock-status="lock.lockStatus" @choose="choose" />
     <p v-if="ranking.page.value && !ranking.rows.value.length">No available bins match this item and quantity.</p>
+    <StorageCapacityBrowser choosing :key="[workspaceId, reset].join('/')" :workspace-id="workspaceId"
+      :as-of="asOf" :connected="connected" :ready="connected && bins.confirmed.value" :locations="active"
+      @inspect="choose" @failure="emit('failure', $event)" />
     <div class="bin-inputs">
       <label>Search active bins<input v-model="filter" maxlength="72" placeholder="Bin code or name" autocomplete="off"></label>
       <label>Scan or type bin code<input v-model="scan" ref="scanField" maxlength="48" autocomplete="off" :placeholder="chosen?.code ?? 'Scan bin'"

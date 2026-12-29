@@ -1,12 +1,17 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, shallowRef, watch } from 'vue'
 import type { Catalog, Location } from './api'
-import { binLockLabel } from './binLocks'
+import { binLockLabel, type BinLockPart } from './binLocks'
 import type { BinLockManager } from './useBinLocks'
+import { useStorageOccupancy } from './storageOccupancy'
+import StorageLockHistory from './StorageLockHistory.vue'
+import StorageOccupancyFigures from './StorageOccupancyFigures.vue'
 
 const props = defineProps<{
-  manager: BinLockManager; location: Location; catalog: Catalog[]; archived?: boolean; enabled: boolean
+  manager: BinLockManager; location: Location; catalog: Catalog[]; archived?: boolean; enabled: boolean;
+  workspaceId: string; asOf: string; connected: boolean; occupancyReady: boolean; pieceLimit?: number | null
 }>()
+const emit = defineEmits<{ failure: [reason: unknown] }>()
 const { snapshot, byId, loading, ready, error, refresh, saving, pending, problem, notice, editedId, retry, save } = props.manager
 const row = computed(() => byId.value.get(props.location.id))
 const lock = computed(() => row.value?.part)
@@ -14,12 +19,22 @@ const policy = computed(() => snapshot.value?.policy)
 const canChange = computed(() => props.enabled && ready.value && !pending.value)
 const canLock = computed(() => canChange.value && props.archived === false && policy.value?.enabled && !lock.value)
 const editor = ref<'lock' | 'unlock'>()
+const measuredOpen = ref(false)
+const occupancy = useStorageOccupancy(() => props.workspaceId, () => measuredOpen.value || editor.value === 'lock',
+  () => props.occupancyReady && props.archived === false, () => props.asOf, () => props.location,
+  row => row.revision === props.location.revision && row.code === props.location.code, reason => emit('failure', reason))
+const measured = computed(() => occupancy.snapshot.value?.bins[0])
 const query = ref(''), issue = ref('')
 const search = ref<HTMLInputElement>(), start = ref<HTMLButtonElement>()
 const limit = ref(12), choices = ref<HTMLElement>()
 const selected = shallowRef<Catalog>()
 const eligible = computed(() => props.catalog.filter(item =>
   item.integrationEligible && item.itemType === 'part' && item.colorState === 'known' && item.colorId !== null))
+// One lock spans both conditions. Either catalog name may lead to it.
+const lockKey = (item: Catalog | BinLockPart) =>
+  JSON.stringify([item.source, item.itemNumber, item.variant, item.colorId])
+const counts = computed(() =>
+  new Map(measured.value?.lockChoices.map(choice => [lockKey(choice.part), choice.quantity])))
 const stale = computed(() => selected.value && !eligible.value.some(item =>
   item.id === selected.value?.id && item.revision === selected.value.revision))
 const options = computed(() => {
@@ -28,12 +43,14 @@ const options = computed(() => {
   const seen = new Set<string>()
   return eligible.value.filter(item => {
     const text = [item.itemNumber, item.name, item.variant, 'Color ID ' + item.colorId, item.source].join(' ').toLowerCase()
-    if (!words.every(word => text.includes(word))) return false
-    const key = JSON.stringify([item.source, item.itemNumber, item.variant, item.colorId])
+    return words.every(word => text.includes(word))
+  }).sort((a, b) => Number(b.itemNumber.toLowerCase() === words[0]) - Number(a.itemNumber.toLowerCase() === words[0]) ||
+    (counts.value.get(lockKey(b)) ?? 0) - (counts.value.get(lockKey(a)) ?? 0)).filter(item => {
+    const key = lockKey(item)
     if (seen.has(key)) return false
     seen.add(key)
     return true
-  }).sort((a, b) => Number(b.itemNumber.toLowerCase() === words[0]) - Number(a.itemNumber.toLowerCase() === words[0]))
+  })
 })
 function description(item: Catalog) {
   return binLockLabel({ catalogId: item.id, itemNumber: item.itemNumber, variant: item.variant,
@@ -58,6 +75,10 @@ async function edit(action?: 'lock' | 'unlock') {
   if (action === 'lock') search.value?.focus()
   else if (!action) start.value?.focus()
 }
+watch([() => props.workspaceId, () => props.location.id, () => props.location.revision], () => {
+  measuredOpen.value = false
+  reset()
+})
 watch([() => row.value?.version, () => policy.value?.version, () => props.archived], () => {
   if (editor.value) {
     reset()
@@ -78,6 +99,25 @@ async function confirm() {
 </script>
 
 <template>
+  <details class="bin-occupancy" :open="measuredOpen" @toggle="measuredOpen = ($event.currentTarget as HTMLDetailsElement).open">
+    <summary>Measured capacity</summary>
+    <section aria-label="Measured bin capacity">
+      <p v-if="archived" role="status">This bin is archived. Measured capacity is available for active bins.</p>
+      <p v-else-if="!connected" role="status">Connect to read measured capacity.</p>
+      <p v-else-if="occupancy.loading.value || !occupancyReady || archived === undefined" role="status">Checking measured capacity…</p>
+      <p v-else-if="occupancy.error.value || occupancy.stale.value" role="alert" class="warning">
+        {{ occupancy.stale.value ? 'The bin changed. Refresh the workspace to verify capacity.' : occupancy.error.value }}
+        <button type="button" @click="occupancy.refresh">Retry measured capacity</button></p>
+      <template v-else-if="measured && occupancy.snapshot.value">
+        <p v-if="measured.storageType === 'container'">Grouping location
+          <strong v-if="measured.quantity" class="warning"> · Review {{ measured.quantity }} pieces still recorded here</strong>
+        </p>
+        <StorageOccupancyFigures v-else :figures="measured" :packing="occupancy.snapshot.value.packingMode"
+          :ceiling="occupancy.snapshot.value.maxFillPercent" :piece-limit="pieceLimit" />
+      </template>
+      <p v-else role="status">No measured capacity record is available for this bin.</p>
+    </section>
+  </details>
   <section class="bin-lock" aria-label="Bin lock">
     <h3>Bin lock</h3>
     <p v-if="error" class="warning" role="alert">{{ error }} <button type="button" :disabled="loading || saving" @click="refresh">Reload bin locks</button></p>
@@ -85,6 +125,9 @@ async function confirm() {
     <template v-else>
       <p v-if="lock"><strong>{{ policy.enabled ? 'Locked to' : 'Saved lock' }}</strong> · {{ binLockLabel(lock) }}</p>
       <p v-else>No lock assigned.</p>
+      <StorageLockHistory v-if="lock && row" :key="row.commandId" :part="lock" :version="row.version"
+        :location-id="location.id" :workspace-id="workspaceId" :as-of="asOf" :ready="connected && ready && occupancyReady" @reload="refresh"
+        @failure="emit('failure', $event)" />
       <p v-if="!policy.enabled">Bin locks are off. <a href="#settings">Open Settings</a> to enforce saved locks.</p>
       <p v-else-if="archived && !lock">Archived bins cannot receive a new lock.</p>
       <p v-if="issue" role="alert" class="warning">{{ issue }}</p>
@@ -95,11 +138,16 @@ async function confirm() {
       <template v-if="editor === 'lock'">
         <label>Find a part<input ref="search" v-model="query" type="search" autocomplete="off"
           placeholder="Part, color ID or source" @input="selected = undefined"></label>
+        <p v-if="occupancy.loading.value" role="status">Checking parts already in this bin…</p>
+        <p v-else-if="occupancy.error.value || occupancy.stale.value" role="status">Current bin quantities are unavailable.
+          <button type="button" @click="occupancy.refresh">Retry bin quantities</button></p>
+        <p v-else-if="counts.size && !query.trim()">Parts already in this bin appear in quantity order.</p>
         <p v-if="!eligible.length">A lock needs a confirmed catalog part with a known color.</p>
         <p v-else-if="!options.length">No matching parts.</p>
         <div v-else ref="choices" class="choices">
           <button v-for="item of options.slice(0, limit)" :key="item.id" type="button" :aria-pressed="selected?.id === item.id"
-            @click="selected = item"><strong>{{ item.name }}</strong><small>{{ description(item) }}</small></button>
+            @click="selected = item"><strong>{{ item.name }}</strong><small>{{ description(item) }}</small>
+            <small v-if="counts.has(lockKey(item))">{{ counts.get(lockKey(item)) }} pieces in this bin</small></button>
         </div>
         <button v-if="options.length > limit" type="button" @click="more">Show more parts ({{ options.length - limit }} remaining)</button>
         <p v-if="stale" class="warning" role="alert">The catalog entry changed. Select the part again.</p>
@@ -128,6 +176,10 @@ async function confirm() {
 </template>
 
 <style scoped>
+.bin-occupancy { margin: .65rem 1rem; border: 1px solid var(--line); border-radius: .4rem; overflow-wrap: anywhere }
+.bin-occupancy summary { cursor: pointer; padding: .55rem .7rem; font-weight: 650 }
+.bin-occupancy section { padding: .15rem .7rem .65rem }
+.bin-occupancy p { margin: 0 }
 .bin-lock{display:grid;gap:.55rem;min-width:0;grid-template-columns:minmax(0,1fr);padding:1rem;border-top:1px solid var(--line);overflow-wrap:anywhere;font-size:.9rem}
 .bin-lock :is(h3,p){margin:0}.bin-lock a{color:#355340}
 .bin-lock>button{justify-self:start}

@@ -510,6 +510,235 @@ public sealed class StorageRulesTests
         await RejectSql("storage_fit_conflict", async () => await fixture.Add(await fixture.Draft(item, container, 1)));
     }
 
+    [Fact]
+    [Trait("Requires", "PostgreSQL")]
+    public async Task OccupancyValuesSplitHeldAndQuarantinedPiecesOnceUsingTheSharedPackingMode()
+    {
+        await using var fixture = Fixture.Create();
+        var item = await fixture.Catalog("Measured cube");
+        var source = await fixture.Bin("Measured source");
+        var target = await fixture.Bin("Measured destination");
+        var ct = fixture.Token;
+        await fixture.Rules.Save(ItemRule(item, 10, 10, 10) with { LoosePercent = 50 }, Guid.NewGuid(), ct);
+        foreach (var bin in new[] { source, target })
+        {
+            await fixture.Rules.Save(BinRule(bin, 40, 25, 20) with { StorageType = "part" }, Guid.NewGuid(), ct);
+        }
+
+        var receipt = await fixture.Add(await fixture.Draft(item, source, 5));
+        var moved = await new Transfers(fixture.Db).Save(new TransferCommand
+        {
+            CommandId = Guid.NewGuid(), ExpectedRevision = receipt.PurchaseRevision, PurchaseId = receipt.PurchaseId,
+            SourcePlacementId = receipt.PlacementId, SourceLocationId = source.Id, ConfirmedSourceLocationCode = source.Code,
+            DestinationLocationId = target.Id, ConfirmedDestinationLocationCode = target.Code,
+            Quantity = 2, Reason = "Fictional split receipt", Backing = []
+        }, Guid.NewGuid(), ct);
+        var hold = await new BuildHolds(fixture.Db).Save(new StockHoldCommand
+        {
+            CommandId = Guid.NewGuid(), ExpectedRevision = moved.Revision, PurchaseId = receipt.PurchaseId,
+            PositionId = receipt.PlacementId, LocationId = source.Id, ConfirmedLocationCode = source.Code,
+            Quantity = 1, Purpose = "Fictional build", Reason = "Set aside a piece"
+        }, Guid.NewGuid(), ct);
+        await new StockQuarantines(fixture.Db).Save(new StockQuarantineCommand
+        {
+            CommandId = Guid.NewGuid(), ExpectedRevision = hold.Revision, PurchaseId = receipt.PurchaseId,
+            PositionId = receipt.PlacementId, LocationId = source.Id, ConfirmedLocationCode = source.Code,
+            CatalogId = item.EntityId, CatalogRevision = item.Revision, Quantity = 1, Reason = "Inspect another piece"
+        }, Guid.NewGuid(), ct);
+        await fixture.Add(await fixture.Draft(item, source, 1));
+
+        async Task CheckBins(string mode, int ceiling, double sourceMl, decimal sourceFill, double targetMl, decimal targetFill)
+        {
+            var read = await fixture.Rules.Occupancy(null, ct);
+            Assert.Equal((mode, ceiling), (read.PackingMode, read.MaxFillPercent));
+            var a = Assert.Single(read.Bins, row => row.Location.Id == source.Id);
+            var b = Assert.Single(read.Bins, row => row.Location.Id == target.Id);
+            Assert.Equal((4L, 1L, 0L, 0L, 0L), (a.Quantity, a.NewLots, a.UsedLots, a.UnknownLots, a.UnmeasuredQuantity));
+            Assert.Equal((2L, 1L, 0L, 0L, 0L), (b.Quantity, b.NewLots, b.UsedLots, b.UnknownLots, b.UnmeasuredQuantity));
+            Assert.Equal(sourceMl, a.KnownMl);
+            Assert.Equal(targetMl, b.KnownMl);
+            Assert.Equal((20m, sourceFill), (a.CapacityMl, a.FillPercent));
+            Assert.Equal((20m, targetFill), (b.CapacityMl, b.FillPercent));
+        }
+
+        var policy = (await fixture.Rules.Snapshot(ct)).Policy;
+        await CheckBins("loose", policy.MaxFillPercent, 8, 40, 4, 20);
+        var stacked = new StoragePolicyCommand
+        {
+            CommandId = Guid.NewGuid(), ExpectedVersion = policy.Version, ResultCount = policy.ResultCount,
+            Consolidate = policy.Consolidate, MixParts = policy.MixParts, MixColors = policy.MixColors,
+            MixConditions = policy.MixConditions, MaxFillPercent = 85, PackingMode = "stacked"
+        };
+        var saved = await fixture.Rules.Save(stacked, Guid.NewGuid(), ct);
+        try
+        {
+            await CheckBins("stacked", 85, 4, 20, 2, 10);
+        }
+        finally
+        {
+            await fixture.Rules.Save(stacked with
+            {
+                CommandId = Guid.NewGuid(), ExpectedVersion = saved.Result.Version,
+                MaxFillPercent = policy.MaxFillPercent, PackingMode = policy.PackingMode
+            }, Guid.NewGuid(), ct);
+        }
+    }
+
+    [Fact]
+    [Trait("Requires", "PostgreSQL")]
+    public async Task OccupancyReportsConditionLotsAndKnownVolumeWhenFillIsUnknown()
+    {
+        await using var fixture = Fixture.Create(partOut: true);
+        var ct = fixture.Token;
+        var measured = await fixture.Catalog("Measured new part");
+        var used = await fixture.Catalog("Unmeasured used part", condition: "used");
+        var unknown = await fixture.Catalog("Unidentified condition", condition: "unknown");
+        var mixed = await fixture.Bin("Mixed drawer");
+        var unmeasured = await fixture.Bin("Unmeasured drawer");
+        var container = await fixture.Bin("Cabinet group");
+        var archived = await fixture.Bin("Old drawer");
+        await fixture.Rules.Save(ItemRule(measured, 10, 10, 10) with { LoosePercent = 50 }, Guid.NewGuid(), ct);
+        await fixture.Rules.Save(BinRule(mixed, 40, 25, 20) with
+        {
+            Cabinet = container.Code, Drawer = 2, Slot = 3, SortOrder = 6, StorageType = "part"
+        }, Guid.NewGuid(), ct);
+        await fixture.Rules.Save(BinRule(container) with { StorageType = "container" }, Guid.NewGuid(), ct);
+        var source = await fixture.Add(await fixture.Draft(measured, unmeasured, 2));
+        await fixture.Add(await fixture.Draft(measured, mixed, 2));
+        await fixture.Add(await fixture.Draft(used, mixed, 2));
+        await new StockPartOuts(fixture.Db).Save(new StockPartOutCommand
+        {
+            CommandId = Guid.NewGuid(), PurchaseId = source.PurchaseId, ExpectedRevision = source.PurchaseRevision,
+            SourcePositionId = source.PlacementId, SourceLocationId = unmeasured.Id, ConfirmedSourceLocationCode = unmeasured.Code,
+            SourceCatalogId = measured.EntityId, SourceCatalogRevision = measured.Revision, Quantity = 1,
+            Reason = "Retain parts of uncertain condition", ResidualItemCostMinor = 0, PhysicalResiduals = [],
+            Outputs = [new(Guid.NewGuid(), unknown.EntityId, unknown.Revision, mixed.Id, mixed.Code, 3, 20, "retained")]
+        }, Guid.NewGuid(), ct);
+        await new LocationRegistry(fixture.Db).Archive(new LocationArchiveCommand
+        {
+            CommandId = Guid.NewGuid(), LocationId = archived.Id, ExpectedRevision = archived.Revision,
+            ConfirmedLabel = archived.Code, Reason = "Fictional drawer retired", ExpectedPhysicalQuantity = 0, ExpectedPositionCount = 0
+        }, Guid.NewGuid(), ct);
+
+        var all = await fixture.Rules.Occupancy(null, ct);
+        Assert.All(all.Bins, row => Assert.Empty(row.LockChoices));
+        var cabinet = Assert.Single(all.Bins, row => row.Location.Id == container.Id);
+        Assert.Equal("container", cabinet.StorageType);
+        Assert.Equal(0L, cabinet.Quantity);
+        Assert.DoesNotContain(all.Bins, row => row.Location.Id == archived.Id);
+        var noCapacity = Assert.Single(all.Bins, row => row.Location.Id == unmeasured.Id);
+        Assert.Equal((1L, 0L, 2d), (noCapacity.Quantity, noCapacity.UnmeasuredQuantity, noCapacity.KnownMl));
+        Assert.Null(noCapacity.CapacityMl);
+        Assert.Null(noCapacity.FillPercent);
+
+        var filtered = await fixture.Rules.Occupancy(mixed.Id, ct);
+        var row = Assert.Single(filtered.Bins);
+        Assert.Equal(mixed.Id, row.Location.Id);
+        Assert.Equal((container.Code, (int?)2, (int?)3, 6, "part"), (row.Cabinet, row.Drawer, row.Slot, row.SortOrder, row.StorageType));
+        Assert.Equal((7L, 1L, 1L, 1L, 5L), (row.Quantity, row.NewLots, row.UsedLots, row.UnknownLots, row.UnmeasuredQuantity));
+        Assert.Equal(4d, row.KnownMl);
+        Assert.Equal(20m, row.CapacityMl);
+        Assert.Null(row.FillPercent);
+        Assert.DoesNotContain(row.LockChoices, choice => choice.Part.CatalogId == unknown.EntityId);
+
+        foreach (var unavailable in new[] { archived.Id, Guid.NewGuid() })
+        {
+            var error = await Assert.ThrowsAsync<Fault>(() => fixture.Rules.Occupancy(unavailable, ct));
+            Assert.Equal(409, error.Status);
+        }
+    }
+
+    [Fact]
+    [Trait("Requires", "PostgreSQL")]
+    public async Task OccupancyRanksPhysicalLockChoicesAcrossRevisionsAndConditionsWithoutRelabelingOldStock()
+    {
+        await using var fixture = Fixture.Create();
+        var ct = fixture.Token;
+        var bin = await fixture.Bin("Drawer for lock choice review");
+        var number = Guid.NewGuid().ToString("N");
+        var item = await fixture.Catalog("Original display name", number);
+        await fixture.Add(await fixture.Draft(item, bin, 4));
+        var renamed = await fixture.Catalog("Corrected display name", number, previous: item);
+        await fixture.Add(await fixture.Draft(renamed, bin, 3));
+        var used = await fixture.Catalog("Same part in used condition", number, condition: "used");
+        var otherSource = await fixture.Catalog("Other source", number, source: "Second fictional catalog");
+        var otherVariant = await fixture.Catalog("Other variant", number, variant: "b");
+        var otherColor = await fixture.Catalog("Other color", number, color: 5);
+        var oldNumber = Guid.NewGuid().ToString("N");
+        var oldOnly = await fixture.Catalog("Old identity", oldNumber);
+        foreach (var (catalog, quantity) in new[] { (used, 2), (otherSource, 5), (otherVariant, 3), (otherColor, 1), (oldOnly, 6) })
+        {
+            await fixture.Add(await fixture.Draft(catalog, bin, quantity));
+        }
+
+        var before = Assert.Single((await fixture.Rules.Occupancy(bin.Id, ct)).Bins);
+        Assert.Equal((24L, 5L, 1L, 0L), (before.Quantity, before.NewLots, before.UsedLots, before.UnknownLots));
+        Assert.Equal(new[] { 9L, 6L, 5L, 3L, 1L }, before.LockChoices.Select(choice => choice.Quantity).ToArray());
+        var group = before.LockChoices.First();
+        Assert.Contains(group.Part.CatalogId, new[] { renamed.EntityId, used.EntityId });
+        Assert.Equal((number, 0, null), (group.Part.ItemNumber, group.Part.ColorId, group.Part.Variant));
+        Assert.Equal(new[] { oldOnly.EntityId, otherSource.EntityId, otherVariant.EntityId, otherColor.EntityId },
+            before.LockChoices.Skip(1).Select(choice => choice.Part.CatalogId).ToArray());
+
+        var changedColor = await fixture.Catalog("Catalog color correction", number, color: 7, previous: renamed);
+        var changedIdentity = await fixture.Catalog("Different identity", Guid.NewGuid().ToString("N"), previous: oldOnly, condition: "used");
+        var after = Assert.Single((await fixture.Rules.Occupancy(bin.Id, ct)).Bins);
+        Assert.Equal((before.Quantity, before.NewLots, before.UsedLots, before.UnknownLots),
+            (after.Quantity, after.NewLots, after.UsedLots, after.UnknownLots));
+        Assert.Equal(new[] { (used.EntityId, 9L), (otherSource.EntityId, 5L), (otherVariant.EntityId, 3L), (otherColor.EntityId, 1L) },
+            after.LockChoices.Select(choice => (choice.Part.CatalogId, choice.Quantity)).ToArray());
+        Assert.DoesNotContain(after.LockChoices, choice =>
+            choice.Part.CatalogId == changedColor.EntityId || choice.Part.CatalogId == changedIdentity.EntityId);
+    }
+
+    [Fact]
+    [Trait("Requires", "PostgreSQL")]
+    public async Task LockedPositionHistoryIsPagedByRecordedIdentityAndRechecksTheLock()
+    {
+        await using var fixture = Fixture.Create();
+        var ct = fixture.Token;
+        var home = await fixture.Bin("Home");
+        var extra = await fixture.Bin("Overflow");
+        var number = Guid.NewGuid().ToString("N");
+        var item = await fixture.Catalog("Training part", number);
+        var alternate = await fixture.Catalog("Other color", number, color: 1);
+        await fixture.Add(await fixture.Draft(alternate, extra, 3));
+        var stock = await fixture.Add(await fixture.Draft(item, home, 2));
+        await new Transfers(fixture.Db).Save(new TransferCommand
+        {
+            CommandId = Guid.NewGuid(), ExpectedRevision = stock.PurchaseRevision, PurchaseId = stock.PurchaseId,
+            SourcePlacementId = stock.PlacementId, SourceLocationId = home.Id, ConfirmedSourceLocationCode = home.Code,
+            DestinationLocationId = extra.Id, ConfirmedDestinationLocationCode = extra.Code,
+            Quantity = 2, Reason = "Move complete training receipt", Backing = []
+        }, Guid.NewGuid(), ct);
+        for (var i = 0; i < 24; i++) await fixture.Add(await fixture.Draft(item, extra, 1));
+        var change = new BinLockCommand
+        {
+            ExpectedVersion = 0, LocationId = home.Id, CommandId = Guid.NewGuid(),
+            CatalogId = item.EntityId, CatalogRevision = item.Revision
+        };
+        var locks = new BinLocks(fixture.Db);
+        await locks.Save(change, Guid.NewGuid(), ct);
+        await fixture.Catalog("Different color now", number, color: 2, previous: item);
+        var first = await fixture.Rules.LockHistory(home.Id, 1, null, ct);
+        Assert.Equal(0, first.Part.ColorId);
+        Assert.Equal(25, first.Positions.Count);
+        Assert.Equal(first.Positions[^1].PositionId, first.NextAfter);
+        var last = await fixture.Rules.LockHistory(home.Id, 1, first.NextAfter, ct);
+        Assert.Single(last.Positions);
+        Assert.Null(last.NextAfter);
+        var positions = first.Positions.Concat(last.Positions).ToList();
+        Assert.Equal(26, positions.Select(p => p.PositionId).Distinct().Count());
+        Assert.Equal(26L, positions.Sum(p => p.Remaining));
+        Assert.Equal(0L, Assert.Single(positions, p => p.PositionId == stock.PlacementId).Remaining);
+        await locks.Save(change with
+        {
+            ExpectedVersion = 1, CommandId = Guid.NewGuid(), CatalogId = null, CatalogRevision = null
+        }, Guid.NewGuid(), ct);
+        var stale = await Assert.ThrowsAsync<Fault>(() => fixture.Rules.LockHistory(home.Id, 1, first.NextAfter, ct));
+        Assert.Equal(409, stale.Status);
+    }
+
     private static StorageBinCommand BinRule(LocationRow bin, decimal? length = null, decimal? width = null, decimal? height = null) => new()
     {
         CommandId = Guid.NewGuid(), ExpectedVersion = 0, LocationId = bin.Id, LocationRevision = bin.Revision,
@@ -567,11 +796,12 @@ public sealed class StorageRulesTests
             return new Fixture(NpgsqlDataSource.Create(settings.ConnectionString), TestContext.Current.CancellationToken);
         }
 
-        public Task<Receipt> Catalog(string name, string? itemNumber = null, int color = 0, Receipt? previous = null) => references.Save(new CatalogCommand
+        public Task<Receipt> Catalog(string name, string? itemNumber = null, int color = 0, Receipt? previous = null,
+            string condition = "new", string? variant = null, string source = "Fictional fixture catalog") => references.Save(new CatalogCommand
         {
             CommandId = Guid.NewGuid(), Id = previous?.EntityId, ExpectedRevision = previous?.Revision ?? 0, ItemType = "part", ItemNumber = itemNumber ?? Guid.NewGuid().ToString("N"),
-            Variant = null, Name = name, ColorId = color, ColorState = "known", Condition = "new", Completeness = "complete",
-            Source = "Fictional fixture catalog", License = "operator-owned", Mapping = "confirmed"
+            Variant = variant, Name = name, ColorId = color, ColorState = "known", Condition = condition, Completeness = "complete",
+            Source = source, License = "operator-owned", Mapping = "confirmed"
         }, Guid.NewGuid(), token);
 
         public async Task<LocationRow> Bin(string name)

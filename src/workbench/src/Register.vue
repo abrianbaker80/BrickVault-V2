@@ -6,6 +6,7 @@ import BinRegistry from './BinRegistry.vue'
 import BinCapacity from './BinCapacity.vue'
 import LocationBinLock from './LocationBinLock.vue'
 import StorageRecordSettings from './StorageRecordSettings.vue'
+import StorageCapacityBrowser from './StorageCapacityBrowser.vue'
 import { useBinLocks } from './useBinLocks'
 import {capacityLink} from './binCapacity'
 import {registryLink} from './binLabels'
@@ -134,6 +135,9 @@ onBeforeUnmount(() => {
       <kbd aria-hidden="true">/</kbd>
     </label></div>
     <BinLookup v-if="page==='locations'" :ready="workspaceReady && !operationOpen" :as-of="workspace.asOf" @failure="emit('failure',$event)" />
+    <StorageCapacityBrowser v-if="page === 'locations' && !operationOpen" :workspace-id="transfers.workspaceId"
+      :as-of="workspace.asOf" :connected="connected" :ready="workspaceReady" :locations="workspace.locations"
+      @inspect="inspect" @failure="emit('failure', $event)" />
     <p v-if="locks.pending.value && locks.editedId.value !== inspectedId" role="status" class="warning">
       A bin lock change is pending. <button type="button" @click="inspectBin(locks.editedId.value)">Review pending bin lock</button>
     </p>
@@ -197,7 +201,9 @@ onBeforeUnmount(() => {
       <dt>Record ID</dt><dd>{{ inspected.id }}</dd><dt>Revision</dt><dd>{{ inspected.revision }}</dd>
     </dl>
     <LocationBinLock v-if="'code' in inspected && !operationOpen" :key="inspected.id" :manager="locks" :location="inspected"
-      :catalog="workspace.catalog" :archived="selectedRegistry?.archived"
+      :catalog="workspace.catalog" :archived="selectedRegistry?.archived" :workspace-id="transfers.workspaceId"
+      :as-of="workspace.asOf" :connected="connected" :occupancy-ready="workspaceReady"
+      :piece-limit="bins.confirmed.value ? selectedCapacity?.pieceLimit : undefined" @failure="emit('failure', $event)"
       :enabled="transfers.enabled && !!csrf && bins.confirmed.value && !!selectedRegistry" />
     <StorageRecordSettings v-if="!operationOpen" :key="'storage:' + inspected.id" :record="inspected"
       :editable="!!current && workspaceReady && transfers.enabled && (!('code' in inspected) || (bins.confirmed.value && !!selectedRegistry && !selectedRegistry.archived))" />
