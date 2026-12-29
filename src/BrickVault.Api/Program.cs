@@ -321,6 +321,17 @@ try
         ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
         return storage.Snapshot(ct);
     });
+    api.MapGet("/storage-rules/lock-history", (HttpContext c, Guid locationId, int version, Guid? after,
+        CancellationToken ct) =>
+    {
+        ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
+        return storage.LockHistory(locationId, version, after, ct);
+    });
+    api.MapGet("/storage-rules/occupancy", (HttpContext c, Guid? locationId, CancellationToken ct) =>
+    {
+        ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
+        return storage.Occupancy(locationId, ct);
+    });
     api.MapGet("/storage-rules/check", (HttpContext c, Guid locationId, Guid catalogId, int catalogRevision,
         int quantity, CancellationToken ct) =>
     {

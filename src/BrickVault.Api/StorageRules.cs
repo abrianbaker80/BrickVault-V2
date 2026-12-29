@@ -89,7 +89,7 @@ internal sealed record StorageSnapshot(StoragePolicy Policy, List<StorageBin> Bi
 internal sealed record StorageCheck(bool Allowed, bool Verified, decimal? ProjectedFill, int Score, string[] Reasons,
     decimal? CurrentFill);
 
-internal sealed class StorageRules(NpgsqlDataSource db)
+internal sealed partial class StorageRules(NpgsqlDataSource db)
 {
     private const string PolicyFields = "command_id,version,result_count,consolidate,mix_parts,mix_colors,mix_conditions,max_fill_percent,packing_mode";
     private const string ItemFields = "command_id,version,catalog_id,catalog_revision,length_mm,width_mm,height_mm,loose_percent,stacked_percent,keep_upright";
@@ -107,14 +107,18 @@ internal sealed class StorageRules(NpgsqlDataSource db)
         Optional<decimal>(r, offset + 2), r.GetInt32(offset + 3), r.GetFieldValue<string[]>(offset + 4),
         Optional<decimal>(r, offset + 5));
 
+    private static async Task<StoragePolicy> CurrentPolicy(NpgsqlConnection connection, NpgsqlTransaction tx,
+        CancellationToken token) =>
+        (await Rows(connection, tx, $"""
+            SELECT {PolicyFields} FROM brickvault.storage_policies ORDER BY version DESC LIMIT 1
+            """, Policy, token)).SingleOrDefault() ?? new(null, 0, 5, true, true, true, true, 90, "loose");
+
     public async Task<StorageSnapshot> Snapshot(CancellationToken token)
     {
         await using var connection = await db.OpenConnectionAsync(token);
         await using var tx = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
         await LocationRegistry.BeginRead(connection, tx, token);
-        var policy = (await Rows(connection, tx, $"""
-            SELECT {PolicyFields} FROM brickvault.storage_policies ORDER BY version DESC LIMIT 1
-            """, Policy, token)).SingleOrDefault() ?? new(null, 0, 5, true, true, true, true, 90, "loose");
+        var policy = await CurrentPolicy(connection, tx, token);
         var bins = await Rows(connection, tx, $"""
             SELECT DISTINCT ON (location_id) {BinFields} FROM brickvault.storage_bins ORDER BY location_id,version DESC
             """, Bin, token);

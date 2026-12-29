@@ -115,6 +115,14 @@
         }
       }
     },
+    "/api/v1/storage-rules/lock-history": {
+      "get": {
+        "operationId": "readLockedPartHistory",
+        "description": "Open the recorded positions for the saved part and color across bins and conditions. Includes emptied positions. Check the lock version on each page.",
+        "parameters": [{"name":"X-Workspace-Id","in":"header","required":true,"schema":{"type":"string","format":"uuid"}},{"name":"locationId","required":true,"schema":{"type":"string","format":"uuid"},"in":"query"},{"name":"version","required":true,"schema":{"type":"integer","minimum":1},"in":"query"},{"name":"after","required":false,"schema":{"type":"string","format":"uuid"},"in":"query"}],
+        "responses": {"200":{"description":"Success","content":{"application/json":{"schema":{"$ref":"#/components/schemas/StorageLockHistory"}}}},"default":{"description":"Application error","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}}}
+      }
+    },
     "/api/v1/storage-rules/occupancy": {
       "get": {
         "operationId": "readStorageOccupancy",
@@ -10121,6 +10129,33 @@
           "pieceLimit": {"anyOf":[{"type":"integer","minimum":1},{"type":"null"}]},
           "remainingQuantity": {"anyOf":[{"type":"integer","minimum":0},{"type":"null"}]},
           "fit": {"$ref":"#/components/schemas/StorageCheck"}
+        }
+      },
+      "StorageLockHistory": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["asOf","locationId","version","part","positions","nextAfter"],
+        "properties": {
+          "asOf": {"type":"string","format":"date-time"},
+          "locationId": {"type":"string","format":"uuid"},
+          "version": {"type":"integer","minimum":1},
+          "part": {"$ref":"#/components/schemas/BinLockPart"},
+          "positions": {"type":"array","items":{"$ref":"#/components/schemas/StorageHistoryPosition"},"maxItems":25},
+          "nextAfter": {"anyOf":[{"type":"string","format":"uuid"},{"type":"null"}]}
+        }
+      },
+      "StorageHistoryPosition": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["positionId","locationId","code","origin","condition","introduced","remaining"],
+        "properties": {
+          "positionId": {"type":"string","format":"uuid"},
+          "locationId": {"type":"string","format":"uuid"},
+          "code": {"type":"string"},
+          "origin": {"type":"string","enum":["receipt","opening"]},
+          "condition": {"type":"string","enum":["new","used","unknown"]},
+          "introduced": {"type":"integer","minimum":1},
+          "remaining": {"type":"integer","minimum":0}
         }
       },
       "StorageOccupancy": {
