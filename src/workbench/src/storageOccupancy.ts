@@ -70,5 +70,16 @@ export function occupancyTotals(bins: OccupancyBin[]): OccupancyFigures {
 }
 
 export const occupancyTypeLabel = {
-  any: 'Any item type', part: 'Parts', set: 'Sets', minifigure: 'Minifigures', container: 'Grouping location'
+  any: 'Any item type', part: 'Parts', set: 'Sets', minifigure: 'Minifigures',
+  'part+minifigure': 'Parts and minifigures', 'part+set': 'Parts and sets',
+  'minifigure+set': 'Minifigures and sets', 'part+minifigure+set': 'Parts, minifigures and sets',
+  container: 'Grouping location'
+} satisfies Record<OccupancyBin['storageType'], string>
+
+export function matchesStorageType(profile: OccupancyBin['storageType'], filter: string) {
+  if (!filter || profile === filter) return true
+  // A single type finds compatible locations. An explicit combination
+  // selects that exact profile so the operator can audit its boundaries.
+  if (filter !== 'part' && filter !== 'minifigure' && filter !== 'set') return false
+  return profile === 'any' || profile.split('+').includes(filter)
 }

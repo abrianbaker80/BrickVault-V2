@@ -1132,6 +1132,18 @@ def qualify_staged_upgrade(lab, port, source_version):
     try:
         from verify_transfer import seed_location
         seed_location(original, fixture, "OLD-01", "Original bin")
+        if source_version == 58:
+            rule_command, rule_id = new_id(), new_id()
+            original.sql(f"""
+                BEGIN;
+                INSERT INTO brickvault.commands(command_id,kind,digest,entity_id,revision,correlation_id)
+                    VALUES ('{rule_command}','storage-bin',decode(repeat('00',32),'hex'),'{rule_id}',1,gen_random_uuid());
+                INSERT INTO brickvault.audit(command_id,actor) VALUES ('{rule_command}','operator');
+                INSERT INTO brickvault.storage_bins(id,command_id,version,location_id,location_revision,
+                    sort_order,storage_type,condition,separate_space)
+                    VALUES ('{rule_id}','{rule_command}',1,'{fixture}',1,3,'set','used',false);
+                COMMIT;
+            """, role="bv_migrator")
         if source_version >= 3:
             from verify_transfer import seed_opening_position
 
@@ -1247,6 +1259,11 @@ def qualify_staged_upgrade(lab, port, source_version):
                 inst.sql(query, role="bv_api") == "OLD-01",
                 "Upgrade lost a baseline location.",
             )
+            if source_version == 58:
+                require(inst.sql(f"""
+                    SELECT version,storage_type,condition,sort_order FROM brickvault.storage_bins
+                    WHERE location_id='{fixture}' AND command_id='{rule_command}' AND id='{rule_id}'
+                """, role="bv_api") == "1|set|used|3", "Upgrade changed an existing storage rule.")
             if source_version == 34:
                 evidence = inst.sql(f"""
                     SELECT camera->>'itemNumber', EXISTS (

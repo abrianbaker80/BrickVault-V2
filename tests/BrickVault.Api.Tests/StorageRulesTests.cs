@@ -739,6 +739,106 @@ public sealed class StorageRulesTests
         Assert.Equal(409, stale.Status);
     }
 
+    [Fact]
+    [Trait("Requires", "PostgreSQL")]
+    public async Task ExplicitStorageTypeCombinationsAdmitOnlyTheirListedCatalogTypes()
+    {
+        await using var fixture = Fixture.Create();
+        var ct = fixture.Token;
+        var part = await fixture.Catalog("Fictional part");
+        var figure = await fixture.Catalog("Fictional minifigure", color: null, itemType: "minifigure");
+        var set = await fixture.Catalog("Fictional set", color: null, itemType: "set");
+        var book = await fixture.Catalog("Fictional book", color: null, itemType: "book");
+        var items = new[] { part, figure, set, book };
+        var cases = new (string StorageType, Receipt[] Allowed)[]
+        {
+            ("part+minifigure", [part, figure]),
+            ("part+set", [part, set]),
+            ("minifigure+set", [figure, set]),
+            ("part+minifigure+set", [part, figure, set]),
+            ("part", [part]),
+            ("minifigure", [figure]),
+            ("set", [set]),
+            ("any", items)
+        };
+
+        var bins = new Dictionary<string, LocationRow>();
+        foreach (var (type, allowed) in cases)
+        {
+            var bin = await fixture.Bin(type);
+            bins.Add(type, bin);
+            var saved = await fixture.Rules.Save(BinRule(bin) with { StorageType = type }, Guid.NewGuid(), ct);
+            Assert.Equal(type, saved.Result.StorageType);
+            foreach (var item in items)
+            {
+                var fit = await fixture.Check(bin, item, 1);
+                Assert.Equal(allowed.Contains(item), fit.Allowed);
+            }
+        }
+
+        var explicitThree = bins["part+minifigure+set"];
+        var unrestricted = bins["any"];
+        var unrecordedRevision = part with { Revision = part.Revision + 1 };
+        var restrictedUnknown = await fixture.Check(explicitThree, unrecordedRevision, 1);
+        Assert.False(restrictedUnknown.Allowed);
+        Assert.Contains(restrictedUnknown.Reasons, reason => reason.Contains("identity cannot be confirmed", StringComparison.Ordinal));
+        var unrestrictedUnknown = await fixture.Check(unrestricted, unrecordedRevision, 1);
+        Assert.True(unrestrictedUnknown.Allowed);
+        Assert.False(unrestrictedUnknown.Verified);
+
+        await fixture.Add(await fixture.Draft(part, explicitThree, 1));
+        await fixture.Add(await fixture.Draft(figure, explicitThree, 1));
+        await fixture.Add((await fixture.Draft(set, explicitThree, 1)) with { SetContents = new(true, true) });
+        var rejectedBook = await fixture.Draft(book, explicitThree, 1);
+        await RejectSql("storage_fit_conflict", () => fixture.Add(rejectedBook));
+        await fixture.AssertNoIntake(rejectedBook);
+        Assert.Equal(3L, await fixture.PhysicalQuantity(explicitThree));
+        await fixture.Add(await fixture.Draft(book, unrestricted, 1));
+        Assert.Equal(1L, await fixture.PhysicalQuantity(unrestricted));
+    }
+
+    [Fact]
+    [Trait("Requires", "PostgreSQL")]
+    public async Task TransferRechecksTheCurrentCombinedStorageTypeBeforeCommittingStock()
+    {
+        await using var fixture = Fixture.Create();
+        var ct = fixture.Token;
+        var part = await fixture.Catalog("Fictional transfer part");
+        var source = await fixture.Bin("Typed transfer source");
+        var destination = await fixture.Bin("Typed transfer destination");
+        var stock = await fixture.Add(await fixture.Draft(part, source, 2));
+        var rule = BinRule(destination) with { StorageType = "part+set" };
+        var first = await fixture.Rules.Save(rule, Guid.NewGuid(), ct);
+        Assert.True((await fixture.Check(destination, part, 1)).Allowed);
+        var changed = await fixture.Rules.Save(rule with
+        {
+            CommandId = Guid.NewGuid(), ExpectedVersion = first.Result.Version, StorageType = "minifigure+set"
+        }, Guid.NewGuid(), ct);
+        var excluded = await fixture.Check(destination, part, 1);
+        Assert.False(excluded.Allowed);
+        Assert.Contains("The storage type excludes this item.", excluded.Reasons);
+
+        var move = new TransferCommand
+        {
+            CommandId = Guid.NewGuid(), ExpectedRevision = stock.PurchaseRevision, PurchaseId = stock.PurchaseId,
+            SourcePlacementId = stock.PlacementId, SourceLocationId = source.Id, ConfirmedSourceLocationCode = source.Code,
+            DestinationLocationId = destination.Id, ConfirmedDestinationLocationCode = destination.Code,
+            Quantity = 1, Reason = "Fictional transfer after a type restriction changed", Backing = []
+        };
+        var transfers = new Transfers(fixture.Db);
+        await RejectSql("storage_fit_conflict", () => transfers.Save(move, Guid.NewGuid(), ct));
+        Assert.Equal((2L, 0L), (await fixture.PhysicalQuantity(source), await fixture.PhysicalQuantity(destination)));
+        Assert.Equal(stock.PurchaseRevision, (await fixture.Purchase(stock.PurchaseId)).Revision);
+
+        await fixture.Rules.Save(rule with
+        {
+            CommandId = Guid.NewGuid(), ExpectedVersion = changed.Result.Version, StorageType = "part+minifigure+set"
+        }, Guid.NewGuid(), ct);
+        var accepted = await transfers.Save(move, Guid.NewGuid(), ct);
+        Assert.Equal(accepted, await transfers.Save(move, Guid.NewGuid(), ct));
+        Assert.Equal((1L, 1L), (await fixture.PhysicalQuantity(source), await fixture.PhysicalQuantity(destination)));
+    }
+
     private static StorageBinCommand BinRule(LocationRow bin, decimal? length = null, decimal? width = null, decimal? height = null) => new()
     {
         CommandId = Guid.NewGuid(), ExpectedVersion = 0, LocationId = bin.Id, LocationRevision = bin.Revision,
@@ -796,11 +896,13 @@ public sealed class StorageRulesTests
             return new Fixture(NpgsqlDataSource.Create(settings.ConnectionString), TestContext.Current.CancellationToken);
         }
 
-        public Task<Receipt> Catalog(string name, string? itemNumber = null, int color = 0, Receipt? previous = null,
-            string condition = "new", string? variant = null, string source = "Fictional fixture catalog") => references.Save(new CatalogCommand
+        public Task<Receipt> Catalog(string name, string? itemNumber = null, int? color = 0, Receipt? previous = null,
+            string condition = "new", string? variant = null, string source = "Fictional fixture catalog", string itemType = "part") => references.Save(new CatalogCommand
         {
-            CommandId = Guid.NewGuid(), Id = previous?.EntityId, ExpectedRevision = previous?.Revision ?? 0, ItemType = "part", ItemNumber = itemNumber ?? Guid.NewGuid().ToString("N"),
-            Variant = variant, Name = name, ColorId = color, ColorState = "known", Condition = condition, Completeness = "complete",
+            CommandId = Guid.NewGuid(), Id = previous?.EntityId, ExpectedRevision = previous?.Revision ?? 0,
+            ItemType = itemType, ItemNumber = itemNumber ?? Guid.NewGuid().ToString("N"),
+            Variant = variant, Name = name, ColorId = color, ColorState = color is null ? "not-applicable" : "known",
+            Condition = condition, Completeness = "complete",
             Source = source, License = "operator-owned", Mapping = "confirmed"
         }, Guid.NewGuid(), token);
 

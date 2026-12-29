@@ -59,7 +59,8 @@ internal sealed record StorageBinCommand : StorageChange
     internal override bool Valid => LocationId != Guid.Empty && LocationRevision > 0 &&
         (Cabinet is null || Cabinet.Length is >= 1 and <= 48 && Cabinet.Trim() == Cabinet && !Cabinet.Any(char.IsControl)) &&
         (Drawer is null && Slot is null || Cabinet is not null && Drawer is >= 1 and <= 999999 && Slot is >= 1 and <= 999999) &&
-        SortOrder is >= 0 and <= 999999 && StorageType is "any" or "part" or "set" or "minifigure" or "container" &&
+        SortOrder is >= 0 and <= 999999 && StorageType is "any" or "part" or "set" or "minifigure" or "container"
+            or "part+minifigure" or "part+set" or "minifigure+set" or "part+minifigure+set" &&
         Condition is "any" or "new" or "used" && SkuLimit is null or >= 1 and <= 1000000 &&
         Dimensions(LengthMm, WidthMm, HeightMm);
 }

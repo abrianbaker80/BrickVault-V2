@@ -3,6 +3,7 @@
 ## M8.5 workflow completion
 
 - [Check bin fit](docs/verification/m8-5-placement.md) before placing items. Configure measured item and bin dimensions, packing assumptions, cabinet order and mixing rules. Add Part and Receiving explain their rankings and compare fill before and after placement. Intake and transfers recheck the actual contents before committing a move.
+- Configure bins for specific combinations of parts, minifigures and sets. Find a bin by accepted category or review one exact combination.
 - In **Locations**, browse physical fill by cabinet and drawer. Review the actual parts in a bin before locking it and follow a locked part and color across recorded positions.
 - Review legacy storage settings, aliases, category ratios and locks against a verified offline capture. The private report leaves the settings inactive.
 - In **Add Part**, keep a counted entry when changing purchases by mistake. Choose whether to continue editing or discard the entry. Pending saves stay with the original purchase.

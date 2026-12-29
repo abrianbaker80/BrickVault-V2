@@ -185,8 +185,12 @@ def _classify(tables, identify):
         else:
             kind = "bin"
 
-        accepted = [label for field, label in (("parts", "part"), ("minifigs", "minifigure"), ("sets", "set"))
-                    if row["accepts_" + field]]
+        flags = {"part": row["accepts_parts"], "minifigure": row["accepts_minifigs"], "set": row["accepts_sets"]}
+        accepted = [label for label, enabled in flags.items() if enabled is True]
+        # Explicit permission for all three legacy types still excludes other
+        # catalog classes. Missing flags and an empty list never imply "any".
+        profile = ("+".join(accepted) if kind == "bin" and accepted
+                   and all(type(value) is bool for value in flags.values()) else None)
         conditions = [k for k in ("new", "used") if row["allow_" + k] is not False]
         coords = re.search(r"-D([0-9]{1,6})-B([0-9]{1,6})$", code)
         address = None
@@ -209,7 +213,7 @@ def _classify(tables, identify):
                 and all(int(x) > 0 for x in coords.groups())):
             address = dict(cabinet=cabinets[0], drawer=int(coords[1]), slot=int(coords[2]))
         if kind == "bin":
-            if len(accepted) != 1:
+            if profile is None:
                 warnings.append("review_storage_profile")
             if not conditions:
                 warnings.append("no_condition_allowed")
@@ -231,7 +235,8 @@ def _classify(tables, identify):
                     legacy_cabinet_key=legacy_key, cabinet_ancestors=list(reversed(cabinets)),
                     address=address, dimensions_mm=_dimensions(row, warnings),
                     piece_limit=row["capacity_quantity"], sku_limit=row["max_skus"],
-                    sort_order=row["sort_order"], storage_types=accepted, conditions=conditions,
+                    sort_order=row["sort_order"], storage_types=accepted, storage_profile=profile,
+                    storage_flags=flags, conditions=conditions,
                     mixing=mixing, issues=warnings)
 
     bins = [location(key, row) for key, row in locations.items()]
