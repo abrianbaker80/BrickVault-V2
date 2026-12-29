@@ -5,8 +5,9 @@ import { occupancyTotals, occupancyTypeLabel, useStorageOccupancy, type Occupanc
 import StorageOccupancyFigures from './StorageOccupancyFigures.vue'
 import { useBinRegistry } from './useBinRegistry'
 
-const props = defineProps<{ workspaceId: string; asOf: string; connected: boolean; ready: boolean; locations: Location[] }>()
+const props = defineProps<{ workspaceId: string; asOf: string; connected: boolean; ready: boolean; locations: Location[]; choosing?: boolean }>()
 const emit = defineEmits<{ inspect: [location: Location, event: MouseEvent]; failure: [reason: unknown] }>()
+const panel = ref<HTMLDetailsElement>()
 const opened = ref(false), query = ref(''), type = ref(''), limit = ref(16)
 const cabinet = ref<string | null>(), drawer = ref<number | null>()
 const heading = ref<HTMLElement>(), list = ref<HTMLUListElement>()
@@ -26,6 +27,7 @@ const cabinetNames = computed(() => {
   return names
 })
 const rows = computed(() => (snapshot.value?.bins ?? []).filter(row => {
+  if (props.choosing && row.storageType === 'container') return false
   if (type.value && row.storageType !== type.value) return false
   if (cabinet.value !== undefined && cabinetKey(cabinet.value) !== cabinetKey(row.cabinet)) return false
   if (drawer.value !== undefined && drawer.value !== row.drawer) return false
@@ -76,13 +78,21 @@ async function more() {
   await nextTick()
   list.value?.querySelectorAll<HTMLButtonElement>('li > button')[first]?.focus()
 }
+function inspect(row: Location, event: MouseEvent) {
+  if (props.choosing) {
+    if (!props.connected || !props.ready || !registry.isActive(row.id) || !panel.value) return
+    panel.value.open = false
+    panel.value.querySelector('summary')?.focus()
+  }
+  emit('inspect', row, event)
+}
 const cabinetLabel = (value: string | null) => value ?? 'No cabinet'
 const drawerLabel = (value: number | null) => value === null ? 'No drawer' : 'Drawer ' + value
 </script>
 
 <template>
-  <details class="capacity-browser" @toggle="opened = ($event.currentTarget as HTMLDetailsElement).open">
-    <summary>Browse storage capacity</summary>
+  <details ref="panel" class="capacity-browser" @toggle="opened = ($event.currentTarget as HTMLDetailsElement).open">
+    <summary>{{ choosing ? 'Choose by cabinet or drawer' : 'Browse storage capacity' }}</summary>
     <section aria-label="Storage capacity browser" class="browser">
       <p v-if="!connected" role="status">Connect to read storage capacity.</p>
       <p v-else-if="loading || !ready" role="status">Checking storage capacity…</p>
@@ -92,7 +102,9 @@ const drawerLabel = (value: number | null) => value === null ? 'No drawer' : 'Dr
         <div class="filters">
           <label>Search capacity<input v-model="query" type="search" placeholder="Bin code, cabinet, drawer or slot"></label>
           <label>Storage type<select v-model="type"><option value="">All storage types</option>
-            <option v-for="(label, key) in occupancyTypeLabel" :key="key" :value="key">{{ label }}</option>
+            <template v-for="(label, key) in occupancyTypeLabel" :key="key">
+              <option v-if="!choosing || key !== 'container'" :value="key">{{ label }}</option>
+            </template>
           </select></label>
         </div>
         <nav v-if="cabinet !== undefined" aria-label="Capacity path">
@@ -125,7 +137,7 @@ const drawerLabel = (value: number | null) => value === null ? 'No drawer' : 'Dr
           </template>
           <template v-else>
             <li v-for="bin in rows.slice(0, limit)" :key="bin.location.id">
-              <button type="button" :data-record-id="bin.location.id" @click="emit('inspect', bin.location, $event)">
+              <button type="button" :data-record-id="bin.location.id" @click="inspect(bin.location, $event)">
                 {{ bin.location.code }} · {{ bin.location.name }}
               </button>
               <span>{{ cabinetLabel(bin.cabinet) }} · {{ drawerLabel(bin.drawer) }}<template v-if="bin.slot !== null"> · Slot {{ bin.slot }}</template></span>
