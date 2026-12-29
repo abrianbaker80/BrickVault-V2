@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, shallowRef, watch } from 'vue'
-import { ContractFailure, explain, read } from './api'
+import { ApiFailure, ContractFailure, explain, read } from './api'
 import type { BinLockPart } from './binLocks'
 import type { components } from './schema'
 import { StorageLockHistory as validHistory } from './validators.cjs'
@@ -8,8 +8,9 @@ import { StorageLockHistory as validHistory } from './validators.cjs'
 const props = defineProps<{
   workspaceId: string; locationId: string; part: BinLockPart; version: number; ready: boolean; asOf: string
 }>()
-const emit = defineEmits<{ failure: [reason: unknown] }>()
+const emit = defineEmits<{ failure: [reason: unknown]; reload: [] }>()
 const opened = ref(false), busy = ref(false), issue = ref(''), retry = ref(0)
+const stale = ref(false)
 const starts = ref([''])
 const result = shallowRef<components['schemas']['StorageLockHistory']>()
 
@@ -19,6 +20,7 @@ watch([opened, () => props.ready, () => props.asOf, starts, retry], async (_, __
   let current = true
   cleanup(() => { current = false })
   issue.value = ''
+  stale.value = false
   result.value = undefined
   busy.value = opened.value && props.ready
   if (!busy.value) return
@@ -38,7 +40,11 @@ watch([opened, () => props.ready, () => props.asOf, starts, retry], async (_, __
       throw new ContractFailure()
     result.value = page
   } catch (error) {
-    if (current) { issue.value = explain(error); emit('failure', error) }
+    if (current) {
+      stale.value = error instanceof ApiFailure && error.detail?.code === 'bin_lock_stale'
+      issue.value = explain(error)
+      emit('failure', error)
+    }
   } finally { if (current) busy.value = false }
 })
 </script>
@@ -48,9 +54,12 @@ watch([opened, () => props.ready, () => props.asOf, starts, retry], async (_, __
     <summary>Part and color history</summary>
     <p v-if="!ready" role="status">Reconnect and refresh to see this part’s history.</p>
     <p v-else-if="busy" role="status">Reading stock positions…</p>
-    <p v-else-if="issue" class="warning" role="alert">{{ issue }} <button type="button" @click="retry++">Retry history</button></p>
+    <p v-else-if="issue" class="warning" role="alert">{{ issue }}
+      <button v-if="stale" type="button" @click="emit('reload')">Reload bin lock</button>
+      <button v-else type="button" @click="retry++">Retry history</button>
+    </p>
     <template v-else-if="result">
-      <p>All bins and conditions, including empty positions. Moving the same pieces creates another position. Open a timeline to follow the moves.</p>
+      <p>Confirmed matches in all bins and conditions, including empty positions. Older positions without a confirmed identity are excluded. Moving the same pieces creates another position. Open a timeline to follow the moves.</p>
       <p v-if="!result.positions.length" role="status">No positions with a confirmed matching identity on this page.</p>
       <ul v-else aria-label="Matching stock positions">
         <li v-for="row of result.positions" :key="row.positionId">

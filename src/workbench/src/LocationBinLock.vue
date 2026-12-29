@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, shallowRef, watch } from 'vue'
 import type { Catalog, Location } from './api'
-import { binLockLabel, matchesBinLock } from './binLocks'
+import { binLockLabel, type BinLockPart } from './binLocks'
 import type { BinLockManager } from './useBinLocks'
 import { useStorageOccupancy } from './storageOccupancy'
 import StorageLockHistory from './StorageLockHistory.vue'
@@ -30,15 +30,11 @@ const limit = ref(12), choices = ref<HTMLElement>()
 const selected = shallowRef<Catalog>()
 const eligible = computed(() => props.catalog.filter(item =>
   item.integrationEligible && item.itemType === 'part' && item.colorState === 'known' && item.colorId !== null))
-const counts = computed(() => {
-  const current = new Map(eligible.value.map(item => [item.id, item]))
-  const byPart = new Map<string, number>()
-  for (const choice of measured.value?.lockChoices ?? []) {
-    const item = current.get(choice.part.catalogId)
-    if (item && matchesBinLock(choice.part, item)) byPart.set(item.id, choice.quantity)
-  }
-  return byPart
-})
+// One lock spans both conditions. Either catalog name may lead to it.
+const lockKey = (item: Catalog | BinLockPart) =>
+  JSON.stringify([item.source, item.itemNumber, item.variant, item.colorId])
+const counts = computed(() =>
+  new Map(measured.value?.lockChoices.map(choice => [lockKey(choice.part), choice.quantity])))
 const stale = computed(() => selected.value && !eligible.value.some(item =>
   item.id === selected.value?.id && item.revision === selected.value.revision))
 const options = computed(() => {
@@ -49,8 +45,8 @@ const options = computed(() => {
     const text = [item.itemNumber, item.name, item.variant, 'Color ID ' + item.colorId, item.source].join(' ').toLowerCase()
     return words.every(word => text.includes(word))
   }).sort((a, b) => Number(b.itemNumber.toLowerCase() === words[0]) - Number(a.itemNumber.toLowerCase() === words[0]) ||
-    (counts.value.get(b.id) ?? 0) - (counts.value.get(a.id) ?? 0)).filter(item => {
-    const key = JSON.stringify([item.source, item.itemNumber, item.variant, item.colorId])
+    (counts.value.get(lockKey(b)) ?? 0) - (counts.value.get(lockKey(a)) ?? 0)).filter(item => {
+    const key = lockKey(item)
     if (seen.has(key)) return false
     seen.add(key)
     return true
@@ -130,7 +126,7 @@ async function confirm() {
       <p v-if="lock"><strong>{{ policy.enabled ? 'Locked to' : 'Saved lock' }}</strong> · {{ binLockLabel(lock) }}</p>
       <p v-else>No lock assigned.</p>
       <StorageLockHistory v-if="lock && row" :key="row.commandId" :part="lock" :version="row.version"
-        :location-id="location.id" :workspace-id="workspaceId" :as-of="asOf" :ready="connected && ready && occupancyReady"
+        :location-id="location.id" :workspace-id="workspaceId" :as-of="asOf" :ready="connected && ready && occupancyReady" @reload="refresh"
         @failure="emit('failure', $event)" />
       <p v-if="!policy.enabled">Bin locks are off. <a href="#settings">Open Settings</a> to enforce saved locks.</p>
       <p v-else-if="archived && !lock">Archived bins cannot receive a new lock.</p>
@@ -151,7 +147,7 @@ async function confirm() {
         <div v-else ref="choices" class="choices">
           <button v-for="item of options.slice(0, limit)" :key="item.id" type="button" :aria-pressed="selected?.id === item.id"
             @click="selected = item"><strong>{{ item.name }}</strong><small>{{ description(item) }}</small>
-            <small v-if="counts.has(item.id)">{{ counts.get(item.id) }} pieces in this bin</small></button>
+            <small v-if="counts.has(lockKey(item))">{{ counts.get(lockKey(item)) }} pieces in this bin</small></button>
         </div>
         <button v-if="options.length > limit" type="button" @click="more">Show more parts ({{ options.length - limit }} remaining)</button>
         <p v-if="stale" class="warning" role="alert">The catalog entry changed. Select the part again.</p>

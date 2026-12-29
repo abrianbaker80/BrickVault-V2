@@ -111,7 +111,15 @@ test('enforces the shared setting on scans and transfers, retains locks across r
   await inspect(page, 'LOCK-A')
   await expect(locks).toContainText('Locked to · BX-01 · Color ID 0')
   const partHistory = locks.getByText('Part and color history', { exact: true })
+  await page.route('**/api/v1/storage-rules/lock-history?*', route => route.fulfill({ status: 409, json: {
+    code: 'bin_lock_stale', message: 'Reload the bin lock.', correlationId: 'b5150b47-b762-47b3-8ac9-46f52ed3173f'
+  } }), { times: 1 })
   await partHistory.click()
+  const refreshLock = locks.getByRole('button', { name: 'Reload bin lock', exact: true })
+  await expect(refreshLock).toBeVisible()
+  const refreshed = page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1/bin-locks')
+  await refreshLock.click()
+  expect((await refreshed).ok()).toBe(true)
   const positions = locks.getByRole('list', { name: 'Matching stock positions' })
   await expect(positions).toContainText('LOCK-A')
   await expect(positions.getByRole('link', { name: 'Position timeline' }).first()).toHaveAttribute('href', /^#inventory\/[a-f0-9-]{36}$/)

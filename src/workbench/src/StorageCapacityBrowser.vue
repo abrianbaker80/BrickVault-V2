@@ -15,14 +15,26 @@ const knownLocations = computed(() => new Map(props.locations.map(row => [row.id
 const { snapshot, loading, error, stale, refresh } = useStorageOccupancy(() => props.workspaceId, () => opened.value,
   () => props.ready, () => props.asOf, () => undefined,
   row => knownLocations.value.get(row.id)?.revision === row.revision, reason => emit('failure', reason))
-const words = computed(() => query.value.trim().toLowerCase().split(/\s+/).filter(Boolean))
+const words = computed(() => query.value.toLowerCase().match(/\b(?:drawer|slot)\s+\d+\b|\S+/g) ?? [])
+const cabinetKey = (label: string | null) => label?.toUpperCase() ?? null
+const cabinetNames = computed(() => {
+  const names = new Map<string | null, string | null>()
+  for (const bin of snapshot.value?.bins ?? []) {
+    const key = cabinetKey(bin.cabinet)
+    if (!names.has(key)) names.set(key, bin.cabinet)
+  }
+  return names
+})
 const rows = computed(() => (snapshot.value?.bins ?? []).filter(row => {
   if (type.value && row.storageType !== type.value) return false
-  if (cabinet.value !== undefined && cabinet.value !== row.cabinet) return false
+  if (cabinet.value !== undefined && cabinetKey(cabinet.value) !== cabinetKey(row.cabinet)) return false
   if (drawer.value !== undefined && drawer.value !== row.drawer) return false
   const text = [row.location.code, row.location.name, row.cabinet, row.drawer === null ? '' : 'Drawer ' + row.drawer,
     row.slot === null ? '' : 'Slot ' + row.slot, occupancyTypeLabel[row.storageType]].join(' ').toLowerCase()
-  return words.value.every(word => text.includes(word))
+  return words.value.every(word => {
+    const coordinate = /^(drawer|slot)\s+(\d+)$/.exec(word)
+    return coordinate ? (coordinate[1] === 'slot' ? row.slot : row.drawer) === Number(coordinate[2]) : text.includes(word)
+  })
 }).sort((a, b) => a.sortOrder - b.sortOrder || (a.slot ?? 0) - (b.slot ?? 0) ||
   a.location.code.localeCompare(b.location.code, undefined, { numeric: true })))
 
@@ -41,7 +53,7 @@ function grouped<T extends string | number | null>(key: (row: OccupancyBin) => T
     noLimit: members.filter(bin => bin.storageType !== 'container' && pieceLimit(bin) === null).length
   }))
 }
-const cabinets = computed(() => grouped(row => row.cabinet).sort((a, b) =>
+const cabinets = computed(() => grouped(row => cabinetNames.value.get(cabinetKey(row.cabinet)) ?? null).sort((a, b) =>
   a.id === null ? 1 : b.id === null ? -1 : a.id.localeCompare(b.id, undefined, { numeric: true })))
 const drawers = computed(() => grouped(row => row.drawer).sort((a, b) => (a.id ?? Infinity) - (b.id ?? Infinity)))
 const mode = computed(() => words.value.length || drawer.value !== undefined ? 'bins' : cabinet.value !== undefined ? 'drawers' : 'cabinets')

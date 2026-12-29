@@ -1,4 +1,5 @@
 import { ref, shallowRef, watch } from 'vue'
+import { useStorageRules } from './useStorageRules'
 import { ContractFailure, explain, read, type Location } from './api'
 import type { components } from './schema'
 import { StorageOccupancy as validOccupancy } from './validators.cjs'
@@ -11,9 +12,11 @@ export type OccupancyFigures = Pick<OccupancyBin, 'quantity' | 'newLots' | 'used
 export function useStorageOccupancy(workspace: () => string, active: () => boolean, ready: () => boolean,
   refreshKey: () => string, location: () => Location | undefined, matches: (location: Location) => boolean,
   failure: (reason: unknown) => void) {
+  const settings = useStorageRules()
   const snapshot = shallowRef<Occupancy>()
   const loading = ref(false), error = ref(''), stale = ref(false), attempt = ref(0)
-  watch([workspace, active, ready, refreshKey, () => location()?.id, () => location()?.revision, attempt],
+  watch([workspace, active, ready, refreshKey, () => location()?.id, () => location()?.revision, attempt,
+    settings.snapshot, settings.saving, settings.loading],
     async ([id, open, connected, , locationId], _, cleanup) => {
       let current = true
       cleanup(() => { current = false })
@@ -21,7 +24,7 @@ export function useStorageOccupancy(workspace: () => string, active: () => boole
       error.value = ''
       stale.value = false
       loading.value = !!(id && open && connected)
-      if (!loading.value) return
+      if (!loading.value || settings.saving.value || settings.loading.value) return
       try {
         const query = locationId ? '?' + new URLSearchParams({ locationId }) : ''
         const result = await read('storage-rules/occupancy' + query, validOccupancy, { headers: { 'X-Workspace-Id': id } })

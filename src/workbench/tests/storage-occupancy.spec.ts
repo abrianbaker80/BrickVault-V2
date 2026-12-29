@@ -11,6 +11,11 @@ test('Locations browses weighted cabinet occupancy and reads bin-specific lock c
   test.setTimeout(90000)
   const f = await fixture(page)
   const cabinet = 'Training cabinet ' + f.a.code
+  await f.write('catalog', 0, {
+    itemNumber: 'BIN-' + f.a.code.slice(2), itemType: 'part', name: 'Alternate name ' + f.a.code,
+    variant: 'a', colorState: 'known', colorId: 7, condition: 'used', completeness: 'complete',
+    source: 'Operator bin qualification', license: 'operator-owned', mapping: 'confirmed'
+  })
   const second = await f.write('catalog', 0, {
     itemNumber: f.b.code + '-TRAINING', itemType: 'part', name: 'Smaller holding ' + f.b.code,
     variant: null, colorState: 'known', colorId: 12, condition: 'used', completeness: 'complete',
@@ -35,7 +40,7 @@ test('Locations browses weighted cabinet occupancy and reads bin-specific lock c
       loosePercent: 65, stackedPercent: 65, keepUpright: false })
   }
   for (const [bin, drawer, slot, size] of [[f.a, 1, 1, 25], [f.b, 1, 2, 40], [f.empty, 2, 1, null]] as const) {
-    await saveSettings('bins', { locationId: bin.id, locationRevision: 1, cabinet, drawer, slot, sortOrder: 0,
+    await saveSettings('bins', { locationId: bin.id, locationRevision: 1, cabinet: bin === f.b ? cabinet.toUpperCase() : cabinet, drawer, slot, sortOrder: 0,
       storageType: 'part', condition: 'any', mixParts: null, mixColors: null, mixConditions: null,
       separateSpace: false, skuLimit: null, lengthMm: size, widthMm: size, heightMm: size })
   }
@@ -56,7 +61,7 @@ test('Locations browses weighted cabinet occupancy and reads bin-specific lock c
   await expect(group).toContainText('1 bin with unknown fill')
   await group.getByRole('button', { name: cabinet, exact: true }).click()
   const drawer = browser.getByRole('listitem').filter({ has: page.getByRole('button', { name: 'Drawer 1', exact: true }) })
-  const measured = snapshot.bins.filter(bin => bin.cabinet === cabinet && bin.drawer === 1)
+  const measured = snapshot.bins.filter(bin => bin.cabinet?.toUpperCase() === cabinet.toUpperCase() && bin.drawer === 1)
   expect(measured).toHaveLength(2)
   const weighted = measured.reduce((n, bin) => n + bin.knownMl, 0) /
     measured.reduce((n, bin) => n + (bin.capacityMl ?? 0), 0) * 100
@@ -92,13 +97,26 @@ test('Locations browses weighted cabinet occupancy and reads bin-specific lock c
   await detail.getByRole('button', { name: 'Retry measured capacity' }).click()
   await expect(detail.getByRole('meter')).toBeVisible()
   await expect(detail).toContainText('10 pieces')
+  await inspector.getByText('Storage settings', { exact: true }).click()
+  const settings = inspector.getByRole('form', { name: 'Bin storage settings' })
+  await settings.getByLabel('Usable length (mm)').fill('50')
+  await settings.getByRole('button', { name: 'Save bin settings' }).click()
+  await expect(settings).toContainText('Storage settings saved.')
+  await expect(detail).toContainText('31.3 mL capacity')
+  await expect(detail.getByRole('meter')).toHaveAttribute('aria-valuenow', '49.23')
 
   const locks = inspector.getByRole('region', { name: 'Bin lock', exact: true })
   await locks.getByRole('button', { name: 'Set bin lock' }).click()
   const ranked = locks.getByRole('button', { name: /pieces? in this bin/ })
   await expect(ranked).toHaveCount(2)
   await expect(ranked.first()).toContainText('9 pieces in this bin')
-  await locks.getByRole('searchbox', { name: 'Find a part' }).fill('Color ID 12')
+  const find = locks.getByRole('searchbox', { name: 'Find a part' })
+  for (const name of ['Alternate name ' + f.a.code, f.item]) {
+    await find.fill(name)
+    await expect(ranked).toHaveCount(1)
+    await expect(ranked.first()).toContainText('9 pieces in this bin')
+  }
+  await find.fill('Color ID 12')
   await expect(ranked).toHaveCount(1)
   await expect(ranked.first()).toContainText('Smaller holding')
   await locks.getByRole('button', { name: 'Cancel' }).click()
