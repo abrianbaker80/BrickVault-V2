@@ -54,6 +54,16 @@ def verify_storage_review(sql):
     candidate = _classify(nested, identify)["locations"][3]
     require(candidate["legacy_cabinet_key"] == "Area" and candidate["cabinet_ancestors"] == ["Fixture cabinet"])
     require(candidate["address"] is None and "review_cabinet_hierarchy" in candidate["issues"])
+    mislabeled = _rows(before.decode())
+    mislabeled["locations"][2]["location_name"] = "Drawer 2"
+    for row in mislabeled["locations"]:
+        row["full_path"] = row["full_path"].replace("Fixture drawer", "Drawer 2")
+    mislabeled["locations"][4]["location_code"] = "FIX-C01-D01-B02 "
+    mislabeled["location_code_aliases"][3]["alias_code"] = "A\u00df"
+    result = _classify(mislabeled, identify)
+    require("review_drawer_hierarchy" in result["locations"][3]["issues"])
+    require("review_path" not in result["locations"][3]["issues"] and result["locations"][3]["address"] is None)
+    require("review_label" in result["locations"][4]["issues"] and result["aliases"][3]["status"] == "invalid_label")
     incomplete = _rows(before.decode())
     incomplete["app_settings"][0]["setting_value"] = None
     incomplete["category_packing_ratios"][0].update(packing_efficiency=None, packing_efficiency_loose=None)

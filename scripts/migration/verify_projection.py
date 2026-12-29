@@ -40,6 +40,12 @@ def _source(rows):
 
 
 def _type(name, rows, field):
+    # Empty relations and nullable parent IDs still need matching key types.
+    if name in ("category_packing_ratios", "category_height_rules") and field == "category_id":
+        return "integer"
+    if name in ("location_color_preferences", "location_part_color_locks", "location_code_aliases",
+                "locations") and field.endswith("_id"):
+        return "bigint"
     # The base example contains only a held figure. Its nullable completion
     # columns still have types, and completed_at is an instant, not a flag.
     if name == "pending_minifigures":
@@ -203,7 +209,7 @@ def restored_example(sql):
         source["checksum"] = digest(source["rows"])
     for name, rows in history_and_pending().items():
         fixture["sources"][name].update(rows=rows, count=len(rows), checksum=digest(rows))
-    checksum = "d9a15bc988d2fed05985bbe1eb060cc014fcdbdc4c2515581102b0f53c2e64e9"
+    checksum = "523ffffef426287b924c34b636c8019e63cc66e5479d7f299da4fce098d37034"
     reviewed = {"setup.sql": [checksum]}
     db = "brickvault_restore_example"
     sql(f"CREATE DATABASE {db}; CREATE ROLE exercise_reader;")
@@ -339,9 +345,27 @@ def _verify_named_counts(sql, db, read, data, options):
     print("Blind sheets matched the original locations and rejected name-only drift.")
 
 
-def _verify_storage_capture(sql, db, read, data, options):
+def _verify_storage_capture(sql, template, inputs):
     from storage_review import review_storage
     from verify_postgres import expect_rejection
+
+    db = "brickvault_restore_storage"
+    sql(f"CREATE DATABASE {db} TEMPLATE {template};")
+    sql(f"""\\connect {db}
+        UPDATE parts SET category_id=301 WHERE part_id=1;
+        INSERT INTO category_packing_ratios VALUES (301,0.84,0.76);
+        INSERT INTO category_height_rules VALUES (301,'plate');
+        INSERT INTO location_part_color_locks VALUES (21,'Fiction-1',2);
+        INSERT INTO location_color_preferences VALUES (22,2,'same_part_ok');
+        INSERT INTO location_code_aliases VALUES (41,21,'OLD-A01',NULL,NULL);
+        INSERT INTO app_settings VALUES ('location_max_bin_fill_percent','87');
+    """)
+    counts = inputs["manifest"]["row_counts"].copy()
+    for stream in ("category_packing_ratios", "category_height_rules", "location_part_color_locks",
+                   "location_color_preferences", "location_code_aliases", "app_settings"):
+        counts["public." + stream] += 1
+    read = observer(sql, db)
+    data, options = capture(read, **dict(inputs, manifest=dict(inputs["manifest"], row_counts=counts)))
 
     def report():
         return review_storage(read, (data, options), release="a" * 40)
@@ -350,6 +374,16 @@ def _verify_storage_capture(sql, db, read, data, options):
     require(initial["locations"] and "private-example-notes" not in encode(initial))
     require(all(row["sku_limit"] == 3 and row["mixing"]["part"]["override"] is False
                 for row in initial["locations"]))
+    key = identity(inputs["installation"])
+    part, = initial["parts"]
+    require(part["source"] == key("parts", 1) and part["loose_percent"] == 76 and part["stacked_percent"] == 84)
+    require(initial["height_rules"] == [dict(category_id=301, height_type="plate")])
+    require(initial["settings"]["location_max_bin_fill_percent"] == dict(value=87, source="stored"))
+    lock, preference = initial["restrictions"]
+    require(lock["part"] == part["source"] and lock["location"] == key("locations", 21))
+    require(preference["location"] == key("locations", 22) and preference["preference"] == "same_part_ok")
+    require(lock["color"] == preference["color"] == key("colors", 2) and not lock["issues"] + preference["issues"])
+    require(initial["aliases"][0]["location"] == lock["location"])
     # A non-projected rule can drift without changing the inventory or keys.
     sql(f"\\connect {db}\nUPDATE locations SET max_skus=4;")
     expect_rejection(report)
@@ -395,7 +429,7 @@ def verify_projection(sql):
     print("Restricted SQL projection matched the independent fictional extract.")
     verify_exposure(read, exposure_report(data, **options))
     _verify_purchases(logical, purchase_report(data, **options))
-    _verify_storage_capture(sql, db, read, data, options)
+    _verify_storage_capture(sql, db, inputs)
     _verify_named_counts(sql, db, read, data, options)
     # Last, because this test deliberately leaves the reader with a write grant.
     _verify_audit(sql, db, read, manifest, reviewed, captured, schema.schema_sha256)

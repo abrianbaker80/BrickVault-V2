@@ -118,6 +118,12 @@ def _ratio(row):
                 loose_percent=_exact(base if loose is None else loose, Decimal("0.01"), 1, 100))
 
 
+def _label(raw):
+    # Validate the printed token before case folding. Whitespace and non-ASCII
+    # characters cannot be silently converted into a different registered code.
+    return raw.upper() if raw and re.fullmatch("[A-Za-z0-9][A-Za-z0-9._-]{0,47}", raw) else ""
+
+
 def _classify(tables, identify):
     settings = _settings(tables["app_settings"])
     locations = {row["location_id"]: row for row in tables["locations"]}
@@ -126,11 +132,12 @@ def _classify(tables, identify):
     aliases = tables["location_code_aliases"]
     codes = defaultdict(set)
     for key, row in locations.items():
-        if row["location_code"]:
-            codes[row["location_code"].strip().upper()].add(key)
+        if label := _label(row["location_code"]):
+            codes[label].add(key)
     for alias in aliases:
-        if alias["retired_at"] is None and alias["alias_code"]:
-            codes[alias["alias_code"].strip().upper()].add(alias["location_id"])
+        label = _label(alias["alias_code"])
+        if alias["retired_at"] is None and label:
+            codes[label].add(alias["location_id"])
 
     def reference(key):
         return identify("locations", key) if key in locations else None
@@ -153,19 +160,19 @@ def _classify(tables, identify):
                 warnings.append("incomplete_location")
             if cursor != key and role == "cabinet":
                 cabinets.append(name)
-                cabinet_code = (node["location_code"] or "").strip().upper()
+                cabinet_code = _label(node["location_code"])
             if cursor != key and role == "drawer":
                 if cabinets:
                     warnings.append("invalid_ancestry")
-                drawers.append(((node["location_code"] or "").strip().upper(), name))
+                drawers.append((_label(node["location_code"]), name))
             path.append(name)
             cursor = node["parent_location_id"]
         path.reverse()
         stored_path = row["full_path"] or ""
         if "/".join(path) != stored_path or any("/" in segment for segment in path):
             warnings.append("review_path")
-        code = (row["location_code"] or "").strip().upper()
-        if not re.fullmatch("[A-Z0-9][A-Z0-9._-]{0,47}", code):
+        code = _label(row["location_code"])
+        if not code:
             warnings.append("review_label")
         elif len(codes[code]) != 1:
             warnings.append("conflicting_label")
@@ -284,8 +291,8 @@ def _classify(tables, identify):
         state = ("retired" if row["retired_at"] else "review_expiry" if row["expires_at"] else "review")
         if target not in active_bins:
             state = "inactive"
-        label = (row["alias_code"] or "").strip().upper()
-        if not re.fullmatch("[A-Z0-9][A-Z0-9._-]{0,47}", label):
+        label = _label(row["alias_code"])
+        if not label:
             state = "invalid_label"
         elif state not in ("retired", "inactive") and len(codes[label]) > 1:
             state = "conflict"
