@@ -17,6 +17,7 @@ test('reviews exact camera variants, registers a missing color and continues man
   const bin = page.getByRole('group', { name: 'Ranked bins' }).getByRole('button', { name: /^CAM-01/ })
   const save = page.getByRole('group', { name: 'Add Part actions' }).getByRole('button', { name: /^Save / })
   const form = page.getByRole('dialog', { name: 'New catalog item' })
+  const activeBatch = page.getByRole('combobox', { name: 'Purchase or batch' })
   async function recoverCapture(scope: typeof bench, verifyResult: () => Promise<void>) {
     const shutter = scope.getByRole('button', { name: 'Capture item' })
     // Lose the queue acknowledgement and disconnect the camera. Checking
@@ -36,6 +37,7 @@ test('reviews exact camera variants, registers a missing color and continues man
     await shutter.click()
     const check = scope.getByRole('button', { name: 'Check pending station reading' })
     await expect(check).toBeVisible()
+    if (scope === bench) await expect(activeBatch).toBeDisabled()
     const directory = '**/api/v1/intake-stations'
     await page.route(directory, async route => {
       const response = await route.fetch()
@@ -130,6 +132,12 @@ test('reviews exact camera variants, registers a missing color and continues man
     const alternate = bench.getByRole('button', { name: 'Review EX-42', exact: true })
     await expect(alternate).toBeVisible()
     await expect(search).toHaveValue('')
+    const originalBatch = await activeBatch.inputValue()
+    await activeBatch.selectOption({ label: 'Mechanics · 1 remaining' })
+    const confirmSwitch = page.getByRole('dialog', { name: 'Switch purchases?' })
+    await confirmSwitch.getByRole('button', { name: 'Keep editing' }).click()
+    await expect(activeBatch).toHaveValue(originalBatch)
+    await expect(alternate).toBeVisible()
     await alternate.click()
     await expect(search).toHaveValue('EX-42')
     await expect(identity).toContainText('Camera color suggestion · Red')
@@ -163,6 +171,14 @@ test('reviews exact camera variants, registers a missing color and continues man
     await capture.click()
     await expect(bench).toContainText('No item match')
     await expect(search).toHaveValue('')
+    await expect(bench).toContainText('Suggested colors · Blue, Red')
+    const original = await activeBatch.inputValue()
+    await activeBatch.selectOption({ label: 'Mechanics · 1 remaining' })
+    const switchPrompt = page.getByRole('dialog', { name: 'Switch purchases?' })
+    await expect(switchPrompt).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(activeBatch).toHaveValue(original)
+    await expect(bench).toContainText('Suggested colors · Blue, Red')
     await recoverCapture(bench, async () => {
       await expect(bench).toContainText('No image was sent for recognition. Check the camera or enter the item manually.')
       await expect(capture).toBeDisabled()
@@ -186,6 +202,7 @@ test('reviews exact camera variants, registers a missing color and continues man
     try {
       await capture.click()
       await expect(bench).toContainText('Waiting for the station reading')
+      await expect(activeBatch).toBeDisabled()
       await search.fill('EX-310')
     } finally { resume() }
     await expect(bench.getByRole('button', { name: 'Review EX-31', exact: true })).toBeVisible()

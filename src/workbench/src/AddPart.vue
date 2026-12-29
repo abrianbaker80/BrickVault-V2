@@ -307,7 +307,44 @@ watch(catalogBasis, key => {
   box.value = ''; instructions.value = ''
   price.value = ''; draft.value = false
 })
-watch(() => preferences.value.purchase, () => { labelReceipt.value = ''; resetEntry(false) })
+const batchField = ref<HTMLSelectElement>(), switchDialog = ref<HTMLDialogElement>()
+const requestedBatch = ref<string>()
+const switchBlocked = computed(() => !props.enabled || saving.value || intake.value?.stationPending === true)
+const unfinishedCost = computed(() => cost.value.trim() !== (preferences.value.costs[costGroup.value] ?? ''))
+const targetBatch = computed(() => props.stock.purchases.find(row => row.id === requestedBatch.value))
+function keepEditing() {
+  requestedBatch.value = undefined
+  switchDialog.value?.close()
+  batchField.value?.focus()
+}
+function requestBatch(event: Event) {
+  const field = event.currentTarget as HTMLSelectElement
+  const id = field.value
+  // Keep both the visible selection and the persisted preference on the
+  // original purchase until the operator makes a decision.
+  field.value = preferences.value.purchase
+  if (switchBlocked.value || id === preferences.value.purchase) return
+  cancelShortcut()
+  if (!substantive.value && !notesIssue.value && !unfinishedCost.value && !intake.value?.hasReading) {
+    preferences.value.purchase = id
+    return
+  }
+  requestedBatch.value = id
+  switchDialog.value?.showModal()
+}
+function switchBatch() {
+  const id = requestedBatch.value
+  if (switchBlocked.value || id === undefined || (id && !targetBatch.value)) return
+  keepEditing()
+  // A saved figure checklist belongs to its original purchase. Reset the
+  // visible bench without deleting that purchase's inspection draft.
+  preferences.value.purchase = id
+}
+watch(() => preferences.value.purchase, () => {
+  labelReceipt.value = ''
+  cost.value = preferences.value.costs[costGroup.value] ?? ''
+  resetEntry(false)
+})
 watch(() => props.csrf, () => resetEntry(false))
 
 watch([catalogBasis, priceCurrency, () => props.ready], (_, __, cleanup) => {
@@ -477,6 +514,7 @@ const missing = computed(() => {
 
 function resetEntry(keep: boolean) {
   nextCapture.value = undefined
+  if (switchDialog.value?.open) keepEditing()
   retainedNumber.value = keep ? candidate.value?.itemNumber ?? filter.value : ''
   retainedBin.value = keep ? selectedBin.value : ''
   capturePrompt.value = false
@@ -675,7 +713,7 @@ onBeforeUnmount(() => {
 <template>
   <div class="add-part">
     <section v-if="!repairPurchase" class="panel bench-context" aria-label="Intake session">
-      <label>Purchase or batch<select v-model="preferences.purchase">
+      <label>Purchase or batch<select ref="batchField" :value="preferences.purchase" :disabled="switchBlocked" @change="requestBatch">
         <option value="">Choose a purchase</option>
         <option v-for="batch in stock.purchases" :key="batch.id" :value="batch.id">{{ batch.reference }} · {{ remaining(batch) }} remaining</option>
       </select></label>
@@ -685,6 +723,17 @@ onBeforeUnmount(() => {
       </label>
       <a href="#receiving" target="_blank" rel="noopener" aria-label="Open receiving purchases">Open receiving</a>
     </section>
+    <p v-if="intake?.stationPending && !repairPurchase" class="hint">Finish the station reading before switching purchases.</p>
+    <dialog ref="switchDialog" class="switch-batch" aria-labelledby="switch-title" aria-describedby="switch-detail" @cancel.prevent="keepEditing">
+      <h2 id="switch-title">Switch purchases?</h2>
+      <p id="switch-detail">Switching from <strong>{{ purchase?.reference || 'No purchase selected' }}</strong>
+        to <strong>{{ targetBatch?.reference || 'No purchase selected' }}</strong> will discard this unsaved entry.</p>
+      <p v-if="inspecting">Any saved inspection checklist stays with the original purchase.</p>
+      <div>
+        <button type="button" autofocus class="primary" @click="keepEditing">Keep editing</button>
+        <button type="button" :disabled="switchBlocked || (!!requestedBatch && !targetBatch)" @click="switchBatch">Discard entry and switch</button>
+      </div>
+    </dialog>
     <p v-if="preferenceIssue" role="status" class="warning">{{ preferenceIssue }}</p>
     <p v-if="bagError && (showBags || inspecting)" role="alert" class="warning">{{ bagError }}
       <button type="button" :disabled="!ready || loadingBags" @click="refreshBags()">Retry bags</button></p>
@@ -895,6 +944,8 @@ onBeforeUnmount(() => {
 .add-part{display:grid;gap:.85rem;min-width:0}.bench-context,.pane{padding:.8rem 1rem}
 .bench-context{display:flex;align-items:end;gap:.7rem 1rem;flex-wrap:wrap}.bench-context a{align-self:center;margin-left:auto}.add-part a{color:#355340;text-underline-offset:2px}
 .bench-context .check{min-height:35px}
+.switch-batch{padding:1.2rem;overflow-wrap:anywhere}.switch-batch h2{margin:0}
+.switch-batch div{display:flex;gap:.6rem;flex-wrap:wrap;justify-content:flex-end}
 .bench-heading{display:flex;justify-content:space-between;align-items:center;gap:.25rem;flex-wrap:wrap}
 .bench-heading h2{margin:0}.bench-heading button{font-size:.82rem;min-height:1.9rem;padding:.22rem .5rem}
 .verify-actions{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem}

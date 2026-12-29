@@ -33,7 +33,7 @@ test('keeps grades and buyer notes on the exact figure, separate from private no
     await expect(save).toHaveText('Save 1 to ' + code)
     await expect(save).toBeEnabled()
   }
-  async function submit() {
+  async function submit(retained = '') {
     const posted = page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith('/receiving/intake/add-part'))
     await save.click()
     const response = await posted
@@ -41,7 +41,7 @@ test('keeps grades and buyer notes on the exact figure, separate from private no
     const body: AddPartBody = response.request().postDataJSON()
     const receipt: AddPartReceipt = await response.json()
     expect(receipt).toMatchObject({ commandId: body.commandId, purchaseId: body.purchaseId, offerId: null })
-    await expect(search).toHaveValue('')
+    await expect(search).toHaveValue(retained)
     return { body, receipt }
   }
 
@@ -117,10 +117,19 @@ test('keeps grades and buyer notes on the exact figure, separate from private no
   await pick('NOTE-1')
   await expect(grades).toHaveCount(0)
   await place('NOTE-B')
-  const part = await submit()
+  await page.getByRole('checkbox', { name: 'Keep current part after save' }).check()
+  const part = await submit('NOTE-1')
   expect(part.body).not.toHaveProperty('stockNotes')
   expect(part.body.catalogId).not.toBe(figure.body.catalogId)
   await expect(page.getByText('Figure intake · 8 remaining', { exact: true })).toHaveCount(1)
+
+  // Keeping the last number and bin for another color is not a new entry.
+  const batch = page.getByRole('combobox', { name: 'Purchase or batch' })
+  const later = (await batch.locator('option').filter({ hasText: /^Later intake/ }).getAttribute('value'))!
+  await batch.selectOption(later)
+  await expect(batch).toHaveValue(later)
+  await expect(page.getByRole('dialog', { name: 'Switch purchases?' })).toHaveCount(0)
+  await expect(search).toHaveValue('')
 
   const reading = page.waitForResponse(r => new URL(r.url()).pathname === '/api/v1/receiving/current' && r.request().method() === 'GET')
   await page.reload()

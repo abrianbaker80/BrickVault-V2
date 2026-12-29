@@ -358,7 +358,11 @@ function confirmCount() {
   emit('count', proposed.value)
 }
 const canCapture = computed(() => ready.value && stationCamera.value && !working.value && !unfinished.value && !preview.value?.pending)
-defineExpose({ canCapture, canReview, capture: () => run('camera_recognition'), manualEdit, review, leaveReview, reviewRegistration, chooseRecognizedVariant, useManualIdentity })
+// A pending station command must remain recoverable even before any
+// catalog candidate has been selected. A reusable tare alone is not an entry.
+const stationPending = computed(() => working.value || !!unfinished.value || weightBusy.value)
+const hasReading = computed(() => !!(camera.value?.reading.candidates.length || camera.value?.reading.colors?.length || sample.value))
+defineExpose({ canCapture, canReview, stationPending, hasReading, capture: () => run('camera_recognition'), manualEdit, review, leaveReview, reviewRegistration, chooseRecognizedVariant, useManualIdentity })
 </script>
 
 <template>
