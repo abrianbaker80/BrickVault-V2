@@ -717,6 +717,15 @@ class Instance:
                         brickvault.post_opening_reservation(uuid,uuid,uuid,uuid,text,bigint,integer,integer,integer,integer,integer,integer,uuid,uuid,uuid,uuid,uuid)
                         TO bv_api;
                 END IF;
+                IF (SELECT max(version) FROM brickvault.schema_version) >= 58 THEN
+                    REVOKE ALL ON brickvault.storage_policies,brickvault.storage_bins,brickvault.storage_items
+                        FROM PUBLIC, bv_api, bv_worker;
+                    REVOKE ALL ON brickvault.storage_catalog_history,brickvault.storage_identities FROM PUBLIC, bv_api, bv_worker;
+                    GRANT SELECT ON brickvault.storage_identities TO bv_api;
+                    GRANT SELECT,INSERT ON brickvault.storage_policies,brickvault.storage_bins,brickvault.storage_items TO bv_api;
+                    GRANT EXECUTE ON FUNCTION brickvault.storage_candidates(uuid,integer,integer,uuid),
+                        brickvault.storage_grid(numeric,numeric,numeric,numeric,numeric,numeric,boolean) TO bv_api;
+                END IF;
             END $grants$;
             COMMIT;
         """,

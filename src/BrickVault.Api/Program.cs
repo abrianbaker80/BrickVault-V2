@@ -227,6 +227,10 @@ try
                 PostgresException pg when pg.ConstraintName is "figure_bag" or "figure_revision" or "figure_catalog" or
                     "figure_source" or "figure_currency" or "figure_output" or "figure_input" or "figure_cost" =>
                     new Fault(409,pg.ConstraintName,"Review the bag, current catalog and available replacement stock before trying again."),
+                PostgresException { ConstraintName: "storage_fit_conflict" } => new Fault(409, "storage_fit_conflict",
+                    "The current bin rules or available space prevent this placement. Recheck the item and choose a suitable bin."),
+                PostgresException { ConstraintName: "storage_rule_stale" } => new Fault(409, "storage_rule_stale",
+                    "The item, bin or setting has changed. Refresh before saving."),
                 PostgresException pg when BinLocks.Rejection(pg.ConstraintName) is { } rejected => rejected,
                 PostgresException { ConstraintName: "customer_demand_priority" } => new Fault(409, "customer_demand_priority",
                     "An open buyer commitment has priority at this position. Review it before changing project holds."),
@@ -311,6 +315,42 @@ try
     api.MapGet("/workspace", (HttpContext c, CancellationToken ct) =>
         references.Workspace(ct, c.Request.Query["audit"] == "all", SetContentsContract.Negotiate(c), PurchaseInvoices.Negotiate(c)));
     api.MapPost("/catalog", (HttpContext c, CancellationToken ct) => Save<CatalogCommand>(c, references.Save, ct));
+    var storage = new StorageRules(db);
+    api.MapGet("/storage-rules", (HttpContext c, CancellationToken ct) =>
+    {
+        ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
+        return storage.Snapshot(ct);
+    });
+    api.MapGet("/storage-rules/check", (HttpContext c, Guid locationId, Guid catalogId, int catalogRevision,
+        int quantity, CancellationToken ct) =>
+    {
+        ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
+        return storage.Check(locationId, catalogId, catalogRevision, quantity, ct);
+    });
+
+    api.MapPost("/storage-rules/policy", async (HttpContext c, CancellationToken ct) =>
+    {
+        var input = await RequestBody<StoragePolicyCommand>(c, ct);
+        var saved = await storage.Save(input, (Guid)c.Items[typeof(Guid)]!, ct);
+        c.Response.Headers["X-Correlation-Id"] = saved.Correlation.ToString();
+        return saved.Result;
+    });
+
+    api.MapPost("/storage-rules/bins", async (HttpContext c, CancellationToken ct) =>
+    {
+        var input = await RequestBody<StorageBinCommand>(c, ct);
+        var saved = await storage.Save(input, (Guid)c.Items[typeof(Guid)]!, ct);
+        c.Response.Headers["X-Correlation-Id"] = saved.Correlation.ToString();
+        return saved.Result;
+    });
+
+    api.MapPost("/storage-rules/items", async (HttpContext c, CancellationToken ct) =>
+    {
+        var input = await RequestBody<StorageItemCommand>(c, ct);
+        var saved = await storage.Save(input, (Guid)c.Items[typeof(Guid)]!, ct);
+        c.Response.Headers["X-Correlation-Id"] = saved.Correlation.ToString();
+        return saved.Result;
+    });
     var binLocks = new BinLocks(db);
     api.MapGet("/bin-locks", (HttpContext c, CancellationToken ct) =>
     {
@@ -598,8 +638,8 @@ try
         return saved;
     });
     intakeReceives.MapGet("/add-part/{commandId:guid}", (Guid commandId, CancellationToken ct) => receiving.AddPartReceiptFor(commandId, ct));
-    intakeReceives.MapGet("/add-part/bins", (Guid catalogId, int catalogRevision, int quantity, int? limit, CancellationToken ct) =>
-        receiving.SuggestAddPartBins(catalogId, catalogRevision, quantity, limit ?? 8, ct));
+    intakeReceives.MapGet("/add-part/bins", (Guid catalogId, int catalogRevision, int quantity, int? limit, bool? includeFit, CancellationToken ct) =>
+        receiving.SuggestAddPartBins(catalogId, catalogRevision, quantity, limit ?? 10, ct, includeFit == true));
     var pricing = new Pricing(db);
     intakeReceives.MapGet("/add-part/price-guide", (Guid catalogId, int catalogRevision, string currency, CancellationToken ct) =>
         pricing.AddPartGuide(catalogId, catalogRevision, currency, ct));

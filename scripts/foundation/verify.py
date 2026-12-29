@@ -1082,7 +1082,7 @@ def opening_reservation_upgrade(s, db):
                        WHERE attrelid='brickvault.opening_stock_admissions'::regclass AND attname='reservation_after'),
                       (SELECT prosecdef AND 'search_path=pg_catalog'=ANY(proconfig)
                        FROM pg_proc WHERE oid='{post}'::regprocedure)
-                      FROM brickvault.schema_version""", db) == "57|0|t|t",
+                      FROM brickvault.schema_version""", db) == f"{CURRENT_SCHEMA}|0|t|t",
             "Opening reservation retry must establish a fresh boundary and empty protected journal.")
     guards = ("brickvault.guard_opening_reservation()", "brickvault.require_opening_reservation_receipt()",
               "brickvault.protect_reserved_order()", "brickvault.order_hint_boundary()",

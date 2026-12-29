@@ -23,6 +23,7 @@ on:
       - 'src/BrickVault.Api/Migrations/055_opening_recounts.sql'
       - 'src/BrickVault.Api/Migrations/056_opening_demand_proof.sql'
       - 'src/BrickVault.Api/Migrations/057_opening_reservations.sql'
+      - 'src/BrickVault.Api/Migrations/058_storage_rules.sql'
 permissions:
   contents: read
 jobs:

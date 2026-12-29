@@ -15,7 +15,7 @@
       "post": {
         "operationId": "saveFigureBag",
         "description": "Receive a single inspected minifigure off sale.",
-        "parameters": [{"name":"X-Workspace-Id","in":"header","required":true,"schema":{"type":"string","format":"uuid"}},{"name":"X-CSRF-Token","in":"header","required":true,"schema":{"type":"string"}},{"name":"X-BV-Location-Contract","in":"header","required":false,"schema":{"type":"string","const":"2"}},{"$ref":"#/components/parameters/OfferPriceScale"},{"$ref":"#/components/parameters/BinLockErrors"}],
+        "parameters": [{"name":"X-Workspace-Id","in":"header","required":true,"schema":{"type":"string","format":"uuid"}},{"name":"X-CSRF-Token","in":"header","required":true,"schema":{"type":"string"}},{"name":"X-BV-Location-Contract","in":"header","required":false,"schema":{"type":"string","const":"2"}},{"$ref":"#/components/parameters/OfferPriceScale"},{"$ref":"#/components/parameters/StorageRuleErrors"},{"$ref":"#/components/parameters/BinLockErrors"}],
         "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/FigureBagCommand"}}}},
         "responses": {"200":{"description":"Success","content":{"application/json":{"schema":{"$ref":"#/components/schemas/FigureResult"}}}},"default":{"description":"Application error","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}}}
       }
@@ -24,7 +24,7 @@
       "post": {
         "operationId": "finishFigure",
         "description": "Verify a bag, transfer tracked replacements and place one repaired figure atomically.",
-        "parameters": [{"name":"X-Workspace-Id","in":"header","required":true,"schema":{"type":"string","format":"uuid"}},{"name":"X-CSRF-Token","in":"header","required":true,"schema":{"type":"string"}},{"name":"X-BV-Location-Contract","in":"header","required":false,"schema":{"type":"string","const":"2"}},{"$ref":"#/components/parameters/OfferPriceScale"},{"$ref":"#/components/parameters/BinLockErrors"}],
+        "parameters": [{"name":"X-Workspace-Id","in":"header","required":true,"schema":{"type":"string","format":"uuid"}},{"name":"X-CSRF-Token","in":"header","required":true,"schema":{"type":"string"}},{"name":"X-BV-Location-Contract","in":"header","required":false,"schema":{"type":"string","const":"2"}},{"$ref":"#/components/parameters/OfferPriceScale"},{"$ref":"#/components/parameters/StorageRuleErrors"},{"$ref":"#/components/parameters/BinLockErrors"}],
         "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/FigureRepairCommand"}}}},
         "responses": {"200":{"description":"Success","content":{"application/json":{"schema":{"$ref":"#/components/schemas/FigureResult"}}}},"default":{"description":"Application error","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}}}
       }
@@ -34,7 +34,7 @@
         "operationId": "saveAddPart",
         "description": "Atomically record the selected purchase delivery, putaway, station evidence, optional bin lock and optional internal draft offer. Retrying the same command and body returns the original receipt.",
         "parameters": [
-          {"$ref":"#/components/parameters/BinLockErrors"},
+          {"$ref":"#/components/parameters/StorageRuleErrors"},{"$ref":"#/components/parameters/BinLockErrors"},
           {"name":"X-Workspace-Id","in":"header","required":true,"schema":{"type":"string","format":"uuid"}},
           {"name":"X-CSRF-Token","in":"header","required":true,"schema":{"type":"string"}},
           {
@@ -84,7 +84,7 @@
     "/api/v1/receiving/intake/add-part/bins": {
       "get": {
         "operationId": "suggestAddPartBins",
-        "description": "Rank active candidate bins by matching current catalog identity and recorded capacity. Bin confirmation and capacity are checked again when saving.",
+        "description": "Rank active eligible bins by workspace settings, consolidation, and current capacity. The workspace result count caps the requested limit. Use includeFit=true for placement eligibility evidence and ranking explanations. Applicable rules are checked again on save.",
         "parameters": [
           {"name":"X-Workspace-Id","in":"header","required":true,"schema":{"type":"string","format":"uuid"}},
           {"name":"catalogId","in":"query","required":true,"schema":{"type":"string","format":"uuid"}},
@@ -100,7 +100,8 @@
             "in": "query",
             "required": false,
             "schema": {"type":"integer","minimum":1,"maximum":25,"default":8}
-          }
+          },
+          {"name":"includeFit","in":"query","required":false,"description":"Include fit evidence for each ranked candidate. Omitted for older clients.","schema":{"type":"boolean","default":false}}
         ],
         "responses": {
           "200": {
@@ -112,6 +113,49 @@
             "content": {"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}
           }
         }
+      }
+    },
+    "/api/v1/storage-rules": {
+      "get": {
+        "operationId": "readStorageRules",
+        "description": "Read shared placement settings in the authenticated workspace.",
+        "parameters": [{"name":"X-Workspace-Id","in":"header","required":true,"schema":{"type":"string","format":"uuid"}}],
+        "responses": {"200":{"description":"Success","content":{"application/json":{"schema":{"$ref":"#/components/schemas/StorageRules"}}}},"default":{"description":"Application error","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}}}
+      }
+    },
+    "/api/v1/storage-rules/policy": {
+      "post": {
+        "operationId": "saveStoragePolicy",
+        "description": "Set workspace ranking and fit policy. Retry with the original command ID, workspace and body to recover the original result.",
+        "parameters": [{"name":"X-Workspace-Id","in":"header","required":true,"schema":{"type":"string","format":"uuid"}},{"name":"X-CSRF-Token","in":"header","required":true,"schema":{"type":"string"}}],
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/StoragePolicyCommand"}}}},
+        "responses": {"200":{"description":"Saved or replayed original settings.","content":{"application/json":{"schema":{"$ref":"#/components/schemas/StoragePolicy"}}}},"default":{"description":"Application error","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}}}
+      }
+    },
+    "/api/v1/storage-rules/bins": {
+      "post": {
+        "operationId": "saveStorageBin",
+        "description": "Set measured storage settings for the selected current bin. Retry with the original command ID, workspace and body to recover the original result.",
+        "parameters": [{"name":"X-Workspace-Id","in":"header","required":true,"schema":{"type":"string","format":"uuid"}},{"name":"X-CSRF-Token","in":"header","required":true,"schema":{"type":"string"}}],
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/StorageBinCommand"}}}},
+        "responses": {"200":{"description":"Saved or replayed original settings.","content":{"application/json":{"schema":{"$ref":"#/components/schemas/StorageBin"}}}},"default":{"description":"Application error","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}}}
+      }
+    },
+    "/api/v1/storage-rules/items": {
+      "post": {
+        "operationId": "saveStorageItem",
+        "description": "Set measurements and packing efficiencies for the selected current catalog item. Retry with the original command ID, workspace and body to recover the original result.",
+        "parameters": [{"name":"X-Workspace-Id","in":"header","required":true,"schema":{"type":"string","format":"uuid"}},{"name":"X-CSRF-Token","in":"header","required":true,"schema":{"type":"string"}}],
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/StorageItemCommand"}}}},
+        "responses": {"200":{"description":"Saved or replayed original settings.","content":{"application/json":{"schema":{"$ref":"#/components/schemas/StorageItem"}}}},"default":{"description":"Application error","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}}}
+      }
+    },
+    "/api/v1/storage-rules/check": {
+      "get": {
+        "operationId": "checkStoragePlacement",
+        "description": "Check the exact destination, current catalog revision and quantity against workspace and bin rules. This read does not save or reserve stock.",
+        "parameters": [{"name":"X-Workspace-Id","in":"header","required":true,"schema":{"type":"string","format":"uuid"}},{"name":"locationId","in":"query","required":true,"schema":{"type":"string","format":"uuid"}},{"name":"catalogId","in":"query","required":true,"schema":{"type":"string","format":"uuid"}},{"name":"catalogRevision","in":"query","required":true,"schema":{"type":"integer","minimum":1}},{"name":"quantity","in":"query","required":true,"schema":{"type":"integer","minimum":1,"maximum":1000000}}],
+        "responses": {"200":{"description":"Success","content":{"application/json":{"schema":{"$ref":"#/components/schemas/StorageCheck"}}}},"default":{"description":"Application error","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}}}
       }
     },
     "/api/v1/receiving/intake/add-part/price-guide": {
@@ -1584,7 +1628,7 @@
       "post": {
         "operationId": "confirmPutaway",
         "parameters": [
-          {"$ref":"#/components/parameters/BinLockErrors"},
+          {"$ref":"#/components/parameters/StorageRuleErrors"},{"$ref":"#/components/parameters/BinLockErrors"},
           {
             "name": "X-Workspace-Id",
             "in": "header",
@@ -1982,7 +2026,7 @@
       "post": {
         "operationId": "transferPlacement",
         "parameters": [
-          {"$ref":"#/components/parameters/BinLockErrors"},
+          {"$ref":"#/components/parameters/StorageRuleErrors"},{"$ref":"#/components/parameters/BinLockErrors"},
           {
             "name": "X-Workspace-Id",
             "in": "header",
@@ -5158,7 +5202,7 @@
       "post": {
         "operationId": "saveStockPartOut",
         "parameters": [
-          {"$ref":"#/components/parameters/BinLockErrors"},
+          {"$ref":"#/components/parameters/StorageRuleErrors"},{"$ref":"#/components/parameters/BinLockErrors"},
           {
             "name": "X-Workspace-Id",
             "in": "header",
@@ -10067,7 +10111,155 @@
           "matchingQuantity": {"type":"integer","minimum":0},
           "physicalQuantity": {"type":"integer","minimum":0},
           "pieceLimit": {"anyOf":[{"type":"integer","minimum":1},{"type":"null"}]},
-          "remainingQuantity": {"anyOf":[{"type":"integer","minimum":0},{"type":"null"}]}
+          "remainingQuantity": {"anyOf":[{"type":"integer","minimum":0},{"type":"null"}]},
+          "fit": {"$ref":"#/components/schemas/StorageCheck"}
+        }
+      },
+      "StorageRules": {
+        "description": "Current shared policy and measured storage settings for the authenticated workspace.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["policy","bins","items"],
+        "properties": {
+          "policy": {"$ref":"#/components/schemas/StoragePolicy"},
+          "bins": {"type":"array","items":{"$ref":"#/components/schemas/StorageBin"}},
+          "items": {"type":"array","items":{"$ref":"#/components/schemas/StorageItem"}}
+        }
+      },
+      "StoragePolicy": {
+        "description": "Workspace policy. Version 0 is the initial policy with a null commandId, resultCount 5, consolidation and mixing enabled, maxFillPercent 90, and loose packing.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["commandId","version","resultCount","consolidate","mixParts","mixColors","mixConditions","maxFillPercent","packingMode"],
+        "properties": {
+          "commandId": {"anyOf":[{"type":"string","format":"uuid"},{"type":"null"}]},
+          "version": {"type":"integer","minimum":0},
+          "resultCount": {"type":"integer","minimum":1,"maximum":10,"description":"Maximum ranked candidates shown."},
+          "consolidate": {"type":"boolean","description":"Prefer bins that already contain the same item, color and condition."},
+          "mixParts": {"type":"boolean"},
+          "mixColors": {"type":"boolean"},
+          "mixConditions": {"type":"boolean"},
+          "maxFillPercent": {"type":"integer","minimum":1,"maximum":100,"description":"Maximum projected occupancy for measured bins, as a percentage."},
+          "packingMode": {"type":"string","enum":["loose","stacked"]}
+        }
+      },
+      "StoragePolicyCommand": {
+        "description": "Set workspace ranking and fit policy with optimistic concurrency. Version 0 means the workspace has no saved policy.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["commandId","expectedVersion","resultCount","consolidate","mixParts","mixColors","mixConditions","maxFillPercent","packingMode"],
+        "properties": {
+          "commandId": {"type":"string","format":"uuid"},
+          "expectedVersion": {"type":"integer","minimum":0},
+          "resultCount": {"type":"integer","minimum":1,"maximum":10,"description":"Maximum ranked candidates shown."},
+          "consolidate": {"type":"boolean","description":"Prefer bins that already contain the same item, color and condition."},
+          "mixParts": {"type":"boolean"},
+          "mixColors": {"type":"boolean"},
+          "mixConditions": {"type":"boolean"},
+          "maxFillPercent": {"type":"integer","minimum":1,"maximum":100,"description":"Maximum projected occupancy for measured bins, as a percentage."},
+          "packingMode": {"type":"string","enum":["loose","stacked"]}
+        }
+      },
+      "StorageBin": {
+        "description": "Saved storage settings for a stable bin.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["commandId","version","locationId","locationRevision","cabinet","drawer","slot","sortOrder","storageType","condition","mixParts","mixColors","mixConditions","separateSpace","skuLimit","lengthMm","widthMm","heightMm"],
+        "properties": {
+          "commandId": {"type":"string","format":"uuid"},
+          "version": {"type":"integer","minimum":1},
+          "locationId": {"type":"string","format":"uuid"},
+          "locationRevision": {"type":"integer","minimum":1},
+          "cabinet": {"anyOf":[{"type":"string","minLength":1,"maxLength":48,"pattern":"^\\S(?:.*\\S)?$"},{"type":"null"}],"description":"Physical cabinet label, trimmed. Drawer and slot require a cabinet."},
+          "drawer": {"anyOf":[{"type":"integer","minimum":1,"maximum":999999},{"type":"null"}],"description":"Set drawer and slot together."},
+          "slot": {"anyOf":[{"type":"integer","minimum":1,"maximum":999999},{"type":"null"}],"description":"Set drawer and slot together."},
+          "sortOrder": {"type":"integer","minimum":0,"maximum":999999},
+          "storageType": {"type":"string","enum":["any","part","set","minifigure","container"]},
+          "condition": {"type":"string","enum":["any","new","used"]},
+          "mixParts": {"anyOf":[{"type":"boolean"},{"type":"null"}],"description":"Null uses the workspace mixing rule."},
+          "mixColors": {"anyOf":[{"type":"boolean"},{"type":"null"}],"description":"Null uses the workspace mixing rule."},
+          "mixConditions": {"anyOf":[{"type":"boolean"},{"type":"null"}],"description":"Null uses the workspace mixing rule."},
+          "separateSpace": {"type":"boolean","description":"Reserve separate rectangular space for each measured piece, including pieces of the same shape."},
+          "skuLimit": {"anyOf":[{"type":"integer","minimum":1,"maximum":1000000},{"type":"null"}]},
+          "lengthMm": {"anyOf":[{"type":"number","minimum":0.01,"maximum":100000},{"type":"null"}],"description":"Millimeters to at most two decimal places. Supply all three dimensions or omit all three measurements with null."},
+          "widthMm": {"anyOf":[{"type":"number","minimum":0.01,"maximum":100000},{"type":"null"}],"description":"Millimeters to at most two decimal places. Supply all three dimensions or omit all three measurements with null."},
+          "heightMm": {"anyOf":[{"type":"number","minimum":0.01,"maximum":100000},{"type":"null"}],"description":"Millimeters to at most two decimal places. Supply all three dimensions or omit all three measurements with null."}
+        }
+      },
+      "StorageBinCommand": {
+        "description": "Set bin addressing, allowed stock and usable internal measurements. Version 0 means the bin has no saved storage settings.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["commandId","expectedVersion","locationId","locationRevision","cabinet","drawer","slot","sortOrder","storageType","condition","mixParts","mixColors","mixConditions","separateSpace","skuLimit","lengthMm","widthMm","heightMm"],
+        "properties": {
+          "commandId": {"type":"string","format":"uuid"},
+          "expectedVersion": {"type":"integer","minimum":0},
+          "locationId": {"type":"string","format":"uuid"},
+          "locationRevision": {"type":"integer","minimum":1},
+          "cabinet": {"anyOf":[{"type":"string","minLength":1,"maxLength":48,"pattern":"^\\S(?:.*\\S)?$"},{"type":"null"}],"description":"Physical cabinet label, trimmed. Drawer and slot require a cabinet."},
+          "drawer": {"anyOf":[{"type":"integer","minimum":1,"maximum":999999},{"type":"null"}],"description":"Set drawer and slot together."},
+          "slot": {"anyOf":[{"type":"integer","minimum":1,"maximum":999999},{"type":"null"}],"description":"Set drawer and slot together."},
+          "sortOrder": {"type":"integer","minimum":0,"maximum":999999},
+          "storageType": {"type":"string","enum":["any","part","set","minifigure","container"]},
+          "condition": {"type":"string","enum":["any","new","used"]},
+          "mixParts": {"anyOf":[{"type":"boolean"},{"type":"null"}],"description":"Null uses the workspace mixing rule."},
+          "mixColors": {"anyOf":[{"type":"boolean"},{"type":"null"}],"description":"Null uses the workspace mixing rule."},
+          "mixConditions": {"anyOf":[{"type":"boolean"},{"type":"null"}],"description":"Null uses the workspace mixing rule."},
+          "separateSpace": {"type":"boolean","description":"Reserve separate rectangular space for each measured piece, including pieces of the same shape."},
+          "skuLimit": {"anyOf":[{"type":"integer","minimum":1,"maximum":1000000},{"type":"null"}]},
+          "lengthMm": {"anyOf":[{"type":"number","minimum":0.01,"maximum":100000},{"type":"null"}],"description":"Millimeters to at most two decimal places. Supply all three dimensions or omit all three measurements with null."},
+          "widthMm": {"anyOf":[{"type":"number","minimum":0.01,"maximum":100000},{"type":"null"}],"description":"Millimeters to at most two decimal places. Supply all three dimensions or omit all three measurements with null."},
+          "heightMm": {"anyOf":[{"type":"number","minimum":0.01,"maximum":100000},{"type":"null"}],"description":"Millimeters to at most two decimal places. Supply all three dimensions or omit all three measurements with null."}
+        }
+      },
+      "StorageItem": {
+        "description": "Saved measurements and packing efficiencies for an item.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["commandId","version","catalogId","catalogRevision","lengthMm","widthMm","heightMm","loosePercent","stackedPercent","keepUpright"],
+        "properties": {
+          "commandId": {"type":"string","format":"uuid"},
+          "version": {"type":"integer","minimum":1},
+          "catalogId": {"type":"string","format":"uuid"},
+          "catalogRevision": {"type":"integer","minimum":1},
+          "lengthMm": {"anyOf":[{"type":"number","minimum":0.01,"maximum":100000},{"type":"null"}],"description":"Millimeters to at most two decimal places. Supply all three dimensions or omit all three measurements with null."},
+          "widthMm": {"anyOf":[{"type":"number","minimum":0.01,"maximum":100000},{"type":"null"}],"description":"Millimeters to at most two decimal places. Supply all three dimensions or omit all three measurements with null."},
+          "heightMm": {"anyOf":[{"type":"number","minimum":0.01,"maximum":100000},{"type":"null"}],"description":"Millimeters to at most two decimal places. Supply all three dimensions or omit all three measurements with null."},
+          "loosePercent": {"type":"integer","minimum":1,"maximum":100,"description":"Typical packing efficiency when loose."},
+          "stackedPercent": {"type":"integer","minimum":1,"maximum":100,"description":"Typical packing efficiency when stacked."},
+          "keepUpright": {"type":"boolean","description":"Only rotate in the horizontal plane when true."}
+        }
+      },
+      "StorageItemCommand": {
+        "description": "Set item measurements and packing efficiencies. Version 0 means the item has no saved measurements.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["commandId","expectedVersion","catalogId","catalogRevision","lengthMm","widthMm","heightMm","loosePercent","stackedPercent","keepUpright"],
+        "properties": {
+          "commandId": {"type":"string","format":"uuid"},
+          "expectedVersion": {"type":"integer","minimum":0},
+          "catalogId": {"type":"string","format":"uuid"},
+          "catalogRevision": {"type":"integer","minimum":1},
+          "lengthMm": {"anyOf":[{"type":"number","minimum":0.01,"maximum":100000},{"type":"null"}],"description":"Millimeters to at most two decimal places. Supply all three dimensions or omit all three measurements with null."},
+          "widthMm": {"anyOf":[{"type":"number","minimum":0.01,"maximum":100000},{"type":"null"}],"description":"Millimeters to at most two decimal places. Supply all three dimensions or omit all three measurements with null."},
+          "heightMm": {"anyOf":[{"type":"number","minimum":0.01,"maximum":100000},{"type":"null"}],"description":"Millimeters to at most two decimal places. Supply all three dimensions or omit all three measurements with null."},
+          "loosePercent": {"type":"integer","minimum":1,"maximum":100,"description":"Typical packing efficiency when loose."},
+          "stackedPercent": {"type":"integer","minimum":1,"maximum":100,"description":"Typical packing efficiency when stacked."},
+          "keepUpright": {"type":"boolean","description":"Only rotate in the horizontal plane when true."}
+        }
+      },
+      "StorageCheck": {
+        "description": "Current placement eligibility and ranking evidence. Check results describe the read snapshot, and writes check current stock and applicable rules again.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["allowed","verified","projectedFill","score","reasons","currentFill"],
+        "properties": {
+          "allowed": {"type":"boolean"},
+          "verified": {"type":"boolean","description":"The measured arrangement passes the placement model without requiring a manual fit review."},
+          "currentFill": {"anyOf":[{"type":"number","minimum":0},{"type":"null"}],"description":"Estimated percent occupied before this addition. Null for unknown or unrepresentable measurements."},
+          "projectedFill": {"anyOf":[{"type":"number","minimum":0},{"type":"null"}],"description":"Projected percent filled after placement. May exceed 100. Null for unknown or unrepresentable measurements."},
+          "score": {"type":"integer"},
+          "reasons": {"type":"array","items":{"type":"string"}}
         }
       },
       "AddPartPriceGuide": {
@@ -29889,6 +30081,13 @@
         "description": "Required when opening=true. Supply the workspace UUID from the signed-in session."
       },
       "ReceiptPrecision": {"name":"X-BrickVault-Receipt-Precision","in":"header","required":false,"schema":{"type":"string","enum":["1"]},"description":"Send with X-BrickVault-Price-Scale: 1 to request original receipt integers and their precision evidence."},
+      "StorageRuleErrors": {
+        "name": "X-BV-Storage-Rules",
+        "in": "header",
+        "required": false,
+        "description": "Use 1 to receive storage_fit_conflict for a destination rejected by measured storage rules. Older clients receive bin_confirmation_mismatch.",
+        "schema": {"type":"string","const":"1"}
+      },
       "BinLockErrors": {
         "in": "header",
         "name": "X-BV-Bin-Locks",

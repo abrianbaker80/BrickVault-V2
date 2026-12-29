@@ -1,0 +1,41 @@
+# M8.5 · Placement recommendations
+
+[Delivery issue](https://github.com/abrianbaker80/BrickVault-V2/issues/99) · [I04 and S01](../architecture/FEATURE_MATRIX.md) · [D19, D20 and D25](../architecture/DECISIONS.md)
+
+## Use measured storage
+
+1. In **Catalog**, open a confirmed item. Expand **Item measurements**. Enter its length, width and height in millimeters. Leave **Keep upright** checked to preserve height while rotating the footprint. Clear it for items that can safely rest on any face. Record separate estimates of packing efficiency for loose and stacked pieces. A 65% estimate means 65% of the space taken up by a group of items is occupied by their bounding boxes. The initial values are estimates. Check a sample before trusting them.
+2. In **Locations**, open an active bin and expand **Storage settings**. Record its usable interior dimensions. Select the item type and condition it accepts. Use **Grouping only** for a room, cabinet, shelf or other parent that should never receive stock. Automatic suggestions also skip Unassigned and test labels containing SMK- or SMOKE-BIN-. Enter an optional distinct-item limit and any local mixing exceptions. For non-nesting pieces, select **Reserve separate space for each piece**. Otherwise mixed shapes need a physical check even if estimated volume permits them. The existing piece capacity and part/color lock still apply. Record cabinet, drawer, slot and sort order for wayfinding.
+3. In **Settings → Placement recommendations**, choose the number of suggestions, packing method, maximum fill, consolidation and shared mixing rules. Inherited mixing choices use the current policy. The initial workspace preserves existing mixed-bin behavior. Choose **Separate items, colors and conditions** to prepare all three restrictions, then review and save the policy. Changes affect subsequent placements. They never move existing pieces.
+4. Select the current catalog item, condition and count in **Add Part**. Compare current and projected fill, the score and its reasons. Choose a card to hide other suggestions. **Show alternatives** brings them back. To finish, choose a bin or enter its code and verify the physical location. A suggestion is not a reservation. The final transaction checks current occupancy and eligibility again.
+5. In **Receiving → Put away**, enter the count to see ranked bins. Select one or use the destination list. Read and enter the physical code yourself. Verify the destination in **Transfer** too. A known conflict prevents the save. Missing measurements leave the estimate unverified and require a physical check. A missing measurement cannot cancel a known conflict. Changed rules are subject to the same checks on retry. A repeated command returns the original version.
+
+For a split transfer, enter the quantity and choose **Find next bin**. Workbench checks receipt positions before it offers a destination. The search follows drawer and slot order, then matching numbered codes across gaps. Continue if the receipt takes more than four pages or if eight candidates fail. Check the destination code yourself before committing.
+
+Pressing **Ctrl+Enter** in Add Part while the bin check is active waits briefly for that check. Escape, an edit, leaving the tab or a failed check cancels the request. A stale or invalid selection cannot be submitted by shortcut.
+
+## How ranking works
+
+Add Part favors measured fits, then ranks by consolidation, space, drawer sequence and front access. With consolidation enabled, an exact match adds 500 points. Another permitted color of the same part and condition adds 20. The cabinet with the most matching active bins gets preference. The next eligible slot adds 80 points. A large bin with less than 5% projected fill that could hold more than 50 pieces stays available as a last resort when no regular measured option fits. The manual code check evaluates that bin independently. Neither score nor a manual entry can override a hard restriction.
+
+## What to verify
+
+Use a new disposable instance. Leave the operating store, workstation and any historical snapshots untouched. Use invented stable codes and the same eligible part throughout each comparison.
+
+| Scenario | Expected result |
+| --- | --- |
+| 60 × 20 × 10 mm piece, 65% loose efficiency, 90% maximum fill. Bins A, B and F measure 20 × 20 × 20, 25 × 65 × 20 and 80 × 65 × 40 mm. Their piece limits are 60, 40 and 20. | One piece fits B after rotation and also fits F. Two and four qualify only for F. A fails even with spare piece capacity. Changing to an independently recorded 100% stacked efficiency admits two in B, never four. |
+| Two candidate drawers, each with an available second slot. The first slot of one cabinet contains this part. | The next slot in that cabinet receives the preference. Restrict it to a different condition and it drops out. Verify the same rule on typed entry and scan. |
+| Held or quarantined pieces, split positions and mixed measured and unmeasured contents | Physical pieces consume capacity once. A missing measurement cannot produce a verified fill. The known portion still enforces a lower bound. |
+| Stock from two purchases competes for the last space | Only one save commits. The rejected attempt leaves no delivery, placement or Add Part receipt. Replaying the accepted command returns the same receipt. |
+| Part-out consumes a source in its output bin | Validate the final contents across all outputs. Reject an excessive batch atomically. Preserve valid net reductions and exact cost allocations. |
+| A color restriction is followed by a distinct-item limit | A transfer cannot bypass either one. The source stays intact until the receiving bin accepts the pieces. |
+| Operator updates an old settings page, loses a response or refreshes | Reject stale versions. Retry the original command without creating another event. Separate unknown outcomes from rejected changes. |
+
+## Boundaries
+
+Schema 58 adds three append-only setting histories and a record of superseded physical catalog identities. A display-name edit preserves the storage identity. Revisions lost before this upgrade remain unknown. Item dimensions apply to the recorded catalog revision. Bin rules stay with the stable location identity. Every successful write has an audit receipt. No existing measurements are inferred from inventory history. Editing storage policy and editing bin locks are separate operations.
+
+Physical volume is an estimate. The legacy 0.5 mm tolerance applies to each axis. Any suggestion that needs this margin requires a hand check. The separate-space rule applies to identical pieces too. Without it, a quantity beyond the disjoint grid needs a nesting check. The configured fill ceiling and piece limits still apply. Rotation rules reject a single piece that cannot fit. A uniform grid can understate how many pieces fit in mixed orientations. Such a layout needs a manual check even when the known volume is within limits. A physical comparison against the actual drawers, category-specific calibration, import of reviewed layout data and review of inherited restrictions remain separate evidence for I04. Keep the operational switch on hold.
+
+Use the [normal verification cadence](m2-foundation.md#choose-checks-for-a-change). Check the placement scenarios and affected browser workflows while editing. Run the routine suite for shared schema changes before merging. Use the stopped-copy upgrade and rollback procedure before a persistent upgrade. Keep historical evidence and the matching application release together.

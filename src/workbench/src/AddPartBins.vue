@@ -1,16 +1,19 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch } from 'vue'
-import { explain, type Catalog, type Location } from './api'
-import { suggestAddPartBins, type AddPartBins, type AddPartDestination } from './addPart'
+import type { Catalog, Location } from './api'
+import type { AddPartDestination } from './addPart'
 import { capacityLabel, exceedsCapacity } from './binCapacity'
 import { sameLabel } from './binLabels'
 import { useBinRegistry } from './useBinRegistry'
 import { useDestinationLock } from './useDestinationLock'
+import { useStoragePlacement } from './useStoragePlacement'
+import { useRankedBins } from './useRankedBins'
+import RankedBinCards from './RankedBinCards.vue'
+import StoragePlacementStatus from './StoragePlacementStatus.vue'
 
 const props = defineProps<{ workspaceId: string; catalog?: Catalog; quantity?: number; connected: boolean; asOf: string; reset: number }>()
 const emit = defineEmits<{ choice: [bin: AddPartDestination | undefined]; failure: [unknown] }>()
 const selected = defineModel<string>({ default: '' })
-const suggestions = shallowRef<AddPartBins>(), busy = ref(false), error = ref('')
 const filter = ref(''), scan = ref(''), scanField = ref<HTMLInputElement>()
 const scanCode = computed(() => scan.value.trim())
 const bins = useBinRegistry(() => [scanCode.value])
@@ -29,6 +32,11 @@ const invalidScan = computed(() => !!scanCode.value && (!scanBin.value || scanBi
 const full = computed(() => !!chosen.value && exceedsCapacity(rows.value.get(chosen.value.id), props.quantity ?? 0))
 const lock = useDestinationLock(() => props.workspaceId, () => props.connected, reason => emit('failure', reason),
   () => selected.value, () => props.catalog, () => props.asOf)
+const placement = useStoragePlacement(() => props.workspaceId, () => props.connected,
+  () => chosen.value?.id ?? '', () => props.catalog?.id, () => props.catalog?.revision, () => props.quantity,
+  () => props.asOf, reason => emit('failure', reason))
+const ranking = useRankedBins(() => props.workspaceId, () => props.catalog, () => props.quantity,
+  () => props.connected, lock, reason => emit('failure', reason))
 const requested = shallowRef<{ policy: number; version: number; revision: number }>()
 const canLock = computed(() => lock.snapshot.value?.policy.enabled && !!chosen.value && !lock.row.value?.part && props.catalog?.itemType === 'part'
   && props.catalog.colorState === 'known' && props.catalog.colorId !== null && !invalidScan.value && !scanPending.value)
@@ -43,78 +51,51 @@ const requestLock = computed({
 watch([selected, () => props.catalog?.id, () => props.reset, () => props.workspaceId], () => { requested.value = undefined })
 const lockChanged = computed(() => !!requested.value && (requested.value.policy !== lock.snapshot.value?.policy.version ||
   requested.value.version !== (lock.row.value?.version ?? 0) || requested.value.revision !== props.catalog?.revision))
-const validChoice = computed(() => props.connected && chosen.value && bins.isActive(chosen.value.id) && !full.value &&
+const destination = computed(() => props.connected && chosen.value && bins.isActive(chosen.value.id) && !full.value &&
   !invalidScan.value && !scanPending.value && lock.allowed.value && (!requested.value || (canLock.value && !lockChanged.value))
   ? { location: chosen.value, confirmedCode: scanCode.value || chosen.value.code,
       ...(requested.value ? { lockBin: { expectedVersion: requested.value.version } } : {}) } : undefined)
+const validChoice = computed(() => placement.allowed.value ? destination.value : undefined)
 watch(validChoice, selection => emit('choice', selection), { immediate: true })
 watch(() => props.reset, () => { scan.value = ''; filter.value = '' })
-
-let retriedConflict = false
-watch([() => props.workspaceId, () => props.catalog?.id, () => props.catalog?.revision, () => props.quantity, () => props.connected, lock.snapshot], (_, __, cleanup) => {
-  suggestions.value = undefined
-  busy.value = false
-  error.value = ''
-  const item = props.catalog
-  const quantity = props.quantity
-  if (!item || !quantity || !Number.isSafeInteger(quantity) || quantity < 1 || !props.connected || !lock.ready.value) return
-  let current = true
-  busy.value = true
-  const timer = window.setTimeout(async () => {
-    try {
-      const page = await suggestAddPartBins(props.workspaceId, item.id, item.revision, quantity)
-      if (!current || !lock.ready.value) return
-      // The ranking and lock reads can straddle another workstation's edit.
-      // Refresh once before displaying any contradictory ranking.
-      if (page.bins.some(bin => lock.lockStatus(bin.location.id) === 'conflict')) {
-        if (retriedConflict) error.value = 'Bin locks and suggestions disagree. Refresh to check the available bins again.'
-        else {
-          retriedConflict = true
-          await lock.refresh()
-        }
-        return
-      }
-      retriedConflict = false
-      suggestions.value = page
-    } catch (reason) {
-      if (current) { error.value = explain(reason); emit('failure', reason) }
-    } finally { if (current) busy.value = false }
-  }, 180)
-  cleanup(() => { current = false; window.clearTimeout(timer) })
-}, { immediate: true })
 
 function choose(bin: Location) {
   selected.value = bin.id
   scan.value = ''
   filter.value = ''
 }
+function refreshSuggestions() {
+  ranking.refresh()
+  placement.refresh()
+}
 async function confirmScan() {
   const label = scanCode.value
   if (bins.pending(label)) await bins.resolve(label)
   const bin = scanBin.value
-  if (scanCode.value === label && bin && bins.isActive(bin.id) && (!chosen.value || chosen.value.id === bin.id))
+  if (scanCode.value === label && bin && bins.isActive(bin.id) && (!chosen.value || chosen.value.id === bin.id)) {
+    if (selected.value === bin.id) placement.refresh()
     selected.value = bin.id
+  }
 }
-defineExpose({ focus: () => scanField.value?.focus() })
+defineExpose({
+  focus: () => scanField.value?.focus(),
+  checking: placement.loading,
+  destination
+})
 </script>
 
 <template>
   <section aria-label="Destination bin" class="destination">
     <header><h2>Destination bin</h2><span v-if="chosen" class="selected-code">{{ chosen.code }}</span></header>
-    <p v-if="busy" role="status">Checking active bins…</p>
-    <p v-if="error" class="warning" role="status">{{ error }}</p>
+    <button v-if="catalog && quantity" class="rerank" type="button" :disabled="!connected || ranking.busy.value" @click="refreshSuggestions">Refresh suggestions</button>
+    <p v-if="ranking.busy.value" role="status">Checking active bins…</p>
+    <p v-if="ranking.error.value" class="warning" role="status">{{ ranking.error.value }}</p>
     <p v-if="lock.error.value" class="warning" role="status">Could not check bin locks. {{ lock.error.value }}
       <button type="button" @click="lock.refresh()">Retry bin locks</button></p>
-    <div v-if="suggestions?.bins.length" role="group" aria-label="Ranked bins" class="ranked">
-      <button v-for="row in suggestions.bins" :key="row.location.id" type="button" class="bin-card"
-        :aria-pressed="selected === row.location.id" @click="choose(row.location)">
-        <strong>{{ row.location.code }}</strong><span>{{ row.location.name }}</span>
-        <small v-if="lock.lockStatus(row.location.id) === 'match'">Matches bin lock</small>
-        <small>{{ row.matchingQuantity ? row.matchingQuantity + ' matching pieces' : 'No matching pieces' }}
-          · {{ row.remainingQuantity === null ? 'No piece limit set' : row.remainingQuantity + ' spaces' }}</small>
-      </button>
-    </div>
-    <p v-else-if="suggestions && !busy">No available bins match this item and quantity.</p>
+    <RankedBinCards :rows="ranking.rows.value" :selected="selected" :scope="[workspaceId, catalog?.id, catalog?.revision, quantity, reset].join('/')"
+      :disabled="!bins.confirmed.value"
+      :lock-status="lock.lockStatus" @choose="choose" />
+    <p v-if="ranking.page.value && !ranking.rows.value.length">No available bins match this item and quantity.</p>
     <div class="bin-inputs">
       <label>Search active bins<input v-model="filter" maxlength="72" placeholder="Bin code or name" autocomplete="off"></label>
       <label>Scan or type bin code<input v-model="scan" ref="scanField" maxlength="48" autocomplete="off" :placeholder="chosen?.code ?? 'Scan bin'"
@@ -127,6 +108,7 @@ defineExpose({ focus: () => scanField.value?.focus() })
     </ul>
     <p v-if="filter && !matches.length">No active bins match.</p>
     <p v-if="chosen" class="capacity">{{ capacityLabel(rows.get(chosen.id)) }}</p>
+    <StoragePlacementStatus :placement="placement" />
     <p v-if="chosen && lock.description.value" :class="lock.blocked.value ? 'warning' : 'capacity'" role="status">{{ lock.description.value }}</p>
     <label v-if="canLock || requestLock" class="request-lock">
       <input type="checkbox" v-model="requestLock"> Lock this bin to this part and color on save
@@ -147,10 +129,8 @@ defineExpose({ focus: () => scanField.value?.focus() })
 <style scoped>
 .destination{display:grid;gap:.55rem;min-width:0}.destination header{display:flex;justify-content:space-between;align-items:center;gap:.5rem}
 .destination h2,.destination p{margin:0}.selected-code{font-weight:750;color:#24573b}
-.ranked{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,11rem),1fr));gap:.4rem}
-.bin-card{display:grid;text-align:left;gap:.12rem;padding:.55rem .65rem;white-space:normal;overflow-wrap:anywhere;min-width:0}
-.bin-card[aria-pressed=true],.bin-matches button[aria-pressed=true]{border-color:var(--green,#286448);background:#eaf5ed;color:#173d2b}
-.bin-card strong{font-size:1.08rem}.bin-card small,.capacity{color:var(--muted)}
+.bin-matches button[aria-pressed=true]{border-color:var(--green,#286448);background:#eaf5ed;color:#173d2b}
+.rerank{justify-self:start}.capacity{color:var(--muted)}
 .bin-inputs{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,10.5rem),1fr));gap:.5rem}
 .bin-inputs label{display:grid;gap:.25rem;min-width:0}.bin-inputs input{min-width:0;width:100%}
 .bin-matches{list-style:none;padding:0;margin:0;display:flex;flex-wrap:wrap;gap:.35rem}

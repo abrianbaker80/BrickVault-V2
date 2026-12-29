@@ -5,6 +5,7 @@ import BinLookup from './BinLookup.vue'
 import BinRegistry from './BinRegistry.vue'
 import BinCapacity from './BinCapacity.vue'
 import LocationBinLock from './LocationBinLock.vue'
+import StorageRecordSettings from './StorageRecordSettings.vue'
 import { useBinLocks } from './useBinLocks'
 import {capacityLink} from './binCapacity'
 import {registryLink} from './binLabels'
@@ -198,6 +199,8 @@ onBeforeUnmount(() => {
     <LocationBinLock v-if="'code' in inspected && !operationOpen" :key="inspected.id" :manager="locks" :location="inspected"
       :catalog="workspace.catalog" :archived="selectedRegistry?.archived"
       :enabled="transfers.enabled && !!csrf && bins.confirmed.value && !!selectedRegistry" />
+    <StorageRecordSettings v-if="!operationOpen" :key="'storage:' + inspected.id" :record="inspected"
+      :editable="!!current && workspaceReady && transfers.enabled && (!('code' in inspected) || (bins.confirmed.value && !!selectedRegistry && !selectedRegistry.archived))" />
     <BinStock v-if="'code' in inspected" :workspace-loading="workspaceLoading" :key="inspected.id" :location="inspected" :as-of="workspace.asOf"
       :connected="connected" :locations="workspace.locations" :catalog="workspace.catalog" :transfers="transfers" :count-link="countLink"
       @inspect="inspectBin" @recover="close" @failure="emit('failure', $event)" />
