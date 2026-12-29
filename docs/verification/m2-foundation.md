@@ -33,7 +33,7 @@ The Workbench test runner pins Playwright 1.66.0-alpha-2026-11-10 for its Firefo
 
 ## Choose checks for a change
 
-During development, run the API tests and the Firefox workflows affected by the edit. For example, the following command checks the order list and order detail on isolated PostgreSQL and HTTPS instances.
+During development, run the API tests and the Firefox workflows affected by the edit. The runner provisions a separate disposable database for storage rules. Its active holds, quarantines and shared policy changes cannot affect older-client compatibility checks in the contract database. For example, the following command checks the order list and order detail on isolated PostgreSQL and HTTPS instances.
 
 ```powershell
 Invoke-Foundation verify --profile focused --project order-discovery --project order-revisions --port 25440
