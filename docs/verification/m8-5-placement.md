@@ -18,6 +18,16 @@ Pressing **Ctrl+Enter** in Add Part while the bin check is active waits briefly 
 
 Add Part favors measured fits, then ranks by consolidation, space, drawer sequence and front access. With consolidation enabled, an exact match adds 500 points. Another permitted color of the same part and condition adds 20. The cabinet with the most matching active bins gets preference. The next eligible slot adds 80 points. A large bin with less than 5% projected fill that could hold more than 50 pieces stays available as a last resort when no regular measured option fits. The manual code check evaluates that bin independently. Neither score nor a manual entry can override a hard restriction.
 
+## Inspect a drawer or a locked part
+
+Open **Locations → Browse storage capacity**. Choose a cabinet and drawer or search for part of a path. The type filter limits the displayed locations and their totals. Select a bin to inspect it. The physical count includes held and quarantined items still there. Totals count each item identity once per bin and condition, so the same part in two bins contributes two bin lots. A physical move or sale changes the balance when the pieces leave that position.
+
+For measured bins, the drawer percentage divides the sum of occupied volumes by the sum of usable capacities. A 10 mL bin holding 5 mL and a 90 mL bin holding 9 mL give 14% across the drawer. Any unknown bin capacity or unmeasured contents leave the group percentage unknown. Check the known occupied volume and missing measurements. Green indicates below 70%, amber begins at 70% and red at 90%. The configured fill ceiling is independent of these indicators.
+
+Under **Bin lock**, select a current holding or find a confirmed part in the catalog. Review the part number, color, variant and source. Quantity ordering combines new and used pieces of the same part and color. A change of catalog identity cannot silently change a lock or relabel old stock.
+
+Open **Part and color history** under a saved lock to find its positions across bins, including empty positions. Follow a receipt position to its inventory timeline or an opening position to its opening bin. Check the position's current balance before handling pieces. A transferred piece appears in more than one historical position. Never add historical placements to infer receipts. A changed or removed lock invalidates further requests for the old version.
+
 ## What to verify
 
 Use a new disposable instance. Leave the operating store, workstation and any historical snapshots untouched. Use invented stable codes and the same eligible part throughout each comparison.

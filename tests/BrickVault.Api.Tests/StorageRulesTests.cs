@@ -634,7 +634,7 @@ public sealed class StorageRulesTests
         var filtered = await fixture.Rules.Occupancy(mixed.Id, ct);
         var row = Assert.Single(filtered.Bins);
         Assert.Equal(mixed.Id, row.Location.Id);
-        Assert.Equal((container.Code, 2, 3, 6L, "part"), (row.Cabinet, row.Drawer, row.Slot, row.SortOrder, row.StorageType));
+        Assert.Equal((container.Code, (int?)2, (int?)3, 6, "part"), (row.Cabinet, row.Drawer, row.Slot, row.SortOrder, row.StorageType));
         Assert.Equal((7L, 1L, 1L, 1L, 5L), (row.Quantity, row.NewLots, row.UsedLots, row.UnknownLots, row.UnmeasuredQuantity));
         Assert.Equal(4d, row.KnownMl);
         Assert.Equal(20m, row.CapacityMl);
@@ -689,6 +689,54 @@ public sealed class StorageRulesTests
             after.LockChoices.Select(choice => (choice.Part.CatalogId, choice.Quantity)).ToArray());
         Assert.DoesNotContain(after.LockChoices, choice =>
             choice.Part.CatalogId == changedColor.EntityId || choice.Part.CatalogId == changedIdentity.EntityId);
+    }
+
+    [Fact]
+    [Trait("Requires", "PostgreSQL")]
+    public async Task LockedPositionHistoryIsPagedByRecordedIdentityAndRechecksTheLock()
+    {
+        await using var fixture = Fixture.Create();
+        var ct = fixture.Token;
+        var home = await fixture.Bin("Home");
+        var extra = await fixture.Bin("Overflow");
+        var number = Guid.NewGuid().ToString("N");
+        var item = await fixture.Catalog("Training part", number);
+        var alternate = await fixture.Catalog("Other color", number, color: 1);
+        await fixture.Add(await fixture.Draft(alternate, extra, 3));
+        var stock = await fixture.Add(await fixture.Draft(item, home, 2));
+        await new Transfers(fixture.Db).Save(new TransferCommand
+        {
+            CommandId = Guid.NewGuid(), ExpectedRevision = stock.PurchaseRevision, PurchaseId = stock.PurchaseId,
+            SourcePlacementId = stock.PlacementId, SourceLocationId = home.Id, ConfirmedSourceLocationCode = home.Code,
+            DestinationLocationId = extra.Id, ConfirmedDestinationLocationCode = extra.Code,
+            Quantity = 2, Reason = "Move complete training receipt", Backing = []
+        }, Guid.NewGuid(), ct);
+        for (var i = 0; i < 24; i++) await fixture.Add(await fixture.Draft(item, extra, 1));
+        var change = new BinLockCommand
+        {
+            ExpectedVersion = 0, LocationId = home.Id, CommandId = Guid.NewGuid(),
+            CatalogId = item.EntityId, CatalogRevision = item.Revision
+        };
+        var locks = new BinLocks(fixture.Db);
+        await locks.Save(change, Guid.NewGuid(), ct);
+        await fixture.Catalog("Different color now", number, color: 2, previous: item);
+        var first = await fixture.Rules.LockHistory(home.Id, 1, null, ct);
+        Assert.Equal(0, first.Part.ColorId);
+        Assert.Equal(25, first.Positions.Count);
+        Assert.Equal(first.Positions[^1].PositionId, first.NextAfter);
+        var last = await fixture.Rules.LockHistory(home.Id, 1, first.NextAfter, ct);
+        Assert.Single(last.Positions);
+        Assert.Null(last.NextAfter);
+        var positions = first.Positions.Concat(last.Positions).ToList();
+        Assert.Equal(26, positions.Select(p => p.PositionId).Distinct().Count());
+        Assert.Equal(26L, positions.Sum(p => p.Remaining));
+        Assert.Equal(0L, Assert.Single(positions, p => p.PositionId == stock.PlacementId).Remaining);
+        await locks.Save(change with
+        {
+            ExpectedVersion = 1, CommandId = Guid.NewGuid(), CatalogId = null, CatalogRevision = null
+        }, Guid.NewGuid(), ct);
+        var stale = await Assert.ThrowsAsync<Fault>(() => fixture.Rules.LockHistory(home.Id, 1, first.NextAfter, ct));
+        Assert.Equal(409, stale.Status);
     }
 
     private static StorageBinCommand BinRule(LocationRow bin, decimal? length = null, decimal? width = null, decimal? height = null) => new()
