@@ -17,8 +17,9 @@ import Activity from './Activity.vue'
 import RecordForm from './RecordForm.vue'
 import { useWorkbench } from './useWorkbench'
 import { provideBinRegistry } from './useBinRegistry'
+import { provideStorageRules } from './useStorageRules'
 import type { CatalogInput, LocationInput } from './api'
-import { commandLabel } from './api'
+import { ApiFailure, commandLabel } from './api'
 import { readCountLink } from './countLinks'
 import { migratePublicationJournal } from './publicationJournal'
 import { time } from './presentation'
@@ -41,6 +42,7 @@ const Pricing = defineAsyncComponent(() => import('./Pricing.vue'))
 const Financials = defineAsyncComponent(() => import('./Financials.vue'))
 const ManagementExports = defineAsyncComponent(() => import('./ManagementExports.vue'))
 const BinLockSettings = defineAsyncComponent(() => import('./BinLockSettings.vue'))
+const StoragePolicySettings = defineAsyncComponent(() => import('./StoragePolicySettings.vue'))
 const pages = {
   fulfillment: { title: 'Orders', icon: listChecks, description: 'Review orders, pick reserved stock and prepare parcels for handoff.' },
   catalog: { title: 'Catalog', icon: boxes, description: 'Inspect item identity, source rights and catalog mappings.' },
@@ -117,6 +119,11 @@ const bins=provideBinRegistry(()=>session.value?.workspaceId,()=>workspace.value
   ()=>(page.value==='locations' && !stockReceipt.value) || page.value==='receiving' || page.value==='add-part' || hash.value.startsWith('#inventory/part-out/'),
   ()=>readState.value!=='disconnected',expired)
 const referencePage = computed(() => page.value === 'catalog' || page.value === 'locations')
+const storageRules = provideStorageRules(() => session.value?.workspaceId, () => session.value?.actor,
+  () => session.value?.csrfToken, () => referencePage.value || page.value === 'settings',
+  () => readState.value === 'ready', () => canCreate.value, () => workspace.value?.asOf, reason => {
+    if (!expired(reason) && reason instanceof ApiFailure && reason.detail?.code === 'storage_rule_stale') void refresh()
+  })
 const password = ref('')
 const dialogKind = ref<'catalog' | 'location' | null>(null)
 const catalogSeed = ref<import('./addPart').CatalogSeed>()
@@ -260,6 +267,10 @@ function openBenchCatalog(seed: import('./addPart').CatalogSeed) {
             <a v-if="notice.countLink" :href="notice.countLink">View count receipt</a></div>
           <p v-if="bins.error.value" class="warning" role="status">{{ bins.error.value }} <button @click="refresh()">Refresh bin registry</button></p>
           <p v-if="readState === 'partial'" class="warning" role="status">The service returned a partial register. Refresh to verify the complete workspace before making a change.</p>
+          <section v-if="storageRules.pending.value && !storageRules.saving.value && page !== 'settings'" class="message recovery" aria-label="Storage settings confirmation">
+            <p>The storage settings change is unconfirmed.
+              <button :disabled="!storageRules.canRetry.value" @click="storageRules.retry">Retry storage settings</button></p>
+          </section>
           <section v-if="pending.length && !submitting" class="message recovery" aria-label="Pending confirmations">
             <h2>Pending confirmation</h2>
             <p>Confirm the original command with the server. A retry keeps its original ID.</p>
@@ -325,8 +336,11 @@ function openBenchCatalog(seed: import('./addPart').CatalogSeed) {
               <Activity v-if="activityWorkspace" :key="session.workspaceId" :workspace="activityWorkspace" :connected="readState === 'ready'" @failure="expired" />
               <p v-else role="status">{{ readState === 'loading' ? 'Loading audit history…' : 'Audit history is unavailable.' }}</p>
             </template>
-            <BinLockSettings v-else-if="page === 'settings'" :key="session.workspaceId" :workspace-id="session.workspaceId"
-              :csrf="session.csrfToken" :as-of="workspace.asOf" :connected="readState === 'ready'" :enabled="canCreate" @failure="expired" />
+            <template v-else-if="page === 'settings'">
+              <BinLockSettings :key="session.workspaceId" :workspace-id="session.workspaceId"
+                :csrf="session.csrfToken" :as-of="workspace.asOf" :connected="readState === 'ready'" :enabled="canCreate" @failure="expired" />
+              <StoragePolicySettings :key="session.workspaceId" />
+            </template>
             <Inventory v-else-if="page === 'inventory'" :key="session.workspaceId" :workspace="workspace" :connected="readState !== 'disconnected'"
               :csrf="session.csrfToken" :controls="{ enabled: canCreate, pending: pending.length > 0, feedback: error || journalError, workspaceId: session.workspaceId, dispatch: record }" @failure="expired" @refresh="refresh()" />
             <InventoryObservations v-else-if="page === 'observations'" :key="session.workspaceId" :workspace="workspace" :workspace-id="session.workspaceId"

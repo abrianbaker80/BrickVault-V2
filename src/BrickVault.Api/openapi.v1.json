@@ -15,7 +15,7 @@
       "post": {
         "operationId": "saveFigureBag",
         "description": "Receive a single inspected minifigure off sale.",
-        "parameters": [{"name":"X-Workspace-Id","in":"header","required":true,"schema":{"type":"string","format":"uuid"}},{"name":"X-CSRF-Token","in":"header","required":true,"schema":{"type":"string"}},{"name":"X-BV-Location-Contract","in":"header","required":false,"schema":{"type":"string","const":"2"}},{"$ref":"#/components/parameters/OfferPriceScale"},{"$ref":"#/components/parameters/BinLockErrors"}],
+        "parameters": [{"name":"X-Workspace-Id","in":"header","required":true,"schema":{"type":"string","format":"uuid"}},{"name":"X-CSRF-Token","in":"header","required":true,"schema":{"type":"string"}},{"name":"X-BV-Location-Contract","in":"header","required":false,"schema":{"type":"string","const":"2"}},{"$ref":"#/components/parameters/OfferPriceScale"},{"$ref":"#/components/parameters/StorageRuleErrors"},{"$ref":"#/components/parameters/BinLockErrors"}],
         "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/FigureBagCommand"}}}},
         "responses": {"200":{"description":"Success","content":{"application/json":{"schema":{"$ref":"#/components/schemas/FigureResult"}}}},"default":{"description":"Application error","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}}}
       }
@@ -24,7 +24,7 @@
       "post": {
         "operationId": "finishFigure",
         "description": "Verify a bag, transfer tracked replacements and place one repaired figure atomically.",
-        "parameters": [{"name":"X-Workspace-Id","in":"header","required":true,"schema":{"type":"string","format":"uuid"}},{"name":"X-CSRF-Token","in":"header","required":true,"schema":{"type":"string"}},{"name":"X-BV-Location-Contract","in":"header","required":false,"schema":{"type":"string","const":"2"}},{"$ref":"#/components/parameters/OfferPriceScale"},{"$ref":"#/components/parameters/BinLockErrors"}],
+        "parameters": [{"name":"X-Workspace-Id","in":"header","required":true,"schema":{"type":"string","format":"uuid"}},{"name":"X-CSRF-Token","in":"header","required":true,"schema":{"type":"string"}},{"name":"X-BV-Location-Contract","in":"header","required":false,"schema":{"type":"string","const":"2"}},{"$ref":"#/components/parameters/OfferPriceScale"},{"$ref":"#/components/parameters/StorageRuleErrors"},{"$ref":"#/components/parameters/BinLockErrors"}],
         "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/FigureRepairCommand"}}}},
         "responses": {"200":{"description":"Success","content":{"application/json":{"schema":{"$ref":"#/components/schemas/FigureResult"}}}},"default":{"description":"Application error","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}}}
       }
@@ -34,7 +34,7 @@
         "operationId": "saveAddPart",
         "description": "Atomically record the selected purchase delivery, putaway, station evidence, optional bin lock and optional internal draft offer. Retrying the same command and body returns the original receipt.",
         "parameters": [
-          {"$ref":"#/components/parameters/BinLockErrors"},
+          {"$ref":"#/components/parameters/StorageRuleErrors"},{"$ref":"#/components/parameters/BinLockErrors"},
           {"name":"X-Workspace-Id","in":"header","required":true,"schema":{"type":"string","format":"uuid"}},
           {"name":"X-CSRF-Token","in":"header","required":true,"schema":{"type":"string"}},
           {
@@ -1628,7 +1628,7 @@
       "post": {
         "operationId": "confirmPutaway",
         "parameters": [
-          {"$ref":"#/components/parameters/BinLockErrors"},
+          {"$ref":"#/components/parameters/StorageRuleErrors"},{"$ref":"#/components/parameters/BinLockErrors"},
           {
             "name": "X-Workspace-Id",
             "in": "header",
@@ -2026,7 +2026,7 @@
       "post": {
         "operationId": "transferPlacement",
         "parameters": [
-          {"$ref":"#/components/parameters/BinLockErrors"},
+          {"$ref":"#/components/parameters/StorageRuleErrors"},{"$ref":"#/components/parameters/BinLockErrors"},
           {
             "name": "X-Workspace-Id",
             "in": "header",
@@ -5202,7 +5202,7 @@
       "post": {
         "operationId": "saveStockPartOut",
         "parameters": [
-          {"$ref":"#/components/parameters/BinLockErrors"},
+          {"$ref":"#/components/parameters/StorageRuleErrors"},{"$ref":"#/components/parameters/BinLockErrors"},
           {
             "name": "X-Workspace-Id",
             "in": "header",
@@ -30076,6 +30076,13 @@
         "description": "Required when opening=true. Supply the workspace UUID from the signed-in session."
       },
       "ReceiptPrecision": {"name":"X-BrickVault-Receipt-Precision","in":"header","required":false,"schema":{"type":"string","enum":["1"]},"description":"Send with X-BrickVault-Price-Scale: 1 to request original receipt integers and their precision evidence."},
+      "StorageRuleErrors": {
+        "name": "X-BV-Storage-Rules",
+        "in": "header",
+        "required": false,
+        "description": "Use 1 to receive storage_fit_conflict for a destination rejected by measured storage rules. Older clients receive bin_confirmation_mismatch.",
+        "schema": {"type":"string","const":"1"}
+      },
       "BinLockErrors": {
         "in": "header",
         "name": "X-BV-Bin-Locks",
