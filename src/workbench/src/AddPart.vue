@@ -309,7 +309,8 @@ watch(catalogBasis, key => {
 })
 const batchField = ref<HTMLSelectElement>(), switchDialog = ref<HTMLDialogElement>()
 const requestedBatch = ref<string>()
-const switchBlocked = computed(() => !props.enabled || saving.value)
+const switchBlocked = computed(() => !props.enabled || saving.value || intake.value?.stationPending === true)
+const unfinishedCost = computed(() => cost.value.trim() !== (preferences.value.costs[costGroup.value] ?? ''))
 const targetBatch = computed(() => props.stock.purchases.find(row => row.id === requestedBatch.value))
 function keepEditing() {
   requestedBatch.value = undefined
@@ -324,7 +325,7 @@ function requestBatch(event: Event) {
   field.value = preferences.value.purchase
   if (switchBlocked.value || id === preferences.value.purchase) return
   cancelShortcut()
-  if (!substantive.value && !notesIssue.value && !cameraMatch.value) {
+  if (!substantive.value && !notesIssue.value && !unfinishedCost.value && !intake.value?.hasReading) {
     preferences.value.purchase = id
     return
   }
@@ -339,7 +340,11 @@ function switchBatch() {
   // visible bench without deleting that purchase's inspection draft.
   preferences.value.purchase = id
 }
-watch(() => preferences.value.purchase, () => { labelReceipt.value = ''; resetEntry(false) })
+watch(() => preferences.value.purchase, () => {
+  labelReceipt.value = ''
+  cost.value = preferences.value.costs[costGroup.value] ?? ''
+  resetEntry(false)
+})
 watch(() => props.csrf, () => resetEntry(false))
 
 watch([catalogBasis, priceCurrency, () => props.ready], (_, __, cleanup) => {
@@ -718,6 +723,7 @@ onBeforeUnmount(() => {
       </label>
       <a href="#receiving" target="_blank" rel="noopener" aria-label="Open receiving purchases">Open receiving</a>
     </section>
+    <p v-if="intake?.stationPending && !repairPurchase" class="hint">Finish the station reading before switching purchases.</p>
     <dialog ref="switchDialog" class="switch-batch" aria-labelledby="switch-title" aria-describedby="switch-detail" @cancel.prevent="keepEditing">
       <h2 id="switch-title">Switch purchases?</h2>
       <p id="switch-detail">Switching from <strong>{{ purchase?.reference || 'No purchase selected' }}</strong>
