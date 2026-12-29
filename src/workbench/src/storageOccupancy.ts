@@ -47,7 +47,10 @@ export function occupancyTotals(bins: OccupancyBin[]): OccupancyFigures {
   const total = { quantity: 0, newLots: 0, usedLots: 0, unknownLots: 0, unmeasuredQuantity: 0, knownMl: 0 }
   let capacity = 0, measured = true, count = 0
   for (const bin of bins) {
-    if (bin.storageType === 'container') continue
+    // Changing a location to grouping-only does not move existing stock.
+    // Show that stock and withhold fill until its placement is reconciled.
+    if (bin.storageType === 'container' && bin.quantity === 0) continue
+    if (bin.storageType === 'container') measured = false
     count++
     total.quantity += bin.quantity
     total.newLots += bin.newLots
@@ -55,11 +58,11 @@ export function occupancyTotals(bins: OccupancyBin[]): OccupancyFigures {
     total.unknownLots += bin.unknownLots
     total.unmeasuredQuantity += bin.unmeasuredQuantity
     total.knownMl += bin.knownMl
-    if (bin.capacityMl !== null) capacity += bin.capacityMl
+    if (bin.storageType !== 'container' && bin.capacityMl !== null) capacity += bin.capacityMl
     if (bin.fillPercent === null || !bin.capacityMl) measured = false
   }
   return { ...total,
-    capacityMl: count && bins.every(bin => bin.storageType === 'container' || bin.capacityMl !== null) ? capacity : null,
+    capacityMl: count && bins.every(bin => bin.storageType === 'container' ? !bin.quantity : bin.capacityMl !== null) ? capacity : null,
     fillPercent: count && measured && capacity > 0 ? total.knownMl / capacity * 100 : null }
 }
 

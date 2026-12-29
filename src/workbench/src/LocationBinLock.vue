@@ -4,6 +4,7 @@ import type { Catalog, Location } from './api'
 import { binLockLabel, matchesBinLock } from './binLocks'
 import type { BinLockManager } from './useBinLocks'
 import { useStorageOccupancy } from './storageOccupancy'
+import StorageLockHistory from './StorageLockHistory.vue'
 import StorageOccupancyFigures from './StorageOccupancyFigures.vue'
 
 const props = defineProps<{
@@ -112,7 +113,9 @@ async function confirm() {
         {{ occupancy.stale.value ? 'The bin changed. Refresh the workspace to verify capacity.' : occupancy.error.value }}
         <button type="button" @click="occupancy.refresh">Retry measured capacity</button></p>
       <template v-else-if="measured && occupancy.snapshot.value">
-        <p v-if="measured.storageType === 'container'">Grouping location</p>
+        <p v-if="measured.storageType === 'container'">Grouping location
+          <strong v-if="measured.quantity" class="warning"> · Review {{ measured.quantity }} pieces still recorded here</strong>
+        </p>
         <StorageOccupancyFigures v-else :figures="measured" :packing="occupancy.snapshot.value.packingMode"
           :ceiling="occupancy.snapshot.value.maxFillPercent" :piece-limit="pieceLimit" />
       </template>
@@ -126,6 +129,9 @@ async function confirm() {
     <template v-else>
       <p v-if="lock"><strong>{{ policy.enabled ? 'Locked to' : 'Saved lock' }}</strong> · {{ binLockLabel(lock) }}</p>
       <p v-else>No lock assigned.</p>
+      <StorageLockHistory v-if="lock && row" :key="row.commandId" :part="lock" :version="row.version"
+        :location-id="location.id" :workspace-id="workspaceId" :as-of="asOf" :ready="connected && ready && occupancyReady"
+        @failure="emit('failure', $event)" />
       <p v-if="!policy.enabled">Bin locks are off. <a href="#settings">Open Settings</a> to enforce saved locks.</p>
       <p v-else-if="archived && !lock">Archived bins cannot receive a new lock.</p>
       <p v-if="issue" role="alert" class="warning">{{ issue }}</p>

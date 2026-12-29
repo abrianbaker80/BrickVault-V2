@@ -36,6 +36,7 @@ function grouped<T extends string | number | null>(key: (row: OccupancyBin) => T
   }
   return [...groups].map(([id, members]) => ({
     id, binCount: members.filter(bin => bin.storageType !== 'container').length, figures: occupancyTotals(members),
+    misplaced: members.filter(bin => bin.storageType === 'container').reduce((sum, bin) => sum + bin.quantity, 0),
     missing: members.filter(bin => bin.storageType !== 'container' && bin.fillPercent === null).length,
     noLimit: members.filter(bin => bin.storageType !== 'container' && pieceLimit(bin) === null).length
   }))
@@ -96,6 +97,7 @@ const drawerLabel = (value: number | null) => value === null ? 'No drawer' : 'Dr
             <li v-for="group in cabinets.slice(0, limit)" :key="group.id ?? ''">
               <button type="button" @click="browse(group.id)">{{ cabinetLabel(group.id) }}</button>
               <span>{{ group.binCount }} {{ group.binCount === 1 ? 'bin' : 'bins' }}</span>
+              <span v-if="group.misplaced" class="warning">Review {{ group.misplaced }} pieces at grouping locations</span>
               <StorageOccupancyFigures :figures="group.figures" :packing="snapshot.packingMode" :ceiling="snapshot.maxFillPercent"
                 grouped :bins-missing-measurement="group.missing" :bins-missing-piece-limit="group.noLimit" />
             </li>
@@ -104,6 +106,7 @@ const drawerLabel = (value: number | null) => value === null ? 'No drawer' : 'Dr
             <li v-for="group in drawers.slice(0, limit)" :key="group.id ?? 0">
               <button type="button" @click="browse(cabinet, group.id)">{{ drawerLabel(group.id) }}</button>
               <span>{{ group.binCount }} {{ group.binCount === 1 ? 'bin' : 'bins' }}</span>
+              <span v-if="group.misplaced" class="warning">Review {{ group.misplaced }} pieces at grouping locations</span>
               <StorageOccupancyFigures :figures="group.figures" :packing="snapshot.packingMode" :ceiling="snapshot.maxFillPercent"
                 grouped :bins-missing-measurement="group.missing" :bins-missing-piece-limit="group.noLimit" />
             </li>
@@ -114,7 +117,9 @@ const drawerLabel = (value: number | null) => value === null ? 'No drawer' : 'Dr
                 {{ bin.location.code }} · {{ bin.location.name }}
               </button>
               <span>{{ cabinetLabel(bin.cabinet) }} · {{ drawerLabel(bin.drawer) }}<template v-if="bin.slot !== null"> · Slot {{ bin.slot }}</template></span>
-              <span v-if="bin.storageType === 'container'">Grouping location</span>
+              <span v-if="bin.storageType === 'container'">Grouping location
+                <strong v-if="bin.quantity" class="warning"> · Review {{ bin.quantity }} pieces still recorded here</strong>
+              </span>
               <StorageOccupancyFigures v-else :figures="bin" :packing="snapshot.packingMode" :ceiling="snapshot.maxFillPercent"
                 :piece-limit="pieceLimit(bin)" />
             </li>
