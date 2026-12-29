@@ -4,8 +4,10 @@ import { useBinRegistry } from './useBinRegistry'
 import { useDestinationLock } from './useDestinationLock'
 import { useStoragePlacement } from './useStoragePlacement'
 import StoragePlacementStatus from './StoragePlacementStatus.vue'
+import RankedBinCards from './RankedBinCards.vue'
+import { useRankedBins } from './useRankedBins'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import type { Dispatch, Purchase, ReceivingWorkspace, Workspace } from './api'
+import type { Dispatch, Location, Purchase, ReceivingWorkspace, Workspace } from './api'
 import { explain } from './api'
 import { fractionDigits, itemLabel, legacyPriceCompatible, parseMoney, receiptCost } from './receiving'
 import { parseAllocation } from './minorAmounts'
@@ -85,6 +87,15 @@ const verifiedIdentity = computed(() => currentItem.value?.integrationEligible &
 const placement = useStoragePlacement(() => props.workspaceId, () => props.enabled && step.value === 'putaway' && !!verifiedIdentity.value,
   () => target.value, () => currentItem.value?.id, () => currentItem.value?.revision, () => moved.value,
   () => props.workspace.asOf, reason => emit('failure', reason))
+const putawayRecommendationCount = computed(() => moved.value && moved.value <= (line.value?.intakeQuantity ?? 0)
+  ? moved.value : undefined)
+const ranking = useRankedBins(() => props.workspaceId, () => verifiedIdentity.value ? currentItem.value : undefined,
+  () => putawayRecommendationCount.value, () => props.enabled && step.value === 'putaway' && !stale.value,
+  lock, reason => emit('failure', reason))
+function refreshSuggestions() {
+  ranking.refresh()
+  placement.refresh()
+}
 const available = computed(() => placements.value.filter(p => p.freeToBackQuantity > 0 &&
   eligible.value.some(c => c.id === p.catalogId && c.revision === p.catalogRevision &&
     (c.itemType !== 'set' || (props.stock.setContentsSupported && p.setContents)))))
@@ -145,7 +156,16 @@ watch(() => currentItem.value?.revision, revision => {
     if (!line.value?.catalogId) { identifiedItem.value = ''; clearBin() }
   }
 })
-watch(target, clearBin)
+function chooseManualBin(id: string) {
+  target.value = id
+  clearBin()
+}
+function chooseSuggestedBin(bin: Location) {
+  if (!bins.isActive(bin.id) || lock.lockStatus(bin.id) === 'conflict') return
+  target.value = bin.id
+  scanned.value = ''
+  issue.value = ''
+}
 function resetOther() {
   includeOther.value = false
   otherRevisions.value = {}
@@ -338,10 +358,20 @@ async function save() {
                 @change="confirmedRevision = ($event.target as HTMLInputElement).checked ? currentItem.revision : null" />
                 I checked the physical item against catalog revision {{ currentItem.revision }}.</label>
             </div>
-            <label class="span">Destination bin<select v-model="target" required><option disabled value="">Choose bin</option>
+            <label class="span">Destination bin<select :value="target" required @change="chooseManualBin(($event.target as HTMLSelectElement).value)"><option disabled value="">Choose bin</option>
               <option v-for="l in bins.destinations.value" :key="l.id" :value="l.id">{{ l.code }} · {{ l.name }}{{ lock.suffix(l.id) }}</option></select></label>
             <label>Confirm bin code<input v-model="scanned" required autocomplete="off" spellcheck="false" maxlength="48" /></label>
             <label>Count placed<input v-model="moved" type="number" inputmode="numeric" min="1" :max="line?.intakeQuantity" required /></label>
+            <div class="span ranked-putaway">
+              <button v-if="putawayRecommendationCount && verifiedIdentity" type="button" :disabled="!enabled || stale || ranking.busy.value"
+                @click="refreshSuggestions">Refresh suggestions</button>
+              <p v-if="ranking.busy.value" role="status" class="field-hint">Checking active bins…</p>
+              <p v-if="ranking.error.value" role="status" class="warning">{{ ranking.error.value }}</p>
+              <RankedBinCards :rows="ranking.rows.value" :selected="target" :scope="[workspaceId, deliveryId, currentItem?.id, currentItem?.revision, moved].join('/')"
+                :disabled="!bins.confirmed.value"
+                :lock-status="lock.lockStatus" @choose="chooseSuggestedBin" />
+              <p v-if="ranking.page.value && !ranking.rows.value.length" class="field-hint">No available bins match this item and quantity.</p>
+            </div>
           </fieldset>
           <p class="field-hint">Read the physical bin label and count the units placed. Unconfirmed units stay in {{ line?.catalogId ? 'intake' : 'quarantine' }}.</p>
           <StoragePlacementStatus :placement="placement" />
@@ -352,7 +382,7 @@ async function save() {
           <p v-if="target && bins.rows.value.get(target)?.archived" class="warning">The selected destination is archived. Choose an active bin.</p>
           <p v-if="bins.confirmed.value && !bins.destinations.value.length" class="field-hint">Register a bin in <a href="#locations">Locations</a> first.</p>
           <p v-if="!eligible.length || (line?.catalogId && !currentItem?.integrationEligible)" class="field-hint">Putaway needs an eligible item with verified identity, condition and source rights. Check the <a href="#catalog">Catalog</a>.</p>
-          <button class="primary" :disabled="!enabled || stale || tooFull || !lock.allowed.value || !placement.allowed.value || !verifiedIdentity || (placingSet && !stock.setContentsSupported) || (!bins.confirmed.value || !bins.destinations.value.length || (!!target && !bins.isActive(target)) || bins.pending(scanned))">Confirm putaway</button>
+          <button class="primary" :disabled="!enabled || stale || tooFull || !lock.allowed.value || !placement.allowed.value || !scanned.trim() || !verifiedIdentity || (placingSet && !stock.setContentsSupported) || (!bins.confirmed.value || !bins.destinations.value.length || (!!target && !bins.isActive(target)) || bins.pending(scanned))">Confirm putaway</button>
         </template>
       </template>
       <template v-else>
@@ -423,4 +453,7 @@ async function save() {
 .buyer-choices input[type=radio] { width: 16px; min-height: 16px; margin: 2px 0 }
 .buyer-choices span, .buyer-description { white-space: pre-wrap; overflow-wrap: anywhere }
 .buyer-description { margin: 0; font-size: 13px }
+.ranked-putaway { display: grid; gap: .45rem; min-width: 0 }
+.ranked-putaway:empty { display: none }
+.ranked-putaway > button { justify-self: start }
 </style>
