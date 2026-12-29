@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue'
 import type { Catalog, Dispatch, Purchase, ReceivingWorkspace } from './api'
 import { draftBackingLink, partOutLink } from './countLinks'
-import { itemLabel, money, receiptCost, recordedOfferPrice } from './receiving'
+import { itemLabel, money, putawayLink, receiptCost, recordedOfferPrice } from './receiving'
 import { backingSummary, purchasePositions } from './pooledOffers'
 import { contentLabel, inspectionLink } from './setContents'
 import OfferTargetPreview from './OfferTargetPreview.vue'
@@ -25,6 +25,11 @@ const positions = computed(() => new Map(props.stock.purchases.flatMap(purchase 
   [p.id, { bin:p.locationId, label:p.locationCode + ' · ' + p.delivery }] as const))))
 const isSet = (id: string | null) => props.catalog.some(row => row.id === id && row.itemType === 'set')
 const isMinifigure = (id: string | null) => props.catalog.some(row => row.id === id && row.itemType === 'minifigure')
+function focusCurrentReceipt(event: MouseEvent) {
+  const link = event.currentTarget as HTMLAnchorElement
+  if (link.hash === window.location.hash && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey)
+    document.getElementById('putaway-heading')?.focus()
+}
 const amount = (value: number | string | null, precision?: string) => receiptCost(value, props.purchase.currency, precision)
 </script>
 <template>
@@ -42,6 +47,11 @@ const amount = (value: number | string | null, precision?: string) => receiptCos
           <div class="receipt-line-head"><strong>{{ d.reference }}</strong><span>{{ d.quantity }} {{ d.partOut?.parentTransformationId ? 'produced' : 'received' }}</span></div>
           <small>{{ d.catalogId ? itemLabel(catalog, d.catalogId, d.catalogRevision) : 'Mixed delivery' }} · Item cost {{ amount(d.itemCostMinor, d.itemCostPrecision) }}</small>
           <small v-if="d.setContents">{{ contentLabel(d.setContents) }}</small>
+          <div v-if="deliveries.has(d.id)" class="receipt-actions">
+            <a v-if="d.intakeQuantity && !d.awaitingParts" :href="putawayLink(purchase.id, d.id)" @click="focusCurrentReceipt"
+              :aria-label="'Resume putaway for ' + d.reference">Resume putaway</a>
+            <a :href="'#inventory/lot/' + d.id" :aria-label="'Inspect receipt for ' + d.reference">Inspect receipt</a>
+          </div>
           <SavedStockNotes v-if="d.stockNotes" :notes="d.stockNotes" show-private />
           <IntakeReceiptTools v-if="deliveries.has(d.id)" :key="d.id" :context="intakeContext" :delivery-id="d.id"
             :minifigure="isMinifigure(d.catalogId)" :ready="intakeReady" :stations="stations"
@@ -123,3 +133,7 @@ const amount = (value: number | string | null, precision?: string) => receiptCos
       @failure="emit('failure', $event)" @refresh="emit('refresh')" />
   </aside>
 </template>
+<style scoped>
+.receipt-actions { margin-block: 6px; display: flex; flex-wrap: wrap; gap: 6px 14px }
+.receipt-actions a { color: #355340; text-underline-offset: 2px }
+</style>

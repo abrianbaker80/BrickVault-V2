@@ -3,6 +3,10 @@ import { scaledMinor } from './minorAmounts'
 import legacyCurrencies from '../../BrickVault.Api/legacy-offer-price-currencies.json' with { type: 'json' }
 import offerCurrencyScales from '../../BrickVault.Api/offer-currency-scales.json' with { type: 'json' }
 
+export function putawayLink(purchaseId: string, deliveryId: string) {
+  return '#receiving/' + purchaseId + '/putaway/' + deliveryId
+}
+
 const compatibleCurrencies = new Set(legacyCurrencies)
 export function legacyPriceCompatible(currency: string) {
   return compatibleCurrencies.has(currency)

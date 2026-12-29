@@ -5,12 +5,19 @@ import ReceivingTask from './ReceivingTask.vue'
 import ReceivingBalance from './ReceivingBalance.vue'
 import IntakeStationManagement from './IntakeStationManagement.vue'
 import { useIntakeStationDirectory } from './useIntakeStationDirectory'
-import { parseMoney } from './receiving'
+import { parseMoney, putawayLink } from './receiving'
 
 const props = defineProps<{ stock: ReceivingWorkspace; workspace: Workspace; workspaceId: string; csrf: string; ready: boolean; enabled: boolean; uncertain: boolean; dispatch: Dispatch }>()
 const emit = defineEmits<{ failure: [reason: unknown]; refresh: [] }>()
-const routeId = () => window.location.hash.startsWith('#receiving/') ? window.location.hash.slice('#receiving/'.length) : ''
-const selected = ref(routeId())
+function readRoute() {
+  const hash = window.location.hash
+  if (hash === '#receiving' || hash === '#receiving/') return { purchaseId: '', deliveryId: undefined }
+  const route = /^#receiving\/([^/]+)(?:\/putaway\/([^/]+))?$/.exec(hash)
+  // A malformed receipt link must never open the first purchase.
+  return { purchaseId: route?.[1] ?? 'invalid', deliveryId: route?.[2] }
+}
+const selection = ref(readRoute())
+const selected = computed(() => selection.value.purchaseId)
 const purchase = computed(() => props.stock.purchases.find(p => p.id === selected.value))
 const adding = ref(false)
 const reference = ref('')
@@ -24,9 +31,9 @@ const intakeContext = computed(() => ({ workspaceId: props.workspaceId, csrf: pr
 const { stations, confirmed: stationRead, error: stationError, refresh: refreshStations } =
   useIntakeStationDirectory(() => props.workspaceId, () => props.ready, error => emit('failure', error))
 const references = computed(() => new Map(props.stock.purchases.flatMap(p => p.deliveries.map(d => [d.id, d.reference] as const))))
-function select(id: string) {
-  selected.value = id
-  history.replaceState(history.state, '', '#receiving/' + id)
+function select(id: string, deliveryId?: string) {
+  selection.value = { purchaseId: id, deliveryId }
+  history.replaceState(history.state, '', deliveryId ? putawayLink(id, deliveryId) : '#receiving/' + id)
   adding.value = false
 }
 function selectDefault() {
@@ -34,7 +41,7 @@ function selectDefault() {
 }
 function readSelection() {
   if (!/^#receiving(?:\/|$)/.test(window.location.hash)) return
-  selected.value = routeId()
+  selection.value = readRoute()
   adding.value = false
   selectDefault()
 }
@@ -95,7 +102,8 @@ async function savePurchase() {
     </form>
   </section>
   <div v-else-if="purchase" class="receiving-grid">
-    <ReceivingTask :key="purchase.id" :purchase="purchase" :stock="stock" :workspace="workspace" :workspace-id="workspaceId" :enabled="enabled" :dispatch="dispatch"
+    <ReceivingTask :key="purchase.id" :purchase="purchase" :requested-delivery="selection.deliveryId"
+      @select-delivery="select(purchase.id, $event)" :stock="stock" :workspace="workspace" :workspace-id="workspaceId" :enabled="enabled" :dispatch="dispatch"
       :stations="stations" :intake-context="intakeContext" :intake-ready="ready && stationRead" @failure="emit('failure',$event)"
       @refresh-stations="refreshStations" />
     <ReceivingBalance :key="purchase.id" :purchase="purchase" :stock="stock" :catalog="workspace.catalog" :workspace-id="workspaceId"
