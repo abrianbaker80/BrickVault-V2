@@ -269,6 +269,8 @@ test('Inventory isolates failures, partial and stale reads from confirmed empty 
   await page.route(pageUrl, route => route.fulfill({json:incomplete}), {times:1})
   await search(page, 'PARTIAL-' + f.a.code)
   await expect(register(page)).toContainText('Partial stock read.')
+  await expect(register(page).getByRole('checkbox', { name: 'Select this page for recount' })).toBeDisabled()
+  await expect(register(page).getByRole('button', { name: 'Preview recount' })).toBeDisabled()
   await expect(page.getByRole('group', { name:'Matching inventory totals' }).locator('strong')).toHaveText(['—','—'])
   await expect(register(page)).not.toContainText('No matching stock positions.')
   await search(page, 'ABSENT-' + f.a.code)

@@ -89,10 +89,17 @@ test('keyboard page selection keeps other pages intact and previews only the rem
   await search.fill(reference + '-draft')
   await expect(register.getByText('Submit the search to update these results.')).toBeVisible()
   await expect(selectPage).toBeDisabled()
+  await expect(removed).toBeDisabled()
+  await expect(register.getByRole('button', { name: 'Preview recount' })).toBeDisabled()
   expect(await visiblePositionIds(register)).toEqual(firstIds)
   await search.fill(reference)
   await expect(selectPage).toBeEnabled()
 
+  let pageReads = 0
+  page.on('request', req => {
+    const url = new URL(req.url())
+    if (url.pathname === registerPath && url.searchParams.get('q') === reference && !url.searchParams.has('after')) pageReads++
+  })
   await duringBackgroundRead(page, url => url.pathname === registerPath && url.searchParams.get('q') === reference &&
     !url.searchParams.has('after'), async () => {
     await expect(register.getByText('Refreshing stock positions…')).toBeVisible()
@@ -102,6 +109,7 @@ test('keyboard page selection keeps other pages intact and previews only the rem
   })
   await expect(selectPage).toBeEnabled()
   await expect.poll(mixed).toBe(true)
+  expect(pageReads).toBe(1)
   expect(submissions).toEqual([])
 
   const previewed = page.waitForResponse(response => response.request().method() === 'POST' &&
