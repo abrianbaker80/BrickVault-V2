@@ -15,9 +15,9 @@ from instance import PG_BIN
 from opening import opening_plan
 from opening_return import project, verify_return
 from opening_return_market import observe, reconcile
+from recovery_exclusion import frozen_source
 from snapshot import FIELDS, digest, encode, identity
 from values import require, stamp
-from verify_backout import _frozen
 from verify_postgres import disposable, expect_rejection
 from verify_volume import fixture
 from volume_restore import _disconnected
@@ -148,10 +148,10 @@ def check_window(sale, expected_sale, start_us, end_us, protection=None):
             <= protected_us <= end_us)
 
 
-def _exercise(lab, bundle, archive, baseline, orders, market, expected_sale, *, installed=None):
+def _exercise(source, bundle, archive, baseline, orders, market, expected_sale, *, installed=None):
     started = monotonic_ns()
-    frozen = _frozen(lab)
-    _disconnected(lab, restored=False)
+    frozen = source.sample()
+    _disconnected(source.lab, restored=False)
     decision = boundary(baseline, frozen, preserved=installed is not None)
     observed = _read(orders, market)
     sale, differences = reconcile(_seed(bundle), observed, edited=installed is not None)
@@ -191,9 +191,9 @@ def _exercise(lab, bundle, archive, baseline, orders, market, expected_sale, *, 
     require((totals["on_hand"], totals["reserved"], totals["shipped"], totals["sellable"], totals["orders"])
             == (31920, 123, 80, 31797, 101))
     require(encode(_read(orders, market)) == encode(observed))
-    final = _frozen(lab)
+    final = source.sample()
     require(final["captured_us"] > frozen["captured_us"] and ledger(final) == ledger(frozen))
-    _disconnected(lab, restored=False)
+    _disconnected(source.lab, restored=False)
     return dict(evidence, target=digest(cluster), after=digest(final), controls=totals,
                 restore_and_reconcile_ns=monotonic_ns()-started, outcome="hold", cutover_allowed=False)
 
@@ -212,9 +212,9 @@ def run():
             market = volume.store()
             volume.opening_sales(orders, market)
             baseline = capture(lab)
-            volume.stop(lab)
-            expected = volume.new_sale(orders, market)
-            catch = _exercise(lab, bundle, archive, baseline, orders, market, expected)
+            with frozen_source(lab) as source:
+                expected = volume.new_sale(orders, market)
+                catch = _exercise(source, bundle, archive, baseline, orders, market, expected)
             print("Before admission, the restored projection protected the missed order exactly once.", flush=True)
             volume.start(lab)
             measured, _, plan, orders, market, choice, receipt, expected = volume.exercise_switch(lab)
@@ -223,9 +223,9 @@ def run():
             protection = owner.call(volume.ORDER)["protection"]
             attested = capture(lab)
             check_labels(lab, positions)
-            volume.stop(lab)
-            keep = _exercise(lab, bundle, archive, baseline, orders, market, expected,
-                             installed=(plan, positions, choice, receipt, protection, attested))
+            with frozen_source(lab) as source:
+                keep = _exercise(source, bundle, archive, baseline, orders, market, expected,
+                                 installed=(plan, positions, choice, receipt, protection, attested))
             require(volume._build(lab) == build)
             require(catch["source"] == keep["source"] and catch["plan"] == keep["plan"])
             require(catch["target"] != keep["target"])

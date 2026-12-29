@@ -2,6 +2,8 @@
 
 ## M8 migration rehearsals
 
+- [Keep the source stopped during recovery](docs/verification/m8-offline-migration.md#keep-the-source-stopped-during-recovery). Competing starts, manual marketplace actions and simulated order notifications now wait or fail while the rehearsal restores and checks the other copy. The larger restore also compares the original ledger again after checking the recovered service.
+
 - [Rehearse a return from translated stock](docs/verification/m8-offline-migration.md#return-a-translated-opening-at-volume). Two isolated restores check that an order received during an outage reserves stock once. The larger example checks the original bins, costs and previous orders and keeps a seller quantity difference under review.
 
 - [Review the switch and recovery together](docs/verification/m8-operator-rehearsal.md#review-a-milestone-rehearsal). Keep both measurements from one isolated run. Recheck the installed build, paired opening, simulator histories and expired decisions offline before reviewing the remaining holds.

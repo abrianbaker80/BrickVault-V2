@@ -21,6 +21,7 @@ from backout_readback import Readback
 from effect_boundary import assess, capture
 from fixture_archive import capture_seed
 from recovery import row_signatures
+from recovery_exclusion import frozen_source
 from runtime import running, start, stop
 from verify import Browser
 from verify_backout import rehearse_return, shipment_proof
@@ -197,16 +198,15 @@ def exercise(instance, inventory, inventory_port, orders, order_port, *, readbac
     initial_lots = deepcopy(inventory.lots)
     baseline = capture(instance)
     frozen = monotonic()
-    stop(instance)
-    assert not running(instance)
-    ordered_at = datetime.now(timezone.utc)
-    orders.record(READBACK_ORDER, filed=False)
-    orders.set_documents(READBACK_ORDER, *sale(ordered_at))
-    inventory.set_readback_state("sale")
-    alternate = monotonic()
-    catch_up = rehearse_return(instance, baseline, inventory, inventory_port, initial_lots, ordered_at, archive,
-                               order_port=order_port, readback=readback)
-    alternate_elapsed = monotonic() - alternate
+    with frozen_source(instance) as source:
+        ordered_at = datetime.now(timezone.utc)
+        orders.record(READBACK_ORDER, filed=False)
+        orders.set_documents(READBACK_ORDER, *sale(ordered_at))
+        inventory.set_readback_state("sale")
+        alternate = monotonic()
+        catch_up = rehearse_return(source, baseline, inventory, inventory_port, initial_lots, ordered_at, archive,
+                                   order_port=order_port, readback=readback)
+        alternate_elapsed = monotonic() - alternate
     orders.set_available(filed=False, available=False)
     start(instance)
     restarted = monotonic()
@@ -310,10 +310,9 @@ def exercise(instance, inventory, inventory_port, orders, order_port, *, readbac
           "The source ledger still records 14 unknown-cost units.", flush=True)
     attested = capture(instance)
     proof = shipment_proof(client, bindings[SOLD], tracking)
-    stop(instance)
-    assert not running(instance)
-    preserve = rehearse_return(instance, baseline, inventory, inventory_port, initial_lots, ordered_at, archive,
-                               proof=proof, attested=attested, readback=readback)
+    with frozen_source(instance) as source:
+        preserve = rehearse_return(source, baseline, inventory, inventory_port, initial_lots, ordered_at, archive,
+                                   proof=proof, attested=attested, readback=readback)
     return dict(catch_up=catch_up, preserve=preserve,
                 restart_us=round((restarted - frozen - alternate_elapsed) * 1_000_000),
                 reservation_us=round((reserved - restarted) * 1_000_000),
