@@ -115,6 +115,14 @@
         }
       }
     },
+    "/api/v1/storage-rules/occupancy": {
+      "get": {
+        "operationId": "readStorageOccupancy",
+        "description": "Read positive physical contents and capacity for active locations in one snapshot. Supply a location ID for a single bin with quantity-ranked lock choices.",
+        "parameters": [{"name":"X-Workspace-Id","in":"header","required":true,"schema":{"type":"string","format":"uuid"}},{"name":"locationId","required":false,"schema":{"type":"string","format":"uuid"},"in":"query"}],
+        "responses": {"200":{"description":"Success","content":{"application/json":{"schema":{"$ref":"#/components/schemas/StorageOccupancy"}}}},"default":{"description":"Application error","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}}}
+      }
+    },
     "/api/v1/storage-rules": {
       "get": {
         "operationId": "readStorageRules",
@@ -10113,6 +10121,51 @@
           "pieceLimit": {"anyOf":[{"type":"integer","minimum":1},{"type":"null"}]},
           "remainingQuantity": {"anyOf":[{"type":"integer","minimum":0},{"type":"null"}]},
           "fit": {"$ref":"#/components/schemas/StorageCheck"}
+        }
+      },
+      "StorageOccupancy": {
+        "description": "One read-only snapshot. Each active bin appears once. Grouping-only locations are flagged separately.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["asOf","packingMode","maxFillPercent","bins"],
+        "properties": {
+          "asOf": {"type":"string","format":"date-time"},
+          "packingMode": {"type":"string","enum":["loose","stacked"]},
+          "maxFillPercent": {"type":"integer","minimum":1,"maximum":100},
+          "bins": {"type":"array","items":{"$ref":"#/components/schemas/StorageOccupancyBin"}}
+        }
+      },
+      "StorageOccupancyBin": {
+        "description": "Quantities include all physical stock in this bin. Lot counts are distinct item identities within this bin. Known volume excludes unmeasured pieces. A missing capacity or incomplete measurement makes fill unknown. Lock choices are populated only for an individual location request.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["location","cabinet","drawer","slot","storageType","sortOrder","quantity","newLots","usedLots","unknownLots","unmeasuredQuantity","knownMl","capacityMl","fillPercent","lockChoices"],
+        "properties": {
+          "location": {"$ref":"#/components/schemas/LocationRow"},
+          "cabinet": {"type":["string","null"]},
+          "drawer": {"type":["integer","null"],"minimum":1},
+          "slot": {"type":["integer","null"],"minimum":1},
+          "storageType": {"type":"string","enum":["any","part","set","minifigure","container"]},
+          "sortOrder": {"type":"integer","minimum":0,"maximum":9007199254740991},
+          "quantity": {"type":"integer","minimum":0,"maximum":9007199254740991},
+          "newLots": {"type":"integer","minimum":0,"maximum":9007199254740991},
+          "usedLots": {"type":"integer","minimum":0,"maximum":9007199254740991},
+          "unknownLots": {"type":"integer","minimum":0,"maximum":9007199254740991},
+          "unmeasuredQuantity": {"type":"integer","minimum":0,"maximum":9007199254740991},
+          "knownMl": {"type":"number","minimum":0},
+          "capacityMl": {"type":["number","null"],"minimum":0},
+          "fillPercent": {"type":["number","null"],"minimum":0},
+          "lockChoices": {"type":"array","items":{"$ref":"#/components/schemas/StorageLockChoice"}}
+        }
+      },
+      "StorageLockChoice": {
+        "description": "Positive physical holdings matching a current confirmed catalog part and color. The quantity includes both conditions.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["part","quantity"],
+        "properties": {
+          "part": {"$ref":"#/components/schemas/BinLockPart"},
+          "quantity": {"type":"integer","minimum":1,"maximum":9007199254740991}
         }
       },
       "StorageRules": {
