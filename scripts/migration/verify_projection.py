@@ -40,6 +40,12 @@ def _source(rows):
 
 
 def _type(name, rows, field):
+    # Empty relations and nullable parent IDs still need matching key types.
+    if name in ("category_packing_ratios", "category_height_rules") and field == "category_id":
+        return "integer"
+    if name in ("location_color_preferences", "location_part_color_locks", "location_code_aliases",
+                "locations") and field.endswith("_id"):
+        return "bigint"
     # The base example contains only a held figure. Its nullable completion
     # columns still have types, and completed_at is an instant, not a flag.
     if name == "pending_minifigures":
@@ -203,7 +209,7 @@ def restored_example(sql):
         source["checksum"] = digest(source["rows"])
     for name, rows in history_and_pending().items():
         fixture["sources"][name].update(rows=rows, count=len(rows), checksum=digest(rows))
-    checksum = "04f057f421f5a0a1d2f5bed5fe011efe130dc655bb6734a0b63216752a227164"
+    checksum = "523ffffef426287b924c34b636c8019e63cc66e5479d7f299da4fce098d37034"
     reviewed = {"setup.sql": [checksum]}
     db = "brickvault_restore_example"
     sql(f"CREATE DATABASE {db}; CREATE ROLE exercise_reader;")
@@ -235,6 +241,28 @@ def restored_example(sql):
             # Only code-owned examples are used to construct this fixture.
             statements.append(f"INSERT INTO {name} SELECT * FROM jsonb_populate_recordset("
                               f"NULL::{name}, $fixture$" + encode(typed) + "$fixture$);")
+    # Extra fictional storage fields belong to the full-record archive.
+    # The independently pinned reference describes the expected result.
+    statements.append("""
+        ALTER TABLE parts ADD category_id integer, ADD dimensions_length_mm real,
+            ADD dimensions_width_mm real, ADD dimensions_height_mm real;
+        ALTER TABLE locations ADD location_type text, ADD full_path text, ADD notes text,
+            ADD sort_order integer, ADD dimensions_length_mm real, ADD dimensions_width_mm real,
+            ADD dimensions_height_mm real, ADD capacity_quantity integer, ADD max_skus integer,
+            ADD accepts_parts boolean, ADD accepts_minifigs boolean, ADD accepts_sets boolean,
+            ADD allow_new boolean, ADD allow_used boolean, ADD allow_color_mixing_override boolean,
+            ADD allow_part_mixing_override boolean;
+        ALTER TABLE category_packing_ratios ADD packing_efficiency real, ADD packing_efficiency_loose real;
+        ALTER TABLE category_height_rules ADD height_type text;
+        ALTER TABLE location_code_aliases ADD location_id bigint, ADD alias_code text,
+            ADD retired_at timestamptz, ADD expires_at timestamptz;
+        ALTER TABLE location_color_preferences ADD preference_type text;
+        ALTER TABLE location_part_color_locks ADD part_num text, ADD color_id bigint;
+        ALTER TABLE app_settings ADD setting_value text;
+        UPDATE locations SET location_type='bin', full_path=location_name, sort_order=10, accepts_parts=true,
+            accepts_minifigs=false, accepts_sets=false, allow_new=true, allow_used=true, max_skus=3,
+            allow_part_mixing_override=false, notes='private-example-notes';
+    """)
     statements.append("GRANT USAGE ON SCHEMA public TO exercise_reader;"
                       "GRANT SELECT ON ALL TABLES IN SCHEMA public TO exercise_reader;")
     sql("\n".join(statements))
@@ -317,6 +345,53 @@ def _verify_named_counts(sql, db, read, data, options):
     print("Blind sheets matched the original locations and rejected name-only drift.")
 
 
+def _verify_storage_capture(sql, template, inputs):
+    from storage_review import review_storage
+    from verify_postgres import expect_rejection
+
+    db = "brickvault_restore_storage"
+    sql(f"CREATE DATABASE {db} TEMPLATE {template};")
+    sql(f"""\\connect {db}
+        UPDATE parts SET category_id=301 WHERE part_id=1;
+        INSERT INTO category_packing_ratios VALUES (301,0.84,0.76);
+        INSERT INTO category_height_rules VALUES (301,'plate');
+        INSERT INTO location_part_color_locks VALUES (21,'Fiction-1',2);
+        INSERT INTO location_color_preferences VALUES (22,2,'same_part_ok');
+        INSERT INTO location_code_aliases VALUES (41,21,'OLD-A01',NULL,NULL);
+        INSERT INTO app_settings VALUES ('location_max_bin_fill_percent','87');
+    """)
+    counts = inputs["manifest"]["row_counts"].copy()
+    for stream in ("category_packing_ratios", "category_height_rules", "location_part_color_locks",
+                   "location_color_preferences", "location_code_aliases", "app_settings"):
+        counts["public." + stream] += 1
+    read = observer(sql, db)
+    data, options = capture(read, **dict(inputs, manifest=dict(inputs["manifest"], row_counts=counts)))
+
+    def report():
+        return review_storage(read, (data, options), release="a" * 40)
+
+    initial = report()
+    require(initial["locations"] and "private-example-notes" not in encode(initial))
+    require(all(row["sku_limit"] == 3 and row["mixing"]["part"]["override"] is False
+                for row in initial["locations"]))
+    key = identity(inputs["installation"])
+    part, = initial["parts"]
+    require(part["source"] == key("parts", 1) and part["loose_percent"] == 76 and part["stacked_percent"] == 84)
+    require(initial["height_rules"] == [dict(category_id=301, height_type="plate")])
+    require(initial["settings"]["location_max_bin_fill_percent"] == dict(value=87, source="stored"))
+    lock, preference = initial["restrictions"]
+    require(lock["part"] == part["source"] and lock["location"] == key("locations", 21))
+    require(preference["location"] == key("locations", 22) and preference["preference"] == "same_part_ok")
+    require(lock["color"] == preference["color"] == key("colors", 2) and not lock["issues"] + preference["issues"])
+    require(initial["aliases"][0]["location"] == lock["location"])
+    # A non-projected rule can drift without changing the inventory or keys.
+    sql(f"\\connect {db}\nUPDATE locations SET max_skus=4;")
+    expect_rejection(report)
+    sql(f"\\connect {db}\nUPDATE locations SET max_skus=3;")
+    require(report() == initial)
+    print("Guarded storage review matched the fictional capture and rejected changed bin rules.")
+
+
 def verify_projection(sql):
     fixture, db, manifest, reviewed, schema = restored_example(sql)
     read = observer(sql, db)
@@ -354,6 +429,7 @@ def verify_projection(sql):
     print("Restricted SQL projection matched the independent fictional extract.")
     verify_exposure(read, exposure_report(data, **options))
     _verify_purchases(logical, purchase_report(data, **options))
+    _verify_storage_capture(sql, db, inputs)
     _verify_named_counts(sql, db, read, data, options)
     # Last, because this test deliberately leaves the reader with a write grant.
     _verify_audit(sql, db, read, manifest, reviewed, captured, schema.schema_sha256)

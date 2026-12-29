@@ -146,6 +146,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bin", type=Path, required=True)
     from verify_projection import verify_projection
-    with disposable(parser.parse_args().bin.resolve(strict=True)) as sql:
+    from verify_storage_review import verify_storage_review
+    binaries = parser.parse_args().bin.resolve(strict=True)
+    with disposable(binaries) as sql:
+        verify_storage_review(sql)
+    with disposable(binaries) as sql:
         verify(sql)
         verify_projection(sql)

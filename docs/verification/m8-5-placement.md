@@ -28,6 +28,18 @@ Under **Bin lock**, select a current holding or find a confirmed part in the cat
 
 Open **Part and color history** under a saved lock to find its positions across bins, including empty positions. Follow a receipt position to its inventory timeline or an opening position to its opening bin. Check the position's current balance before handling pieces. A transferred piece appears in more than one historical position. Never add historical placements to infer receipts. A changed or removed lock invalidates further requests for the old version.
 
+## Review inherited rules without activating them
+
+For an approved offline review, use the [isolated capture procedure](m8-offline-migration.md) and the release that matches that capture. Call [review_storage](../../scripts/migration/storage_review.py) with the guarded restore reader, the original capture pair of bytes and proof, and the reviewed release commit. The report stays private. It contains physical paths and identifiers. Keep each version beside its original evidence.
+
+1. Match the recorded release against the independently reviewed commit. The caller supplies this identifier. Check the opening plan digest and archive roots. The reader repeats the projection and verifies the schema and full records before and after reading. Discard mismatches. For a pair of captures, review both separately and reconcile changes by stable source identity.
+2. Review every leaf, including empty bins, and distinguish it from an archived location, parent or placeholder. Resolve conflicting aliases, repeated drawer slots, stale paths and unknown addresses against physical labels. The report compares the cabinet found in the hierarchy with the second path segment used for legacy ranking. A mismatch requires review. Never resolve a conflict by guessing which label wins.
+3. A local mixing override of false means separation. A missing override inherits the workspace policy. An absent shared setting uses the legacy fallback. An unsupported setting, mixed storage profile, unsupported precision, or bin accepting neither condition requires review. The report reads only the five shared placement settings. A workstation’s preferred suggestion count remains separate.
+4. Confirm the catalog mapping before using a lock. A color preference has no lock authority. Review category estimates alongside the original dimensions and height rules. Loose packing falls back to the base efficiency, then 65%. A category estimate alone cannot establish a physical measurement.
+5. This report has no apply operation. Keep the current V2 policy and records unchanged. A later replay must independently verify the catalog, locations, eligibility, scores and explanations in an isolated copy. Keep actual measurements and operator acceptance separate from fictional results.
+
+The [fictional verification](../../scripts/migration/verify_storage_review.py) runs in a new disposable PostgreSQL cluster through the ordinary offline migration checks. It changes only its synthetic fixture to exercise drift and ambiguous mappings.
+
 ## What to verify
 
 Use a new disposable instance. Leave the operating store, workstation and any historical snapshots untouched. Use invented stable codes and the same eligible part throughout each comparison.
