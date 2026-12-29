@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import type { Location } from './api'
-import { occupancyTotals, occupancyTypeLabel, useStorageOccupancy, type OccupancyBin } from './storageOccupancy'
+import { matchesStorageType, occupancyTotals, occupancyTypeLabel, useStorageOccupancy, type OccupancyBin } from './storageOccupancy'
 import StorageOccupancyFigures from './StorageOccupancyFigures.vue'
 import { useBinRegistry } from './useBinRegistry'
 
@@ -28,7 +28,7 @@ const cabinetNames = computed(() => {
 })
 const rows = computed(() => (snapshot.value?.bins ?? []).filter(row => {
   if (props.choosing && row.storageType === 'container') return false
-  if (type.value && row.storageType !== type.value) return false
+  if (!matchesStorageType(row.storageType, type.value)) return false
   if (cabinet.value !== undefined && cabinetKey(cabinet.value) !== cabinetKey(row.cabinet)) return false
   if (drawer.value !== undefined && drawer.value !== row.drawer) return false
   const text = [row.location.code, row.location.name, row.cabinet, row.drawer === null ? '' : 'Drawer ' + row.drawer,
@@ -141,6 +141,7 @@ const drawerLabel = (value: number | null) => value === null ? 'No drawer' : 'Dr
                 {{ bin.location.code }} · {{ bin.location.name }}
               </button>
               <span>{{ cabinetLabel(bin.cabinet) }} · {{ drawerLabel(bin.drawer) }}<template v-if="bin.slot !== null"> · Slot {{ bin.slot }}</template></span>
+              <span v-if="bin.storageType !== 'container'">{{ occupancyTypeLabel[bin.storageType] }}</span>
               <span v-if="bin.storageType === 'container'">Grouping location
                 <strong v-if="bin.quantity" class="warning"> · Review {{ bin.quantity }} pieces still recorded here</strong>
               </span>

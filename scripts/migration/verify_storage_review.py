@@ -24,7 +24,16 @@ def verify_storage_review(sql):
     require(measured["storage_types"] == ["part"] and measured["conditions"] == ["used"])
     require(measured["mixing"]["part"] == dict(override=False, effective=False))
     require(measured["dimensions_mm"] == ["120", "80", "40"] and not measured["issues"])
-    require(set(unmeasured["issues"]) == {"unmeasured", "review_storage_profile"})
+    require(measured["storage_profile"] == "part" and unmeasured["storage_profile"] == "part+minifigure+set")
+    require(unmeasured["issues"] == ["unmeasured"])
+    for flags, expected in (((True, True, False), "part+minifigure"), ((True, False, True), "part+set"),
+                            ((False, True, True), "minifigure+set"), ((False, False, False), None),
+                            ((True, None, False), None)):
+        sample = _rows(before.decode())
+        sample["locations"][4].update(accepts_parts=flags[0], accepts_minifigs=flags[1], accepts_sets=flags[2])
+        mixed = _classify(sample, identify)["locations"][4]
+        require(mixed["storage_profile"] == expected and tuple(mixed["storage_flags"].values()) == flags)
+        require(("review_storage_profile" in mixed["issues"]) == (expected is None))
     require(unmeasured["mixing"]["color"] == dict(override=True, effective=True))
     require([r["status"] for r in review["aliases"]] == ["retired", "conflict", "conflict", "review"])
     first, other = review["parts"]

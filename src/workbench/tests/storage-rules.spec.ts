@@ -99,6 +99,14 @@ test('measured settings persist, and Add Part, putaway and transfers show curren
       lengthMm: 30, widthMm: 40, heightMm: 40
     })
 
+    const types = bin.getByLabel('Allowed item type')
+    await types.selectOption({ label: 'Parts and minifigures' })
+    await expect(saveBin).toBeEnabled()
+    await saveBin.click()
+    await expect(saveBin).toBeDisabled()
+    await expect(bin).toContainText('Storage settings saved.')
+    const mixed = (await readRules()).bins.find((row: { locationId: string }) => row.locationId === f.b.id)
+    expect(mixed).toMatchObject({ storageType: 'part+minifigure', mixParts: false, separateSpace: true })
     const reference = 'FIT-' + f.b.code
     const batch = await f.write('receiving/purchases', 0, {
       reference, source: 'Fictional supplier', currency: 'USD', orderedQuantity: 4, pendingChargeMinor: null
@@ -210,6 +218,12 @@ test('measured settings persist, and Add Part, putaway and transfers show curren
     await explorer.getByRole('button', { name: 'Drawer 2', exact: true }).click()
     const pathBin = explorer.getByRole('button', { name: new RegExp('^' + f.b.code) })
     await expect(pathBin).toBeVisible()
+    await explorer.getByLabel('Storage type').selectOption('set')
+    await expect(pathBin).toHaveCount(0)
+    await explorer.getByLabel('Storage type').selectOption('minifigure')
+    await expect(pathBin).toBeVisible()
+    await explorer.getByLabel('Storage type').selectOption('part+minifigure')
+    await expect(pathBin).toBeVisible()
     const checkedDestination = page.waitForRequest(request => {
       const url = new URL(request.url())
       return url.pathname === '/api/v1/storage-rules/check' &&
@@ -312,4 +326,85 @@ test('measured settings persist, and Add Part, putaway and transfers show curren
       expect(restored.status(), await restored.text()).toBe(200)
     }
   }
+})
+
+test('a bin for parts and figures accepts a figure but rejects a scanned or typed set', async ({ page }) => {
+  test.setTimeout(90000)
+  const f = await fixture(page)
+  const bin = f.empty
+  const rule = {
+    commandId: randomUUID(), expectedVersion: 0, locationId: bin.id, locationRevision: 1,
+    cabinet: null, drawer: null, slot: null, sortOrder: 0, storageType: 'part+minifigure',
+    condition: 'any', mixParts: true, mixColors: true, mixConditions: true, separateSpace: false,
+    skuLimit: null, lengthMm: 40, widthMm: 40, heightMm: 40,
+  }
+  const settings = async () => {
+    const response = await page.request.post('/api/v1/storage-rules/bins', { headers: f.headers, data: rule })
+    expect(response.status(), await response.text()).toBe(200)
+    return response.json()
+  }
+  const first = await settings()
+  expect(await settings()).toEqual(first)
+  const catalog = async (kind: string) => {
+    const itemNumber = kind.toUpperCase() + '-' + bin.code
+    const id = await f.write('catalog', 0, {
+      itemNumber, itemType: kind, name: 'Training ' + kind, variant: null, colorState: 'not-applicable',
+      colorId: null, condition: 'new', completeness: 'complete', source: 'Fictional bin trial',
+      license: 'operator-owned', mapping: 'confirmed',
+    })
+    return { id, itemNumber }
+  }
+  const figure = await catalog('minifigure')
+  const set = await catalog('set')
+  const dimensions = await page.request.post('/api/v1/storage-rules/items', { headers: f.headers, data: {
+    commandId: randomUUID(), expectedVersion: 0, catalogId: figure.id, catalogRevision: 1,
+    lengthMm: 20, widthMm: 20, heightMm: 20, loosePercent: 65, stackedPercent: 65, keepUpright: false,
+  } })
+  expect(dimensions.status(), await dimensions.text()).toBe(200)
+  const batch = await f.write('receiving/purchases', 0, {
+    reference: 'Type trial ' + bin.code, source: 'Fictional supplier', currency: 'USD', orderedQuantity: 3, pendingChargeMinor: null,
+  })
+  await f.write('receiving/deliveries', 1, {
+    purchaseId: batch, reference: 'Figure trial', quantity: 1, catalogId: figure.id, itemCostMinor: null,
+  })
+  await page.goto('/#add-part')
+  await page.reload()
+  await page.getByRole('combobox', { name: 'Purchase or batch' }).selectOption(batch)
+  await page.getByRole('region', { name: 'Intake session' }).getByLabel('Condition').selectOption('new')
+  const identity = page.getByRole('region', { name: 'Item identity' })
+  const destination = page.getByRole('region', { name: 'Destination bin' })
+  async function select(kind: string, number: string) {
+    await identity.getByLabel('Item type').selectOption(kind)
+    await identity.getByLabel('Search catalog').fill(number)
+    await identity.getByRole('list', { name: 'Catalog matches' }).getByRole('button', { name: new RegExp('^' + number) }).click()
+    await page.getByRole('spinbutton', { name: 'Quantity', exact: true }).fill('1')
+  }
+  const button = { name: new RegExp('^' + bin.code) }
+  const ranked = destination.getByRole('group', { name: 'Ranked bins' }).getByRole('button', button)
+  await select('minifigure', figure.itemNumber)
+  await expect(ranked).toBeVisible()
+  await select('set', set.itemNumber)
+  const scan = destination.getByLabel('Scan or type bin code')
+  await scan.fill(bin.code)
+  await scan.press('Enter')
+  await expect(destination).toContainText('The storage type excludes this item.')
+  await expect(ranked).toHaveCount(0)
+  const save = page.getByRole('group', { name: 'Add Part actions' }).getByRole('button', { name: /^Save / })
+  await expect(save).toBeDisabled()
+  await destination.getByLabel('Search active bins').fill(bin.code)
+  await destination.getByRole('list', { name: 'Active bins' }).getByRole('button', button).click()
+  await expect(scan).toHaveValue('')
+  await expect(destination).toContainText('The storage type excludes this item.')
+  await expect(save).toBeDisabled()
+  await page.goto('/#receiving/' + batch)
+  const task = page.getByRole('region', { name: 'Purchase workflow' })
+  await task.getByRole('button', { name: 'Put away', exact: true }).click()
+  await task.getByLabel('Count placed').fill('1')
+  await task.getByRole('group', { name: 'Ranked bins' }).getByRole('button', button).click()
+  await task.getByLabel('Confirm bin code').fill(bin.code)
+  const post = page.waitForResponse(r => r.url().endsWith('/receiving/putaway') && r.request().method() === 'POST')
+  await task.getByRole('button', { name: 'Confirm putaway' }).click()
+  expect((await post).status()).toBe(200)
+  const saved = (await purchases(page, [batch]))[0]
+  expect(saved.deliveries).toMatchObject([{ catalogId: figure.id, placements: [{ locationId: bin.id, quantity: 1 }] }])
 })

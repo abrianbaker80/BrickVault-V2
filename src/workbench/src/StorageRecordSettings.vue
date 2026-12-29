@@ -4,6 +4,7 @@ import type { Catalog, Location } from './api'
 import StorageMeasurements from './StorageMeasurements.vue'
 import StorageRulesStatus from './StorageRulesStatus.vue'
 import type { StorageBin } from './storageRules'
+import { occupancyTypeLabel } from './storageOccupancy'
 import { useStorageRules } from './useStorageRules'
 
 const props = defineProps<{ record: Catalog | Location; editable: boolean }>()
@@ -80,8 +81,9 @@ function submit() {
             <label>Slot<input v-model="address.slot" type="number" min="1" max="999999" step="1"></label>
             <label>Sort order<input v-model.number="rules.sortOrder" required type="number" min="0" max="999999" step="1"></label>
             <label>Allowed item type<select v-model="rules.storageType">
-              <option value="any">Any</option><option value="part">Part</option><option value="set">Set</option><option value="minifigure">Minifigure</option>
-              <option value="container">Grouping only (room, cabinet or shelf)</option>
+              <option v-for="(label, key) in occupancyTypeLabel" :key="key" :value="key">
+                {{ key === 'container' ? 'Grouping only (room, cabinet or shelf)' : label }}
+              </option>
             </select></label>
             <label>Allowed condition<select v-model="rules.condition">
               <option value="any">Any</option><option value="new">New</option><option value="used">Used</option>
@@ -92,6 +94,7 @@ function submit() {
             <label>Mix conditions<select v-model="rules.mixConditions"><option value="">Use workspace rule</option><option value="true">Allow</option><option value="false">Prevent</option></select></label>
           </div>
           <label class="upright"><input type="checkbox" v-model="rules.separateSpace"> Reserve separate space for each piece</label>
+          <p v-if="rules.storageType.includes('+')" class="field-hint">Only the selected types can enter this bin. Mixing rules still apply.</p>
           <p class="field-hint">Choose this for items that cannot nest. Check mixed shapes and nesting by hand. The fill limit always applies.</p>
         </template>
         <StorageMeasurements v-model:length="common.length" v-model:width="common.width" v-model:height="common.height" :scope="bin ? 'Usable' : 'Item'" />
