@@ -10164,7 +10164,7 @@
         "description": "Saved storage settings for a stable bin.",
         "type": "object",
         "additionalProperties": false,
-        "required": ["commandId","version","locationId","locationRevision","cabinet","drawer","slot","sortOrder","storageType","condition","mixParts","mixColors","mixConditions","skuLimit","lengthMm","widthMm","heightMm"],
+        "required": ["commandId","version","locationId","locationRevision","cabinet","drawer","slot","sortOrder","storageType","condition","mixParts","mixColors","mixConditions","separateSpace","skuLimit","lengthMm","widthMm","heightMm"],
         "properties": {
           "commandId": {"type":"string","format":"uuid"},
           "version": {"type":"integer","minimum":1},
@@ -10179,6 +10179,7 @@
           "mixParts": {"anyOf":[{"type":"boolean"},{"type":"null"}],"description":"Null uses the workspace mixing rule."},
           "mixColors": {"anyOf":[{"type":"boolean"},{"type":"null"}],"description":"Null uses the workspace mixing rule."},
           "mixConditions": {"anyOf":[{"type":"boolean"},{"type":"null"}],"description":"Null uses the workspace mixing rule."},
+          "separateSpace": {"type":"boolean","description":"Reserve separate rectangular space for different measured shapes in this bin."},
           "skuLimit": {"anyOf":[{"type":"integer","minimum":1,"maximum":1000000},{"type":"null"}]},
           "lengthMm": {"anyOf":[{"type":"number","minimum":0.01,"maximum":100000},{"type":"null"}],"description":"Millimeters to at most two decimal places. Supply all three dimensions or omit all three measurements with null."},
           "widthMm": {"anyOf":[{"type":"number","minimum":0.01,"maximum":100000},{"type":"null"}],"description":"Millimeters to at most two decimal places. Supply all three dimensions or omit all three measurements with null."},
@@ -10189,7 +10190,7 @@
         "description": "Set bin addressing, allowed stock and usable internal measurements. Version 0 means the bin has no saved storage settings.",
         "type": "object",
         "additionalProperties": false,
-        "required": ["commandId","expectedVersion","locationId","locationRevision","cabinet","drawer","slot","sortOrder","storageType","condition","mixParts","mixColors","mixConditions","skuLimit","lengthMm","widthMm","heightMm"],
+        "required": ["commandId","expectedVersion","locationId","locationRevision","cabinet","drawer","slot","sortOrder","storageType","condition","mixParts","mixColors","mixConditions","separateSpace","skuLimit","lengthMm","widthMm","heightMm"],
         "properties": {
           "commandId": {"type":"string","format":"uuid"},
           "expectedVersion": {"type":"integer","minimum":0},
@@ -10204,6 +10205,7 @@
           "mixParts": {"anyOf":[{"type":"boolean"},{"type":"null"}],"description":"Null uses the workspace mixing rule."},
           "mixColors": {"anyOf":[{"type":"boolean"},{"type":"null"}],"description":"Null uses the workspace mixing rule."},
           "mixConditions": {"anyOf":[{"type":"boolean"},{"type":"null"}],"description":"Null uses the workspace mixing rule."},
+          "separateSpace": {"type":"boolean","description":"Reserve separate rectangular space for different measured shapes in this bin."},
           "skuLimit": {"anyOf":[{"type":"integer","minimum":1,"maximum":1000000},{"type":"null"}]},
           "lengthMm": {"anyOf":[{"type":"number","minimum":0.01,"maximum":100000},{"type":"null"}],"description":"Millimeters to at most two decimal places. Supply all three dimensions or omit all three measurements with null."},
           "widthMm": {"anyOf":[{"type":"number","minimum":0.01,"maximum":100000},{"type":"null"}],"description":"Millimeters to at most two decimal places. Supply all three dimensions or omit all three measurements with null."},
@@ -10214,7 +10216,7 @@
         "description": "Saved measurements and packing efficiencies for an item.",
         "type": "object",
         "additionalProperties": false,
-        "required": ["commandId","version","catalogId","catalogRevision","lengthMm","widthMm","heightMm","loosePercent","stackedPercent"],
+        "required": ["commandId","version","catalogId","catalogRevision","lengthMm","widthMm","heightMm","loosePercent","stackedPercent","keepUpright"],
         "properties": {
           "commandId": {"type":"string","format":"uuid"},
           "version": {"type":"integer","minimum":1},
@@ -10224,14 +10226,15 @@
           "widthMm": {"anyOf":[{"type":"number","minimum":0.01,"maximum":100000},{"type":"null"}],"description":"Millimeters to at most two decimal places. Supply all three dimensions or omit all three measurements with null."},
           "heightMm": {"anyOf":[{"type":"number","minimum":0.01,"maximum":100000},{"type":"null"}],"description":"Millimeters to at most two decimal places. Supply all three dimensions or omit all three measurements with null."},
           "loosePercent": {"type":"integer","minimum":1,"maximum":100,"description":"Typical packing efficiency when loose."},
-          "stackedPercent": {"type":"integer","minimum":1,"maximum":100,"description":"Typical packing efficiency when stacked."}
+          "stackedPercent": {"type":"integer","minimum":1,"maximum":100,"description":"Typical packing efficiency when stacked."},
+          "keepUpright": {"type":"boolean","description":"Only rotate in the horizontal plane when true."}
         }
       },
       "StorageItemCommand": {
         "description": "Set item measurements and packing efficiencies. Version 0 means the item has no saved measurements.",
         "type": "object",
         "additionalProperties": false,
-        "required": ["commandId","expectedVersion","catalogId","catalogRevision","lengthMm","widthMm","heightMm","loosePercent","stackedPercent"],
+        "required": ["commandId","expectedVersion","catalogId","catalogRevision","lengthMm","widthMm","heightMm","loosePercent","stackedPercent","keepUpright"],
         "properties": {
           "commandId": {"type":"string","format":"uuid"},
           "expectedVersion": {"type":"integer","minimum":0},
@@ -10241,7 +10244,8 @@
           "widthMm": {"anyOf":[{"type":"number","minimum":0.01,"maximum":100000},{"type":"null"}],"description":"Millimeters to at most two decimal places. Supply all three dimensions or omit all three measurements with null."},
           "heightMm": {"anyOf":[{"type":"number","minimum":0.01,"maximum":100000},{"type":"null"}],"description":"Millimeters to at most two decimal places. Supply all three dimensions or omit all three measurements with null."},
           "loosePercent": {"type":"integer","minimum":1,"maximum":100,"description":"Typical packing efficiency when loose."},
-          "stackedPercent": {"type":"integer","minimum":1,"maximum":100,"description":"Typical packing efficiency when stacked."}
+          "stackedPercent": {"type":"integer","minimum":1,"maximum":100,"description":"Typical packing efficiency when stacked."},
+          "keepUpright": {"type":"boolean","description":"Only rotate in the horizontal plane when true."}
         }
       },
       "StorageCheck": {
@@ -10251,7 +10255,7 @@
         "required": ["allowed","verified","projectedFill","score","reasons"],
         "properties": {
           "allowed": {"type":"boolean"},
-          "verified": {"type":"boolean","description":"Physical measurement coverage is complete."},
+          "verified": {"type":"boolean","description":"The measured arrangement passes the placement model without requiring a manual fit review."},
           "projectedFill": {"anyOf":[{"type":"number","minimum":0},{"type":"null"}],"description":"Projected percent filled after placement. May exceed 100. Null when full measurement coverage is unavailable."},
           "score": {"type":"integer"},
           "reasons": {"type":"array","items":{"type":"string"}}

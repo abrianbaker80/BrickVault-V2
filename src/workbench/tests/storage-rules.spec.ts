@@ -67,6 +67,8 @@ test('measured settings persist, and Add Part, putaway and transfers show curren
     await item.getByLabel('Item width (mm)').fill('20')
     await item.getByLabel('Item height (mm)').fill('20')
     await expect(item.getByLabel('Loose packing efficiency (%)')).toHaveValue('65')
+    await expect(item.getByLabel('Keep upright')).toBeChecked()
+    await item.getByLabel('Keep upright').uncheck()
     await item.getByRole('button', { name: 'Save item measurements' }).click()
     await expect(item).toContainText('Storage settings saved.')
 
@@ -85,14 +87,15 @@ test('measured settings persist, and Add Part, putaway and transfers show curren
     await bin.getByLabel('Usable height (mm)').fill('40')
     await bin.getByLabel('Allowed item type').selectOption('part')
     await bin.getByLabel('Mix items').selectOption('false')
+    await bin.getByLabel('Reserve separate space for different shapes').check()
     await saveBin.click()
     await expect(bin).toContainText('Storage settings saved.')
     const saved = await readRules()
     expect(saved.items.find((row: { catalogId: string }) => row.catalogId === f.catalogId)).toMatchObject({
-      catalogRevision: 1, lengthMm: 20.01, widthMm: 20, heightMm: 20, loosePercent: 65, stackedPercent: 65
+      catalogRevision: 1, lengthMm: 20.01, widthMm: 20, heightMm: 20, loosePercent: 65, stackedPercent: 65, keepUpright: false
     })
     expect(saved.bins.find((row: { locationId: string }) => row.locationId === f.b.id)).toMatchObject({
-      locationRevision: 1, cabinet: 'Training', drawer: 2, slot: 3, storageType: 'part', mixParts: false,
+      locationRevision: 1, cabinet: 'Training', drawer: 2, slot: 3, storageType: 'part', mixParts: false, separateSpace: true,
       lengthMm: 30, widthMm: 40, heightMm: 40
     })
 
@@ -100,6 +103,9 @@ test('measured settings persist, and Add Part, putaway and transfers show curren
     const batch = await f.write('receiving/purchases', 0, {
       reference, source: 'Fictional supplier', currency: 'USD', orderedQuantity: 4, pendingChargeMinor: null
     })
+    // Both fixture operations precede the operator session under test.
+    await f.write('receiving/deliveries', 1, { purchaseId: batch, reference: 'Fit test delivery', quantity: 2, catalogId: f.catalogId, itemCostMinor: null })
+    await page.reload()
     await navigate(page, 'Add Part')
     await page.getByRole('combobox', { name: 'Purchase or batch' }).selectOption(batch)
     const identity = page.getByRole('region', { name: 'Item identity' })
@@ -126,6 +132,39 @@ test('measured settings persist, and Add Part, putaway and transfers show curren
     const save = page.getByRole('group', { name: 'Add Part actions' }).getByRole('button', { name: /^Save / })
     await expect(save).toBeEnabled()
     await expect(destination).toContainText('Placement allowed')
+    // An early keyboard save is valid only for the exact draft behind its
+    // pending placement check. Neither cancellation can write on a late reply.
+    const saves: string[] = []
+    page.on('request', request => {
+      if (request.method() === 'POST' && request.url().endsWith('/receiving/intake/add-part')) saves.push(request.url())
+    })
+    for (const cancel of ['escape', 'edit']) {
+      await quantity.fill('2')
+      await expect(destination).toContainText('Choose a different destination')
+      let release!: () => void
+      const delayed = new Promise<void>(resolve => { release = resolve })
+      let arrived!: () => void
+      const pending = new Promise<void>(resolve => { arrived = resolve })
+      await page.route('**/api/v1/storage-rules/check?*', async route => {
+        arrived()
+        await delayed
+        await route.continue()
+      }, { times: 1 })
+      await quantity.fill('1')
+      await pending
+      try {
+        await page.keyboard.press('Control+Enter')
+        await expect(page.getByText(/Checking bin before saving/)).toBeVisible()
+        if (cancel === 'escape') await page.keyboard.press('Escape')
+        else await page.getByRole('textbox', { name: /Cost per piece/ }).fill('0.004')
+        await expect(page.getByText(/Checking bin before saving/)).toHaveCount(0)
+      } finally {
+        release()
+      }
+      await expect(save).toBeEnabled()
+      expect(saves).toEqual([])
+    }
+
 
     await quantity.fill('2')
     await expect(rankedBin).toHaveCount(0)
@@ -150,10 +189,10 @@ test('measured settings persist, and Add Part, putaway and transfers show curren
     await expect(save).toBeEnabled()
     await expect(quantity).toHaveValue('1')
 
-    await f.write('receiving/deliveries', 1, { purchaseId: batch, reference: 'Fit test delivery', quantity: 2, catalogId: f.catalogId, itemCostMinor: null })
     await page.goto('/#receiving/' + batch)
     const task = page.getByRole('region', { name: 'Purchase workflow' })
     await task.getByRole('button', { name: 'Put away', exact: true }).click()
+    await expect(task.getByRole('combobox', { name: 'Destination bin' })).toBeEnabled()
     await task.getByRole('combobox', { name: 'Destination bin' }).selectOption(f.b.id)
     await task.getByLabel('Confirm bin code').fill(f.b.code)
     await task.getByLabel('Count placed').fill('2')

@@ -54,7 +54,8 @@ export function checkStoragePlacement(workspace: string, location: string, catal
 
 const percent = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 })
 export function storageFitLabel(fit: StorageCheck) {
-  if (fit.projectedFill !== null) return 'Projected fill ' + percent.format(fit.projectedFill) + '%'
+  if (fit.projectedFill !== null) return 'Projected fill ' + percent.format(fit.projectedFill) + '%' +
+    (fit.allowed && !fit.verified ? ' · Check fit by hand' : '')
   if (!fit.verified) return 'Measurement coverage incomplete'
   return fit.allowed ? 'Measured fit' : 'Does not meet storage rules'
 }

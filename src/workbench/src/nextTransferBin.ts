@@ -2,17 +2,16 @@ import { api, ApiFailure, ContractFailure, type Location, type TransferPosition 
 import { checkStoragePlacement, readStorageRules, type StorageRules, type StorageCheck } from './storageRules'
 
 const receiptPageLimit = 4
-const codeLookahead = 64
 const fitCheckLimit = 8
 
 type Address = { cabinet: string; drawer: number; slot: number }
 type NextBin = { bin: Location; fit: StorageCheck }
 
 function currentAddresses(settings: StorageRules, source: Location, destinations: Location[]) {
-  const byId = new Map([source, ...destinations].map(bin => [bin.id, bin.revision]))
+  const byId = new Set([source, ...destinations].map(bin => bin.id))
   const addresses = new Map<string, Address>()
   for (const bin of settings.bins) {
-    if (bin.locationRevision === byId.get(bin.locationId) && bin.cabinet && bin.drawer !== null && bin.slot !== null)
+    if (byId.has(bin.locationId) && bin.cabinet && bin.drawer !== null && bin.slot !== null)
       addresses.set(bin.locationId, { cabinet: bin.cabinet.toLowerCase(), drawer: bin.drawer, slot: bin.slot })
   }
   return addresses
@@ -30,15 +29,20 @@ function orderedCandidates(source: Location, destinations: Location[], settings:
 
   const code = /^(.*?)(\d+)$/.exec(source.code)
   if (!code) return structured
-  const byCode = new Map(destinations.map(bin => [bin.code.toLowerCase(), bin]))
   const candidates = new Set(structured)
   const [, prefix, suffix] = code
   const start = BigInt(suffix)
-  for (let offset = 1; offset <= codeLookahead; offset++) {
-    const nextCode = prefix + (start + BigInt(offset)).toString().padStart(suffix.length, '0')
-    const bin = byCode.get(nextCode.toLowerCase())
-    if (bin) candidates.add(bin)
-  }
+  // Search the active registry, not the gaps in the numbering. Preserve
+  // padding and permit natural carry into an extra digit.
+  const numbered = destinations.flatMap(bin => {
+    const match = /^(.*?)(\d+)$/.exec(bin.code)
+    if (!match || match[1].toLowerCase() !== prefix.toLowerCase()) return []
+    const number = BigInt(match[2])
+    if (number <= start || number.toString().padStart(suffix.length, '0') !== match[2]) return []
+    return [{ bin, number }]
+  })
+  numbered.sort((a, b) => a.number < b.number ? -1 : a.number > b.number ? 1 : 0)
+  for (const row of numbered) candidates.add(row.bin)
   return [...candidates]
 }
 

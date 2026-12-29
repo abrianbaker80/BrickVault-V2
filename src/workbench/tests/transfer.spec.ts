@@ -405,7 +405,7 @@ test('next-bin shortcut checks physical order before padded codes and leaves bin
   const allocated = await makeBin('002')
   const archived = await makeBin('040')
   const restricted = await makeBin('010')
-  const nextDrawer = await makeBin('011')
+  const nextDrawer = await makeBin('085')
   const earlierCodes = []
   for (const suffix of ['003', '004', '005', '006', '007', '008', '009']) earlierCodes.push(await makeBin(suffix))
   await makeBin('3')
@@ -415,7 +415,7 @@ test('next-bin shortcut checks physical order before padded codes and leaves bin
     const response = await page.request.post('/api/v1/storage-rules/bins', { headers: f.headers, data: {
       commandId: randomUUID(), locationId, locationRevision: 1, expectedVersion,
       cabinet: drawer === null ? null : 'Training Cabinet ' + prefix, drawer, slot, sortOrder: 0,
-      storageType, condition: 'any', mixParts: null, mixColors: null, mixConditions: null, skuLimit: null,
+      storageType, condition: 'any', mixParts: null, mixColors: null, mixConditions: null, separateSpace: false, skuLimit: null,
       lengthMm: null, widthMm: null, heightMm: null
     } })
     expect(response.status(), await response.text()).toBe(200)
@@ -424,6 +424,7 @@ test('next-bin shortcut checks physical order before padded codes and leaves bin
   await address(archived.id, 1, 9)
   await address(allocated.id, 1, 10)
   await address(nextDrawer.id, 2, 1)
+  await f.write('locations/capacities', 1, { locationId: nextDrawer.id, pieceLimit: 30, reason: 'Updated capacity keeps the drawer address' })
   await address(restricted.id, 1, 11, 0, 'minifigure')
   for (const bin of earlierCodes) await address(bin.id, null, null, 0, 'minifigure')
   await f.write('locations/archives', 1, {

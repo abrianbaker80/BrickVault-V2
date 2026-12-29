@@ -129,6 +129,8 @@ internal sealed partial class LocationRegistry(NpgsqlDataSource db)
     {
         var code = fault.Code;
         // A retained location client only clears a pending placement for a known definitive rejection.
+        if (code == "storage_fit_conflict" && request.Headers["X-BV-Storage-Rules"].ToString() != "1")
+            code = "bin_confirmation_mismatch";
         if (code == "bin_lock_conflict" && request.Headers[ContractHeader].ToString() is "1" or "2" &&
             request.Headers["X-BV-Bin-Locks"].ToString() != "1")
             code = "bin_confirmation_mismatch";

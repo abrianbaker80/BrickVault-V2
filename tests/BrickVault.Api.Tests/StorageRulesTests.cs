@@ -243,18 +243,167 @@ public sealed class StorageRulesTests
         Assert.All(evidence.Outputs, row => Assert.Equal(child.EntityId, row.RecordedCatalog.Id));
     }
 
+    [Fact]
+    [Trait("Requires", "PostgreSQL")]
+    public async Task CabinetPreferenceFollowsSamePartAndNeverOverridesARestriction()
+    {
+        await using var fixture = Fixture.Create();
+        var item = await fixture.Catalog("Plates in a drawer");
+        var a = await fixture.Bin("Alternate drawer");
+        var b = await fixture.Bin("Next drawer slot");
+        var previous = await fixture.Bin("Existing stock");
+        var cabinet = Guid.NewGuid().ToString("N");
+        await fixture.Rules.Save(ItemRule(item, 20, 10, 5), Guid.NewGuid(), fixture.Token);
+        StorageBinCommand Slot(LocationRow bin, string group, int slot) =>
+            BinRule(bin, 50, 50, 20) with { Cabinet = group, Drawer = 1, Slot = slot };
+        await fixture.Rules.Save(Slot(previous, cabinet, 1), Guid.NewGuid(), fixture.Token);
+        await fixture.Rules.Save(Slot(a, a.Code, 2), Guid.NewGuid(), fixture.Token);
+        var next = Slot(b, cabinet, 2);
+        await fixture.Rules.Save(next, Guid.NewGuid(), fixture.Token);
+        await fixture.Add(await fixture.Draft(item, previous, 1));
+        var ranked = await fixture.Receiving.SuggestAddPartBins(item.EntityId, item.Revision, 1, 10,
+            fixture.Token, includeFit: true);
+        var first = Assert.Single(ranked.Bins, row => row.Location.Id == b.Id).Fit!;
+        var other = await fixture.Check(a, item, 1);
+        Assert.True(first.Allowed && first.Verified);
+        Assert.Equal(80, first.Score - other.Score);
+        Assert.Contains("Next slot in the active cabinet.", first.Reasons);
+        Assert.True((await fixture.Check(b, item, 1)).Allowed);
+        await fixture.Rules.Save(next with
+        {
+            CommandId = Guid.NewGuid(), ExpectedVersion = 1, Condition = "used"
+        }, Guid.NewGuid(), fixture.Token);
+        Assert.False((await fixture.Check(b, item, 1)).Allowed);
+        await RejectSql("storage_fit_conflict", async () => await fixture.Add(await fixture.Draft(item, b, 1)));
+        Assert.Equal(0L, await fixture.PhysicalQuantity(b));
+    }
+
+    [Fact]
+    [Trait("Requires", "PostgreSQL")]
+    public async Task UnmeasuredContentsCannotEarnAFitOrMaskKnownOverflow()
+    {
+        await using var fixture = Fixture.Create();
+        var item = await fixture.Catalog("Measured");
+        var other = await fixture.Catalog("Awaiting measurement");
+        var bin = await fixture.Bin("Mixed measured stock");
+        await fixture.Rules.Save(BinRule(bin, 25, 65, 20), Guid.NewGuid(), fixture.Token);
+        var rule = ItemRule(item, 60, 20, 10);
+        var invalid = await Assert.ThrowsAsync<Fault>(() => fixture.Rules.Save(
+            rule with { WidthMm = null }, Guid.NewGuid(), fixture.Token));
+        Assert.Equal(400, invalid.Status);
+        await fixture.Rules.Save(rule, Guid.NewGuid(), fixture.Token);
+        await fixture.Add(await fixture.Draft(other, bin, 1));
+        var partial = await fixture.Check(bin, item, 1);
+        Assert.True(partial.Allowed);
+        Assert.False(partial.Verified);
+        Assert.Null(partial.ProjectedFill);
+        Assert.False((await fixture.Check(bin, item, 2)).Allowed);
+        await fixture.Rules.Save(ItemRule(other, 1, 1, 1), Guid.NewGuid(), fixture.Token);
+        var mixed = await fixture.Check(bin, item, 1);
+        Assert.True(mixed.Allowed);
+        Assert.NotNull(mixed.ProjectedFill);
+        Assert.False(mixed.Verified);
+    }
+
+    [Fact]
+    [Trait("Requires", "PostgreSQL")]
+    public async Task PermittedOrientationsApplyToSinglePiecesAndTheWholeGrid()
+    {
+        await using var fixture = Fixture.Create();
+        var item = await fixture.Catalog("Long plate");
+        var bin = await fixture.Bin("Tall drawer");
+        var rule = ItemRule(item, 60, 20, 10);
+        await fixture.Rules.Save(rule, Guid.NewGuid(), fixture.Token);
+        await fixture.Rules.Save(BinRule(bin, 30, 20, 65), Guid.NewGuid(), fixture.Token);
+        Assert.False((await fixture.Check(bin, item, 1)).Allowed);
+        await fixture.Rules.Save(rule with
+        {
+            CommandId = Guid.NewGuid(), ExpectedVersion = 1, KeepUpright = false
+        }, Guid.NewGuid(), fixture.Token);
+        Assert.True((await fixture.Check(bin, item, 1)).Allowed);
+        await fixture.Add(await fixture.Draft(item, bin, 1));
+        Assert.False((await fixture.Check(bin, item, 1)).Allowed);
+    }
+
+    [Fact]
+    [Trait("Requires", "PostgreSQL")]
+    public async Task ANameCorrectionDoesNotChangeThePhysicalSku()
+    {
+        await using var fixture = Fixture.Create();
+        string number = Guid.NewGuid().ToString("N");
+        var item = await fixture.Catalog("First display name", number);
+        var bin = await fixture.Bin("Single identity");
+        await fixture.Rules.Save(BinRule(bin, 40, 40, 40) with
+        {
+            MixParts = false, MixColors = false, MixConditions = false, SkuLimit = 1, StorageType = "part"
+        }, Guid.NewGuid(), fixture.Token);
+        await fixture.Rules.Save(ItemRule(item, 10, 10, 10), Guid.NewGuid(), fixture.Token);
+        await fixture.Add(await fixture.Draft(item, bin, 1));
+        var renamed = await fixture.Catalog("Corrected display name", number, previous: item);
+        var before = await fixture.Check(bin, renamed, 1);
+        Assert.True(before.Allowed);
+        Assert.False(before.Verified);
+        await fixture.Rules.Save(ItemRule(renamed, 10, 10, 10) with { ExpectedVersion = 1 }, Guid.NewGuid(), fixture.Token);
+        Assert.True((await fixture.Check(bin, renamed, 1)).Verified);
+        await fixture.Add(await fixture.Draft(renamed, bin, 1));
+        Assert.True((await fixture.Check(bin, item, 1)).Allowed);
+        var different = await fixture.Catalog("Different color", number, color: 7, previous: renamed);
+        Assert.False((await fixture.Check(bin, different, 1)).Allowed);
+        Assert.Equal(2L, await fixture.PhysicalQuantity(bin));
+    }
+
+    [Fact]
+    [Trait("Requires", "PostgreSQL")]
+    public async Task MixedOrientationRequiresInspectionInsteadOfAFalseRejection()
+    {
+        await using var fixture = Fixture.Create();
+        var item = await fixture.Catalog("Pinwheel shapes");
+        var bin = await fixture.Bin("Square tray");
+        await fixture.Rules.Save(BinRule(bin, 10, 10, 11), Guid.NewGuid(), fixture.Token);
+        await fixture.Rules.Save(ItemRule(item, 6, 4, 10) with { LoosePercent = 100 }, Guid.NewGuid(), fixture.Token);
+        var result = await fixture.Check(bin, item, 4);
+        Assert.True(result.Allowed);
+        Assert.False(result.Verified);
+        Assert.Contains(result.Reasons, reason => reason.Contains("mixed orientations", StringComparison.Ordinal));
+        Assert.False((await fixture.Check(bin, item, 5)).Allowed);
+    }
+
+    [Fact]
+    [Trait("Requires", "PostgreSQL")]
+    public async Task MeasuredVolumeDoesNotProveTwoDifferentShapesFitTogether()
+    {
+        await using var fixture = Fixture.Create();
+        var first = await fixture.Catalog("Cube one");
+        var second = await fixture.Catalog("Cube two");
+        var bin = await fixture.Bin("Mixed shapes");
+        await fixture.Rules.Save(BinRule(bin, 100, 100, 100), Guid.NewGuid(), fixture.Token);
+        await fixture.Rules.Save(ItemRule(first, 60, 60, 60) with { LoosePercent = 100 }, Guid.NewGuid(), fixture.Token);
+        await fixture.Rules.Save(ItemRule(second, 70, 70, 70) with { LoosePercent = 100 }, Guid.NewGuid(), fixture.Token);
+        await fixture.Add(await fixture.Draft(first, bin, 1));
+        var nested = await fixture.Check(bin, second, 1);
+        Assert.True(nested.Allowed);
+        Assert.False(nested.Verified);
+        await fixture.Rules.Save(BinRule(bin, 100, 100, 100) with { ExpectedVersion = 1, SeparateSpace = true },
+            Guid.NewGuid(), fixture.Token);
+        var result = await fixture.Check(bin, second, 1);
+        Assert.Equal(55.9m, result.ProjectedFill);
+        Assert.False(result.Allowed);
+        Assert.False(result.Verified);
+        await RejectSql("storage_fit_conflict", async () => await fixture.Add(await fixture.Draft(second, bin, 1)));
+    }
+
     private static StorageBinCommand BinRule(LocationRow bin, decimal? length = null, decimal? width = null, decimal? height = null) => new()
     {
         CommandId = Guid.NewGuid(), ExpectedVersion = 0, LocationId = bin.Id, LocationRevision = bin.Revision,
         Cabinet = null, Drawer = null, Slot = null, SortOrder = 0, StorageType = "any", Condition = "any",
-        MixParts = null, MixColors = null, MixConditions = null, SkuLimit = null,
+        MixParts = null, MixColors = null, MixConditions = null, SeparateSpace = false, SkuLimit = null,
         LengthMm = length, WidthMm = width, HeightMm = height
     };
 
     private static StorageItemCommand ItemRule(Receipt item, decimal length, decimal width, decimal height) => new()
     {
         CommandId = Guid.NewGuid(), ExpectedVersion = 0, CatalogId = item.EntityId, CatalogRevision = item.Revision,
-        LengthMm = length, WidthMm = width, HeightMm = height, LoosePercent = 65, StackedPercent = 100
+        LengthMm = length, WidthMm = width, HeightMm = height, LoosePercent = 65, StackedPercent = 100, KeepUpright = true
     };
 
     private static async Task RejectSql(string code, Func<Task> save)
@@ -300,9 +449,9 @@ public sealed class StorageRulesTests
             return new Fixture(NpgsqlDataSource.Create(settings.ConnectionString), TestContext.Current.CancellationToken);
         }
 
-        public Task<Receipt> Catalog(string name, string? itemNumber = null, int color = 0) => references.Save(new CatalogCommand
+        public Task<Receipt> Catalog(string name, string? itemNumber = null, int color = 0, Receipt? previous = null) => references.Save(new CatalogCommand
         {
-            CommandId = Guid.NewGuid(), ExpectedRevision = 0, ItemType = "part", ItemNumber = itemNumber ?? Guid.NewGuid().ToString("N"),
+            CommandId = Guid.NewGuid(), Id = previous?.EntityId, ExpectedRevision = previous?.Revision ?? 0, ItemType = "part", ItemNumber = itemNumber ?? Guid.NewGuid().ToString("N"),
             Variant = null, Name = name, ColorId = color, ColorState = "known", Condition = "new", Completeness = "complete",
             Source = "Fictional fixture catalog", License = "operator-owned", Mapping = "confirmed"
         }, Guid.NewGuid(), token);
@@ -328,18 +477,18 @@ public sealed class StorageRulesTests
             {
                 CommandId = Guid.NewGuid(), ExpectedRevision = purchase.Revision, PurchaseId = purchase.EntityId,
                 CatalogId = item.EntityId, CatalogRevision = item.Revision, LocationId = bin.Id, ConfirmedLocationCode = bin.Code,
-                Quantity = quantity, ItemCostMinor = 20
+                Quantity = quantity, ItemCostMinor = 20 * quantity, AmountScaleVersion = 2
             };
         }
 
         public async Task<AddPartReceipt> Add(AddPartCommand command)
         {
             using var stations = new IntakeStations(db, gateway);
-            return await Receiving.SaveAddPart(command, Guid.NewGuid(), false, stations, gateway.WorkspaceId, token);
+            return await Receiving.SaveAddPart(command, Guid.NewGuid(), true, stations, gateway.WorkspaceId, token);
         }
 
         public async Task<PurchaseRow> Purchase(Guid purchaseId) =>
-            Assert.Single((await Receiving.Snapshot(token)).Purchases, row => row.Id == purchaseId);
+            Assert.Single((await Receiving.CurrentSnapshot(true, token, priceScaleSupported: true)).Purchases, row => row.Id == purchaseId);
 
         public Task<StorageCheck> Check(LocationRow bin, Receipt item, int quantity) =>
             Rules.Check(bin.Id, item.EntityId, item.Revision, quantity, token);

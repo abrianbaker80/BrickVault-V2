@@ -612,17 +612,62 @@ async function save(andCapture = false) {
   }
 }
 
+// Ctrl+Enter can arrive during the debounced fit read. Keep the exact operator
+// intent for that one check, never a deferred save of a different edit.
+const waitingForFit = ref(false)
+let releaseShortcut: (() => void) | undefined
+function cancelShortcut() {
+  releaseShortcut?.()
+  releaseShortcut = undefined
+  waitingForFit.value = false
+}
+const shortcutDraft = computed(() => JSON.stringify([
+  props.workspaceId, props.workspace.asOf, props.enabled, nonce.value, candidate.value, identityConfirmed.value,
+  kind.value, quantity.value, amounts.value, cost.value, price.value, draft.value, stockNotes.value,
+  setContents.value, intakeConfirmation.value, intakeLabel.value, checks.value, inspectionId.value,
+  selectedBin.value, destination.value?.destination
+]))
+async function saveByKeyboard() {
+  if (waitingForFit.value || saving.value) return
+  if (bagging.value || confirmedBin.value) return save()
+  const picker = destination.value
+  if (!picker?.checking || !picker.destination || !props.enabled || !labelValid.value) return
+  const session = props.csrf
+  waitingForFit.value = true
+  const timer = window.setTimeout(cancelShortcut, 4000)
+  const stop = watch(shortcutDraft, cancelShortcut, { flush: 'sync' })
+  const settled = watch(() => picker.checking, async checking => {
+    if (checking) return
+    await nextTick()
+    if (releaseShortcut !== cleanup) return
+    cancelShortcut()
+    if (live && session === props.csrf && !props.catalogOpen && !capturePrompt.value && !showBags.value &&
+        !document.querySelector('dialog[open]') && !missing.value && confirmedBin.value) await save()
+  })
+  function cleanup() {
+    window.clearTimeout(timer)
+    stop()
+    settled()
+    window.removeEventListener('blur', cancelShortcut)
+    window.removeEventListener('pointerdown', cancelShortcut, true)
+  }
+  releaseShortcut = cleanup
+  window.addEventListener('blur', cancelShortcut)
+  window.addEventListener('pointerdown', cancelShortcut, true)
+}
 function keyboard(event: KeyboardEvent) {
+  if (waitingForFit.value && !event.repeat && event.key !== 'Enter' && event.key !== 'Control') cancelShortcut()
   if (document.querySelector('dialog[open]') || showBags.value) return
   if (capturePrompt.value && event.key === 'Escape') { event.preventDefault(); closeCapturePrompt(); return }
   if (props.catalogOpen || capturePrompt.value || !event.ctrlKey || event.altKey || event.metaKey || event.repeat) return
   if (event.shiftKey && event.key.toLowerCase() === 'c') { event.preventDefault(); requestCapture() }
   else if (!event.shiftKey && event.key.toLowerCase() === 'k') { event.preventDefault(); searchField.value?.focus() }
-  else if (!event.shiftKey && event.key === 'Enter') { event.preventDefault(); void save() }
+  else if (!event.shiftKey && event.key === 'Enter') { event.preventDefault(); void saveByKeyboard() }
 }
 onMounted(() => window.addEventListener('keydown', keyboard, true))
 onBeforeUnmount(() => {
   live = false
+  cancelShortcut()
   window.removeEventListener('keydown', keyboard, true)
 })
 </script>
@@ -836,7 +881,7 @@ onBeforeUnmount(() => {
       </div>
     </div>
     <div v-if="!showBags" class="bench-save" aria-label="Add Part actions" role="group">
-      <div><p v-if="missing" class="hint">{{ missing }}</p><p v-else-if="bagging">{{ purchase?.reference }} · One figure off sale</p><p v-else>{{ purchase?.reference }} · {{ confirmedBin?.location.code }}{{ confirmedBin?.lockBin ? ' · Lock bin on save' : '' }}</p>
+      <div><p v-if="waitingForFit" role="status">Checking bin before saving… Press Escape to cancel.</p><p v-else-if="missing" class="hint">{{ missing }}</p><p v-else-if="bagging">{{ purchase?.reference }} · One figure off sale</p><p v-else>{{ purchase?.reference }} · {{ confirmedBin?.location.code }}{{ confirmedBin?.lockBin ? ' · Lock bin on save' : '' }}</p>
         <p v-if="message" role="alert" class="warning">{{ message }}</p></div>
       <button type="button" :disabled="saving" @click="discardEntry">Clear part</button>
       <button class="primary" type="button" :disabled="!!missing" aria-keyshortcuts="Control+Enter" @click="save()">

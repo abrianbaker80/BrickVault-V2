@@ -50,10 +50,11 @@ const requestLock = computed({
 watch([selected, () => props.catalog?.id, () => props.reset, () => props.workspaceId], () => { requested.value = undefined })
 const lockChanged = computed(() => !!requested.value && (requested.value.policy !== lock.snapshot.value?.policy.version ||
   requested.value.version !== (lock.row.value?.version ?? 0) || requested.value.revision !== props.catalog?.revision))
-const validChoice = computed(() => props.connected && chosen.value && bins.isActive(chosen.value.id) && !full.value &&
-  !invalidScan.value && !scanPending.value && lock.allowed.value && placement.allowed.value && (!requested.value || (canLock.value && !lockChanged.value))
+const destination = computed(() => props.connected && chosen.value && bins.isActive(chosen.value.id) && !full.value &&
+  !invalidScan.value && !scanPending.value && lock.allowed.value && (!requested.value || (canLock.value && !lockChanged.value))
   ? { location: chosen.value, confirmedCode: scanCode.value || chosen.value.code,
       ...(requested.value ? { lockBin: { expectedVersion: requested.value.version } } : {}) } : undefined)
+const validChoice = computed(() => placement.allowed.value ? destination.value : undefined)
 watch(validChoice, selection => emit('choice', selection), { immediate: true })
 watch(() => props.reset, () => { scan.value = ''; filter.value = '' })
 
@@ -111,7 +112,11 @@ async function confirmScan() {
     selected.value = bin.id
   }
 }
-defineExpose({ focus: () => scanField.value?.focus() })
+defineExpose({
+  focus: () => scanField.value?.focus(),
+  checking: placement.loading,
+  destination
+})
 </script>
 
 <template>

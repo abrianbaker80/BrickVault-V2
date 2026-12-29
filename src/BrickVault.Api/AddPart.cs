@@ -51,7 +51,8 @@ internal sealed record AddPartCommand : PurchaseChange
 
 internal sealed record AddPartReceipt(Guid CommandId, Guid CorrelationId, Guid PurchaseId, int PurchaseRevision,
     Guid DeliveryId, Guid PlacementId, Guid? OfferId);
-internal sealed record AddPartBin(LocationRow Location, long MatchingQuantity, long PhysicalQuantity, long? PieceLimit, long? RemainingQuantity);
+internal sealed record AddPartBin(LocationRow Location, long MatchingQuantity, long PhysicalQuantity, long? PieceLimit, long? RemainingQuantity,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] StorageCheck? Fit = null);
 internal sealed record AddPartBins(DateTime AsOf, IReadOnlyList<AddPartBin> Bins);
 
 internal sealed partial class Receiving
@@ -158,7 +159,7 @@ internal sealed partial class Receiving
                 delivery.EntityId, row.GetGuid(2), Optional<Guid>(row, 3)), token, delivery.EntityId, delivery.CommandId,
             AddPartChild(delivery.CorrelationId, "putaway"), AddPartChild(delivery.CorrelationId, "offer"), delivery.Revision, digest)).SingleOrDefault();
 
-    public async Task<AddPartBins> SuggestAddPartBins(Guid catalogId, int catalogRevision, int quantity, int limit, CancellationToken token)
+    public async Task<AddPartBins> SuggestAddPartBins(Guid catalogId, int catalogRevision, int quantity, int limit, CancellationToken token, bool includeFit = false)
     {
         if (catalogId == Guid.Empty || catalogRevision <= 0 || quantity is < 1 or > 1_000_000 || limit is < 1 or > 25)
             throw new Fault(400, "invalid_add_part_suggestion", "Choose a current catalog item, a quantity, and up to 25 bin suggestions.");
@@ -171,29 +172,16 @@ internal sealed partial class Receiving
         if (await item.ExecuteScalarAsync(token) is null)
             throw Rejected("catalog_reconfirmation_required", "Review the current catalog identity before choosing a destination.");
         var bins = await Rows(connection, tx, """
-            WITH occupancy AS (
-                SELECT location_id,sum(quantity) AS physical_quantity,
-                    sum(quantity) FILTER (WHERE catalog_id=$1 AND catalog_revision=$2) AS matching_quantity
-                FROM brickvault.physical_stock_positions GROUP BY location_id
-            ), candidates AS (
-                SELECT l.id,l.revision,l.code,l.name,COALESCE(o.matching_quantity,0) AS matching_quantity,
-                    COALESCE(o.physical_quantity,0) AS physical_quantity,c.piece_limit,
-                    c.piece_limit-COALESCE(o.physical_quantity,0) AS remaining_quantity
-                FROM brickvault.locations l LEFT JOIN occupancy o ON o.location_id=l.id
-                LEFT JOIN LATERAL (
-                    SELECT piece_limit FROM brickvault.location_capacity_events e WHERE e.location_id=l.id
-                    ORDER BY revision DESC LIMIT 1
-                ) c ON true
-                WHERE NOT EXISTS (SELECT 1 FROM brickvault.location_registry_events a WHERE a.location_id=l.id AND a.kind='archived')
-                  AND brickvault.bin_allows_part(l.id, $1)
-            )
-            SELECT id,revision,code,name,matching_quantity,physical_quantity,piece_limit,remaining_quantity
-            FROM candidates WHERE remaining_quantity IS NULL OR remaining_quantity >= $3
-            ORDER BY (matching_quantity>0) DESC,(remaining_quantity IS NOT NULL) DESC,matching_quantity DESC,
-                remaining_quantity DESC NULLS LAST,physical_quantity,code,id LIMIT $4
+            SELECT bin_id,bin_revision,code,name,matching,occupied,piece_limit,remaining,
+                allowed,verified,projected_fill,score,reasons
+            FROM brickvault.storage_candidates($1,$2,$3,NULL)
+            WHERE allowed
+            ORDER BY verified DESC,score DESC,(remaining IS NOT NULL) DESC,
+                remaining DESC NULLS LAST,occupied,code,bin_id
+            LIMIT least($4,coalesce((SELECT result_count FROM brickvault.storage_policies ORDER BY version DESC LIMIT 1),5))
             """, row => new AddPartBin(new LocationRow(row.GetGuid(0), row.GetInt32(1), row.GetString(2), row.GetString(3)),
-                row.GetInt64(4), row.GetInt64(5), Optional<long>(row, 6), Optional<long>(row, 7)), token,
-            catalogId, catalogRevision, quantity, limit);
+                row.GetInt64(4), row.GetInt64(5), Optional<long>(row, 6), Optional<long>(row, 7),
+                includeFit ? StorageRules.Fit(row, 8) : null), token, catalogId, catalogRevision, quantity, limit);
         return new(asOf, bins);
     }
 }

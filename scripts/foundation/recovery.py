@@ -134,6 +134,7 @@ SCHEMA_FACTS[54] = SCHEMA_FACTS[53] + ("opening_count_events",)
 SCHEMA_FACTS[55] = SCHEMA_FACTS[54] + ("opening_recount_targets", "opening_recount_resolutions")
 SCHEMA_FACTS[56] = SCHEMA_FACTS[55]  # Demand proof reads only sealed opening and admission facts.
 SCHEMA_FACTS[57] = SCHEMA_FACTS[56] + ("opening_reservations",)
+SCHEMA_FACTS[58] = SCHEMA_FACTS[57] + ("storage_policies", "storage_bins", "storage_items", "storage_catalog_history")
 
 
 # Only the stopped-copy upgrade uses these column introductions to reconstruct

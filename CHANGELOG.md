@@ -1,5 +1,10 @@
 # Changelog
 
+## M8.5 workflow completion
+
+- [Check bin fit](docs/verification/m8-5-placement.md) before placing items. Configure measured item and bin dimensions, packing assumptions, cabinet order and mixing rules. Add Part explains its rankings. Intake and transfers recheck the actual contents before committing a move.
+- Track required project management and assisted set analysis and intake separately from the manual stock workflows.
+
 ## M8 migration rehearsals
 
 - [Compare received orders after a review](docs/verification/m8-operator-rehearsal.md#compare-received-orders-after-a-review). Two later reads can agree even when an order changed since the earlier review. The report keeps status changes, moves between filing lists and temporary differences visible for follow-up.
