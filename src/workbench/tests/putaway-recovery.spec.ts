@@ -115,30 +115,35 @@ test('a putaway with no audit receipt stays pending until the delayed original h
   expect(placements.filter(row => row.locationId === f.empty.id)).toMatchObject([{ id: receipt.entityId, quantity: 1 }])
 })
 
-test('a matching audit entry with a different placed quantity cannot confirm putaway', async ({ page }) => {
-  const f = await stagePutaway(page, true)
-  expect(f.receipt).toBeDefined()
-  const receipt = f.receipt!
-  await reloadPending(page, f.commandId)
+for (const defect of ['origin', 'placed quantity']) {
+  test('a matching audit entry with a different ' + defect + ' cannot confirm putaway', async ({ page }) => {
+    const f = await stagePutaway(page, true)
+    expect(f.receipt).toBeDefined()
+    const receipt = f.receipt!
+    await reloadPending(page, f.commandId)
 
-  const path = timelinePath(receipt.entityId)
-  await page.route(url => url.pathname === path, async route => {
-    const source = await route.fetch()
-    try {
-      const history: PositionTimelinePage = await source.json()
-      verifyTimeline(history, f, receipt)
-      await route.fulfill({ response: source, json: { ...history, events: history.events.map(event =>
-        event.commandId === f.commandId ? { ...event, quantity: 2 } : event) } })
-    } finally { await source.dispose() }
-  }, { times: 1 })
-  const timeline = page.waitForResponse(response => new URL(response.url()).pathname === path)
-  await retryTooLarge(page, f.original)
-  const returned = await timeline
-  expect(returned.status()).toBe(200)
-  const changed: PositionTimelinePage = await returned.json()
-  expect(changed.events.find(event => event.commandId === f.commandId)?.quantity).toBe(2)
-  await expect(pending(page)).toContainText(f.commandId)
-  await expect(inspect(page)).toHaveCount(0)
-  await expect(page.getByText('Correlation ID ' + receipt.correlationId, { exact: true })).toHaveCount(0)
-  await reloadPending(page, f.commandId)
-})
+    const path = timelinePath(receipt.entityId)
+    await page.route(url => url.pathname === path, async route => {
+      const source = await route.fetch()
+      try {
+        const history: PositionTimelinePage = await source.json()
+        verifyTimeline(history, f, receipt)
+        await route.fulfill({ response: source, json: defect === 'origin' ?
+          { ...history, originPlacementId: f.position, position: { ...history.position, originPlacementId: f.position } } :
+          { ...history, events: history.events.map(event =>
+          event.commandId === f.commandId ? { ...event, quantity: 2 } : event) } })
+      } finally { await source.dispose() }
+    }, { times: 1 })
+    const timeline = page.waitForResponse(response => new URL(response.url()).pathname === path)
+    await retryTooLarge(page, f.original)
+    const returned = await timeline
+    expect(returned.status()).toBe(200)
+    const changed: PositionTimelinePage = await returned.json()
+    if (defect === 'origin') expect(changed.originPlacementId).toBe(f.position)
+    else expect(changed.events.find(event => event.commandId === f.commandId)?.quantity).toBe(2)
+    await expect(pending(page)).toContainText(f.commandId)
+    await expect(inspect(page)).toHaveCount(0)
+    await expect(page.getByText('Correlation ID ' + receipt.correlationId, { exact: true })).toHaveCount(0)
+    await reloadPending(page, f.commandId)
+  })
+}

@@ -22,7 +22,8 @@ export async function recoverPutaway(body: Putaway) {
     seen.add(after)
     const page = await api.positionTimeline(entry.entityId, after, previous)
     const layer = page.position.layer
-    if (!page.complete || page.purchaseId !== body.purchaseId || page.deliveryId !== body.deliveryId ||
+    if (!page.complete || page.originPlacementId !== entry.entityId ||
+        page.purchaseId !== body.purchaseId || page.deliveryId !== body.deliveryId ||
         page.location.id !== body.locationId || layer.catalogId !== body.catalogId ||
         (body.confirmedCatalogRevision != null && layer.catalogRevision !== body.confirmedCatalogRevision) ||
         (body.setContents && contentKey(layer.setContents) !== contentKey(body.setContents))) throw new ContractFailure()
