@@ -116,6 +116,14 @@ test('a 413 retry confirms a committed partial transfer from its exact source hi
   await expect(page.getByText('Correlation ID ' + move.correlationId, { exact: true })).toBeVisible()
   await expect(destinationLink(page)).toHaveAttribute('href', '#inventory/' + move.destinationPlacementId)
   verifyMovement(f, await sourceHistory(page, f), command.receipt!)
+  await destinationLink(page).click()
+  const timeline = page.getByRole('region', { name: 'Position timeline' })
+  await expect(timeline).toContainText('Transferred in')
+  await expect(timeline).toContainText('+4 on hand')
+  await expect(timeline).toContainText('+3 backed by offers')
+  await expect(timeline.getByRole('link', { name: 'Inspect source position' })).toHaveAttribute('href', '#inventory/' + f.position)
+  await timeline.getByText('Event references').click()
+  await expect(timeline).toContainText(command.receipt!.correlationId)
 })
 
 test('a 413 without a movement leaves the original pending while it can still commit', async ({ page }) => {
@@ -181,3 +189,67 @@ for (const defect of ['swapped backing', 'partial history']) {
     verifyMovement(f, await sourceHistory(page, f), command.receipt!)
   })
 }
+
+test('whole-position recovery checks the inbound allocation after the original source emptied', async ({ page }) => {
+  const f = await prepareTransfer(page)
+  const form = page.getByRole('dialog', { name: 'Transfer stock' })
+  await form.getByLabel('Count moved').fill('6')
+  await form.getByRole('checkbox', { name: /Move the whole position/ }).check()
+  let original = ''
+  let receipt!: TransferReceipt
+  await page.route('**' + transferPath, async route => {
+    original = route.request().postData()!
+    expect(JSON.parse(original)).toMatchObject({ quantity: 6, backing: [], moveAllBacking: true })
+    const response = await route.fetch()
+    try {
+      expect(response.status()).toBe(200)
+      receipt = await response.json()
+    } finally { await response.dispose() }
+    await route.abort('connectionreset')
+  }, { times: 1 })
+  await f.confirm.click()
+  await expect(pending(page)).toBeVisible()
+  await page.goto('/#receiving')
+  await reloadPending(page, receipt.commandId)
+  const inboundPath = movementsPath(f.b.id)
+  await page.route(url => url.pathname === inboundPath, async route => {
+    const result = await route.fetch()
+    try {
+      const history: BinTransferSnapshot = await result.json()
+      const incoming = history.movements.find(row => row.commandId === receipt.commandId)!
+      expect(incoming.backing).toHaveLength(2)
+      incoming.backing[0].quantity--
+      await route.fulfill({ response: result, json: history })
+    } finally { await result.dispose() }
+  }, { times: 1 })
+  await retryTooLarge(page, f, original)
+  await expect(page.getByRole('alert')).toContainText('Reconnect to verify the original command')
+  await reloadPending(page, receipt.commandId)
+  const source = await retryTooLarge(page, f, original)
+  await expect(destinationLink(page)).toHaveAttribute('href', '#inventory/' + receipt.entityId)
+  await expect(pending(page)).toHaveCount(0)
+  expect(source.positions.some(row => row.layer.placementId === f.position)).toBe(false)
+  expect(source.movements).toHaveLength(1)
+  expect(source.movements[0].backing.reduce((total, row) => total + row.quantity, 0)).toBe(5)
+})
+
+test('an incorrect transfer revision cannot dismiss the journal or link a new destination', async ({ page }) => {
+  const f = await prepareTransfer(page)
+  let saved!: TransferReceipt
+  await page.route('**' + transferPath, async route => {
+    const result = await route.fetch()
+    try {
+      expect(result.status()).toBe(200)
+      saved = await result.json()
+      await route.fulfill({ response: result, json: { ...saved, revision: saved.revision + 1 } })
+    } finally { await result.dispose() }
+  }, { times: 1 })
+  await f.confirm.click()
+  await expect(pending(page)).toBeVisible()
+  await expect(destinationLink(page)).toHaveCount(0)
+  await reloadPending(page, saved.commandId)
+  await pending(page).getByRole('button', { name: 'Retry command' }).click()
+  await expect(destinationLink(page)).toHaveAttribute('href', '#inventory/' + saved.entityId)
+  await expect(pending(page)).toHaveCount(0)
+  verifyMovement(f, await sourceHistory(page, f), saved)
+})

@@ -1,5 +1,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch, type Ref } from 'vue'
 import { api, ApiFailure, commandLabel, ContractFailure, explain, forget, InvalidCommand, isOwnershipCommand, readJournal, remember } from './api'
+import { recoverPutaway } from './recoverPutaway'
+import { recoverTransfer } from './recoverTransfer'
 import { recoverPartOut } from './recoverPartOut'
 import { contentKey, inspectionLink } from './setContents'
 import {validOfferCatalog} from './pooledOffers'
@@ -22,7 +24,7 @@ export function useWorkbench(page: Ref<string>) {
   const signedOut = ref(false)
   const readState = ref<ReadState>('loading')
   const error = ref('')
-  const notice = ref<{ message: string; correlationId: string; sourceLocationId?: string; countLink?: string; openingCountLink?: string; lossLink?: string; recountLink?: string; quarantineReceipt?: string; withdrawalLink?: string; closureReceipt?:string; recoveryReceipt?:string; partOutReceipt?:string; registryReceipt?:string; capacityReceipt?:string; setReceipt?:string; addPart?:AddPartNotice; savedBag?:string } | null>(null)
+  const notice = ref<{ message: string; correlationId: string; sourceLocationId?: string; transferDestination?: string; putawayPosition?: string; countLink?: string; openingCountLink?: string; lossLink?: string; recountLink?: string; quarantineReceipt?: string; withdrawalLink?: string; closureReceipt?:string; recoveryReceipt?:string; partOutReceipt?:string; registryReceipt?:string; capacityReceipt?:string; setReceipt?:string; addPart?:AddPartNotice; savedBag?:string } | null>(null)
   const pending = shallowRef<Command[]>([])
   const held = shallowRef<Held[]>([])
   const journalError = ref('')
@@ -181,6 +183,8 @@ export function useWorkbench(page: Ref<string>) {
       try {
         let references: Workspace | undefined
         let committed: { correlationId: string } | undefined
+        let transferDestination: string | undefined
+        let putawayPosition: string | undefined
         let partOutReceipt: string | undefined
         let registryReceipt:string|undefined
         let capacityReceipt:string|undefined
@@ -354,13 +358,22 @@ export function useWorkbench(page: Ref<string>) {
           const originalSession = await api.session()
           if (checking !== generation || originalSession.workspaceId !== command.workspaceId) return
           committed = await api.confirmPooledOffer(command, originalSession.csrfToken)
+        } else if (command.kind === 'transfer' || command.kind === 'putaway') {
+          const receipt = command.kind === 'transfer'
+            ? await recoverTransfer(command.workspaceId, command.body)
+            : await recoverPutaway(command.body)
+          if (checking !== generation) return
+          if (!receipt) {
+            error.value = 'The original ' + command.kind + ' is still pending. Retry the same command before moving any more pieces.'
+            return
+          }
+          committed = receipt
+          if (command.kind === 'transfer') transferDestination = receipt.entityId
+          else putawayPosition = receipt.entityId
         } else {
-          const snapshot = command.kind === 'transfer'
-            ? await api.binTransfers(command.body.sourceLocationId, command.workspaceId) : await api.workspace(true)
+          const snapshot = await api.workspace(true)
           if (!snapshot.complete) throw new Error('Incomplete command history')
-          const history = 'movements' in snapshot ? snapshot.movements : snapshot.audit
-          committed = history.find(row => row.commandId === command.body.commandId)
-
+          committed = snapshot.audit.find(row => row.commandId === command.body.commandId)
         }
         const authenticated = await api.session()
         if (checking !== generation) return
@@ -369,7 +382,7 @@ export function useWorkbench(page: Ref<string>) {
           forget(command)
           loadPending()
           notice.value = { message: 'Confirmed the original ' + commandLabel(command) + '.',
-            correlationId: committed.correlationId, setReceipt, capacityReceipt, registryReceipt, countLink, lossLink, recountLink, quarantineReceipt, withdrawalLink, closureReceipt, recoveryReceipt, partOutReceipt, sourceLocationId: command.kind === 'transfer' ? command.body.sourceLocationId : undefined }
+            correlationId: committed.correlationId, transferDestination, putawayPosition, setReceipt, capacityReceipt, registryReceipt, countLink, lossLink, recountLink, quarantineReceipt, withdrawalLink, closureReceipt, recoveryReceipt, partOutReceipt, sourceLocationId: command.kind === 'transfer' ? command.body.sourceLocationId : undefined }
           const read = await beginRefresh(false, { session: authenticated, references })
           await read?.finished
           return
@@ -446,6 +459,8 @@ export function useWorkbench(page: Ref<string>) {
         countLink: command.kind === 'count' ? countReceiptLink(command.body.locationId, receipt.entityId) : undefined,
         openingCountLink: command.kind === 'opening-count'
           ? '#inventory/opening-count/' + command.body.positionId + '/' + command.body.commandId : undefined,
+        transferDestination: command.kind === 'transfer' ? receipt.entityId : undefined,
+        putawayPosition: command.kind === 'putaway' ? receipt.entityId : undefined,
         sourceLocationId: command.kind === 'transfer' ? command.body.sourceLocationId : undefined }
       if (command.kind === 'count' || command.kind === 'stock-loss' || command.kind === 'stock-loss-recovery' || command.kind === 'quarantine' || command.kind === 'quarantine-release') {
         // These flows open an authenticated, exact receipt. Keep writes fenced while the directory refreshes.

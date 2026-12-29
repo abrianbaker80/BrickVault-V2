@@ -2,6 +2,7 @@
 
 ## M8.5 workflow completion
 
+- [Recover a transfer](docs/verification/m3-receiving.md#recover-a-transfer) when a reply is lost and the retry exceeds a request limit. Workbench keeps unresolved moves pending and links confirmed transfers to the destination timeline.
 - [Split a delivery across bins](docs/verification/m8-5-placement.md#split-one-delivery-across-bins) in Receiving. Resume the same receipt after a reload, check the remaining count and inspect the original cost and placements from Stock balance.
 
 - [Check bin fit](docs/verification/m8-5-placement.md) before placing items. Configure measured item and bin dimensions, packing assumptions, cabinet order and mixing rules. Add Part and Receiving explain their rankings and compare fill before and after placement. Intake and transfers recheck the actual contents before committing a move.
