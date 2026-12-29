@@ -76,7 +76,7 @@ test('measured settings persist, and Add Part, putaway and transfers show curren
     await open(page, f.b)
     await page.getByText('Storage settings', { exact: true }).click()
     const bin = page.getByRole('form', { name: 'Bin storage settings' })
-    await bin.getByLabel('Cabinet').fill('Training')
+    await bin.getByRole('textbox', { name: 'Cabinet', exact: true }).fill('Training')
     await bin.getByLabel('Drawer').fill('2')
     const saveBin = bin.getByRole('button', { name: 'Save bin settings' })
     await saveBin.click()
