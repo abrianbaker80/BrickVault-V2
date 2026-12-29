@@ -16,11 +16,14 @@ test('reprints both paper sizes, verifies the carrier label and confirms an exis
   const printer = await chromium.launch()
   try {
     for (const media of ['A4','Letter']) {
-      const anchor = slip(media).getByRole('link',{name:'Open printable document'})
-      const target = await anchor.getAttribute('href')
-      expect(target).toBeTruthy()
-      const response = await page.request.get(target!)
+      const [popup] = await Promise.all([
+        page.waitForEvent('popup'),
+        slip(media).getByRole('button',{name:'Open printable document'}).click()
+      ])
+      await popup.waitForURL('**/print?workspaceId=*')
+      const response = await page.request.get(popup.url())
       expect(response.status()).toBe(200)
+      await popup.close()
       const printable = await printer.newPage()
       await printable.setContent(await response.text())
       const path = info.outputPath('packing-' + media + '.pdf')
@@ -38,8 +41,12 @@ test('reprints both paper sizes, verifies the carrier label and confirms an exis
       await printable.close()
     }
   } finally { await printer.close() }
-  const label = await docs.getByRole('link',{name:'Download carrier label'}).getAttribute('href')
-  const response = await page.request.get(label!)
+  const [response, download] = await Promise.all([
+    page.waitForResponse(result => new URL(result.url()).pathname.endsWith('/label')),
+    page.waitForEvent('download'),
+    docs.getByRole('button',{name:'Download carrier label',exact:true}).click()
+  ])
+  expect(await download.failure()).toBeNull()
   expect((await response.body()).subarray(0,5).toString()).toBe('%PDF-')
   const record = postage.getByRole('combobox',{name:'Postage record'})
   await record.selectOption('')
@@ -58,12 +65,12 @@ test('reprints both paper sizes, verifies the carrier label and confirms an exis
   await postage.getByRole('checkbox').check()
   await postage.getByRole('button',{name:'Confirm existing postage'}).click()
   await expect(docs.getByRole('listitem').filter({hasText:'Postage record'})).toHaveCount(2)
-  const workspaceId = new URL(label!,page.url()).searchParams.get('workspaceId')!
+  const workspaceId = new URL(response.url()).searchParams.get('workspaceId')!
   const ledger = await (await page.request.get('/api/v1/fulfillment/orders/71060/shipping',{headers:{'X-Workspace-Id':workspaceId}})).json()
   const evidence = ledger.documents.filter((d:{postageId:string|null}) => d.postageId)
   expect(new Set(evidence.map((d:{postageId:string}) => d.postageId)).size).toBe(1)
   await page.reload()
-  await expect(docs.getByRole('link',{name:'Download carrier label'})).toHaveCount(2)
+  await expect(docs.getByRole('group',{name:'Carrier label PDF'})).toHaveCount(2)
   await page.screenshot({path:info.outputPath('shipping-desktop.png'),fullPage:false})
   await page.setViewportSize({width:390,height:844})
   await audit(page)

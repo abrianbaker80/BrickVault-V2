@@ -41,6 +41,7 @@ Setup downloads the pinned Gitleaks release and verifies the archive and executa
 | [Feature matrix](docs/architecture/FEATURE_MATRIX.md) | Release scope and evidence for each workflow |
 | [Decision register](docs/architecture/DECISIONS.md) | Owner decisions, amendments and approval gates |
 | [Pricing, profit and exports](docs/verification/m6-pricing-and-profit.md) | Price decisions, receipt-layer costing and CSV reconciliation |
+| [Add Part and workstation qualification](docs/verification/m7-workstation.md) | Device pairing, printed shipping documents and intake hardware |
 | [Inventory and BrickLink](docs/architecture/Inventory-and-BrickLink.md) | Stock custody, reservations, publication and reconciliation |
 | [Legacy assessment](docs/architecture/Legacy-assessment.md) | Capabilities to evaluate before freezing the release scope |
 | [Bricqer guide review](docs/architecture/Bricqer-guide-review.md) | Workflow references and their relevance to V2 |

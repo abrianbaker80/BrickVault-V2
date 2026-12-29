@@ -4,6 +4,8 @@ import BinStock from './BinStock.vue'
 import BinLookup from './BinLookup.vue'
 import BinRegistry from './BinRegistry.vue'
 import BinCapacity from './BinCapacity.vue'
+import LocationBinLock from './LocationBinLock.vue'
+import { useBinLocks } from './useBinLocks'
 import {capacityLink} from './binCapacity'
 import {registryLink} from './binLabels'
 import {useBinRegistry} from './useBinRegistry'
@@ -16,9 +18,17 @@ import StockLossWorkspace from './StockLossWorkspace.vue'
 import type { CountLink } from './countLinks'
 import { label } from './presentation'
 import type { Catalog, Location, TransferControls, Workspace } from './api'
-const props = defineProps<{ page: 'catalog' | 'locations'; workspace: Workspace; connected: boolean; workspaceReady: boolean; workspaceLoading: boolean; transfers: TransferControls; confirmedSourceId?: string; countLink?: CountLink }>()
+const props = defineProps<{ page: 'catalog' | 'locations'; workspace: Workspace; connected: boolean; workspaceReady: boolean; workspaceLoading: boolean; csrf: string; transfers: TransferControls; confirmedSourceId?: string; countLink?: CountLink }>()
 const emit = defineEmits<{ failure: [reason: unknown] }>()
 const bins=useBinRegistry()
+const locks = useBinLocks(() => props.transfers.workspaceId, () => props.page === 'locations' && props.workspaceReady,
+  reason => emit('failure', reason), () => props.workspace.asOf, () => props.csrf)
+function lockStatus(locationId: string) {
+  const state = locks.snapshot.value
+  if (!state || locks.error.value || !props.workspaceReady) return 'Lock unknown'
+  if (!locks.byId.value.get(locationId)?.part) return 'No lock'
+  return state.policy.enabled ? 'Locked' : 'Paused'
+}
 const query = ref('')
 const search = ref<HTMLInputElement>()
 const host = ref<HTMLElement>()
@@ -123,6 +133,9 @@ onBeforeUnmount(() => {
       <kbd aria-hidden="true">/</kbd>
     </label></div>
     <BinLookup v-if="page==='locations'" :ready="workspaceReady && !operationOpen" :as-of="workspace.asOf" @failure="emit('failure',$event)" />
+    <p v-if="locks.pending.value && locks.editedId.value !== inspectedId" role="status" class="warning">
+      A bin lock change is pending. <button type="button" @click="inspectBin(locks.editedId.value)">Review pending bin lock</button>
+    </p>
     <div v-if="!operationOpen && count" class="table-wrap">
       <table v-if="page === 'catalog'">
         <caption class="sr">Catalog items</caption>
@@ -140,7 +153,8 @@ onBeforeUnmount(() => {
         <thead><tr><th scope="col">Location and code</th><th scope="col">Status</th><th scope="col">On hand</th><th scope="col">Piece limit</th><th scope="col">Room or excess</th></tr></thead>
         <tbody><tr v-for="{ location, registry, capacity } in locations" :key="location.id">
           <td><button class="row-link" :data-record-id="location.id" @click="inspect(location, $event)" :aria-label="'Inspect ' + location.name"><strong>{{ location.name }}</strong></button><small>{{ location.code }}</small></td>
-          <td><span class="field state"><span>{{ !registry ? 'Unknown' : registry.archived ? 'Archived' : 'Active' }}</span></span><small>Revision {{ location.revision }}</small></td>
+          <td><span class="field state"><span>{{ !registry ? 'Unknown' : registry.archived ? 'Archived' : 'Active' }}</span></span><small>Revision {{ location.revision }}</small>
+            <small class="field lock"><span>{{ lockStatus(location.id) }}</span></small></td>
           <td><span class="field amount"><span>{{ registry?.physicalQuantity ?? 'Unknown' }}</span></span>
             <small class="field freshness"><span>{{ registryFreshness(!!registry) }}</span></small></td>
           <td><span class="field amount"><span>{{ !capacity ? 'Unknown' : capacity.pieceLimit ?? 'No limit' }}</span></span></td>
@@ -181,6 +195,9 @@ onBeforeUnmount(() => {
         </dd></template>
       <dt>Record ID</dt><dd>{{ inspected.id }}</dd><dt>Revision</dt><dd>{{ inspected.revision }}</dd>
     </dl>
+    <LocationBinLock v-if="'code' in inspected && !operationOpen" :key="inspected.id" :manager="locks" :location="inspected"
+      :catalog="workspace.catalog" :archived="selectedRegistry?.archived"
+      :enabled="transfers.enabled && !!csrf && bins.confirmed.value && !!selectedRegistry" />
     <BinStock v-if="'code' in inspected" :workspace-loading="workspaceLoading" :key="inspected.id" :location="inspected" :as-of="workspace.asOf"
       :connected="connected" :locations="workspace.locations" :catalog="workspace.catalog" :transfers="transfers" :count-link="countLink"
       @inspect="inspectBin" @recover="close" @failure="emit('failure', $event)" />
@@ -226,6 +243,7 @@ onBeforeUnmount(() => {
 .field.amount { font-variant-numeric: tabular-nums }
 .field.amount::before { content: '0000000000000000000' } /* 19 digits in a nonnegative int64 */
 .field.state::before { content: 'Unknown' }
+.field.lock::before { content: 'Lock unknown' }
 .field.freshness::before { content: 'Last confirmed' }
 .field.room::before { content: 'above limit' }
 @media (max-width: 680px) {

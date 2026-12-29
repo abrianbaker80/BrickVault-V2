@@ -116,7 +116,7 @@ internal sealed class StockShortageClosures(NpgsqlDataSource db)
                 Purchase:r.GetGuid(5), Observation:r.GetGuid(6), Location:new LocationRow(locationId,r.GetInt32(7),r.GetString(8),r.GetString(9)),
                 Code:r.GetString(10), Ledger:r.GetInt32(11), Quarantined:r.GetInt32(12), Held:r.GetInt32(13), Backed:r.GetInt32(14),
                 Reason:r.GetString(15), At:r.GetDateTime(16), Receipt:new AdjustmentReceiptEvidence(r.GetGuid(17),r.GetString(18),
-                    r.GetInt32(19),Optional<int>(r,20),r.GetString(21),r.GetGuid(22),r.GetGuid(23),r.GetInt32(24))),
+                    r.GetInt32(19),Optional<decimal>(r,20),r.GetString(21),r.GetGuid(22),r.GetGuid(23),r.GetInt32(24))),
             token, locationId, positionId, caseId, Nullable(NpgsqlDbType.Uuid, commandId));
         if (rows.Count == 0)
             throw new Fault(404, "unknown_shortage_closure", "No exact-recount closure matches this bin, position, shortage and command.");

@@ -55,11 +55,16 @@ async function reassign(command: DemandCommand) {
       <section class="panel" aria-label="Current order demand">
         <header class="panel-head"><h2 ref="heading" tabindex="-1">Current order demand</h2></header>
         <p class="order-state">Order {{ orderId }} · Accepted revision {{ page.revision }} · {{ page.providerStatus }}</p>
+        <p v-if="page.protection" class="order-state">
+          <a :href="'#fulfillment/' + orderId">{{ page.protection.quantity }} reserved from opening stock</a>
+          · Listing {{ page.protection.inventoryId }} · Bin {{ page.protection.binCode }}. Fulfillment is on hold.
+        </p>
         <p v-if="!page.lines.length" class="empty">No buyer lines recorded for this order.</p>
       </section>
       <CustomerDemandLine v-for="line in page.lines" :key="line.inventoryId" :line="line"
         :order-id="orderId" :workspace-id="workspaceId" :revision="page.revision"
-        :enabled="enabled && !reading && !sending && !error" @reassign="reassign" />
+        :opening="page.protection?.inventoryId === line.inventoryId ? page.protection.quantity : undefined"
+        :enabled="enabled && !page.protection && !reading && !sending && !error" @reassign="reassign" />
     </template>
   </div>
 </template>

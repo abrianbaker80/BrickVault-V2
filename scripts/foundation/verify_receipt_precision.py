@@ -123,6 +123,26 @@ def ship(instance, client, catalog, old, verified):
     assert order["known_basis_units"] == "2" and order["realized_profit"] == "" and "cost-basis" in order["missing_evidence"]
 
 
+def check_raw_allocations(client, catalog, location, part):
+    # A raw historical amount of one divided between two outputs must not
+    # invent a fractional unit with no attested currency scale.
+    purchase, _, source = receive(client, catalog, location, "RAW", "HUF", 1, 1, old=True)
+    where = dict(purchaseId=purchase, positionId=source, locationId=location, confirmedLocationCode="PRECISION-BIN")
+    parent = {"entityId": catalog, "revision": 1}
+    split = write(client, "receiving/part-outs", 3, **source_fields(
+        where, parent, 1, [output(part, where, 2, 1, "stock")], 0, []))
+    page = client.call(f"inventory/positions/{source}/part-out-receipt?partOutId={split['entityId']}", headers=PRECISION)
+    child = page["outputs"][0]["positionId"]
+    where["positionId"] = child
+    url = f"inventory/positions/{child}/part-out-review?quantity=1"
+    first = client.call(url, headers=PRECISION)
+    assert first["sourceItemCostPrecision"] == UNKNOWN and first["sourceItemCostMinor"] == 0
+    write(client, "receiving/part-outs", split["revision"], **source_fields(
+        where, part, 1, [output(part, where, 1, 0, "stock")], 0, []))
+    last = client.call(url, headers=PRECISION)
+    assert last["sourceItemCostPrecision"] == UNKNOWN and last["sourceItemCostMinor"] == 1
+
+
 def qualify_receipt_precision(lab, port, browser_type):
     with isolated_instance(lab, "receipt-precision", port) as instance:
         client = signed_in(browser_type, instance)
@@ -166,4 +186,5 @@ def qualify_receipt_precision(lab, port, browser_type):
         assert instance.sql(f"SELECT bool_and(brickvault.recorded_money_precision(c,10,false)='legacy-compatible') FROM unnest(ARRAY[{literals}]) c") == "t"
         print("Receipt precision, old-client shape, zero, raw part-out lineage and stock exports verified.", flush=True)
         ship(instance, client, catalog, old, verified)
+        check_raw_allocations(client, catalog, location, part)
     print("Order and purchase COGS, basis coverage and signed CSV agree across old and newly attested HUF inputs.", flush=True)

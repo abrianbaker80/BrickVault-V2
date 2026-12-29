@@ -23,4 +23,6 @@ internal sealed record CustomerDemandLine(string InventoryId, int? SourceLineRev
     CustomerDemandHoldRelease? LastHoldRelease, Guid? EventId, Guid? IntakeEventId,
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] int? ShippedQuantity = null);
 internal sealed record CustomerDemandPage(string Source, string OrderId, int Revision, string ProviderStatus,
-    IReadOnlyList<CustomerDemandLine> Lines);
+    IReadOnlyList<CustomerDemandLine> Lines,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    OpeningProtection? Protection = null);

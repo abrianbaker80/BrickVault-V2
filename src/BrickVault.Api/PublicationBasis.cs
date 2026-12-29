@@ -25,7 +25,7 @@ internal sealed partial class LotOwnership
             offer.PriceScaleVerified && offer.Currency == "USD" && offer.Variant is null &&
             offer.Condition is "new" or "used" && (offer.ColorState == "known" || type == "SET" && offer.ColorState == "not-applicable") &&
             (type == "SET" ? offer.Completeness is "complete" or "incomplete" : offer.Completeness == "not-applicable"),
-            PublicationRules.Digest(offer));
+            PublicationRules.Digest(offer), offer.BuyerDescription);
     }
 
     internal static async Task BindPublication(NpgsqlConnection connection, NpgsqlTransaction tx, Guid offerId,
@@ -148,6 +148,9 @@ internal static class PublicationRules
             terms = new(patch.Description ?? terms.Description, patch.PrivateRemarks ?? terms.PrivateRemarks,
                 patch.UnitPriceMinor ?? terms.UnitPriceMinor, patch.Bulk ?? terms.Bulk, patch.Retain ?? terms.Retain,
                 patch.StockRoomId == "public" ? null : patch.StockRoomId ?? terms.StockRoomId, patch.Tiers ?? terms.Tiers);
+        if (basis.Offer.BuyerDescription is { } recorded && terms.Description != recorded &&
+            (command.Operation is "create" or "terms" || quantity > current.Quantity))
+            throw Invalid("The buyer-visible description must match the stock backing this offer.");
         return current with { Quantity = quantity, Terms = terms, ProviderScope = terms.StockRoomId is null ? "Y" : "S" };
     }
 

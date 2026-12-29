@@ -35,7 +35,7 @@ internal sealed record PurchaseInvoice(IReadOnlyList<InvoiceComponentRow> Compon
     string? UnappliedMinor, int UnknownReceiptCount, int UnknownComponentCount)
 {
     internal static PurchaseInvoice From(IReadOnlyList<InvoiceComponentRow> components,
-        IReadOnlyList<LossDeliveryRow> supplier, long? knownItemCost, bool priceScaleSupported)
+        IReadOnlyList<LossDeliveryRow> supplier, decimal? knownItemCost, bool priceScaleSupported)
     {
         long? recorded = null;
         long? unapplied = null;
@@ -48,10 +48,10 @@ internal sealed record PurchaseInvoice(IReadOnlyList<InvoiceComponentRow> Compon
                 unapplied = unapplied.GetValueOrDefault() + signed - row.AllocatedMinor.GetValueOrDefault();
             }
         }
-        long? net = knownItemCost.HasValue || recorded.HasValue
+        decimal? net = knownItemCost.HasValue || recorded.HasValue
             ? knownItemCost.GetValueOrDefault() + recorded.GetValueOrDefault() : null;
         return new(priceScaleSupported ? components : components.Select(row => row with { AmountPrecision = null }).ToList(),
-            net?.ToString(CultureInfo.InvariantCulture), unapplied?.ToString(CultureInfo.InvariantCulture),
+            net?.ToString("0.###", CultureInfo.InvariantCulture), unapplied?.ToString(CultureInfo.InvariantCulture),
             supplier.Count(row => !ReceiptPrecision.Known(row.ItemCostPrecision)),
             components.Count(row => !ReceiptPrecision.Known(row.AmountPrecision)));
     }

@@ -10,7 +10,7 @@ internal sealed partial class FulfillmentShipping
         var order = Order(cmd.OrderId);
         if (cmd.CommandId == Guid.Empty || !Text(cmd.Reason, 500) || cmd.ClientDigest is null ||
             !Regex.IsMatch(cmd.ClientDigest, "\\A[a-f0-9]{64}\\z") ||
-            cmd.OriginalKind is not ("fulfillment-custody" or "fulfillment-document" or "fulfillment-address" or
+            cmd.OriginalKind is not ("fulfillment-custody" or "fulfillment-opening-reservation" or "fulfillment-opening-pick" or "fulfillment-opening-pack" or "fulfillment-opening-handoff" or "fulfillment-document" or "fulfillment-address" or
                 "fulfillment-postage" or "fulfillment-dispatch" or "fulfillment-refund" or "financial-settlement"))
             throw Fault.Invalid();
 
@@ -32,6 +32,8 @@ internal sealed partial class FulfillmentShipping
             return new(cmd.CommandId, reader.GetGuid(0), reader.GetInt32(1), kind, reader.GetGuid(2));
         }
         if (kind is not null) throw new Fault(409, "command_mismatch", "This ID identifies a different command.");
+        // A closure is part of the evidence for any new reservation.
+        await Lock(connection, tx, ct);
         await using var insert = Query(connection, tx, """
             INSERT INTO brickvault.fulfillment_command_closures(command_id,order_id,original_kind,client_digest,inspection_reason)
             VALUES ($1,$2,$3,$4,$5)

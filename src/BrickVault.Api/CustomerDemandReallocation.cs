@@ -17,7 +17,8 @@ internal sealed partial class CustomerDemand
         var waiting = await Rows(connection, tx, """
             SELECT d.order_id,d.inventory_id FROM brickvault.current_customer_demands d
             JOIN brickvault.sim_lot_bindings b ON b.id=d.binding_id
-            WHERE d.order_id<>$1 AND d.state='active' AND d.required_quantity>(
+            WHERE d.order_id<>$1 AND d.state='active'
+            AND NOT EXISTS (SELECT FROM brickvault.opening_reservations v WHERE v.remote_order=d.order_id) AND d.required_quantity>(
                 SELECT COALESCE(sum(quantity),0) FROM brickvault.sim_customer_demand_allocations WHERE event_id=d.id)
             AND (EXISTS (SELECT FROM jsonb_array_elements(b.offer_evidence->'backing') AS recorded(item)
                     WHERE (item->>'positionId')::uuid=ANY($2::uuid[]))

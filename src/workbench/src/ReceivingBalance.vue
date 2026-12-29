@@ -6,17 +6,25 @@ import { itemLabel, money, receiptCost, recordedOfferPrice } from './receiving'
 import { backingSummary, purchasePositions } from './pooledOffers'
 import { contentLabel, inspectionLink } from './setContents'
 import OfferTargetPreview from './OfferTargetPreview.vue'
+import SavedStockNotes from './SavedStockNotes.vue'
 import PurchaseInvoice from './PurchaseInvoice.vue'
-const props = defineProps<{ purchase: Purchase; stock: ReceivingWorkspace; catalog: Catalog[]; workspaceId: string; ready: boolean; enabled: boolean; uncertain: boolean; dispatch: Dispatch }>()
-const emit = defineEmits<{ failure: [reason: unknown]; refresh: [] }>()
+import IntakeReceiptTools from './IntakeReceiptTools.vue'
+import type { Station, StationContext } from './intakeStation'
+const props = defineProps<{
+  purchase: Purchase; stock: ReceivingWorkspace; catalog: Catalog[]; workspaceId: string; ready: boolean; enabled: boolean;
+  uncertain: boolean; dispatch: Dispatch; stations: Station[]; intakeContext: StationContext; intakeReady: boolean
+}>()
+const emit = defineEmits<{ failure: [reason: unknown]; refresh: []; refreshStations: [] }>()
 const selectedOfferId = ref('')
 const selectedOffer = computed(() => props.purchase.offers.find(offer => offer.id === selectedOfferId.value))
 const balances = computed(() => props.purchase.balances)
 const layers=computed(()=>[...props.purchase.deliveries,...(props.purchase.derivedLayers ?? [])])
+const deliveries = computed(() => new Set(props.purchase.deliveries.map(delivery => delivery.id)))
 const purchases = computed(() => new Map(props.stock.purchases.map(p => [p.id,p])))
 const positions = computed(() => new Map(props.stock.purchases.flatMap(purchase => purchasePositions(purchase).map(p =>
   [p.id, { bin:p.locationId, label:p.locationCode + ' · ' + p.delivery }] as const))))
 const isSet = (id: string | null) => props.catalog.some(row => row.id === id && row.itemType === 'set')
+const isMinifigure = (id: string | null) => props.catalog.some(row => row.id === id && row.itemType === 'minifigure')
 const amount = (value: number | string | null, precision?: string) => receiptCost(value, props.purchase.currency, precision)
 </script>
 <template>
@@ -34,15 +42,20 @@ const amount = (value: number | string | null, precision?: string) => receiptCos
           <div class="receipt-line-head"><strong>{{ d.reference }}</strong><span>{{ d.quantity }} {{ d.partOut?.parentTransformationId ? 'produced' : 'received' }}</span></div>
           <small>{{ d.catalogId ? itemLabel(catalog, d.catalogId, d.catalogRevision) : 'Mixed delivery' }} · Item cost {{ amount(d.itemCostMinor, d.itemCostPrecision) }}</small>
           <small v-if="d.setContents">{{ contentLabel(d.setContents) }}</small>
+          <SavedStockNotes v-if="d.stockNotes" :notes="d.stockNotes" show-private />
+          <IntakeReceiptTools v-if="deliveries.has(d.id)" :key="d.id" :context="intakeContext" :delivery-id="d.id"
+            :minifigure="isMinifigure(d.catalogId)" :ready="intakeReady" :stations="stations"
+            @failure="emit('failure',$event)" @refresh-stations="emit('refreshStations')" />
+          <small v-if="d.partOut?.parentTransformationId && !d.partOut.sourcePositionId">Repaired figure · <a :href="'#inventory/lot/'+d.partOut.sourceDeliveryId">Original bag</a></small>
           <small v-if="d.partOut?.parentTransformationId && d.partOut.sourcePositionId"><a :href="partOutLink(d.partOut.sourcePositionId,d.partOut.parentTransformationId)">Part-out output receipt</a> · <a :href="'#inventory/lot/'+d.id">Inspect output lot</a></small>
           <small v-if="d.fulfillment">{{ d.fulfillment.outsideBinQuantity }} in totes or parcels · {{ d.fulfillment.netShippedQuantity }} shipped, less returns · Shipped item basis {{ amount(d.fulfillment.netShippedItemCostMinor, d.itemCostPrecision) }}</small>
-          <small v-if="d.partOut?.consumedQuantity">{{ d.partOut.consumedQuantity }} used in part-outs · Input cost consumed {{ amount(d.partOut.consumedItemCostMinor, d.itemCostPrecision) }} · Remaining layer cost {{ amount(d.remainingItemCostMinor, d.itemCostPrecision) }}</small>
+          <small v-if="d.partOut?.consumedQuantity">{{ d.partOut.consumedQuantity }} used in part-outs or repairs · Input cost consumed {{ amount(d.partOut.consumedItemCostMinor, d.itemCostPrecision) }} · Remaining layer cost {{ amount(d.remainingItemCostMinor, d.itemCostPrecision) }}</small>
           <small v-if="d.quarantinedQuantity">{{ d.quarantinedQuantity }} quarantined in bin positions</small>
           <template v-if="d.recoveryTotals?.recoveredQuantity"><small>{{ d.recoveryTotals.grossLostQuantity }} originally lost · {{ d.recoveryTotals.recoveredQuantity }} recovered · {{ d.lostQuantity }} still missing</small>
             <small>Gross loss cost {{ amount(d.recoveryTotals.grossAllocatedItemCostMinor, d.itemCostPrecision) }} · Restored {{ amount(d.recoveryTotals.restoredItemCostMinor, d.itemCostPrecision) }} · Remaining loss {{ amount(d.allocatedLostItemCostMinor, d.itemCostPrecision) }} · Remaining delivery cost {{ amount(d.remainingItemCostMinor, d.itemCostPrecision) }}</small></template>
           <small v-else-if="d.lostQuantity">{{ d.lostQuantity }} lost · Allocated item cost {{ amount(d.allocatedLostItemCostMinor, d.itemCostPrecision) }} · Remaining delivery cost {{ amount(d.remainingItemCostMinor, d.itemCostPrecision) }}</small>
           <ul class="bin-rows">
-            <li v-if="d.intakeQuantity"><span>{{ d.catalogId ? 'Intake' : 'Quarantine' }}</span><strong>{{ d.intakeQuantity }}</strong></li>
+            <li v-if="d.intakeQuantity"><span>{{ d.awaitingParts ? 'Awaiting Parts' : d.catalogId ? 'Intake' : 'Quarantine' }}</span><strong>{{ d.intakeQuantity }}</strong></li>
             <li v-for="p in d.placements" :key="p.id"><span>Bin {{ p.locationCode }}<small>{{ itemLabel(catalog, p.catalogId, p.catalogRevision) }}</small>
               <small v-if="p.setContents || isSet(p.catalogId)">{{ contentLabel(p.setContents) }}
                 <a v-if="!p.setContents && stock.setContentsSupported" :href="inspectionLink(p.id)">Inspect set contents</a>
@@ -78,6 +91,7 @@ const amount = (value: number | string | null, precision?: string) => receiptCos
             <span>{{ offer.backedQuantity }} backed{{ offer.pool ? ' by this purchase' : '' }}</span></div>
           <small>Offer {{ offer.id }}</small><small>{{ itemLabel(catalog, offer.catalogId, offer.catalogRevision) }}</small>
           <small v-if="offer.setContents || isSet(offer.catalogId)">{{ contentLabel(offer.setContents) }}</small>
+          <SavedStockNotes v-if="offer.buyerDescription" :description="offer.buyerDescription" />
           <p v-if="(offer.pool?.totalBackedQuantity ?? offer.backedQuantity) && !offer.backingCurrent" class="warning">The backing needs renewed catalog confirmation. Check the item revision before using this offer.</p>
           <template v-if="offer.pool">
             <strong>{{ backingSummary(offer.pool) }}</strong>

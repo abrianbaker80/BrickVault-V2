@@ -58,7 +58,7 @@ const titles: Record<TimelineEvent['kind'], string> = {
   'putaway': 'Put away', 'transfer-in': 'Transfer within lot', 'transfer-out': 'Transfer within lot',
   'count': 'Count witnessed', 'hold': 'Build hold placed', 'hold-release': 'Build hold released',
   'quarantine': 'Quarantined in bin', 'quarantine-release': 'Released after inspection',
-  'part-out': 'Consumed in part-out', 'part-out-output': 'Produced by part-out',
+  'figure-input': 'Used in minifigure repair', 'part-out': 'Consumed in part-out', 'part-out-output': 'Produced by part-out',
   'offer-withdrawal': 'Draft offer backing withdrawn', 'stock-loss-recovery': 'Recovered after inspection',
   'shortage-closure': 'Shortage closed after exact recount', 'stock-loss': 'Stock loss posted', 'offer-backing': 'Offer backing added',
 }
@@ -83,8 +83,8 @@ function signed(value: number) { return value > 0 ? '+' + value : String(value) 
       </header>
       <dl class="details">
         <dt>{{ page.partOut?.parentTransformationId ? 'Originally produced' : 'Originally received' }}</dt><dd>{{ page.receivedQuantity }}</dd>
-        <template v-if="page.partOut?.consumedQuantity"><dt>Consumed by part-outs</dt><dd>{{ page.partOut.consumedQuantity }}</dd>
-          <dt>Cost consumed by part-outs</dt><dd>{{ receiptCost(page.partOut.consumedItemCostMinor,page.currency,page.itemCostPrecision) }}</dd></template>
+        <template v-if="page.partOut?.consumedQuantity"><dt>Consumed by part-outs or repairs</dt><dd>{{ page.partOut.consumedQuantity }}</dd>
+          <dt>Cost consumed by part-outs or repairs</dt><dd>{{ receiptCost(page.partOut.consumedItemCostMinor,page.currency,page.itemCostPrecision) }}</dd></template>
         <dt>{{ page.partOut?.parentTransformationId ? 'Produced but unplaced' : 'Received but unplaced' }}</dt><dd>{{ page.unplacedQuantity }}</dd>
         <dt>In positions</dt><dd>{{ page.positionedQuantity }}</dd>
         <template v-if="page.fulfillment">

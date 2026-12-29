@@ -4,6 +4,7 @@ import { explain } from './api'
 import { actionLabels, addressLabels, readOrder, type OrderDetail, type AddressCommand } from './fulfillmentOrders'
 import { useFulfillmentCommand } from './useFulfillmentCommand'
 import FulfillmentPending from './FulfillmentPending.vue'
+import OpeningDemand from './OpeningDemand.vue'
 import { time } from './presentation'
 
 const props = defineProps<{ workspaceId: string; orderId: string; refreshKey: number; csrf: string; enabled: boolean }>()
@@ -22,6 +23,8 @@ const base = shallowRef<{ revision: number; reviewId: string | null }>()
 const needsReview = computed(() => data.value?.order.addressState === 'missing' || data.value?.order.addressState === 'changed')
 const current = computed(() => data.value && base.value && base.value.revision===data.value.order.revision &&
   base.value.reviewId === (data.value.addressReview?.commandId ?? null))
+const matchedOpening = computed(() => data.value &&
+  ['opening-pick', 'opening-count-review', 'opening-pack', 'opening-packed', 'opening-handoff', 'opening-dispatch', 'opening-sent', 'opening-closed', 'opening-dispatch-review'].includes(data.value.order.nextAction))
 const custody = computed(() => '#fulfillment/' + props.orderId + '/custody')
 const shipping = computed(() => '#fulfillment/' + props.orderId + '/shipping')
 
@@ -56,6 +59,25 @@ function confirmed(id: string) {
   cursors.value = []
   ++bump.value
 }
+async function reserve(choice: OrderDetail['reservationChoices'][number]) {
+  if (!props.enabled || reading.value || error.value || sending.value || reviewing.value || storageError.value ||
+      pending.value || !data.value?.reservationChoices.includes(choice)) return
+  notice.value = ''
+  try {
+    const saved = await journal.submit('fulfillment/opening-reservations', 'fulfillment-opening-reservation', choice)
+    confirmed(saved.commandId)
+  } catch (failure) {
+    notice.value = explain(failure)
+    if (pending.value) {
+      try {
+        const saved = await journal.recover()
+        if (saved) { confirmed(saved.commandId); return }
+      } catch (recovery) { emit('failure', recovery) }
+    } else emit('failure', failure)
+    ++bump.value
+  }
+}
+
 async function save() {
   if (sending.value || reading.value || !props.enabled || storageError.value || pending.value || !base.value ||
       !reviewing.value || !current.value || !reason.value.trim() || error.value) return
@@ -93,7 +115,7 @@ async function save() {
         <header class="panel-head"><h2>Order {{ orderId }}</h2><span>{{ data.order.providerStatus ?? 'Awaiting intake' }}</span></header>
         <div class="body">
           <strong>{{ actionLabels[data.order.nextAction] ?? data.order.nextAction }}</strong>
-          <span v-if="data.order.shortage"> · {{ data.order.shortage }} unbacked</span>
+          <span v-if="data.order.shortage && !data.openingDemandReviews.length"> · {{ data.order.shortage }} unbacked</span>
           <p v-if="data.order.pickup">Local pickup requires operator review.</p>
           <nav aria-label="Order workflows">
             <a :href="'#order-discovery/' + orderId">Source order revisions</a>
@@ -102,6 +124,10 @@ async function save() {
           </nav>
         </div>
       </section>
+      <OpeningDemand v-if="!reading && !error && data.openingDemandReviews.length"
+        :reviews="data.openingDemandReviews" :order-id="orderId" :choices="data.reservationChoices"
+        :protection="data.protection" :disabled="!enabled || sending || !!reviewing || !!pending || storageError"
+        @reserve="reserve" />
       <section v-if="data.order.revision" class="panel" aria-label="Shipping and payment">
         <header class="panel-head"><h2>Shipping and payment</h2><span>{{ addressLabels[data.order.addressState] }}</span></header>
         <div class="body">
@@ -137,12 +163,27 @@ async function save() {
 
         </div>
       </section>
+      <section v-if="data.openingReservations.length" class="panel" aria-label="Opening reservations">
+        <header class="panel-head"><h2>Opening reservations</h2></header>
+        <div class="body">
+          <p v-if="data.order.nextAction === 'opening-count-review'" class="warning">A count shortage pauses new picks. Check the affected position in Inventory. The order stays reserved.</p>
+          <p v-if="!matchedOpening && !data.protection && data.openingReservations.some(row => row.reserved > 0)" class="warning">These pieces remain reserved separately. Review them before any release.</p>
+          <p v-if="data.order.nextAction === 'opening-reconcile'" class="warning">All opening pieces have shipped. Check the carrier receipts before resolving the changed order.</p>
+          <p v-for="row in data.openingReservations" :key="row.inventoryId">
+            Lot {{ row.inventoryId }} · {{ row.reserved }} reserved · {{ row.inBin }} in bins · {{ row.inTote }} in tote · {{ row.packed }} packed
+            <span v-if="row.shipped"> · {{ row.shipped }} shipped</span>
+          </p>
+        </div>
+      </section>
       <section class="panel" aria-label="Order lines">
         <header class="panel-head"><h2>Order lines</h2><a v-if="data.order.revision" :href="'#order-discovery/'+orderId+'/customer-demand'">Buyer reservations</a></header>
         <p v-if="!data.lines.length" class="empty">{{ data.order.revision ? 'No lines in the accepted order.' : 'Awaiting accepted order contents.' }}</p>
         <article v-for="line in data.lines" :key="line.inventoryId" class="body line">
           <h3>{{ line.itemNumber || 'Historical lot' }} · Lot {{ line.inventoryId }}</h3>
-          <p>{{ line.quantity }} ordered · {{ line.reserved }} reserved in bins · {{ line.shortfall }} unbacked</p>
+          <p v-if="matchedOpening">{{ line.quantity }} ordered · {{ line.reserved }} reserved across bins, totes and parcels</p>
+          <p v-else-if="data.openingDemandReviews.some(review => review.inventoryId === line.inventoryId)">{{ line.quantity }} ordered · See opening stock demand for shared coverage</p>
+          <p v-else-if="data.openingReservations.length">{{ line.quantity }} ordered · {{ line.reserved }} reserved from receipts · {{ line.shortfall }} unbacked</p>
+          <p v-else>{{ line.quantity }} ordered · {{ line.reserved }} reserved in bins · {{ line.shortfall }} unbacked</p>
           <p>Color {{ line.colorId ?? 'unknown' }} · {{ line.condition==='N' ? 'New' : line.condition==='U' ? 'Used' : 'Condition unknown' }} · {{ line.unitPrice ?? 'Unknown price' }} {{ line.currencyCode }}</p>
           <p v-if="line.itemType === 'SET'">Set completeness · {{ line.completeness==='C' ? 'Complete' : line.completeness==='B' ? 'Incomplete' : line.completeness ?? 'Unknown' }}</p>
           <p v-if="line.description">{{ line.description }}</p>

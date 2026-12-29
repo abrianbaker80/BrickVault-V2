@@ -80,7 +80,7 @@ internal sealed record StockLossSnapshot(string Scope, DateTime AsOf, bool Compl
     StockCountObservation ReviewedObservation, AdjustmentReceiptEvidence Receipt, string ConfirmedLocationCode,
     string Reason, DateTime PostedAt, int LedgerQuantityBefore, int LedgerQuantityAfter, int LostQuantity,
     int ProtectedProjectQuantity, int OfferBackedQuantityBefore, int OfferBackedQuantityAfter, int PriorDeliveryLossQuantity,
-    int? AllocatedItemCostMinor, int? RemainingDeliveryItemCostMinor, IReadOnlyList<StockLossReduction> Reductions,
+    decimal? AllocatedItemCostMinor, decimal? RemainingDeliveryItemCostMinor, IReadOnlyList<StockLossReduction> Reductions,
     string? NextAfter,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? QuarantineAttributionRecorded = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? QuarantinedQuantityBefore = null,
@@ -90,7 +90,7 @@ internal sealed record StockLossSnapshot(string Scope, DateTime AsOf, bool Compl
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? NextQuarantineAfter = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PriorDeliveryLossQuantityMode = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? PriorTransformedQuantity = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? PriorTransformedItemCostMinor = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] decimal? PriorTransformedItemCostMinor = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? ProtectedBuyerQuantity = null) : IBuyerStockProjection
 {
     int? IBuyerStockProjection.BuyerReservedQuantity => ProtectedBuyerQuantity;

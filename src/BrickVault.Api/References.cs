@@ -132,7 +132,9 @@ internal sealed class References(NpgsqlDataSource db)
             FROM brickvault.commands c
             LEFT JOIN brickvault.stock_part_out_outputs o ON o.child_command_id=c.command_id
             LEFT JOIN brickvault.stock_part_outs p ON p.id=o.part_out_id
-            LEFT JOIN brickvault.commands parent ON parent.command_id=p.command_id
+            LEFT JOIN brickvault.figure_inputs i ON i.command_id=c.command_id
+            LEFT JOIN brickvault.figure_repairs f ON f.id=i.repair_id
+            LEFT JOIN brickvault.commands parent ON parent.command_id=coalesce(p.command_id,f.command_id)
             JOIN brickvault.jobs j ON j.command_id=COALESCE(parent.command_id,c.command_id)
             LEFT JOIN brickvault.job_effects e ON e.command_id=j.command_id WHERE c.correlation_id=$1
             """, correlationId);

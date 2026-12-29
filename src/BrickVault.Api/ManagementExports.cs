@@ -53,7 +53,8 @@ internal sealed class ManagementExports(NpgsqlDataSource db)
     private static readonly StockExport Receipts = new("""
         SELECT buy.currency,buy.id,buy.reference,d.id,d.reference,po.source_delivery_id,po.parent_transformation_id,
             d.catalog_id,d.catalog_revision,c.id IS NOT NULL,c.item_number,c.variant,a.occurred_at,
-            d.quantity,coalesce(placed.units,0),d.quantity-coalesce(placed.units,0),coalesce(bins.units,0),
+            d.quantity,coalesce(placed.units,0),d.quantity-coalesce(placed.units,0)
+                -(EXISTS (SELECT FROM brickvault.figure_repairs r WHERE r.bag_delivery_id=d.id))::integer,coalesce(bins.units,0),
             coalesce(f.buyer_custody,0),coalesce(f.recovery,0),coalesce(f.dispatched,0),loss.active_lost_quantity,
             po.transformed_out_quantity,
             d.quantity-loss.active_lost_quantity-po.transformed_out_quantity-coalesce(f.dispatched,0),
@@ -89,7 +90,8 @@ internal sealed class ManagementExports(NpgsqlDataSource db)
             coalesce((SELECT sum(b.quantity) FROM brickvault.current_offer_backing b WHERE b.placement_id=p.id),0)::bigint,
             coalesce((SELECT sum(h.remaining_quantity) FROM brickvault.current_build_holds h WHERE h.position_id=p.id),0)::bigint,
             coalesce(res.quantity,0),coalesce(q.quantity,0),
-            basis.basis_minor,basis.landed_adjustment_minor,basis.landed_coverage_complete,basis.item_cost_precision,basis.known_basis_units
+            basis.basis_minor,basis.landed_adjustment_minor,basis.landed_coverage_complete,basis.item_cost_precision,basis.known_basis_units,
+            'receipt'::text,NULL::uuid,NULL::text
         FROM brickvault.current_placement_stock p JOIN brickvault.purchases buy ON buy.id=p.purchase_id
         JOIN brickvault.deliveries d ON d.id=p.delivery_id JOIN brickvault.locations l ON l.id=p.location_id
         LEFT JOIN brickvault.catalog c ON c.id=p.catalog_id AND c.revision=p.catalog_revision AND c.license IN ('operator-owned','permitted')
@@ -102,7 +104,8 @@ internal sealed class ManagementExports(NpgsqlDataSource db)
         ["purchase_id","purchase_reference","delivery_id","delivery_reference","position_id","origin_placement_id","location_id","location_code",
          "catalog_id","catalog_revision","catalog_details_available","item_type","item_number","variant","color_id","color_state","condition","completeness","includes_box","includes_instructions",
          "bin_units","offer_backed_units","build_hold_units","buyer_reserved_in_bins","quarantined_units",
-         "known_item_basis_minor","known_landed_adjustment_minor","landed_coverage_complete","item_cost_precision","known_basis_units"],
+         "known_item_basis_minor","known_landed_adjustment_minor","landed_coverage_complete","item_cost_precision","known_basis_units",
+         "origin","opening_run_id","opening_inventory_id"],
         ["bin_units","offer_backed_units","build_hold_units","buyer_reserved_in_bins","quarantined_units","known_item_basis_minor",
          "known_landed_adjustment_minor","known_basis_units"]);
 
@@ -175,6 +178,11 @@ internal sealed class ManagementExports(NpgsqlDataSource db)
                 if (scale>=0 && !OfferPriceScale.CanInterpret(currency,(bool)cells[scale]!)) cells[value]=null;
                 await csv.Detail(currency,cells,token);
             }
+        }
+        if (scope == "positions")
+        {
+            await foreach (var row in OpeningValuation.Read(conn, tx, token))
+                await row.WriteBin(csv, token);
         }
         await csv.Finish(token);
         await tx.CommitAsync(token);

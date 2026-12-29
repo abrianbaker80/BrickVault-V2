@@ -145,7 +145,7 @@ internal sealed class StockQuarantines(NpgsqlDataSource db)
         await Migration.CheckWithin(connection, tx, token);
         var position = (await Rows(connection, tx, "SELECT " + PositionRows.RegisterSelect + "," + BuyerStockProjection.Select + "\n" +
             PositionRows.RegisterFrom + "\nWHERE p.id=$1", r => (Row: PositionRows.ReadRegister(r, true),
-                Revision: r.GetInt32(29), Open: r.GetBoolean(31), Held: r.GetInt32(32), Buyer: r.GetInt32(40)), token, positionId)).SingleOrDefault();
+                Revision: r.GetInt32(29), Open: r.GetBoolean(31), Held: r.GetInt32(32), Buyer: r.GetInt32(r.GetOrdinal("buyer_reserved_quantity"))), token, positionId)).SingleOrDefault();
         if (position.Row is null) throw new Fault(404, "unknown_position", "No stock position has that identifier.");
         if (!lossAttribution)
         {

@@ -89,6 +89,8 @@ internal sealed class StockCounts(NpgsqlDataSource db)
         }
         else
         {
+            // An exact observation above already identifies its receipt position.
+            await StockRegister.RequireReceiptScope(connection, tx, token, locationId, positionId);
             if (positionId is Guid position)
             {
                 await using var lookup = Query(connection, tx, """

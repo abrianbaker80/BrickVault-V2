@@ -1,5 +1,6 @@
 import type { Catalog, Purchase, ReceivingWorkspace } from './api'
 import { contentKey, type Contents } from './setContents'
+import { buyerDescription } from './stockNotes'
 
 type Offer = Purchase['offers'][number]
 type Pool = NonNullable<Offer['pool']>
@@ -13,7 +14,8 @@ export function backingSummary(pool: Pool) {
 export function purchasePositions(purchase: Purchase) {
   return [...purchase.deliveries, ...(purchase.derivedLayers ?? [])].flatMap(delivery =>
     delivery.placements.map(position => ({ ...position, delivery: delivery.reference,
-      deliveryId: delivery.id, itemCostMinor: delivery.itemCostMinor, itemCostPrecision: delivery.itemCostPrecision })))
+      deliveryId: delivery.id, itemCostMinor: delivery.itemCostMinor, itemCostPrecision: delivery.itemCostPrecision,
+      buyerDescription: buyerDescription(delivery.stockNotes) })))
 }
 
 export function distinguishPositions(rows: ReturnType<typeof purchasePositions>) {
@@ -41,7 +43,8 @@ export function samePool(first: Pool, next: Pool) {
 }
 
 export function validOfferSources(page: ReceivingWorkspace, supported: boolean, setContentsSupported: boolean) {
-  const positions = new Map<string, { purchaseId: string; catalogId: string; catalogRevision: number; backedQuantity: number; setContents?: Contents }>()
+  const positions = new Map<string, { purchaseId: string; catalogId: string; catalogRevision: number; backedQuantity: number;
+    setContents?: Contents; buyerDescription: string }>()
   const purchases = new Set<string>()
   for (const purchase of page.purchases) {
     if (purchases.has(purchase.id)) return false
@@ -64,7 +67,7 @@ export function validOfferSources(page: ReceivingWorkspace, supported: boolean, 
       for (const line of offer.backing) {
         const position = positions.get(line.placementId)
         if (!position || position.purchaseId !== purchase.id || position.catalogId !== offer.catalogId ||
-            position.catalogRevision !== offer.catalogRevision ||
+            position.catalogRevision !== offer.catalogRevision || position.buyerDescription !== (offer.buyerDescription ?? '') ||
             ((offer.setContents || pool) && contentKey(offer.setContents) !== contentKey(position.setContents))) return false
         local += line.quantity
         allocated.set(line.placementId, (allocated.get(line.placementId) ?? 0) + line.quantity)
@@ -77,7 +80,7 @@ export function validOfferSources(page: ReceivingWorkspace, supported: boolean, 
         if (previous.seen.has(purchase.id) || !pool || !original.pool || offer.catalogId !== original.catalogId ||
             offer.catalogRevision !== original.catalogRevision || offer.currency !== original.currency ||
             offer.unitPriceMinor !== original.unitPriceMinor || offer.priceScaleVerified !== original.priceScaleVerified ||
-            contentKey(offer.setContents) !== contentKey(original.setContents) ||
+            contentKey(offer.setContents) !== contentKey(original.setContents) || offer.buyerDescription !== original.buyerDescription ||
             offer.backingCurrent !== original.backingCurrent || !samePool(original.pool, pool)) return false
         previous.seen.add(purchase.id)
       } else {

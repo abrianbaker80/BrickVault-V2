@@ -27,6 +27,16 @@ internal sealed record FulfillmentSourcePosition(Guid PositionId, Guid PurchaseI
 internal sealed record FulfillmentOrderLine(string InventoryId, string? ItemNumber, string? ItemType, int? ColorId, string? Condition, string? Completeness,
     string? Description, string? UnitPrice, string? CurrencyCode, int Quantity, int Reserved, int Shortfall, string? Reason,
     IReadOnlyList<FulfillmentSourcePosition> Sources);
+internal sealed record OpeningReservation(string InventoryId, int Reserved, int InBin, int InTote, int Packed, int Shipped);
+internal sealed record OpeningDemandOrder(string OrderId, int? Revision, int? RequestedQuantity, long ProtectedQuantity,
+    long? IncrementalQuantity, IReadOnlyList<string> Blockers);
+internal sealed record OpeningDemandPosition(Guid PositionId, Guid LocationId, string BinCode, int BinQuantity,
+    long ProtectedQuantity, int BuildQuantity, int UnclaimedQuantity, IReadOnlyList<string> Blockers);
+internal sealed record OpeningDemandReview(string InventoryId, IReadOnlyList<OpeningDemandOrder> Orders,
+    IReadOnlyList<OpeningDemandPosition> Positions, long? IncrementalQuantity, long? EligibleUnclaimedQuantity,
+    long? Shortfall, IReadOnlyList<string> Blockers);
 internal sealed record FulfillmentOrderDetail(FulfillmentOrderRow Order, FulfillmentTerms? Terms, FulfillmentAddress? OriginalAddress,
     FulfillmentAddress? EffectiveAddress, FulfillmentAddressReview? AddressReview, OrderCost? Cost,
-    IReadOnlyList<FulfillmentOrderLine> Lines, IReadOnlyList<FulfillmentOrderEvent> Timeline, string? NextEventBefore);
+    IReadOnlyList<FulfillmentOrderLine> Lines, IReadOnlyList<OpeningReservation> OpeningReservations,
+    IReadOnlyList<FulfillmentOrderEvent> Timeline, string? NextEventBefore, IReadOnlyList<OpeningDemandReview> OpeningDemandReviews,
+    IReadOnlyList<OpeningReservationChoice> ReservationChoices, OpeningProtection? Protection);

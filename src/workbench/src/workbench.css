@@ -48,6 +48,20 @@ h2 { font-size: 18px; font-weight: 650; line-height: 1.25; letter-spacing: -.035
 .read-state { display: inline-flex; align-items: center; gap: 6px; font-weight: 650; color: var(--ink) }
 .read-state i { width: 7px; height: 7px; border-radius: 50%; background: #a66a17 }
 .read-state .live { background: #35734a }
+/* Keep framing and identification in view after an Add Part save. */
+main.intake-page { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 0 10px; padding-top: 14px }
+.intake-page > * { grid-column: 1/-1; min-width: 0 }
+.intake-page > .page-heading { grid-column: 1; margin-bottom: 12px }
+.intake-page > .read-bar { grid-column: 2; margin-bottom: 12px }
+.intake-page > .success { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 12px; padding: 6px 12px; margin-bottom: 10px }
+.intake-page > .success div { font-size: 12px }
+@media(max-width:600px) {
+  .intake-page .page-heading p { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden }
+  .intake-page h1 { font-size: 26px }
+}
+@media(max-width:315px) {
+  .intake-page > .read-bar { grid-column: 1/-1 }
+}
 .metrics, .panel, dialog, .message { background: var(--surface); border: 1px solid var(--line); border-radius: 11px; min-width: 0 }
 .metrics { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); padding: 16px 0; margin-bottom: 18px }
 .metrics div { padding: 0 clamp(12px,2vw,30px); border-inline-start: 1px solid var(--line) }

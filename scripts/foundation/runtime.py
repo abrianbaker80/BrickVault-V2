@@ -139,6 +139,17 @@ def caddyfile(s):
             header_up X-BrickVault-Gateway {{$BV_GATEWAY_TOKEN}}
         }}
     }}
+    @intake_agent {{
+        method POST
+        path /api/v1/intake-station-agent/*
+    }}
+    handle @intake_agent {{
+        reverse_proxy 127.0.0.1:{s.port+1} {{
+            header_up -X-BrickVault-Actor
+            header_up -X-BrickVault-Readiness
+            header_up X-BrickVault-Gateway {{$BV_GATEWAY_TOKEN}}
+        }}
+    }}
     handle {{
         reverse_proxy 127.0.0.1:{s.port+1} {{
             header_up -Authorization
@@ -451,7 +462,8 @@ def _start(s):
     raise RuntimeError("Private foundation did not become ready.")
 
 
-def _stop(s):
+def stop_supervisor(s):
+    """Request shutdown and wait for the supervisor to exit under the caller's operation lease."""
     if running(s):
         (s.path / "stop.request").touch()
         for _ in range(160):
@@ -460,6 +472,10 @@ def _stop(s):
             time.sleep(0.25)
         else:
             raise RuntimeError("Timed out waiting for private foundation to stop.")
+
+
+def _stop(s):
+    stop_supervisor(s)
     s.pg_stop()
 
 

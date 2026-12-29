@@ -12,7 +12,8 @@ internal sealed record OfferTargetPreview(string Scope, DateTime AsOf, Guid Work
     Guid OriginPurchaseId, Guid CatalogId, int CatalogRevision, int CurrentCatalogRevision, string Currency,
     int UnitPriceMinor, bool PriceVerified, SetContents? SetContents, string Destination, int RequestedQuantity,
     int TotalBackedQuantity, IReadOnlyList<OfferTargetSource> Sources, IReadOnlyList<string> Reasons,
-    int? PublicQuantity, int? StockroomQuantity, int? WithheldQuantity)
+    int? PublicQuantity, int? StockroomQuantity, int? WithheldQuantity,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? BuyerDescription = null)
 {
     // No market observations or bindings exist in this internal-only workflow.
     public int? ObservedQuantity => null;
@@ -21,7 +22,7 @@ internal sealed record OfferTargetPreview(string Scope, DateTime AsOf, Guid Work
 internal sealed class OfferTargetPreviews(NpgsqlDataSource db)
 {
     private sealed record Offer(DateTime AsOf, Guid Origin, Guid Catalog, int Revision, int CurrentRevision,
-        bool Eligible, bool IsSet, string Currency, int Price, bool PriceVerified, SetContents? Contents, bool IsDraft);
+        bool Eligible, bool IsSet, string Currency, int Price, bool PriceVerified, SetContents? Contents, bool IsDraft, string? BuyerDescription);
     private sealed record Position(Guid Purchase, BackingRow Backing, bool Shortage, bool Consistent, SetContents? Contents);
 
     internal Task<OfferTargetPreview> Get(Guid offerId, HttpContext context, CancellationToken token)
@@ -49,13 +50,13 @@ internal sealed class OfferTargetPreviews(NpgsqlDataSource db)
 
         var offer = (await Rows(connection, tx, """
             SELECT transaction_timestamp(),o.purchase_id,o.catalog_id,o.catalog_revision,c.revision,c.integration_eligible,
-                c.item_type='set',o.currency,o.unit_price_minor,o.price_scale_verified,o.set_contents,d.id IS NOT NULL
+                c.item_type='set',o.currency,o.unit_price_minor,o.price_scale_verified,o.set_contents,d.id IS NOT NULL,o.buyer_description
             FROM brickvault.offers o JOIN brickvault.catalog c ON c.id=o.catalog_id
             LEFT JOIN brickvault.internal_draft_offers d ON d.id=o.id WHERE o.id=$1
             """, r => new Offer(r.GetDateTime(0), r.GetGuid(1), r.GetGuid(2), r.GetInt32(3), r.GetInt32(4),
                 r.GetBoolean(5), r.GetBoolean(6), r.GetString(7), r.GetInt32(8),
                 OfferPriceScale.CanInterpret(r.GetString(7), r.GetBoolean(9)), SetContents.Read(r,10),
-                r.GetBoolean(11)), token, offerId)).SingleOrDefault() ??
+                r.GetBoolean(11), r["buyer_description"] as string), token, offerId)).SingleOrDefault() ??
             throw new Fault(404, "unknown_offer", "No offer has that identifier.");
 
         // Historical membership survives a full withdrawal, even though it no longer supplies units.
@@ -111,6 +112,6 @@ internal sealed class OfferTargetPreviews(NpgsqlDataSource db)
         return new("offer-target-preview", offer.AsOf, workspaceId, offerId, offer.Origin, offer.Catalog,
             offer.Revision, offer.CurrentRevision, offer.Currency, offer.Price, offer.PriceVerified, offer.Contents,
             destination, quantity, total, sources, reasons, blocked ? null : destination == "public" ? quantity : 0,
-            blocked ? null : destination == "stockroom" ? quantity : 0, blocked ? null : total - quantity);
+            blocked ? null : destination == "stockroom" ? quantity : 0, blocked ? null : total - quantity, offer.BuyerDescription);
     }
 }

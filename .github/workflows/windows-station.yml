@@ -1,0 +1,30 @@
+name: Windows intake station
+on:
+  pull_request:
+    paths:
+      - 'scripts/station/**'
+      - 'scripts/foundation/Protect-Directory.ps1'
+      - '.github/workflows/windows-station.yml'
+permissions:
+  contents: read
+jobs:
+  station:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Install the station in a private user directory
+        shell: pwsh
+        run: ./scripts/station/Install-Station.ps1 -InstanceName ci-station
+      - name: Verify device selection and restart recovery
+        shell: pwsh
+        run: |
+          $versions = Join-Path $env:LOCALAPPDATA 'BrickVault-V2/stations/ci-station/versions'
+          $release = @(Get-ChildItem -LiteralPath $versions -Directory)
+          if ($release.Count -ne 1) { throw 'Expected one installed station release.' }
+          & (Join-Path $release[0].FullName 'venv/Scripts/python.exe') -m unittest discover -s scripts/station -p 'test_*.py' -v

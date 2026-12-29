@@ -28,7 +28,7 @@ const exposeTerms = computed(() => ['create', 'terms'].includes(operation.value)
 watch([() => props.preview.token, operation], () => {
   confirm.value = false
   feedback.value = reason.value = quantity.value = remarks.value = price.value = multiple.value = location.value = retain.value = ''
-  description.value = ''
+  description.value = props.preview.offer.buyerDescription ?? ''
   changeTiers.value = false
   tiers.value = []
 }, { flush: 'sync' })
@@ -54,7 +54,8 @@ function submit() {
     }
     if (exposeTerms.value) {
       const terms: NonNullable<PublicationIntent['terms']> = {}
-      if (description.value.trim()) terms.description = description.value.trim()
+      if (description.value.trim() && (operation.value === 'create' || description.value.trim() !== props.preview.observed?.terms.description))
+        terms.description = description.value.trim()
       if (operation.value === 'create' && !terms.description) throw new Error('Enter the description the buyer will see.')
       if (remarks.value.trim()) terms.privateRemarks = remarks.value.trim()
       if (price.value) terms.unitPriceMinor = parseMoney(price.value, props.preview.offer.currency)
@@ -83,6 +84,7 @@ function submit() {
       <p><strong>{{ preview.offer.itemNumber }}</strong> · {{ preview.offer.itemType }} · {{ preview.offer.condition }} ·
         {{ preview.offer.backedQuantity }} backed · {{ money(preview.offer.unitPriceMinor, preview.offer.currency) }} per unit</p>
       <p v-if="preview.offer.setContents">{{ contentLabel(preview.offer.setContents) }}</p>
+      <p v-if="preview.offer.buyerDescription">Recorded buyer description · {{ preview.offer.buyerDescription }}</p>
       <p v-if="preview.observed">Observed lot {{ preview.observed.inventoryId }} · {{ preview.observed.quantity }} units · {{ preview.observed.terms.description }}</p>
       <p v-else>No verified listing observation for this offer.</p>
       <ul v-if="preview.reasons.length"><li v-for="r in preview.reasons" :key="r">{{ label(r.replaceAll('_',' ')) }}</li></ul>
@@ -93,7 +95,7 @@ function submit() {
           <label v-if="operation === 'create' || operation === 'quantity'">{{ operation === 'create' ? 'Starting quantity' : 'Quantity to add (+) or subtract (−)' }}
             <input v-model="quantity" required inputmode="text"></label>
           <template v-if="exposeTerms">
-            <label>Buyer-visible description<textarea v-model="description" :required="operation === 'create'"></textarea></label>
+            <label>Buyer-visible description<textarea v-model="description" :readonly="!!preview.offer.buyerDescription" :required="operation === 'create'"></textarea></label>
             <label>Private remarks<input v-model="remarks"></label>
             <div class="fields"><label>{{ priceLabel }}<input v-model="price" inputmode="decimal"></label>
               <label>Purchase multiple<input v-model="multiple" inputmode="numeric"></label>

@@ -4,6 +4,7 @@ import { api, ApiFailure, explain, type Catalog, type OfferTargetPreview, type P
 import { backingSummary, samePool } from './pooledOffers'
 import { itemLabel, legacyPriceCompatible, recordedOfferPrice } from './receiving'
 import { contentKey, contentLabel } from './setContents'
+import SavedStockNotes from './SavedStockNotes.vue'
 
 const props = defineProps<{
   offer: Purchase['offers'][number]; purchaseId: string; purchases: Map<string, Purchase>
@@ -53,7 +54,7 @@ function invalidate() {
 // facts invalidate its result, including the revision of an emptied contribution.
 const reviewedFacts = computed(() => JSON.stringify([
   props.workspaceId, props.purchaseId, props.offer.id, props.offer.catalogId, props.offer.catalogRevision,
-  props.offer.currency, props.offer.unitPriceMinor, priceVerified.value, contentKey(props.offer.setContents),
+  props.offer.currency, props.offer.unitPriceMinor, priceVerified.value, contentKey(props.offer.setContents), props.offer.buyerDescription,
   item.value?.revision, item.value?.integrationEligible, pool.value,
   pool.value.sources.map(source => props.purchases.get(source.purchaseId)?.revision)
 ]))
@@ -72,7 +73,8 @@ function matchesReceiving(preview: OfferTargetPreview) {
   return preview.catalogId === offer.catalogId && preview.catalogRevision === offer.catalogRevision &&
     preview.currentCatalogRevision === item.value?.revision && preview.currency === offer.currency &&
     preview.unitPriceMinor === offer.unitPriceMinor && preview.priceVerified === priceVerified.value &&
-    contentKey(preview.setContents) === contentKey(offer.setContents) && samePool(pool.value, preview) &&
+    contentKey(preview.setContents) === contentKey(offer.setContents) && preview.buyerDescription === offer.buyerDescription &&
+    samePool(pool.value, preview) &&
     preview.sources.every(source => props.purchases.get(source.purchaseId)?.revision === source.purchaseRevision)
 }
 async function calculate() {
@@ -121,6 +123,7 @@ function close() {
       <div class="preview-item">
         <strong>{{ itemLabel(catalog, offer.catalogId, offer.catalogRevision) }}</strong>
         <p v-if="offer.setContents || item?.itemType === 'set'">{{ contentLabel(offer.setContents) }}</p>
+        <SavedStockNotes v-if="offer.buyerDescription" :description="offer.buyerDescription" />
         <p>{{ recordedOfferPrice(offer) }}</p>
       </div>
       <p><strong>{{ backingSummary(pool) }}</strong>.</p>

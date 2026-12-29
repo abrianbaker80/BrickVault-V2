@@ -15,7 +15,10 @@ internal static class FinancialRoutes
             Modifiers = { type =>
             {
                 foreach (var property in type.Properties)
-                    if (property.PropertyType == typeof(decimal) || property.PropertyType == typeof(decimal?))
+                    // The raw evidence fields are bounded minor amounts used by older
+                    // readers. Totals and computed values remain exact decimal strings.
+                    if (property.Name is not ("recordedMinor" or "recordedItemCostMinor") &&
+                        (property.PropertyType == typeof(decimal) || property.PropertyType == typeof(decimal?)))
                         property.NumberHandling = JsonNumberHandling.WriteAsString;
             } }
         }

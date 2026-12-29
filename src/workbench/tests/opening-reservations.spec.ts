@@ -1,0 +1,71 @@
+import { expect } from '@playwright/test'
+import { signIn, audit } from './bin-fixture'
+import { test } from './trusted'
+
+test('reserves the unclaimed piece once, recovers the receipt and keeps fulfillment on hold', async ({ page }, info) => {
+  await page.setViewportSize({ width: 1360, height: 900 })
+  await page.goto('/#fulfillment/502')
+  await signIn(page)
+  const demand = page.getByRole('region', { name: 'Opening stock demand' })
+  const choose = demand.getByRole('button', { name: 'Review reservation from A-02' })
+  const confirm = demand.getByRole('button', { name: 'Reserve 1 for order 502' })
+  await expect(demand.getByRole('button')).toHaveCount(1)
+  await expect(demand).toContainText('Two complete passes agree')
+  await choose.click()
+  await expect(demand).toContainText('leaves 0 unclaimed')
+  await audit(page)
+  if (process.env.BV_REVIEW_OPENING === '1')
+    await page.screenshot({ path: info.outputPath('reservation-wide.png') })
+  await demand.getByRole('button', { name: 'Cancel' }).click()
+  await expect(confirm).toHaveCount(0)
+
+  await page.setViewportSize({ width: 320, height: 780 })
+  await choose.click()
+  await expect(confirm).toBeEnabled()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320)
+  await audit(page)
+  if (process.env.BV_REVIEW_OPENING === '1')
+    await demand.screenshot({ path: info.outputPath('reservation-narrow.png') })
+
+  let posts = 0
+  let key = ''
+  await page.route('**/fulfillment/opening-reservations', async route => {
+    ++posts
+    const response = await route.fetch()
+    expect(response.ok()).toBeTruthy()
+    key = (await response.json()).commandId
+    await route.abort()
+  })
+  await confirm.click()
+  const receipt = demand.getByRole('status')
+  await expect(receipt).toContainText('1 reserved for order 502')
+  expect(key).toBeTruthy()
+  await expect(receipt).toContainText(key)
+  await expect(page.getByText('Saved receipt confirmed.', { exact: false })).toContainText(key)
+  await page.reload()
+  await expect(receipt).toContainText(key)
+  await expect(demand.getByRole('button')).toHaveCount(0)
+  await expect(demand).toContainText('1 requested · 1 protected · 0 more')
+  await expect(page.getByRole('region', { name: 'Order timeline' })).toContainText('opening-reserved')
+  await audit(page)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320)
+  if (process.env.BV_REVIEW_OPENING === '1')
+    await demand.screenshot({ path: info.outputPath('reservation-saved.png') })
+
+  await page.getByRole('link', { name: 'Buyer reservations' }).click()
+  await expect(page.getByText('Reserved in opening stock')).toBeVisible()
+  await expect(page.getByText('Buyer shortfall')).toHaveCount(0)
+  await page.getByRole('link', { name: '1 reserved from opening stock' }).click()
+  await page.getByRole('link', { name: 'Picking, packing and recovery' }).click()
+  await expect(page.getByText(/Opening stock is reserved/)).toContainText('carrier handoff are on hold')
+  const custody = page.getByRole('region', { name: 'Order custody' })
+  await expect(custody).toContainText('1 reserved in bin A-02')
+  await expect(custody).not.toContainText('0 reserved in bins')
+  await expect(page.getByRole('region', { name: 'Pick by bin' })).toHaveCount(0)
+  await expect(page.getByText('No remaining bin reservations.')).toHaveCount(0)
+  await page.goto('/#fulfillment/502/shipping')
+  const print = page.getByRole('region', { name: 'Print documents' })
+  await expect(print).toContainText('Opening stock is reserved. Shipping is on hold')
+  await expect(print.getByRole('button')).toHaveCount(0)
+  expect(posts).toBe(1)
+})
