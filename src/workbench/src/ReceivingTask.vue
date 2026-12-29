@@ -6,7 +6,7 @@ import { useStoragePlacement } from './useStoragePlacement'
 import StoragePlacementStatus from './StoragePlacementStatus.vue'
 import RankedBinCards from './RankedBinCards.vue'
 import { useRankedBins } from './useRankedBins'
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { Dispatch, Location, Purchase, ReceivingWorkspace, Workspace } from './api'
 import { explain } from './api'
 import { fractionDigits, itemLabel, legacyPriceCompatible, parseMoney, receiptCost } from './receiving'
@@ -19,17 +19,17 @@ import { jobStates, resumeSavedLabel, type IntakeConfirmation, type IntakeLabelI
 import { contentKey, contentLabel, recordedContents, type Presence } from './setContents'
 
 const props = defineProps<{
-  purchase: Purchase; stock: ReceivingWorkspace; workspace: Workspace; workspaceId: string; enabled: boolean; dispatch: Dispatch;
+  purchase: Purchase; requestedDelivery?: string; stock: ReceivingWorkspace; workspace: Workspace; workspaceId: string; enabled: boolean; dispatch: Dispatch;
   stations: Station[]; intakeContext: StationContext; intakeReady: boolean
 }>()
-const emit = defineEmits<{ failure: [unknown]; refreshStations: [] }>()
+const emit = defineEmits<{ failure: [unknown]; refreshStations: []; selectDelivery: [id?: string] }>()
 type Step = 'receive' | 'putaway' | 'offer'
 const pendingLines = computed(() => props.purchase.deliveries.filter(d => d.intakeQuantity > 0 && !d.awaitingParts))
 const awaitingCount = computed(() => props.purchase.deliveries.reduce((count, d) => count + (d.awaitingParts ? d.intakeQuantity : 0), 0))
 const remaining = computed(() => props.purchase.orderedQuantity - props.purchase.deliveries.reduce((total, delivery) => total + delivery.quantity, 0))
 const eligible = computed(() => props.workspace.catalog.filter(c => c.integrationEligible))
 const placements = computed(() => purchasePositions(props.purchase))
-const step = ref<Step>(pendingLines.value.length ? 'putaway' : remaining.value ? 'receive' : 'offer')
+const step = ref<Step>(props.requestedDelivery || pendingLines.value.length ? 'putaway' : remaining.value ? 'receive' : 'offer')
 const baseRevision = ref(props.purchase.revision)
 const stale = computed(() => props.purchase.revision !== baseRevision.value || (step.value === 'offer' && catalogChanged.value))
 const issue = ref('')
@@ -54,13 +54,15 @@ const inspected = computed(() => recordedContents(box.value, instructions.value)
 const receivingSet = computed(() => identity.value === 'identified' && props.workspace.catalog.some(c => c.id === receiptItem.value && c.itemType === 'set'))
 const basis = ref('')
 const amount = ref('')
-const deliveryId = ref(pendingLines.value[0]?.id || '')
+const deliveryId = ref(props.requestedDelivery ?? pendingLines.value[0]?.id ?? '')
+const receipt = computed(() => props.purchase.deliveries.find(d => d.id === deliveryId.value))
+const putawayHeading = ref<HTMLElement>()
 const line = computed(() => pendingLines.value.find(d => d.id === deliveryId.value))
 const identifiedItem = ref('')
 const target = ref('')
 const scanned = ref('')
 const bins=useBinRegistry(()=>[scanned.value])
-const moved = ref<number>()
+const moved = ref<number | ''>()
 const targetRow=computed(()=>bins.rows.value.get(target.value))
 const tooFull=computed(()=>exceedsCapacity(targetRow.value,Number(moved.value || 0)))
 const offerItem = ref('')
@@ -85,10 +87,15 @@ const confirmedRevision = ref<number | null>(null)
 const verifiedIdentity = computed(() => currentItem.value?.integrationEligible &&
   ((line.value?.catalogId && !needsReconfirmation.value) || confirmedRevision.value === currentItem.value.revision))
 const placement = useStoragePlacement(() => props.workspaceId, () => props.enabled && step.value === 'putaway' && !!verifiedIdentity.value,
-  () => target.value, () => currentItem.value?.id, () => currentItem.value?.revision, () => moved.value,
+  () => target.value, () => currentItem.value?.id, () => currentItem.value?.revision, () => moved.value || undefined,
   () => props.workspace.asOf, reason => emit('failure', reason))
-const putawayRecommendationCount = computed(() => moved.value && moved.value <= (line.value?.intakeQuantity ?? 0)
-  ? moved.value : undefined)
+// Preview the remainder before a count is entered. Only a physical count can authorize placement.
+const putawayRecommendationCount = computed(() => {
+  const units = line.value?.intakeQuantity
+  if (!units) return
+  if (moved.value === undefined || moved.value === '') return units
+  if (Number.isSafeInteger(moved.value) && moved.value > 0 && moved.value <= units) return moved.value
+})
 const ranking = useRankedBins(() => props.workspaceId, () => verifiedIdentity.value ? currentItem.value : undefined,
   () => putawayRecommendationCount.value, () => props.enabled && step.value === 'putaway' && !stale.value,
   lock, reason => emit('failure', reason))
@@ -141,7 +148,25 @@ const location = computed(() => props.workspace.locations.find(l => l.id === tar
 const label = (id: string) => itemLabel(props.workspace.catalog, id)
 function clearBin() { scanned.value = ''; moved.value = undefined; issue.value = '' }
 function clearPlacement() { identifiedItem.value = ''; confirmedRevision.value = null; target.value = ''; clearBin() }
-watch(deliveryId, clearPlacement)
+function selectDelivery(id: string) {
+  deliveryId.value = id
+  clearPlacement()
+  box.value = ''; instructions.value = ''
+  emit('selectDelivery', id || undefined)
+}
+onMounted(() => {
+  if (step.value === 'putaway' && !props.requestedDelivery && deliveryId.value)
+    emit('selectDelivery', deliveryId.value)
+})
+watch(() => props.requestedDelivery, id => {
+  if (!id && step.value === 'putaway' && deliveryId.value) {
+    // Browser Back can return to the purchase without requesting a delivery.
+    selectDelivery('')
+  } else if (id && (id !== deliveryId.value || step.value !== 'putaway')) {
+    change('putaway', id)
+    void nextTick(() => putawayHeading.value?.focus())
+  }
+})
 watch([identifiedReceipt, intakeScope, labelScope], () => { labelIntent.value = null; validLabelIntent.value = true })
 watch(() => props.intakeContext.csrf, () => { ++labelSession.value; labelIntent.value = null; validLabelIntent.value = true })
 watch([deliveryId,receiptItem,identity,selectedItem,step], () => { box.value = ''; instructions.value = '' })
@@ -193,12 +218,15 @@ watch(descriptionChoice, (choice, previous) => {
 })
 function clearBacking() { quantities.value = {}; resetOther(); issue.value = '' }
 watch(priceCurrency, () => { price.value = ''; issue.value = '' })
-function change(next: Step) {
+function change(next: Step, id = deliveryId.value || pendingLines.value[0]?.id || '') {
   step.value = next
   baseRevision.value = props.purchase.revision
   issue.value = ''
-  clearPlacement()
-  deliveryId.value = pendingLines.value[0]?.id || ''
+  if (next === 'putaway') selectDelivery(id)
+  else {
+    clearPlacement()
+    emit('selectDelivery')
+  }
   deliveryReference.value = ''; counted.value = undefined; identity.value = ''; receiptItem.value = ''; basis.value = ''; amount.value = ''
   intakeProof.value = null
   labelIntent.value = null
@@ -237,9 +265,8 @@ async function save() {
       ...(proof ? { intakeConfirmation: proof } : {}),
       ...(label ? { intakeLabel: label } : {}),
       ...(receivingSet.value ? {setContents:inspected.value} : {}) } })
-    if (result) {
-      change('putaway')
-      deliveryId.value = result.entityId
+    if (result && active) {
+      if (step.value === 'receive') change('putaway', result.entityId)
       if (label && active && context.workspaceId === props.intakeContext.workspaceId && context.csrf === props.intakeContext.csrf) {
         try {
           const job = await resumeSavedLabel(context, result.entityId, label.confirmedMedia ?? undefined)
@@ -253,18 +280,28 @@ async function save() {
       }
     }
   } else if (step.value === 'putaway') {
-    if (!line.value || !moved.value || !location.value || !verifiedIdentity.value || tooFull.value || !lock.allowed.value || !placement.allowed.value) return
+    if (!line.value || !moved.value || !putawayRecommendationCount.value || !location.value || !verifiedIdentity.value || tooFull.value || !lock.allowed.value || !placement.allowed.value) return
     if (placingSet.value && (!props.stock.setContentsSupported || (!line.value.setContents && !inspected.value))) return
     if (!bins.isActive(location.value.id) || !bins.matches(location.value,scanned.value)) {
       issue.value = 'Bin code does not match the selected destination. Check the physical label before confirming.'
       return
     }
+    const placing = line.value.id
     const result = await props.dispatch({ kind: 'putaway', workspaceId, body: { ...common,
-      deliveryId: line.value.id, catalogId: selectedItem.value, locationId: target.value,
+      deliveryId: placing, catalogId: selectedItem.value, locationId: target.value,
       ...(confirmedRevision.value !== null ? { confirmedCatalogRevision: confirmedRevision.value } : {}),
       confirmedLocationCode: scanned.value, quantity: moved.value,
       ...(placingSet.value ? {setContents:line.value.setContents ?? inspected.value} : {}) } })
-    if (result) change(remaining.value ? 'receive' : pendingLines.value.length ? 'putaway' : 'offer')
+    if (!active || step.value !== 'putaway' || deliveryId.value !== placing) return
+    if (result) {
+      // Follow the receipt after refresh, even when another box arrived earlier.
+      // A missing read or another pending delivery must never redirect this placement.
+      if (!props.stock.complete || !receipt.value || receipt.value.intakeQuantity || pendingLines.value.length) {
+        change('putaway', placing)
+        await nextTick()
+        putawayHeading.value?.focus()
+      } else change(remaining.value ? 'receive' : 'offer')
+    }
   } else {
     if (!offerItem.value || !backed.value) { issue.value = 'Enter the quantity to back from at least one position.'; return }
     let unitPriceMinor: number
@@ -337,12 +374,26 @@ async function save() {
         <button v-if="remaining" class="primary" :disabled="!enabled || stale || !validLabelIntent || (receivingSet && !stock.setContentsSupported)">Receive delivery</button>
       </template>
       <template v-else-if="step === 'putaway'">
-        <h3>Confirm putaway</h3>
-        <p v-if="!pendingLines.length" class="field-hint">No units are waiting for putaway.</p>
-        <template v-else>
+        <h3 id="putaway-heading" ref="putawayHeading" tabindex="-1">Confirm putaway</h3>
+        <p v-if="line" class="receipt-progress" role="status">
+          <strong>{{ line.reference }}</strong> · {{ line.intakeQuantity }} of {{ line.quantity }} left to put away
+        </p>
+        <p v-else-if="deliveryId" class="field-hint" role="status">
+          <template v-if="!receipt">This delivery is unavailable for this purchase.</template>
+          <template v-else-if="receipt.awaitingParts">{{ receipt.reference }} is in Awaiting Parts. Inspect the figure before placement.</template>
+          <template v-else><strong>{{ receipt.reference }}</strong> · <span>No units remain for this delivery.</span></template>
+          <template v-if="pendingLines.length"> Choose another delivery to continue.</template>
+        </p>
+        <p v-else-if="!pendingLines.length" class="field-hint">No units are waiting for putaway.</p>
+        <label v-if="pendingLines.length">Delivery to put away
+          <select :value="line?.id || ''" :disabled="!enabled || stale" required
+            @change="selectDelivery(($event.target as HTMLSelectElement).value)">
+            <option disabled value="">Choose delivery</option>
+            <option v-for="d in pendingLines" :key="d.id" :value="d.id">{{ d.reference }} · {{ d.intakeQuantity }} {{ d.catalogId ? 'in intake' : 'in quarantine' }}</option>
+          </select>
+        </label>
+        <template v-if="line">
           <fieldset class="fields" :disabled="!enabled || stale">
-            <label class="span">Delivery to put away<select v-model="deliveryId" required><option disabled value="">Choose delivery</option>
-              <option v-for="d in pendingLines" :key="d.id" :value="d.id">{{ d.reference }} · {{ d.intakeQuantity }} {{ d.catalogId ? 'in intake' : 'in quarantine' }}</option></select></label>
             <label v-if="line && !line.catalogId" class="span">Identified catalog item<select :value="identifiedItem" @change="identifyMixed(($event.target as HTMLSelectElement).value)" required><option disabled value="">Choose the verified variant and condition</option>
               <option v-for="c in eligible" :key="c.id" :value="c.id">{{ label(c.id) }}</option></select></label>
             <p v-else-if="line?.catalogId" class="span field-hint">{{ label(line.catalogId) }}</p>
@@ -363,6 +414,10 @@ async function save() {
             <label>Confirm bin code<input v-model="scanned" required autocomplete="off" spellcheck="false" maxlength="48" /></label>
             <label>Count placed<input v-model="moved" type="number" inputmode="numeric" min="1" :max="line?.intakeQuantity" required /></label>
             <div class="span ranked-putaway">
+              <p v-if="putawayRecommendationCount && verifiedIdentity" class="field-hint">
+                Suggestions for {{ putawayRecommendationCount }} {{ putawayRecommendationCount === 1 ? 'unit' : 'units' }}.
+                <template v-if="!moved && putawayRecommendationCount > 1">Enter a smaller count to split this delivery.</template>
+              </p>
               <button v-if="putawayRecommendationCount && verifiedIdentity" type="button" :disabled="!enabled || stale || ranking.busy.value"
                 @click="refreshSuggestions">Refresh suggestions</button>
               <p v-if="ranking.busy.value" role="status" class="field-hint">Checking active bins…</p>
@@ -382,7 +437,7 @@ async function save() {
           <p v-if="target && bins.rows.value.get(target)?.archived" class="warning">The selected destination is archived. Choose an active bin.</p>
           <p v-if="bins.confirmed.value && !bins.destinations.value.length" class="field-hint">Register a bin in <a href="#locations">Locations</a> first.</p>
           <p v-if="!eligible.length || (line?.catalogId && !currentItem?.integrationEligible)" class="field-hint">Putaway needs an eligible item with verified identity, condition and source rights. Check the <a href="#catalog">Catalog</a>.</p>
-          <button class="primary" :disabled="!enabled || stale || tooFull || !lock.allowed.value || !placement.allowed.value || !scanned.trim() || !verifiedIdentity || (placingSet && !stock.setContentsSupported) || (!bins.confirmed.value || !bins.destinations.value.length || (!!target && !bins.isActive(target)) || bins.pending(scanned))">Confirm putaway</button>
+          <button class="primary" :disabled="!enabled || stale || !moved || !putawayRecommendationCount || tooFull || !lock.allowed.value || !placement.allowed.value || !scanned.trim() || !verifiedIdentity || (placingSet && !stock.setContentsSupported) || (!bins.confirmed.value || !bins.destinations.value.length || (!!target && !bins.isActive(target)) || bins.pending(scanned))">Confirm putaway</button>
         </template>
       </template>
       <template v-else>
@@ -453,6 +508,7 @@ async function save() {
 .buyer-choices input[type=radio] { width: 16px; min-height: 16px; margin: 2px 0 }
 .buyer-choices span, .buyer-description { white-space: pre-wrap; overflow-wrap: anywhere }
 .buyer-description { margin: 0; font-size: 13px }
+.receipt-progress { margin: 0; overflow-wrap: anywhere; font-size: .95rem }
 .ranked-putaway { display: grid; gap: .45rem; min-width: 0 }
 .ranked-putaway:empty { display: none }
 .ranked-putaway > button { justify-self: start }

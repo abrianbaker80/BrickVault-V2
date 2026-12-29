@@ -2,6 +2,8 @@
 
 ## M8.5 workflow completion
 
+- [Split a delivery across bins](docs/verification/m8-5-placement.md#split-one-delivery-across-bins) in Receiving. Resume the same receipt after a reload, check the remaining count and inspect the original cost and placements from Stock balance.
+
 - [Check bin fit](docs/verification/m8-5-placement.md) before placing items. Configure measured item and bin dimensions, packing assumptions, cabinet order and mixing rules. Add Part and Receiving explain their rankings and compare fill before and after placement. Intake and transfers recheck the actual contents before committing a move.
 - Configure bins for specific combinations of parts, minifigures and sets. Find a bin by accepted category or review one exact combination.
 - In **Locations**, browse physical fill by cabinet and drawer. Review the actual parts in a bin before locking it and follow a locked part and color across recorded positions.
