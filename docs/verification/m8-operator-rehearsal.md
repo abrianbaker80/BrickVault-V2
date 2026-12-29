@@ -214,6 +214,32 @@ The [offline review](../../scripts/migration/qualification_review.py) opens no s
 3. Compare each simulated duration with its own limit. Inspect both return paths, the unresolved send and the blocked follow-up. Preserve incomplete attempts separately. A missing record leaves the review incomplete.
 4. Keep the remaining evidence list open for independent checks. The result always holds publication. It cannot establish live exclusion, operational downtime, physical custody or owner acceptance.
 
+### Compare received orders after a review
+
+Keep a private index from the earlier observation and one from each of two later reads. Retain the original observation records and record the SHA-256 of each index with its source evidence when preparing it. Verify those records independently before using the [offline comparison](../../scripts/migration/received_review.py). No store connection is needed for the comparison.
+
+Each UTF-8 JSON index has a start and end with UTC offsets and both filing lists. Use an empty list only when that scope was checked and returned no orders. A failed or skipped read leaves the review incomplete. Keep each order ID once per index and omit buyer details. A fictional index looks like this.
+
+```json
+{"start":"2026-01-12T10:00:00Z","end":"2026-01-12T10:00:03Z","unfiled":[{"order_id":80102,"status":"SHIPPED"}],"filed":[]}
+```
+
+With `scripts/migration` on the Python import path, supply the retained bytes and their separately recorded digests in time order. Leave a gap between reads so that each starts after the previous one ended.
+
+```python
+from received_review import review_received
+
+result = review_received(
+    baseline_bytes, first_bytes, second_bytes, baseline_sha256=baseline_pin,
+    first_sha256=first_pin, second_sha256=second_pin, as_of=review_time,
+)
+```
+
+1. Check `recent_reads_agree` and read all three comparisons. If the recent reads disagree, preserve both and investigate the changing observation. A difference that disappears still appears in `review_order_ids`.
+2. Inspect each changed order once. A single order can move to the filed list and change status together. A missing ID requires investigation even when the total count is unchanged.
+3. Compare the original line, reservation, handoff, inventory movement and notice evidence for each affected order. For example, a later Received status on an already shipped order can confirm progress without another deduction or buyer notice. An order index alone cannot establish what was shipped.
+4. Attach the findings to a dated private review. Keep the original decisions and their recheck deadlines intact. Even an unchanged index cannot clear a restriction or authorize replay, publication or cutover.
+
 ## Record a decision
 
 Use a new private record for each pair of captures. Retain superseded decisions. Link each discrepancy to its own disposition.

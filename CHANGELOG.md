@@ -2,6 +2,8 @@
 
 ## M8 migration rehearsals
 
+- [Compare received orders after a review](docs/verification/m8-operator-rehearsal.md#compare-received-orders-after-a-review). Two later reads can agree even when an order changed since the earlier review. The report keeps status changes, moves between filing lists and temporary differences visible for follow-up.
+
 - [Keep the source stopped during recovery](docs/verification/m8-offline-migration.md#keep-the-source-stopped-during-recovery). Competing starts, manual marketplace actions and simulated order notifications now wait or fail while the rehearsal restores and checks the other copy. The larger restore also compares the original ledger again after checking the recovered service.
 
 - [Rehearse a return from translated stock](docs/verification/m8-offline-migration.md#return-a-translated-opening-at-volume). Two isolated restores check that an order received during an outage reserves stock once. The larger example checks the original bins, costs and previous orders and keeps a seller quantity difference under review.
