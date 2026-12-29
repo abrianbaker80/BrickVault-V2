@@ -539,6 +539,12 @@ public sealed class StorageRulesTests
             PositionId = receipt.PlacementId, LocationId = source.Id, ConfirmedLocationCode = source.Code,
             Quantity = 1, Purpose = "Fictional build", Reason = "Set aside a piece"
         }, Guid.NewGuid(), ct);
+        // The old client cannot represent this workspace. Keep this refusal
+        // independently observable while transfer boundary tests read theirs.
+        var legacy = await Assert.ThrowsAsync<Fault>(() => fixture.Receiving.LegacySnapshot(ct, priceScaleSupported: true));
+        Assert.Equal(426, legacy.Status);
+        Assert.Equal("receiving_client_upgrade_required", legacy.Code);
+        Assert.Contains("build holds", legacy.Message);
         await new StockQuarantines(fixture.Db).Save(new StockQuarantineCommand
         {
             CommandId = Guid.NewGuid(), ExpectedRevision = hold.Revision, PurchaseId = receipt.PurchaseId,
@@ -886,13 +892,14 @@ public sealed class StorageRulesTests
         {
             var main = Environment.GetEnvironmentVariable("BV_TEST_DB");
             Assert.SkipWhen(string.IsNullOrEmpty(main), "BV_TEST_DB with a dedicated bv_m2_test_ database is required.");
-            var selected = partOut ? Environment.GetEnvironmentVariable("BV_TEST_PART_OUT_DB") : main;
-            Assert.False(string.IsNullOrEmpty(selected), "Initialize the separate part-out test database with foundation verification.");
+            var variable = partOut ? "BV_TEST_PART_OUT_DB" : "BV_TEST_STORAGE_DB";
+            var selected = Environment.GetEnvironmentVariable(variable);
+            Assert.False(string.IsNullOrEmpty(selected), $"Initialize {variable} using foundation verification.");
             var settings = new NpgsqlConnectionStringBuilder(selected);
             Assert.True(settings.Host is "127.0.0.1" or "::1" && settings.Username == "bv_api" &&
                 settings.Database?.StartsWith("bv_m2_test_", StringComparison.Ordinal) == true);
-            if (partOut)
-                Assert.NotEqual(new NpgsqlConnectionStringBuilder(main).Database, settings.Database);
+            Assert.NotEqual(new NpgsqlConnectionStringBuilder(main).Database, settings.Database);
+            if (!partOut) Assert.Equal("bv_m2_test_storage", settings.Database);
             return new Fixture(NpgsqlDataSource.Create(settings.ConnectionString), TestContext.Current.CancellationToken);
         }
 
