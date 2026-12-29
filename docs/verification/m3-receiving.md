@@ -77,7 +77,11 @@ Use the positions list to inspect a bin, including a position that has reached z
 
 ### Queue and complete a recount
 
-In Inventory, select individual positions or use all matches for the active filters. Review the preview before confirming. The preview freezes the position IDs and revisions across pages. Positions that start matching after the preview belong to a new preview. The batch receipt shows which targets entered the queue, which changed, which already had a pending recount and which were unavailable.
+In **Inventory**, select individual positions or check **Select this page for recount**. Press Space on the checkbox to select the visible rows, then uncheck any exceptions. A mixed checkbox means that only some of the displayed positions are selected. Checking it adds the rest. Unchecking a fully selected page removes only that page. The count beside the controls includes selections on other pages and from earlier searches. **Clear selection** removes them all.
+
+Submit an edited search and wait for a complete read before changing the selection. In **Preview recount**, check the action scope and exact targets. **All matching positions** includes other pages of the active filter. Selection alone creates no batch and changes no stock. See the [keyboard and paging check](../../src/workbench/tests/recount-page.spec.ts) and [mixed opening and receipt check](../../src/workbench/tests/opening-recounts.spec.ts).
+
+Review the preview before confirming. The preview freezes the position IDs and revisions across pages. Positions that start matching after the preview belong to a new preview. The batch receipt shows which targets entered the queue, which changed, which already had a pending recount and which were unavailable.
 
 Open the recount queue to locate a position, verify its bin and record the witnessed quantity through the existing stock-count workflow. The receipt links the queued position to that observation. If all units move out before anyone counts them, the task leaves the pending queue. Its batch receipt identifies the depleted position and links to its history. Queuing a task preserves physical stock, offer backing and build holds. [Recount and lot qualification](https://github.com/abrianbaker80/BrickVault-V2/issues/31)
 

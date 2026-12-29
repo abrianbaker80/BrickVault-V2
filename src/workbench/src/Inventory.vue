@@ -61,15 +61,29 @@ const openingCountRoute = () => {
 const openingCount = ref(openingCountRoute())
 const recountView = ref(recountRoute())
 const checked = ref(new Map<string, (typeof rows.value)[number]['opening']>())
-const outsidePage = computed(() => checked.value.size - rows.value.filter(row => checked.value.has(row.id)).length)
+const selectedOnPage = computed(() => rows.value.filter(row => checked.value.has(row.id)).length)
+const outsidePage = computed(() => checked.value.size - selectedOnPage.value)
+const pageSelected = computed(() => rows.value.length > 0 && selectedOnPage.value === rows.value.length)
+const searchPending = computed(() => term.value.trim() !== (criteria.value.q || ''))
+const lastRead = computed(() => !props.connected || loading.value || Boolean(error.value))
+const canCount = computed(() => props.controls.enabled && result.value?.complete && !lastRead.value)
+const canSelect = computed(() => canCount.value && !searchPending.value)
 const preview = shallowRef<{ selected: RecountSelection; filter: StockQuery; route: string }>()
 const previewButton = ref<HTMLButtonElement>()
-const canPreview = computed(() => props.controls.enabled && result.value?.complete && !lastRead.value &&
+const canPreview = computed(() => canSelect.value && !!result.value &&
   (checked.value.size > 0 || (result.value.matchingPositions > 0 && (!result.value.opening || result.value.matchingUnits > 0))))
 function toggleSelection(id: string) {
-  if (lastRead.value || !result.value?.complete) return
+  if (!canSelect.value) return
   const row = rows.value.find(row => row.id === id)
   if (row && !checked.value.delete(id)) checked.value.set(id, row.opening)
+}
+function selectPage(include: boolean) {
+  if (!canSelect.value) return
+  for (const row of rows.value) {
+    if (!include) checked.value.delete(row.id)
+    // An earlier selection retains its original opening evidence for preview.
+    else if (!checked.value.has(row.id)) checked.value.set(row.id, row.opening)
+  }
 }
 function openPreview() {
   if (!canPreview.value) return
@@ -95,8 +109,6 @@ const lotFrom = ref<string>(history.state?.lotTo === selectedLot.value ? history
 const positionFromLot = ref<string>(history.state?.lotPosition === selected.value ? history.state.returnLot : '')
 const filters = computed(() => Boolean(criteria.value.q || criteria.value.itemType || criteria.value.locationId))
 const totalsKnown = computed(() => result.value?.complete === true)
-const lastRead = computed(() => !props.connected || loading.value || Boolean(error.value))
-const canCount = computed(() => props.controls.enabled && result.value?.complete && !lastRead.value)
 const itemTypes: NonNullable<StockQuery['itemType']>[] = ['part','set','minifigure','book','gear','instruction','original-box','catalog']
 let observer: ResizeObserver | undefined
 
@@ -110,11 +122,14 @@ function clear() {
   search.value?.focus()
 }
 let scope = ''
-watch(() => [criteria.value, after.value, props.workspace.asOf, props.connected, props.controls.workspaceId] as const,
+// A session refresh replaces controls before the directory read completes.
+// Watch the query value through a getter. A direct shallow ref would force
+// the multi-source watcher to run even when these five inputs are unchanged.
+watch([() => criteria.value, after, () => props.workspace.asOf, () => props.connected, () => props.controls.workspaceId] as const,
   async ([query, cursor, , connected, workspaceId], previous, onCleanup) => {
     let active = true
     onCleanup(() => { active = false })
-    if (previous && previous[4] !== workspaceId) {
+    if (previous[4] !== undefined && previous[4] !== workspaceId) {
       checked.value.clear()
       preview.value = undefined
       starts.value = ['']
@@ -262,7 +277,7 @@ onBeforeUnmount(() => {
           <option v-for="loc in workspace.locations" :key="loc.id" :value="loc.id">{{ loc.code }} · {{ loc.name }}</option></select></label>
         <button type="submit">Search</button><button v-if="filters" type="button" @click="clear">Clear filters</button>
       </form>
-      <p v-if="term.trim() !== (criteria.q || '')" class="inventory-note">Submit the search to update these results.</p>
+      <p v-if="searchPending" class="inventory-note">Submit the search to update these results.</p>
       <p v-if="error || !connected" role="status" class="warning inventory-note">
         {{ error || 'The workspace is disconnected.' }} {{ result ? 'Showing the last stock read.' : 'Stock totals are unavailable.' }}
       </p>
@@ -270,6 +285,12 @@ onBeforeUnmount(() => {
       <p v-if="result && !result.complete" role="status" class="warning inventory-note">Partial stock read. Matching totals are unavailable.</p>
       <div class="recount-actions">
         <a href="#inventory/recounts">Recount queue</a>
+        <label class="select-page">
+          <input type="checkbox" :disabled="!canSelect || !rows.length" :checked="pageSelected"
+            :indeterminate="selectedOnPage > 0 && !pageSelected"
+            @change="selectPage(($event.target as HTMLInputElement).checked)" />
+          Select this page for recount
+        </label>
         <button ref="previewButton" :disabled="!canPreview" @click="openPreview">Preview recount</button>
         <span v-if="checked.size" aria-live="polite">{{ checked.size }} selected · {{ outsidePage }} outside this page</span>
         <button v-if="checked.size" @click="checked.clear()">Clear selection</button>
@@ -280,9 +301,9 @@ onBeforeUnmount(() => {
           <thead><tr><th scope="col">Catalog item</th><th scope="col" class="bin-col">Bin</th><th scope="col" class="receipt-col">{{ result.opening ? 'Source' : 'Receipt' }}</th><th scope="col">Stock</th></tr></thead>
           <tbody><template v-for="{ id, layer, location, opening } in rows" :key="id">
           <OpeningRegisterRow v-if="opening" :row="opening" :count-disabled="!canCount" @count="countOpening(id)"
-            :checked="checked.has(id)" :selection-disabled="lastRead || !result.complete" @select="toggleSelection(id)" />
+            :checked="checked.has(id)" :selection-disabled="!canSelect" @select="toggleSelection(id)" />
           <tr v-else-if="layer && location" :class="{ inspecting: layer.placementId === selected }">
-            <td><label class="recount-check"><input type="checkbox" :checked="checked.has(layer.placementId)" :disabled="lastRead || !result.complete"
+            <td><label class="recount-check"><input type="checkbox" :checked="checked.has(layer.placementId)" :disabled="!canSelect"
               :aria-label="'Select position '+layer.placementId+' for recount · '+layer.currentCatalog.name+' in '+location.code" @change="toggleSelection(id)" /></label>
               <button class="row-link" :data-position="layer.placementId"
               :aria-label="'Inspect ' + layer.currentCatalog.name + ' in ' + location.code + ', position ' + layer.placementId" :aria-current="layer.placementId === selected || undefined"
@@ -333,6 +354,8 @@ onBeforeUnmount(() => {
 <style scoped>
 .recount-actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:4px 16px 12px; font-size:13px }
 .recount-actions a { color:#355340 }
+.select-page { display: inline-flex; gap: 7px; align-items: center; min-height: 34px }
+.select-page input { width: 16px; height: 16px; margin: 0; accent-color: #355340 }
 :deep(.recount-check) { display:inline-block; vertical-align:top }
 :deep(.recount-check input) { width:16px; height:16px; margin:8px 4px 4px 0 }
 .previous-position a { color: #355340 }

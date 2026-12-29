@@ -2,6 +2,7 @@
 
 ## M8.5 workflow completion
 
+- [Select a page of inventory for recount](docs/verification/m3-receiving.md#queue-and-complete-a-recount), exclude individual positions and keep earlier selections while browsing. Check the exact list before queuing.
 - [Recover a transfer](docs/verification/m3-receiving.md#recover-a-transfer) when a reply is lost and the retry exceeds a request limit. Workbench keeps unresolved moves pending and links confirmed transfers to the destination timeline.
 - [Split a delivery across bins](docs/verification/m8-5-placement.md#split-one-delivery-across-bins) in Receiving. Resume the same receipt after a reload, check the remaining count and inspect the original cost and placements from Stock balance.
 
