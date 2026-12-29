@@ -1,7 +1,8 @@
+import { randomUUID } from 'node:crypto'
 import { expect, type APIResponse, type Locator, type Page, type Route } from '@playwright/test'
 import { test } from './trusted'
 import { audit, duringBackgroundRead, endpoint, fixture, open, purchases, stock, totals } from './bin-fixture'
-import type { BinTransferSnapshot } from '../src/api'
+import type { BinTransferSnapshot, ReceiptLot } from '../src/api'
 
 const transfer = (page: Page) => page.getByRole('dialog', { name: 'Transfer stock' })
 const layers = (page: Page) => stock(page).getByRole('list', { name: 'Receipt layers in this bin' }).getByRole('listitem')
@@ -390,4 +391,135 @@ test('moving an unknown-cost layer preserves its recorded identity and leaves hi
   await expect(layers(page)).toHaveCount(0)
   await expect(movements(page)).toHaveCount(2)
   await expect(movements(page).filter({ hasText: 'Clear temporary bin' })).toContainText(f.unknown.delivery)
+})
+
+test('next-bin shortcut checks physical order before padded codes and leaves bin confirmation to the operator', async ({ page }) => {
+  test.setTimeout(90000)
+  const f = await fixture(page)
+  const prefix = 'NEXT-' + randomUUID().slice(0, 8).toUpperCase() + '-'
+  async function makeBin(suffix: string) {
+    const code = prefix + suffix
+    return { id: await f.write('locations', 0, { code, name: 'Training ' + code }), code, name: 'Training ' + code }
+  }
+  const origin = await makeBin('001')
+  const allocated = await makeBin('002')
+  const archived = await makeBin('040')
+  const restricted = await makeBin('010')
+  const nextDrawer = await makeBin('011')
+  const earlierCodes = []
+  for (const suffix of ['003', '004', '005', '006', '007', '008', '009']) earlierCodes.push(await makeBin(suffix))
+  await makeBin('3')
+
+  async function address(locationId: string, drawer: number | null, slot: number | null, expectedVersion = 0,
+    storageType = 'any') {
+    const response = await page.request.post('/api/v1/storage-rules/bins', { headers: f.headers, data: {
+      commandId: randomUUID(), locationId, locationRevision: 1, expectedVersion,
+      cabinet: drawer === null ? null : 'Training Cabinet ' + prefix, drawer, slot, sortOrder: 0,
+      storageType, condition: 'any', mixParts: null, mixColors: null, mixConditions: null, skuLimit: null,
+      lengthMm: null, widthMm: null, heightMm: null
+    } })
+    expect(response.status(), await response.text()).toBe(200)
+  }
+  await address(origin.id, 1, 8)
+  await address(archived.id, 1, 9)
+  await address(allocated.id, 1, 10)
+  await address(nextDrawer.id, 2, 1)
+  await address(restricted.id, 1, 11, 0, 'minifigure')
+  for (const bin of earlierCodes) await address(bin.id, null, null, 0, 'minifigure')
+  await f.write('locations/archives', 1, {
+    locationId: archived.id, confirmedLabel: archived.code, reason: 'End of training', expectedPhysicalQuantity: 0, expectedPositionCount: 0
+  })
+
+  const reference = 'Receipt ' + prefix
+  const purchaseId = await f.write('receiving/purchases', 0, {
+    reference, source: 'Fictional supplier', currency: 'USD', orderedQuantity: 5, pendingChargeMinor: null
+  })
+  const deliveryId = await f.write('receiving/deliveries', 1, {
+    purchaseId, reference: 'Training receipt', quantity: 5, catalogId: f.catalogId, itemCostMinor: null
+  })
+  for (const [bin, quantity, revision] of [[origin, 4, 2], [allocated, 1, 3]] as const) {
+    await f.write('receiving/putaway', revision, {
+      purchaseId, deliveryId, catalogId: f.catalogId, locationId: bin.id, confirmedLocationCode: bin.code, quantity
+    })
+  }
+
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click()
+  await open(page, origin)
+  const row = layers(page).filter({ hasText: reference })
+  const form = transfer(page)
+  const choose = form.getByRole('combobox', { name: 'Destination bin' })
+  const find = form.getByRole('button', { name: 'Find next bin' })
+  const count = form.getByLabel('Count moved')
+  const checked: URLSearchParams[] = []
+  page.on('request', request => {
+    const url = new URL(request.url())
+    if (url.pathname === '/api/v1/storage-rules/check') checked.push(url.searchParams)
+  })
+  await row.getByRole('button', { name: /Transfer stock/ }).click()
+  await expect(find).toBeDisabled()
+  await count.fill('1')
+  await find.click()
+  const take = form.getByRole('button', { name: 'Use ' + nextDrawer.code + ' as destination' })
+  await expect(take).toBeVisible()
+  expect(checked.map(query => query.get('locationId'))).toEqual([restricted.id, nextDrawer.id])
+  expect(checked.every(query => query.get('catalogId') === f.catalogId &&
+    query.get('catalogRevision') === '1' && query.get('quantity') === '1')).toBe(true)
+  await expect(form).toContainText('Physical fit unverified')
+  await expect(choose).toHaveValue('')
+  await expect(form.getByLabel('Confirm destination bin code')).toHaveValue('')
+  await take.click()
+  await expect(choose).toHaveValue(nextDrawer.id)
+  await expect(form.getByLabel('Confirm destination bin code')).toHaveValue('')
+  await form.getByRole('button', { name: 'Cancel' }).click()
+
+  await address(origin.id, null, null, 1)
+
+  // Simulate a large receipt without writing a hundred stock positions. Its
+  // existing allocation for 002 lands on the fifth page.
+  let pagedReceipt: { base: ReceiptLot; positions: ReceiptLot['positions'] } | undefined
+  const visited: number[] = []
+  await page.route(url => url.pathname.endsWith('/inventory/receipt-lots/' + deliveryId), async route => {
+    const url = new URL(route.request().url())
+    const offset = Number(url.searchParams.get('positionAfter')?.replace('fixture-', '') ?? 0)
+    visited.push(offset)
+    if (!pagedReceipt) {
+      const response = await route.fetch()
+      expect(response.status(), await response.text()).toBe(200)
+      const base: ReceiptLot = await response.json()
+      await response.dispose()
+      const source = base.positions.find(row => row.location.id === origin.id)!
+      const alreadyUsed = base.positions.find(row => row.location.id === allocated.id)!
+      const empty = Array.from({ length: 99 }, () => ({
+        ...source, layer: { ...source.layer, placementId: randomUUID(), quantity: 0, unbackedQuantity: 0, freeToBackQuantity: 0 }
+      }))
+      pagedReceipt = { base, positions: [source, ...empty, alreadyUsed] }
+    }
+    const { base, positions } = pagedReceipt
+    const next = offset + 25
+    await route.fulfill({ json: { ...base, positionCount: positions.length, positions: positions.slice(offset, next),
+      nextPositionAfter: next < positions.length ? 'fixture-' + next : null } })
+  })
+  checked.length = 0
+  await row.getByRole('button', { name: /Transfer stock/ }).click()
+  await count.fill('2')
+  await find.click()
+  const receipt = form.getByRole('button', { name: 'Continue checking receipt positions' })
+  await expect(receipt).toBeVisible()
+  expect(visited).toEqual([0, 25, 50, 75])
+  expect(checked).toHaveLength(0)
+  await expect(take).toHaveCount(0)
+  await receipt.click()
+  const more = form.getByRole('button', { name: 'Check more nearby bins' })
+  await expect(more).toBeVisible()
+  const firstEight = [...earlierCodes.map(bin => bin.id), restricted.id]
+  expect(checked.map(query => query.get('locationId'))).toEqual(firstEight)
+  expect(visited).toEqual([0, 25, 50, 75, 100])
+  await more.click()
+  await expect(take).toBeVisible()
+  expect(checked.map(query => query.get('locationId'))).toEqual([...firstEight, nextDrawer.id])
+  expect(checked.every(query => query.get('quantity') === '2')).toBe(true)
+  await expect(choose).toHaveValue('')
+  const purchase = (await purchases(page, [purchaseId]))[0]
+  expect(purchase.revision).toBe(4)
+  expect(purchase.deliveries[0].placements).toHaveLength(2)
 })

@@ -4,8 +4,10 @@ import { useBinRegistry } from './useBinRegistry'
 import { useDestinationLock } from './useDestinationLock'
 import { useStoragePlacement } from './useStoragePlacement'
 import StoragePlacementStatus from './StoragePlacementStatus.vue'
-import { computed, onMounted, ref, watch } from 'vue'
-import type { Location, TransferControls, TransferPosition } from './api'
+import { computed, onMounted, onScopeDispose, ref, shallowRef, watch } from 'vue'
+import { explain, type Location, type TransferControls, type TransferPosition } from './api'
+import { checkNextBins, startNextBinSearch, type NextBinResult } from './nextTransferBin'
+import { storageFitLabel } from './storageRules'
 import { itemLabel, recordedOfferPrice } from './receiving'
 import { contentKey, positionContents } from './setContents'
 import { buyerDescription } from './stockNotes'
@@ -39,7 +41,8 @@ const sourceAtOpen = props.source.code
 const restricted = computed(() => props.reserved + props.buyerReserved + (line.quarantinedQuantity ?? 0))
 const movable = computed(() => line.quantity - restricted.value)
 const movableUnbacked = computed(() => line.unbackedQuantity - restricted.value)
-const stale = computed(() => !props.current || props.current.purchaseRevision !== props.original.purchaseRevision ||
+const receiptChanged = ref(false)
+const stale = computed(() => receiptChanged.value || !props.current || props.current.purchaseRevision !== props.original.purchaseRevision ||
   props.source.code !== sourceAtOpen || props.current.layer.currentCatalog.revision !== line.currentCatalog.revision ||
   buyerDescription(props.current.layer.stockNotes) !== buyerDescription(line.stockNotes) ||
   contentKey(props.current.layer.setContents) !== contentKey(line.setContents))
@@ -49,6 +52,62 @@ const backing = computed(() => props.original.backing.map(offer => ({
 const movedBacking = computed(() => moveAll.value ? line.backedQuantity : backing.value.reduce((total, row) => total + row.quantity, 0))
 const editable = computed(() => movable.value > 0 && props.confirmedBin && props.controls.enabled && !stale.value && !sending.value)
 const available = computed(() => editable.value && props.ready && lock.allowed.value && placement.allowed.value && !tooFull.value && bins.confirmed.value && (!destinationId.value || bins.isActive(destinationId.value)) && !bins.pending(sourceCode.value) && !bins.pending(destinationCode.value))
+const activeDestinations = computed(() => bins.destinations.value.filter(bin => bin.id !== props.source.id))
+const nextBin = shallowRef<NextBinResult>()
+const lookingForBin = ref(false), nextError = ref('')
+const nextQuantity = computed(() => {
+  const units = count.value
+  return units && Number.isSafeInteger(units) && units > 0 && units <= Math.min(movable.value, 1_000_000) ? units : 0
+})
+const canFindNext = computed(() => editable.value && props.ready && lock.ready.value && bins.confirmed.value && !!nextQuantity.value)
+const nextAction = computed(() => {
+  switch (nextBin.value?.kind) {
+    case 'more-receipt': return 'Continue checking receipt positions'
+    case 'incomplete-receipt': return 'Retry receipt position check'
+    case 'more-fit': return 'Check more nearby bins'
+    default: return 'Find next bin'
+  }
+})
+let nextSearch = 0
+let search: Awaited<ReturnType<typeof startNextBinSearch>> | undefined
+watch([nextQuantity, destinationId, stale, () => props.source.revision, () => props.controls.workspaceId], () => {
+  ++nextSearch
+  search = nextBin.value = undefined
+  lookingForBin.value = false
+  nextError.value = ''
+}, { flush: 'sync' })
+onScopeDispose(() => ++nextSearch)
+
+function possibleNext(bin: Location) {
+  const row = bins.rows.value.get(bin.id)
+  return row?.archived === false && row.location.revision === bin.revision &&
+    lock.lockStatus(bin.id) !== 'conflict' && !exceedsCapacity(row, nextQuantity.value)
+}
+
+async function findNext() {
+  if (!canFindNext.value || lookingForBin.value) return
+  const request = ++nextSearch, workspace = props.controls.workspaceId, quantity = nextQuantity.value
+  const current = () => request === nextSearch && workspace === props.controls.workspaceId
+  if (nextBin.value?.kind === 'found' || nextBin.value?.kind === 'none') search = nextBin.value = undefined
+  nextError.value = ''
+  lookingForBin.value = true
+  try {
+    if (!search) {
+      const start = await startNextBinSearch(workspace, props.source, activeDestinations.value)
+      if (!current()) return
+      search = start
+    }
+    const result = await checkNextBins(search, workspace, props.original, quantity, possibleNext, current)
+    if (!current() || !result) return
+    if (result.kind === 'receipt-changed') receiptChanged.value = true
+    else nextBin.value = result
+  } catch (reason) {
+    if (current()) { nextError.value = explain(reason); emit('failure', reason) }
+  } finally {
+    if (current()) lookingForBin.value = false
+  }
+}
+
 watch(() => destination.value?.code, () => { destinationCode.value = ''; issue.value = '' })
 watch([sourceCode, destinationCode, count, reason, moveAll, movedBacking], () => { issue.value = ''; attempted.value = false })
 onMounted(() => dialog.value?.showModal())
@@ -105,7 +164,7 @@ async function submit() {
       <fieldset class="fields" :disabled="!editable">
         <label class="span">Destination bin<select v-model="destinationId" required autofocus>
           <option disabled value="">Choose a different bin</option>
-          <option v-for="bin in bins.destinations.value.filter(l => l.id !== source.id)" :key="bin.id" :value="bin.id">{{ bin.code }} · {{ bin.name }}{{ lock.suffix(bin.id) }}</option>
+          <option v-for="bin in activeDestinations" :key="bin.id" :value="bin.id">{{ bin.code }} · {{ bin.name }}{{ lock.suffix(bin.id) }}</option>
         </select></label>
         <p v-if="lock.error.value" class="span warning" role="status">Could not check bin locks. {{ lock.error.value }}
           <button type="button" @click="lock.refresh()">Retry bin locks</button></p>
@@ -116,6 +175,25 @@ async function submit() {
         <label>Confirm source bin code<input v-model="sourceCode" required maxlength="48" autocomplete="off" spellcheck="false" /></label>
         <label>Confirm destination bin code<input v-model="destinationCode" required maxlength="48" autocomplete="off" spellcheck="false" /></label>
         <label>Count moved<input v-model="count" type="number" inputmode="numeric" min="1" :max="movable" required /></label>
+        <div class="span next-bin">
+          <button type="button" :disabled="!canFindNext || lookingForBin"
+            aria-describedby="next-bin-help" @click="findNext">{{ nextAction }}</button>
+          <p id="next-bin-help" class="field-hint">Enter the count moved to check the next bin in this cabinet or code sequence.</p>
+          <div role="status">
+            <p v-if="lookingForBin">Checking nearby bins…</p>
+            <p v-else-if="nextError" class="warning">Could not check the next bin. {{ nextError }}</p>
+            <p v-else-if="nextBin?.kind === 'found'">
+              <strong>{{ nextBin.suggestion.bin.code }}</strong> · {{ nextBin.suggestion.bin.name }} ·
+              {{ nextBin.suggestion.fit.verified ? storageFitLabel(nextBin.suggestion.fit) : 'Physical fit unverified' }}
+            </p>
+            <p v-else-if="nextBin?.kind === 'more-receipt'">More receipt positions need to be checked before suggesting an unallocated bin.</p>
+            <p v-else-if="nextBin?.kind === 'incomplete-receipt'" class="warning">Receipt positions are incomplete. Retry to finish checking allocations.</p>
+            <p v-else-if="nextBin?.kind === 'more-fit'">No eligible bin in this group. Continue checking nearby bins.</p>
+            <p v-else-if="nextBin?.kind === 'none'">No eligible next bin found.</p>
+          </div>
+          <button v-if="nextBin?.kind === 'found'" type="button" :disabled="!canFindNext || !possibleNext(nextBin.suggestion.bin)"
+            @click="destinationId = nextBin.suggestion.bin.id">Use {{ nextBin.suggestion.bin.code }} as destination</button>
+        </div>
         <label class="span">Reason<input v-model="reason" required maxlength="200" /></label>
       </fieldset>
       <label v-if="original.backing.length" class="whole-position">
@@ -144,5 +222,7 @@ async function submit() {
 .form-body .whole-position { display: flex; align-items: flex-start; gap: 8px }
 .whole-position input[type=checkbox] { width: 17px; min-height: auto; flex: none; margin-top: 3px }
 .whole-position small { display: block; font-weight: normal }
-.field-hint, .backing-list span { overflow-wrap: anywhere }
+.field-hint, .backing-list span, .next-bin { overflow-wrap: anywhere }
+.next-bin { display: grid; justify-items: start; gap: .25rem }
+.next-bin p { margin: 0 }
 </style>
