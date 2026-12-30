@@ -253,3 +253,80 @@ test('a missing catalog record keeps its project visible without contributing st
   await expect(details(page)).toContainText('10 missing')
   await expect(page.getByRole('button', { name: 'Open ' + project.name, exact: true })).toBeEnabled()
 })
+
+test('active projects share demand for the exact part until a competing plan is archived', async ({ page }, info) => {
+  const f = await fixture(page)
+  const originalPurchases = [f.paid.purchaseId, f.unknown.purchaseId]
+  const before = await purchases(page, originalPurchases)
+  expect(before).toHaveLength(2)
+  const first = await draft(page, f)
+  await required(page).fill('5')
+  const { receipt } = await saveProject(page)
+  const view = details(page)
+  await expect(view).toContainText('5 of 5 pieces covered')
+
+  const record = await projectRecord(page, f, receipt.entityId)
+  const original = record.lines[0].catalog
+  const otherColor = await f.write('catalog', 0, {
+    itemType: original.itemType, itemNumber: original.itemNumber, variant: original.variant, name: original.name,
+    colorState: original.colorState, colorId: 4, condition: original.condition, completeness: original.completeness,
+    source: original.source, license: original.license, mapping: original.mapping
+  })
+  expect(otherColor).not.toBe(f.catalogId)
+  const purchaseId = await f.write('receiving/purchases', 0, { reference: 'COLOR-' + f.a.code,
+    source: 'Fictional supplier', currency: 'USD', orderedQuantity: 4, pendingChargeMinor: null })
+  const deliveryId = await f.write('receiving/deliveries', 1, { purchaseId, reference: 'Other color', quantity: 4,
+    catalogId: otherColor, itemCostMinor: null })
+  await f.write('receiving/putaway', 2, { purchaseId, deliveryId, catalogId: otherColor,
+    locationId: f.empty.id, confirmedLocationCode: f.empty.code, quantity: 4 })
+  const otherPurchase = await purchases(page, [purchaseId])
+  expect(otherPurchase).toHaveLength(1)
+
+  const competingName = 'Tower ' + f.a.code
+  const colorName = 'Station ' + f.a.code
+  for (const [name, catalogId, quantity] of [[competingName, f.catalogId, 6], [colorName, otherColor, 9]] as const) {
+    await f.write('build-projects', 0, { id: randomUUID(), name, priority: 1, notes: '', archived: false,
+      lines: [{ catalogId, catalogRevision: 1, quantity }] })
+  }
+  await refresh(page)
+  const shared = view.getByRole('region', { name: 'Shared requirements' })
+  await expect(view).toContainText('5 of 5 pieces covered')
+  for (const text of ['11 required across 2 projects', '8 available', '3 short across projects']) {
+    await expect(shared).toContainText(text)
+  }
+  await page.getByRole('searchbox', { name: 'Find project' }).fill(first.name)
+  await view.getByRole('checkbox', { name: 'Missing items only' }).check()
+  await expect(shared).toContainText('3 short across projects')
+  await expect(shared.getByRole('button', { name: 'Review ' + colorName, exact: true })).toHaveCount(0)
+  await page.setViewportSize({ width: 320, height: 700 })
+  await audit(page)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  await page.screenshot({ path: info.outputPath('shared-requirements.png'), fullPage: true })
+  await shared.getByRole('button', { name: 'Review ' + competingName, exact: true }).click()
+  await expect(view.getByRole('heading', { name: competingName, exact: true })).toBeVisible()
+  await expect(view).toContainText('6 of 6 pieces covered')
+  await expect(shared.getByRole('button', { name: 'Review ' + first.name, exact: true })).toBeVisible()
+  await view.getByRole('button', { name: 'Edit project' }).click()
+  await required(page).fill('3')
+  await saveProject(page)
+  await expect(view).toContainText('3 of 3 pieces covered')
+  await expect(shared).toHaveCount(0)
+  await view.getByRole('button', { name: 'Edit project' }).click()
+  await required(page).fill('6')
+  await saveProject(page)
+  await expect(shared).toContainText('3 short across projects')
+
+  await view.getByRole('button', { name: 'Edit project' }).click()
+  await page.getByRole('checkbox', { name: 'Archive this plan' }).check()
+  await saveProject(page)
+  await expect(view).toContainText('Archived')
+  await page.getByRole('combobox', { name: 'Project status' }).selectOption({ label: 'Active' })
+  await page.getByRole('button', { name: 'Open ' + first.name, exact: true }).click()
+  await expect(view.getByRole('heading', { name: first.name, exact: true })).toBeVisible()
+  await expect(view).toContainText('5 of 5 pieces covered')
+  await expect(view).toContainText('8 available')
+  await expect(view).not.toContainText(/[1-9]\d* short across projects/)
+  await expect(shared.getByRole('button', { name: 'Review ' + competingName, exact: true })).toHaveCount(0)
+  expect(await purchases(page, originalPurchases)).toEqual(before)
+  expect(await purchases(page, [purchaseId])).toEqual(otherPurchase)
+})
