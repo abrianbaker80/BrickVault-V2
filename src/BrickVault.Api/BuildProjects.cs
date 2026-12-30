@@ -122,7 +122,7 @@ internal sealed class BuildProjects(NpgsqlDataSource db)
         if (await CommandJournal.Replay(connection, tx, command.CommandId, digest, token) is { } replay) return replay;
 
         // Keep schema 60 receipts recoverable without allowing new out-of-range priorities.
-        if (command.Priority > 10 && !await RetiresOriginal(connection, tx, command, token))
+        if (command.Priority > 10 && !await RetainsOriginal(connection, tx, command, token))
             throw new Fault(400, "invalid_reference", "Choose a priority from 1 to 10. Priority 10 appears first.");
 
         var receipt = new Receipt(command.CommandId, command.Id, command.ExpectedRevision + 1, Kind, correlation);
@@ -161,14 +161,18 @@ internal sealed class BuildProjects(NpgsqlDataSource db)
         }
     }
 
-    private static async Task<bool> RetiresOriginal(NpgsqlConnection connection, NpgsqlTransaction tx,
+    private static async Task<bool> RetainsOriginal(NpgsqlConnection connection, NpgsqlTransaction tx,
         BuildProjectCommand command, CancellationToken token)
     {
-        if (!command.Archived || command.ExpectedRevision == 0) return false;
+        if (command.ExpectedRevision == 0 || command.Substitution is not null ||
+            (!command.Archived && command.Workflow?.Status != "paused")) return false;
         await using var query = Query(connection, tx, """
             SELECT lines FROM brickvault.build_project_revisions
             WHERE project_id=$1 AND revision=$2 AND name=$3 AND priority=$4 AND notes=$5 AND NOT archived
-            """, command.Id, command.ExpectedRevision, command.Name, command.Priority, command.Notes);
+              AND ($6 OR (COALESCE(build_status,'planned') IN ('planned','in-progress')
+                         AND COALESCE(permanent_use,'undecided')=$7))
+            """, command.Id, command.ExpectedRevision, command.Name, command.Priority, command.Notes,
+            command.Archived, command.Workflow?.PermanentUse ?? "undecided");
         if (await query.ExecuteScalarAsync(token) is not string prior) return false;
         var lines = JsonSerializer.Deserialize<SavedLine[]>(prior, Wire.Json) ?? throw new InvalidOperationException();
         return lines.Select(line => new BuildProjectLineInput(line.Catalog.Id, line.Catalog.Revision, line.Quantity))

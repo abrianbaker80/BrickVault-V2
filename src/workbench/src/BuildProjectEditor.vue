@@ -57,9 +57,11 @@ function update(line: Line) {
   if (current && canUpdate(line.catalog)) line.catalog = current
 }
 const whole = (n: number | '', max: number) => typeof n === 'number' && Number.isSafeInteger(n) && n >= 1 && n <= max
-const archivingOriginal = computed(() => {
+const retainingOriginal = computed(() => {
   const old = props.original
-  return old && !old.archived && archived.value && old.name === name.value.trim() &&
+  const pauseOnly = status.value === 'paused' && (old?.workflow?.status === 'planned' || old?.workflow?.status === 'in-progress') &&
+    (use.value || 'undecided') === old.workflow.permanentUse
+  return old && !old.archived && (archived.value || pauseOnly) && old.name === name.value.trim() &&
     old.notes === notes.value.trim() && old.priority === priority.value && old.lines.length === lines.value.length &&
     old.lines.every((line, i) => line.catalog.id === lines.value[i].catalog.id &&
       line.catalog.revision === lines.value[i].catalog.revision && line.quantity === lines.value[i].quantity)
@@ -75,7 +77,7 @@ const issue = computed(() => {
     if (archived.value || !line || line.catalog.revision !== original.catalog.revision || Number(line.quantity) < reserved)
       return 'Release or review the ' + reserved + ' held for ' + original.catalog.itemNumber + ' before making this change.'
   }
-  if (archivingOriginal.value) return ''
+  if (retainingOriginal.value) return ''
   if (!name.value.trim()) return 'Enter a project name.'
   if (!whole(priority.value, 10)) return 'Choose a priority from 1 to 10.'
   if (!lines.value.length) return 'Add at least one catalog item.'
@@ -105,7 +107,7 @@ function submit() {
       <fieldset class="fields" :disabled="locked">
         <legend>Plan</legend>
         <label>Project name<input v-model="name" required maxlength="120" /></label>
-        <label>Priority<input v-model.number="priority" type="number" min="1" :max="archivingOriginal && original ? Math.max(10, original.priority) : 10" required aria-describedby="priority-help" /></label>
+        <label>Priority<input v-model.number="priority" type="number" min="1" :max="retainingOriginal && original ? Math.max(10, original.priority) : 10" required aria-describedby="priority-help" /></label>
         <small id="priority-help" class="span">Use 1 to 10. Priority 10 comes first. Ordering the queue does not reserve stock.</small>
         <label>Build status<select v-model="status">
           <option v-for="(text, value) in statusLabels" :key="value" :value="value">{{ text }}</option>
@@ -131,7 +133,7 @@ function submit() {
           <label>Required quantity<input v-model.number="line.quantity" required type="number" min="1" max="1000000"
             :disabled="locked" @keydown.enter.prevent="search?.focus()" /></label>
           <button type="button" :disabled="locked" :aria-label="'Remove ' + line.catalog.name" @click="remove(index)">Remove</button>
-          <div v-if="!catalog.has(line.catalog.id)" class="changed">Current catalog entry unavailable. Replace the requirement or archive the unchanged plan.</div>
+          <div v-if="!catalog.has(line.catalog.id)" class="changed">Current catalog entry unavailable. Replace the requirement or pause or archive the unchanged plan.</div>
           <div v-else-if="newer(line.catalog)" class="changed">
             <strong>Review catalog change</strong>
             <small>Saved revision {{ line.catalog.revision }} · Current revision {{ newer(line.catalog)?.revision }}</small>
@@ -157,7 +159,7 @@ function submit() {
           <button v-if="limit < matches.length" type="button" @click="limit += 12">Show more results</button>
         </div>
       </div>
-      <p v-if="archivingOriginal && !issue" role="status">Archiving keeps the original requirements, including any changed catalog entries.</p>
+      <p v-if="retainingOriginal && !issue" role="status">{{ archived ? 'Archiving' : 'Pausing' }} keeps the original requirements, including any changed catalog entries.</p>
       <p v-if="issue" role="status">{{ issue }}</p>
       <footer class="actions">
         <button type="button" :disabled="locked" @click="emit('cancel')">Cancel</button>

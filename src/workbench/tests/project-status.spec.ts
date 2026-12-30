@@ -211,3 +211,30 @@ test('a second operator pausing a build during the export check requires fresh c
   await expect(download).toBeDisabled()
   expect(files).toEqual([])
 })
+
+test('pausing a stale catalog requirement keeps the original reservation and unblocks shared sourcing for that item', async ({ page }) => {
+  const f = await fixture(page)
+  const name = 'Fictional lock ' + f.a.code
+  await page.getByRole('link', { name: 'Build projects', exact: true }).click()
+  const plan = await createPlan(page, f, name, 10, 'personal')
+  await f.write('receiving/holds', 5, { purchaseId: f.paid.purchaseId, positionId: f.position,
+    locationId: f.a.id, confirmedLocationCode: f.a.code, quantity: 2, purpose: name, reason: 'Fictional frame',
+    project: { id: plan.entityId, revision: 1 } })
+  await f.revise()
+  await page.reload()
+  await button(page, 'Open ' + name).click()
+  const catalogIssue = 'Review catalog change for BIN-' + f.a.code.slice(2)
+  await button(page, 'All active projects · Wanted list').click()
+  await expect(wanted(page)).toContainText(catalogIssue)
+  await button(wanted(page), 'Close list').click()
+  await button(details(page), 'Edit project').click()
+  await status(page).selectOption('paused')
+  await permanentUse(page).selectOption('resale')
+  await expect(button(editor(page), 'Save project')).toBeDisabled()
+  await permanentUse(page).selectOption('personal')
+  await save(page, name, 2)
+  await expect(details(page)).toContainText('2 held · Project revision 1 · Review required')
+  await button(page, 'All active projects · Wanted list').click()
+  await expect(wanted(page)).toContainText('Paused builds are excluded.')
+  await expect(wanted(page)).not.toContainText(catalogIssue)
+})

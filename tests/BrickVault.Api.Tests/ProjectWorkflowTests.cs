@@ -7,6 +7,35 @@ public sealed partial class ProjectHoldTests
 {
     [Fact]
     [Trait("Requires", "PostgreSQL")]
+    public async Task PauseOnlyRetainsTheExactOriginalCatalogAndDoesNotCreditAStaleHold()
+    {
+        await using var fixture = Fixture.Create();
+        var identity = Fixture.NewCatalog("Fictional bracket");
+        var item = await fixture.Save(identity);
+        var source = await fixture.Receive(item, 5);
+        var plan = Plan(Line(item, 3)) with { Workflow = new("in-progress", "resale") };
+        var project = await fixture.Save(plan);
+        var hold = await fixture.Save(Hold(source, plan.Name, 2, source.Placement.Revision, new(plan.Id, project.Revision)));
+        await fixture.Save(identity with { Id = item.EntityId, ExpectedRevision = item.Revision,
+            CommandId = Guid.NewGuid(), Name = "Revised bracket" });
+        var pause = Edit(plan, project.Revision) with { Workflow = new("paused", "resale") };
+        await Conflict(() => fixture.Save(pause with { Lines = [Line(item, 4)] }));
+        await Conflict(() => fixture.Save(pause with { Workflow = new("paused", "personal") }));
+        await Conflict(() => fixture.Save(pause with { Notes = "Also changing notes" }));
+        var saved = await fixture.Save(pause);
+        Assert.Equal(saved, await fixture.Save(pause));
+        var line = await fixture.ReadLine(plan.Id, item.EntityId);
+        Assert.Equal(1, line.Catalog.Revision);
+        Assert.Equal(2, line.CurrentRevision);
+        var held = Assert.Single(line.Holds!);
+        Assert.Equal(hold.EntityId, held.HoldId);
+        Assert.Equal(2, held.RemainingQuantity);
+        Assert.False(held.Credited);
+        await Conflict(() => fixture.Save(Edit(plan, saved.Revision)));
+    }
+
+    [Fact]
+    [Trait("Requires", "PostgreSQL")]
     public async Task LegacyProjectEditsInheritWorkflowAndExactReceiptsStillReplay()
     {
         await using var fixture = Fixture.Create();
