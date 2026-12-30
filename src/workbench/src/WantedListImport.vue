@@ -6,6 +6,7 @@ import { matches, maxFileBytes, parseWantedList, type WantedItem } from './wante
 
 const props = defineProps<{ catalog: Catalog[]; locked: boolean }>()
 const emit = defineEmits<{ apply: [lines: { catalog: Catalog; quantity: number }[]]; pending: [value: boolean] }>()
+const picker = ref<HTMLInputElement>()
 const reading = ref(false), error = ref('')
 const items = shallowRef<WantedItem[]>([])
 const choices = ref<string[]>([])
@@ -22,11 +23,13 @@ const signature = computed(() => JSON.stringify(candidates.value.map(group => gr
 watch(signature, () => {
   choices.value = items.value.map(() => '')
 }, { flush: 'sync' })
+const selected = computed(() => candidates.value.map((group, index) => group.find(item => item.id === choices.value[index])))
 const reviewed = computed(() => items.value.flatMap((row, index) => {
-  const catalog = candidates.value[index].find(item => item.id === choices.value[index])
+  const catalog = selected.value[index]
   return catalog ? [{ catalog, quantity: row.quantity }] : []
 }))
 function clear() {
+  if (picker.value) picker.value.value = ''
   items.value = []
   error.value = ''
   emit('pending', false)
@@ -34,7 +37,6 @@ function clear() {
 async function load(event: Event) {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
-  input.value = ''
   if (!file || reading.value || props.locked) return
   items.value = []
   error.value = ''
@@ -47,6 +49,7 @@ async function load(event: Event) {
     catch { throw new Error('Choose a readable UTF-8 XML file.') }
     items.value = parseWantedList(text)
   } catch (reason) {
+    input.value = ''
     error.value = reason instanceof Error ? reason.message : 'Cannot read the wanted list.'
     emit('pending', false)
   } finally { reading.value = false }
@@ -60,7 +63,7 @@ function apply() {
 
 <template>
   <section aria-label="Wanted list import">
-    <label>Import wanted list<input type="file" accept=".xml,application/xml,text/xml" :disabled="locked || reading" @change="load" /></label>
+    <label>Import wanted list<input ref="picker" type="file" accept=".xml,application/xml,text/xml" :disabled="locked || reading" @change="load" /></label>
     <p v-if="error" role="alert">{{ error }}</p>
     <p v-if="reading" role="status">Reading wanted list…</p>
     <template v-if="items.length">
@@ -74,7 +77,7 @@ function apply() {
           </select>
         </label>
         <p v-else>No matching catalog entry. Check the part, color, condition and source in Catalog.</p>
-        <small v-if="choices[index]">{{ partDescription(candidates[index].find(item => item.id === choices[index])!) }}</small>
+        <small v-if="selected[index]">{{ selected[index].name }} · {{ partDescription(selected[index]) }}</small>
       </div>
       <div class="actions">
         <button type="button" :disabled="locked" @click="clear">Cancel import</button>
