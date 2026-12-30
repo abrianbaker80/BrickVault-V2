@@ -121,6 +121,7 @@
         "description": "Estimate held material cost for the current project revision if consumed next. For an open resale plan, supply saleMinor and saleCurrency together to calculate purchase shares. No stock, sale or cost is posted.",
         "parameters": [
           {"name":"X-Workspace-Id","in":"header","required":true,"schema":{"type":"string","format":"uuid"}},
+          {"name":"X-BrickVault-Project-Sources","in":"header","description":"Accept tracked-only costs when a source has untracked materials. Sale estimates include this coverage automatically.","schema":{"type":"string","enum":["1"]}},
           {"name":"projectId","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},
           {"name":"revision","in":"query","required":true,"schema":{"type":"integer","minimum":1}},
           {"name":"saleMinor","in":"query","schema":{"type":"integer","minimum":1,"maximum":100000000}},

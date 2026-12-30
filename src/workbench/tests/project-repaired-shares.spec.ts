@@ -70,7 +70,21 @@ async function prepare(page: Page, replacement: 'tracked' | 'untracked' | 'found
 
 for (const kind of ['found', 'untracked'] as const) {
   test('a repaired figure distinguishes a piece from the bag and a spare without a source · ' + kind, async ({ page }) => {
-    const { stock, quote, bagPurchaseId } = await prepare(page, kind)
+    const { stock, quote, bagPurchaseId, projectId, f } = await prepare(page, kind)
+    const path = '/api/v1/build-projects/' + projectId + '/material-costs?revision=1'
+    const legacy = await page.request.get(path, { headers: f.headers })
+    const covered = await page.request.get(path, { headers: { ...f.headers, 'X-BrickVault-Project-Sources': '1' } })
+    expect(covered.status()).toBe(200)
+    const receipts = (await covered.json()).receipts
+    if (kind === 'untracked') {
+      expect(legacy.status()).toBe(426)
+      expect((await legacy.json()).code).toBe('project_sources_upgrade_required')
+      expect(receipts[0].untrackedMaterials).toBe(true)
+    } else {
+      expect(legacy.status()).toBe(200)
+      expect((await legacy.json()).receipts).toEqual(receipts)
+      expect(receipts[0]).not.toHaveProperty('untrackedMaterials')
+    }
     const before = await stock()
     const preview = await quote()
     if (kind === 'found') {

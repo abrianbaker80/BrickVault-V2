@@ -118,7 +118,7 @@ async function load() {
       query.set('saleCurrency', sale.currency)
     }
     const result = await read('build-projects/' + encodeURIComponent(id) + '/material-costs?' + query,
-      valid.ProjectMaterialCosts, { headers: { 'X-Workspace-Id': props.workspaceId } })
+      valid.ProjectMaterialCosts, { headers: { 'X-Workspace-Id': props.workspaceId, 'X-BrickVault-Project-Sources': '1' } })
     if (request !== generation) return
     if (result.projectId !== id || result.revision !== revision) throw new ContractFailure()
     if (!stillMatches(result)) changed.value = true

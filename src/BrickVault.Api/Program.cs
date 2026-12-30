@@ -325,10 +325,16 @@ try
         if (c.Request.Headers["X-BrickVault-Project-Holds"] == "1") return Results.Ok(snapshot);
         return Results.Ok(snapshot.WithoutProjectHolds());
     });
-    api.MapGet("/build-projects/{projectId:guid}/material-costs", (Guid projectId, int revision, int? saleMinor, string? saleCurrency, HttpContext c, CancellationToken ct) =>
+    api.MapGet("/build-projects/{projectId:guid}/material-costs", async (Guid projectId, int revision,
+        int? saleMinor, string? saleCurrency, HttpContext c, CancellationToken ct) =>
     {
         ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
-        return buildProjects.MaterialCosts(projectId, revision, ct, saleMinor, saleCurrency);
+        var result = await buildProjects.MaterialCosts(projectId, revision, ct, saleMinor, saleCurrency);
+        // Requesting a resale allocation also opts into source coverage on its receipts.
+        if (saleMinor is null && c.Request.Headers["X-BrickVault-Project-Sources"] != "1" &&
+            result.Receipts.Any(receipt => receipt.UntrackedMaterials))
+            throw new Fault(426, "project_sources_upgrade_required", "Update Workbench to review untracked material costs.");
+        return result;
     });
     api.MapGet("/build-projects/{projectId:guid}/history", (Guid projectId, int through, int? before, HttpContext c, CancellationToken ct) =>
     {
