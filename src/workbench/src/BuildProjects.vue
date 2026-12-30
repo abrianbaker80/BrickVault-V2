@@ -8,6 +8,7 @@ import { time } from './presentation'
 import BuildProjectEditor from './BuildProjectEditor.vue'
 import ProjectWantedList from './ProjectWantedList.vue'
 import ProjectHolds from './ProjectHolds.vue'
+import ProjectMovements from './ProjectMovements.vue'
 import ProjectHistory from './ProjectHistory.vue'
 import ProjectMaterialCosts from './ProjectMaterialCosts.vue'
 import ProjectSubstitution from './ProjectSubstitution.vue'
@@ -238,6 +239,8 @@ async function save(body: ProjectCommand['body']) {
             @failure="emit('failure', $event)" @refresh="refresh" />
         </article>
         <p v-if="!lines.length" class="notes">All requirements are covered for this project on its own.</p>
+        <ProjectMovements :key="'movements-' + current.id + ':' + current.revision" :ready="ready"
+          :workspace-id="controls.workspaceId" :project="current" @failure="emit('failure', $event)" />
         <ProjectHistory :key="'history-' + current.id + ':' + current.revision"
           :workspace-id="controls.workspaceId" :project="current" @failure="emit('failure', $event)" />
         <ProjectColorHistory v-if="current.revision > 1" :key="current.id + ':' + current.revision"

@@ -131,6 +131,22 @@
         }
       }
     },
+    "/api/v1/build-projects/{projectId}/custody": {
+      "get": {
+        "operationId": "readProjectMovements",
+        "description": "Return up to 25 historical checkout actions and dispositions through this plan revision. Quantities count the selected project's released units only. Use nextBefore as the exclusive cursor.",
+        "parameters": [
+          {"name":"X-Workspace-Id","in":"header","required":true,"schema":{"type":"string","format":"uuid"}},
+          {"name":"projectId","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},
+          {"name":"through","in":"query","required":true,"schema":{"type":"integer","minimum":1}},
+          {"name":"before","in":"query","schema":{"type":"string","format":"uuid"}}
+        ],
+        "responses": {
+          "200":{"description":"Project movements in descending time and command order","content":{"application/json":{"schema":{"$ref":"#/components/schemas/ProjectMovementPage"}}}},
+          "default":{"description":"Application error","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}}
+        }
+      }
+    },
     "/api/v1/build-projects/{projectId}/custody/{commandId}": {
       "get": {
         "operationId": "readProjectCustody",
@@ -10536,6 +10552,43 @@
           "projectId":{"type":"string","format":"uuid"},
           "projectRevision":{"type":"integer","format":"int32","minimum":1},
           "quantity":{"type":"integer","format":"int32","minimum":1,"maximum":1000000}
+        }
+      },
+      "ProjectMovement": {
+        "type":"object","additionalProperties":false,
+        "required":["commandId","correlationId","checkoutCommandId","receiptId","recordedAt","kind","projectRevision","projectName","quantity","catalog","holdId","positionId","locationId","sourceCode","destinationId","destinationCode","deliveryId","purchaseReference","deliveryReference","reason"],
+        "properties": {
+          "commandId":{"type":"string","format":"uuid"},
+          "correlationId":{"type":"string","format":"uuid"},
+          "checkoutCommandId":{"type":"string","format":"uuid"},
+          "receiptId":{"type":"string","format":"uuid"},
+          "recordedAt":{"type":"string","format":"date-time"},
+          "kind":{"type":"string","enum":["project-checkout","project-return","stock-loss","quarantine"]},
+          "projectRevision":{"type":"integer","format":"int32","minimum":1},
+          "projectName":{"type":"string","minLength":1},
+          "quantity":{"type":"integer","format":"int32","minimum":1,"maximum":1000000},
+          "catalog":{"$ref":"#/components/schemas/CatalogRow"},
+          "holdId":{"type":"string","format":"uuid"},
+          "positionId":{"type":"string","format":"uuid"},
+          "locationId":{"type":"string","format":"uuid"},
+          "sourceCode":{"type":"string","minLength":1},
+          "destinationId":{"anyOf":[{"type":"string","format":"uuid"},{"type":"null"}]},
+          "destinationCode":{"anyOf":[{"type":"string","minLength":1},{"type":"null"}]},
+          "deliveryId":{"type":"string","format":"uuid"},
+          "purchaseReference":{"type":"string","minLength":1},
+          "deliveryReference":{"type":"string","minLength":1},
+          "reason":{"type":"string","minLength":1}
+        }
+      },
+      "ProjectMovementPage": {
+        "type":"object","additionalProperties":false,
+        "required":["projectId","throughRevision","asOf","entries","nextBefore"],
+        "properties": {
+          "projectId":{"type":"string","format":"uuid"},
+          "throughRevision":{"type":"integer","format":"int32","minimum":1},
+          "asOf":{"type":"string","format":"date-time"},
+          "entries":{"type":"array","maxItems":25,"items":{"$ref":"#/components/schemas/ProjectMovement"}},
+          "nextBefore":{"anyOf":[{"type":"string","format":"uuid"},{"type":"null"}]}
         }
       },
       "ProjectCustodyCommand": {

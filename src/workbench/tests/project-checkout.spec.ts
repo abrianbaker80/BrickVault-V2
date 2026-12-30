@@ -215,4 +215,18 @@ test('partial checkout and inspected return retain exact custody across lost rep
   await expect(view).toContainText('1 held for this project')
   await paidStock(1, 13)
   expect((await page.request.get(projectsPath, { headers: legacy })).status()).toBe(200)
+
+  const history = page.getByRole('region', { name: 'Project movements', exact: true })
+  await history.getByRole('button', { name: 'Project movements', exact: true }).click()
+  const entries = history.getByRole('listitem')
+  await expect(entries).toHaveCount(3)
+  await expect(entries.nth(0)).toContainText('Inspected return · 1')
+  await expect(entries.nth(1)).toContainText(returned.receipt.correlationId)
+  await expect(entries.nth(2)).toContainText('Checked out · 2')
+  for (const row of await entries.all()) {
+    await expect(row).toContainText(checkout.receipt.commandId)
+    await expect(row.locator('a').first()).toHaveAttribute('href', '#inventory/lot/' + f.paid.deliveryId)
+  }
+  await history.getByRole('button', { name: 'Refresh movements' }).click()
+  await expect(entries).toHaveCount(3)
 })

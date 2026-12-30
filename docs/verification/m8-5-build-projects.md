@@ -45,6 +45,14 @@ For a missing piece, record a count at the project position. Follow **Review sho
 
 Check three checked-out pieces with one damaged and two missing. Quarantine one. Count the one present, confirm that none of the missing pieces were from quarantine, and post the other two as missing from the checkout. Confirm one physical unit, one unavailable, zero reserved, unchanged offers and the exact cost of the two lost units. Retry both commands and verify no duplicate postings.
 
+## Trace a project movement
+
+From **Build projects**, open the plan and choose **Project movements** below the requirements. The first page shows up to 25 movements, newest first. **Earlier movements** adds the next page. **Refresh movements** reads the latest page again. Check the read time and project revision when using an older view.
+
+Each row shows the build name and revision at the time, original item and condition, quantity, recorded bin labels, purchase and delivery. Follow the lot even after a position empties. A return, quarantine or loss carries the same checkout ID as the original movement. For a loss, the row counts only pieces released from that checkout. **View receipt** opens the full posting, which may include other units.
+
+Check a checkout followed by 25 partial returns and a final return after renaming the project. Read both pages, archive the plan, revise the catalog description and check the original receipts. A cursor from another project or later revision must fail. Verify the links for a quarantine and a witnessed loss at phone width and confirm the stock remains unchanged after reading.
+
 ## Review material costs
 
 Open a build with held pieces and choose **Review material costs**. Check the intended use, the estimate for each currency and the purchase and delivery behind each amount. For a mixed receipt, match each bin and quantity to its own item, color and condition. **Refresh costs** checks the latest receipt and invoice data. If a reservation or its eligibility changed, use **Refresh projects** and reopen the preview. A routine refresh keeps the timestamped estimate open while the plan and holds match. An earlier estimate cannot confirm a later use.
@@ -153,7 +161,7 @@ The supported format is the V1 parts wanted list in UTF-8 XML, up to 512 KiB and
 - Check the migration from schema 59 in a disposable instance and retain the source as a rollback candidate. Schema 60 adds the append-only project history. Any changed revision, including an archive, requires preservation during migration.
 - Upgrade a stopped fictional schema 60 copy with both a plan and a same-name standalone hold that has been partly released. Schema 61 must preserve both, leave both link fields empty and retain the original as a verified rollback source.
 - Upgrade a stopped fictional schema 64 copy and verify that schema 65 creates no checkout from an existing hold. Confirm that the source retains its original project, hold and buyer records.
-- Exercise the browser scenarios in `build-projects.spec.ts`, `project-holds.spec.ts`, `project-checkout.spec.ts`, `project-custody-issues.spec.ts`, `project-colors.spec.ts`, `project-status.spec.ts`, `project-material-costs.spec.ts`, `project-resale-shares.spec.ts`, `project-repaired-shares.spec.ts`, `project-replenishment.spec.ts` and `wanted-list.spec.ts` and the PostgreSQL cases in `BuildProjectTests.cs`, `ProjectHoldTests.cs`, `ProjectCustodyTests.cs`, `ProjectWorkflowTests.cs`, `ProjectMaterialCostTests.cs`, `ProjectResaleShareTests.cs` and `ProjectColorTests.cs`. Check both desktop and narrow layouts.
+- Exercise the browser scenarios in `build-projects.spec.ts`, `project-holds.spec.ts`, `project-checkout.spec.ts`, `project-custody-issues.spec.ts`, `project-custody-backing.spec.ts`, `project-colors.spec.ts`, `project-status.spec.ts`, `project-material-costs.spec.ts`, `project-resale-shares.spec.ts`, `project-repaired-shares.spec.ts`, `project-replenishment.spec.ts` and `wanted-list.spec.ts` and the PostgreSQL cases in `BuildProjectTests.cs`, `ProjectHoldTests.cs`, `ProjectCustodyTests.cs`, `ProjectMovementTests.cs`, `ProjectWorkflowTests.cs`, `ProjectMaterialCostTests.cs`, `ProjectResaleShareTests.cs` and `ProjectColorTests.cs`. Check both desktop and narrow layouts.
 
 ## Remaining W03 work
 
