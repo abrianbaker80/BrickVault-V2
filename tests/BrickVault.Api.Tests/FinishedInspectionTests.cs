@@ -78,6 +78,7 @@ public sealed partial class ProjectHoldTests
         var wrongContents = ObserveFinished(id, 1, 3, scan, 1, "match", new(false, true));
         await AssertInspectionFault("invalid_finished_inspection", () => Save(wrongContents with { CloseReview = true }));
         await Save(wrongContents);
+        await CheckInventory(new(4, 1, 1, "contents-differ", true, true));
         var witness = ObserveFinished(id, 1, 4, scan, 1, "match", contents);
         await Save(witness);
         history = await inspections.History(id, null, token);

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import FinishedInspectionSummary from './FinishedInspectionSummary.vue'
 import { computed, ref, shallowRef, watch } from 'vue'
 import { ContractFailure, explain, read } from './api'
 import FinancialInvoiceAllocation from './FinancialInvoiceAllocation.vue'
@@ -185,7 +186,9 @@ watch([() => props.workspaceId, () => props.refreshKey, range, refresh], async (
               <th scope="row"><a :href="'#inventory/finished/' + row.positionId">{{ row.catalog.itemNumber }} · {{ row.catalog.name }}</a>
                 <small>{{ partDescription(row.catalog) }}</small></th>
               <td><a :href="'#projects/' + row.projectId">{{ row.projectName }}</a></td>
-              <td>{{ row.binCode }}</td>
+              <td>{{ row.binCode }}
+                <FinishedInspectionSummary v-if="row.inspection" :inspection="row.inspection" />
+              </td>
               <td><div v-for="cost in row.costs" :key="cost.currency" class="finished-cost">
                 <strong v-if="cost.complete && cost.knownItemMinor !== null && cost.adjustmentMinor !== null">
                   {{ minorMoney(addFinancialAmounts(cost.knownItemMinor, cost.adjustmentMinor), cost.currency) }}

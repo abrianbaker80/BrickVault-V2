@@ -11243,6 +11243,7 @@
               "damaged",
               "uncertain",
               "missing",
+              "contents-differ",
               "extra"
             ]
           },

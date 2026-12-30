@@ -53,7 +53,9 @@ SELECT o.command_id,o.catalog_id,o.catalog_revision,o.catalog,
        coalesce(t.destination_location_code,o.location_code) AS location_code,
        o.set_contents,coalesce(t.revision,1) AS revision,
        coalesce(i.version,0) AS inspection_version,coalesce(i.review_required,false) AS review_required,
-       i.counted_quantity,i.stock_revision AS inspection_stock_revision,i.assessment
+       i.counted_quantity,i.stock_revision AS inspection_stock_revision,
+       CASE WHEN i.assessment='match' AND i.observed_contents IS DISTINCT FROM o.set_contents
+            THEN 'contents-differ' ELSE i.assessment END AS assessment
 FROM brickvault.project_outputs o
 LEFT JOIN LATERAL (
     SELECT m.destination_location_id,m.destination_location_code,m.revision
@@ -61,7 +63,7 @@ LEFT JOIN LATERAL (
     ORDER BY m.revision DESC LIMIT 1
 ) t ON true
 LEFT JOIN LATERAL (
-    SELECT n.version,n.review_required,n.counted_quantity,n.stock_revision,n.assessment
+    SELECT n.version,n.review_required,n.counted_quantity,n.stock_revision,n.assessment,n.observed_contents
     FROM brickvault.project_output_inspections n WHERE n.position_id=o.command_id
     ORDER BY n.version DESC LIMIT 1
 ) i ON true;

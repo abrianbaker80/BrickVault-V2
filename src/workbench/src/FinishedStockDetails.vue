@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import FinishedInspectionSummary from './FinishedInspectionSummary.vue'
 import type { StockPage } from './api'
 import { partDescription } from './buildProjects'
 import { contentLabel } from './setContents'
@@ -13,6 +14,7 @@ defineProps<{ row: FinishedPosition; linkToPosition?: boolean }>()
     <p>{{ partDescription(row.catalog) }} · Catalog revision {{ row.catalog.revision }}</p>
     <p v-if="row.setContents">{{ contentLabel(row.setContents) }}</p>
     <p>1 unlisted unit · {{ row.binCode }}</p>
+    <FinishedInspectionSummary v-if="row.inspection" :inspection="row.inspection" />
     <small v-if="!linkToPosition">Position ID {{ row.positionId }}</small>
     <nav aria-label="Finished item records">
       <a v-if="linkToPosition" :href="'#inventory/finished/' + row.positionId">Inspect finished item</a>
