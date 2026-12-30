@@ -1121,13 +1121,16 @@ export const api = {
   },
   recountBatches: (workspaceId: string, after: string) => read('inventory/recounts/batches' + recountCursor(after),
     valid.RecountBatchList, { headers: { 'X-Workspace-Id': workspaceId } }),
-  async adjustmentReview(binId: string, positionId: string, caseId: string, after = '') {
+  async adjustmentReview(binId: string, positionId: string, caseId: string, after = '', workspaceId?: string) {
     const params = new URLSearchParams({ limit: '25', quarantine:'true', draftEligibility:'true' })
+    if (workspaceId) params.set('projectCustody', 'true')
     if (after) params.set('after', after)
     const result = await read('receiving/bins/' + encodeURIComponent(binId) + '/positions/' +
-      encodeURIComponent(positionId) + '/shortages/' + encodeURIComponent(caseId) + '/adjustment-review?' + params, valid.StockAdjustmentReview)
+      encodeURIComponent(positionId) + '/shortages/' + encodeURIComponent(caseId) + '/adjustment-review?' + params,
+      valid.StockAdjustmentReview, workspaceId ? { headers: { 'X-Workspace-Id': workspaceId } } : undefined)
     const needsAttribution = (result.quarantinedQuantity ?? 0) > 0 && result.candidateLossQuantity > 0
     if (result.location.id !== binId || result.positionId !== positionId || result.caseId !== caseId ||
+        (result.projectCustody && (!workspaceId || result.projectCustody.remainingQuantity > result.protectedProjectQuantity)) ||
         (result.complete && (result.offers.some(offer => typeof offer.draftReductionEligible !== 'boolean') ||
           result.quarantinedQuantity === undefined || result.quarantineBlocksLoss === undefined ||
           (result.offerCapacityAfterLoss === null) !== needsAttribution ||

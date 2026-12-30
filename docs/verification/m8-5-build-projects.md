@@ -39,6 +39,8 @@ Use the custody command ID to read the scoped receipt at `GET /api/v1/build-proj
 
 Choose **Quarantine pieces** at the checkout if an item is damaged or its catalog identity changed. Review both identities when they differ, confirm the current bin label, quantity and reason, then separate those units in the bin. Check the quarantine receipt. The named quantity leaves the project and stays unavailable in that position. A later quarantine release requires its own inspection.
 
+Buyer demand attaches to a receipt position. While any pieces there are checked out, free units from a quarantine release can move to another bin for sale. The checkout position becomes eligible for new offer backing after the last checked-out unit leaves protection. Verify that backing fails before that point and succeeds afterward. Other positions in the same bin remain independent.
+
 For a missing piece, record a count at the project position. Follow **Review shortage** from the project. Check the latest witness and any missing pieces from quarantine. If the checkout cannot be covered, review the project name, revision and shortfall before choosing **Release missing pieces from this checkout**. Posting records the release and stock loss together. A mistaken count still uses recount and closure. No loss follows from declining the release.
 
 Check three checked-out pieces with one damaged and two missing. Quarantine one. Count the one present, confirm that none of the missing pieces were from quarantine, and post the other two as missing from the checkout. Confirm one physical unit, one unavailable, zero reserved, unchanged offers and the exact cost of the two lost units. Retry both commands and verify no duplicate postings.

@@ -26,6 +26,28 @@ CREATE TABLE brickvault.project_custody (
 );
 CREATE INDEX project_custody_project ON brickvault.project_custody(project_id,project_revision);
 
+-- An inspected quarantine release or recovered loss can leave unreserved
+-- units alongside a checkout. A buyer demand names a whole source position.
+-- Keep this position out of new backing until its checkout ends. Free units
+-- can still transfer independently to a separate position for sale.
+CREATE VIEW brickvault.active_checkout_positions AS
+    SELECT h.position_id FROM brickvault.project_custody x
+    JOIN brickvault.current_build_holds h ON h.id=x.replacement_hold_id
+    WHERE h.remaining_quantity>0;
+REVOKE ALL ON brickvault.active_checkout_positions FROM PUBLIC,bv_api,bv_worker;
+GRANT SELECT ON brickvault.active_checkout_positions TO bv_api;
+CREATE FUNCTION brickvault.guard_checkout_backing() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+BEGIN
+    IF EXISTS (SELECT FROM brickvault.active_checkout_positions WHERE position_id=NEW.placement_id) THEN
+        RAISE check_violation USING CONSTRAINT='project_checkout_backing';
+    END IF;
+    RETURN NULL;
+END $$;
+CREATE TRIGGER guard_checkout_backing AFTER INSERT ON brickvault.offer_backing
+    FOR EACH ROW EXECUTE FUNCTION brickvault.guard_checkout_backing();
+REVOKE ALL ON FUNCTION brickvault.guard_checkout_backing() FROM PUBLIC,bv_api,bv_worker;
+
 CREATE FUNCTION brickvault.guard_project_custody() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
 BEGIN

@@ -9,7 +9,7 @@ namespace BrickVault.Api;
 internal sealed class StockAdjustmentReviews(NpgsqlDataSource db)
 {
     public async Task<StockAdjustmentReview> Read(Guid locationId, Guid positionId, Guid caseId, string? after,
-        int limit, CancellationToken token, bool quarantine = false, bool draftEligibility = false)
+        int limit, CancellationToken token, bool quarantine = false, bool draftEligibility = false, bool projectCustody = false)
     {
         if (limit is < 1 or > 100)
             throw new Fault(400, "invalid_adjustment_page", "Choose an offer page size from 1 to 100.");
@@ -81,6 +81,23 @@ internal sealed class StockAdjustmentReviews(NpgsqlDataSource db)
             next = FormattableString.Invariant($"v1.{caseId:N}.{positionId:N}.{position.Revision}.{offers[^1].Id:N}");
         }
 
+        AdjustmentProjectCustody? checkout = null;
+        if (projectCustody && position.Protected > 0)
+        {
+            // Checkout creates one position whose transfer ID identifies its replacement hold.
+            checkout = (await Rows(connection, tx, """
+                SELECT h.id,x.project_id,plan.revision,plan.name,h.remaining_quantity
+                FROM brickvault.project_custody x
+                JOIN brickvault.current_build_holds h ON h.id=x.replacement_hold_id AND h.position_id=x.transfer_id
+                CROSS JOIN LATERAL (
+                    SELECT revision,name FROM brickvault.build_project_revisions
+                    WHERE project_id=x.project_id ORDER BY revision DESC LIMIT 1
+                ) plan
+                WHERE x.transfer_id=$1 AND h.remaining_quantity>0
+                """, r => new AdjustmentProjectCustody(r.GetGuid(0), r.GetGuid(1), r.GetInt32(2), r.GetString(3), r.GetInt32(4)),
+                token, positionId)).SingleOrDefault();
+        }
+
         var loss = Math.Max(0, position.Ledger - latest.CountedQuantity);
         var afterLoss = position.Ledger - loss;
         var hasQuarantine = position.Quarantined > 0;
@@ -92,7 +109,7 @@ internal sealed class StockAdjustmentReviews(NpgsqlDataSource db)
             positionId, caseId, position.Purchase, position.Revision, position.Receipt, latest, position.Ledger,
             loss, afterLoss, position.Protected, Math.Max(0, position.Protected - afterLoss), position.Backed,
             position.OfferCount, capacity, minimumReduction, offers, next,
-            quarantine ? position.Quarantined : null, quarantine ? hasQuarantine : null, BuyerStockProjection.Positive(position.Buyer));
+            quarantine ? position.Quarantined : null, quarantine ? hasQuarantine : null, BuyerStockProjection.Positive(position.Buyer), checkout);
     }
 
     private static async Task<Guid?> CheckCursor(NpgsqlConnection connection, NpgsqlTransaction tx,

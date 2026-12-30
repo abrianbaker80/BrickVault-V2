@@ -9,6 +9,8 @@ internal sealed record AdjustmentOfferBacking(Guid Id, int BackedQuantity, int U
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? DraftReductionEligible = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? PriceScaleVerified = null);
 
+internal sealed record AdjustmentProjectCustody(Guid HoldId, Guid ProjectId, int ProjectRevision, string ProjectName, int RemainingQuantity);
+
 internal sealed record StockAdjustmentReview(string Scope, DateTime AsOf, bool Complete, LocationRow Location,
     Guid PositionId, Guid CaseId, Guid PurchaseId, int PurchaseRevision, AdjustmentReceiptEvidence Receipt,
     StockCountObservation LatestObservation, int LedgerQuantity, int CandidateLossQuantity, int PostLossLedgerQuantity,
@@ -17,4 +19,5 @@ internal sealed record StockAdjustmentReview(string Scope, DateTime AsOf, bool C
     string? NextAfter,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? QuarantinedQuantity = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? QuarantineBlocksLoss = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? BuyerReservedQuantity = null) : IBuyerStockProjection;
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? BuyerReservedQuantity = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] AdjustmentProjectCustody? ProjectCustody = null) : IBuyerStockProjection;

@@ -65,6 +65,8 @@ function close() {
           <button v-else-if="hold.checkedOut" type="button" :disabled="!ready || !controls.enabled || !bin(position)"
             @click="move(hold, true)">Quarantine pieces</button>
         </small>
+        <small v-if="position.availableQuantity && position.holds.some(h => h.checkedOut)">Transfer free pieces to another bin
+          to back an offer while this receipt position has a checkout.</small>
         <small v-if="!bin(position)">Refresh to verify this bin.</small>
       </div>
       <button type="button" :aria-label="'Manage holds in ' + position.code + ' · ' + position.purchaseReference + ' · ' + position.deliveryReference"

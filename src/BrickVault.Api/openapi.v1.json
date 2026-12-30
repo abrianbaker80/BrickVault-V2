@@ -3256,6 +3256,14 @@
             "description": "Set to true to include the draftReductionEligible flag on each offer. Retained clients receive the original offer shape when all current backing is draft-eligible."
           },
           {
+            "name": "projectCustody", "in": "query", "schema": { "type": "boolean" },
+            "description": "Include the remaining checked-out hold for this receipt position when present."
+          },
+          {
+            "name": "X-Workspace-Id", "in": "header", "schema": { "type": "string", "format": "uuid" },
+            "description": "Required when projectCustody is true."
+          },
+          {
             "$ref": "#/components/parameters/OfferPriceScale"
           }
         ],
@@ -18461,12 +18469,27 @@
         ],
         "additionalProperties": false
       },
+      "AdjustmentProjectCustody": {
+        "type": "object",
+        "properties": {
+          "holdId": { "type": "string", "format": "uuid" },
+          "projectId": { "type": "string", "format": "uuid" },
+          "projectRevision": { "type": "integer", "minimum": 1, "maximum": 2147483647 },
+          "projectName": { "type": "string", "minLength": 1, "maxLength": 120 },
+          "remainingQuantity": { "type": "integer", "minimum": 1, "maximum": 1000000 }
+        },
+        "required": ["holdId", "projectId", "projectRevision", "projectName", "remainingQuantity"],
+        "additionalProperties": false
+      },
       "StockAdjustmentReview": {
         "type": "object",
         "properties": {
           "scope": {
             "type": "string",
             "const": "stock-adjustment-review"
+          },
+          "projectCustody": {
+            "$ref": "#/components/schemas/AdjustmentProjectCustody"
           },
           "asOf": {
             "type": "string",

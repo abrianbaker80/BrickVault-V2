@@ -5,7 +5,6 @@ import { api, ApiFailure, explain, requiresFreshCount, type Catalog, type Locati
 import { closureLink, countPositionLink, countReceiptLink, holdPositionLink, lossReceiptLink } from './countLinks'
 import { itemLabel, recordedOfferPrice } from './receiving'
 import { label, time } from './presentation'
-import { getProjects } from './buildProjects'
 import StockLossReceipt from './StockLossReceipt.vue'
 import LossAttribution from './LossAttribution.vue'
 
@@ -51,10 +50,7 @@ const attributed = computed(() => {
       !/^[0-9]+$/.test(amount) || Number(amount)<1 || Number(amount)>row.remainingQuantity)) return null
   return rows.reduce((sum,entry) => sum+Number(entry.amount),0)
 })
-// Checkout creates a dedicated position. Only its one replacement hold can
-// authorize an exception here. A named hold elsewhere requires separate review.
-type Checkout = { name: string; holdId: string; projectId: string; projectRevision: number; remaining: number }
-const checkout = shallowRef<Checkout>()
+const checkout = computed(() => page.value?.projectCustody)
 const releaseMissing = ref(false)
 const projection = computed(() => {
   const review = page.value, lostFromQuarantine = attributed.value
@@ -65,7 +61,7 @@ const projection = computed(() => {
   const ordinaryAfter=review.postLossLedgerQuantity-unavailableAfter
   const reserved=review.protectedProjectQuantity+(review.buyerReservedQuantity ?? 0)
   const shortage = Math.max(0, reserved - ordinaryAfter)
-  const releasable = checkout.value && shortage <= checkout.value.remaining && shortage <= ordinaryLoss ? shortage : 0
+  const releasable = checkout.value && shortage <= checkout.value.remainingQuantity && shortage <= ordinaryLoss ? shortage : 0
   const release = releaseMissing.value ? releasable : 0
   const holdShortfall = shortage - release
   const capacity = Math.max(0, ordinaryAfter - reserved + release)
@@ -87,29 +83,13 @@ watch(() => [props.caseId, props.asOf, props.connected, requested.value, quarant
   if (!caseId || !online) return
   error.value = ''
   try {
-    const value = await api.adjustmentReview(props.location.id,props.position,caseId,cursors.at(-1))
+    const value = await api.adjustmentReview(props.location.id,props.position,caseId,cursors.at(-1),props.controls.workspaceId)
     if (!active) return
     if (!value.complete) { error.value = 'Incomplete loss review. Refresh before posting.'; return }
     if (value.location.code !== props.location.code || (page.value && (value.purchaseRevision !== page.value.purchaseRevision ||
         value.latestObservation.id !== page.value.latestObservation.id || value.location.code !== page.value.location.code))) {
       stale.value = true
       return
-    }
-    let candidate: Checkout | undefined
-    if (value.protectedProjectQuantity && value.candidateLossQuantity) {
-      const plans = await getProjects(props.controls.workspaceId)
-      if (!active) return
-      for (const project of plans.projects) for (const line of project.lines) for (const hold of line.holds) {
-        if (hold.positionId !== props.position || !hold.checkedOut) continue
-        if (candidate || hold.locationId !== props.location.id || hold.purchaseId !== value.purchaseId ||
-            hold.purchaseRevision !== value.purchaseRevision || hold.shortageId !== caseId ||
-            hold.remainingQuantity > value.protectedProjectQuantity) {
-          stale.value = true
-          return
-        }
-        candidate = { name: project.name, holdId: hold.holdId, projectId: project.id,
-          projectRevision: project.revision, remaining: hold.remainingQuantity }
-      }
     }
     let paired:QuarantineSnapshot | undefined
     if (value.quarantinedQuantity && value.candidateLossQuantity) {
@@ -133,7 +113,6 @@ watch(() => [props.caseId, props.asOf, props.connected, requested.value, quarant
       if (!offer.draftReductionEligible) delete selections.value[offer.id]
     }
     const moved = cursors.length !== displayed.value.length
-    checkout.value = candidate
     stock.value=paired
     shownQuarantineCursors.value=qCursors
     recountRequired.value = false
@@ -175,7 +154,7 @@ watch(() => [props.caseId, props.asOf, props.connected, requested.value, quarant
 }, {immediate:true})
 function clearDecision() {
   selections.value = {}; code.value = ''; reason.value = ''; attempted.value = false
-  checkout.value = undefined; releaseMissing.value = false
+  releaseMissing.value = false
   stock.value=undefined; mode.value=''; entries.value={}
   if (quarantineCursors.value.length > 1) quarantineCursors.value=['']
   shownQuarantineCursors.value=['']
@@ -260,9 +239,9 @@ async function post() {
             <p v-else-if="mode==='none' || Object.keys(entries).length" class="warning">The selected quantities must fit each record, the units outside quarantine and the total loss of {{ page.candidateLossQuantity }}.</p>
           </template>
           <div v-if="checkout && projection?.releasable" class="decision">
-            <strong>{{ checkout.name }} · Revision {{ checkout.projectRevision }}</strong>
-            <p>Posting this loss will release {{ projection.releasable }} missing from {{ checkout.remaining }} checked out.
-              {{ checkout.remaining - projection.releasable }} will stay protected.</p>
+            <strong>{{ checkout.projectName }} · Revision {{ checkout.projectRevision }}</strong>
+            <p>Posting this loss will release {{ projection.releasable }} missing from {{ checkout.remainingQuantity }} checked out.
+              {{ checkout.remainingQuantity - projection.releasable }} will stay protected.</p>
             <label class="checkout"><input v-model="releaseMissing" type="checkbox" :disabled="!ready" /> Release missing pieces from this checkout</label>
           </div>
           <h3 ref="heading" tabindex="-1">Choose offer reductions</h3>

@@ -157,6 +157,43 @@ public sealed partial class ProjectHoldTests
         Assert.Equal((0L, 0, 1), (line.AvailableQuantity, line.MissingQuantity, tray.RemainingQuantity));
     }
 
+    [Fact]
+    [Trait("Requires", "PostgreSQL")]
+    public async Task AdjustmentReviewReturnsOnlyTheExactCheckedOutPositionAndCurrentProjectRevision()
+    {
+        await using var fixture = OpenMaterialCostFixture(out var db);
+        var token = TestContext.Current.CancellationToken;
+        var item = await fixture.Catalog("Fictional part for two shortage reviews");
+        var shelf = await fixture.Receive(item, 4);
+        var destination = await CustodyBin(db);
+        var plan = Plan(Line(item, 4)) with { Workflow = new("in-progress", "personal") };
+        var project = await fixture.Save(plan);
+        var held = await fixture.Save(Hold(shelf, plan.Name, 4, shelf.Placement.Revision, new(plan.Id, project.Revision)));
+        var custody = new ProjectCustody(db);
+        var move = await custody.Save(CheckoutCommand(project, shelf, held, destination, 3), Guid.NewGuid(), token);
+        var evidence = await custody.Get(plan.Id, move.CommandId, token);
+        var tray = new Position(shelf.PurchaseId, destination.Id, destination.Code, move);
+        var trayCount = await fixture.Count(tray, move.Revision, 2);
+        var shelfCount = await fixture.Count(shelf, trayCount.Revision, 0);
+        var rename = Edit(plan, project.Revision) with { Name = "Renamed fictional project" };
+        var renamed = await fixture.Save(rename);
+        var reviews = new StockAdjustmentReviews(db);
+
+        var retained = await reviews.Read(tray.LocationId, move.EntityId, trayCount.EntityId, null, 25, token);
+        Assert.Null(retained.ProjectCustody);
+        Assert.False(System.Text.Json.JsonSerializer.SerializeToElement(retained, Wire.Json).TryGetProperty("projectCustody", out _));
+
+        var other = await reviews.Read(shelf.LocationId, shelf.Placement.EntityId, shelfCount.EntityId, null, 25, token, projectCustody: true);
+        Assert.Equal(1, other.ProtectedProjectQuantity);
+        Assert.Null(other.ProjectCustody);
+
+        var reviewed = await reviews.Read(tray.LocationId, move.EntityId, trayCount.EntityId, null, 25, token, projectCustody: true);
+        Assert.Equal(shelfCount.Revision, reviewed.PurchaseRevision);
+        Assert.NotNull(evidence.ReplacementHoldId);
+        Assert.Equal(new AdjustmentProjectCustody(evidence.ReplacementHoldId.Value, plan.Id, renamed.Revision, rename.Name, 3),
+            reviewed.ProjectCustody);
+    }
+
     private static ProjectCustodyCommand CheckoutCommand(Receipt project, Position source, Receipt held, (Guid Id, string Code) tray, int quantity) => new()
     {
         CommandId = Guid.NewGuid(), PurchaseId = source.PurchaseId, ExpectedRevision = held.Revision,

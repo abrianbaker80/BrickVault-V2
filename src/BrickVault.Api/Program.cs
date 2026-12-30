@@ -569,8 +569,13 @@ try
     api.MapPost("/receiving/holds", (HttpContext c, CancellationToken ct) => Save<StockHoldCommand>(c, holds.Save, ct));
     api.MapPost("/receiving/holds/release", (HttpContext c, CancellationToken ct) => Save<StockHoldReleaseCommand>(c, holds.Save, ct));
     api.MapGet("/receiving/bins/{locationId:guid}/positions/{positionId:guid}/shortages/{caseId:guid}/adjustment-review",
-        (Guid locationId, Guid positionId, Guid caseId, string? after, int? limit, bool? quarantine, bool? draftEligibility, CancellationToken ct) =>
-            adjustmentReviews.Read(locationId, positionId, caseId, after, limit ?? 25, ct, quarantine == true, draftEligibility == true)).WithOfferPrices().WithBuyerStock();
+        (Guid locationId, Guid positionId, Guid caseId, string? after, int? limit, bool? quarantine, bool? draftEligibility,
+            bool? projectCustody, HttpContext c, CancellationToken ct) =>
+        {
+            if (projectCustody == true) ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
+            return adjustmentReviews.Read(locationId, positionId, caseId, after, limit ?? 25, ct,
+                quarantine == true, draftEligibility == true, projectCustody == true);
+        }).WithOfferPrices().WithBuyerStock();
     api.MapGet("/receiving/bins/{locationId:guid}/counts",
         (Guid locationId, Guid? positionId, Guid? after, int? limit, Guid? observationId, Guid? commandId, bool? closures,
             CancellationToken ct) => counts.Snapshot(locationId, ct, positionId, after, limit ?? 25, observationId, commandId, closures == true));
