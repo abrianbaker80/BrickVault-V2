@@ -155,7 +155,7 @@ internal sealed class StockPositionTimelines(NpgsqlDataSource db)
         )
         """;
 
-    public async Task<StockPositionTimeline> Read(Guid positionId, string? after, int limit, CancellationToken token, bool withdrawals = false, bool quarantine = false, bool closures = false, bool recoveries = false, bool partOuts = false, bool buyerHistory = false, string? buyerAfter = null)
+    public async Task<StockPositionTimeline> Read(Guid positionId, string? after, int limit, CancellationToken token, bool withdrawals = false, bool quarantine = false, bool closures = false, bool recoveries = false, bool partOuts = false, bool buyerHistory = false, string? buyerAfter = null, bool finishedStock = false)
     {
         if (limit is < 1 or > 100)
             throw new Fault(400, "invalid_timeline_page", "Choose a timeline page size between 1 and 100.");
@@ -164,6 +164,7 @@ internal sealed class StockPositionTimelines(NpgsqlDataSource db)
         await using (var readOnly = Query(connection, tx, "SET TRANSACTION READ ONLY"))
             await readOnly.ExecuteNonQueryAsync(token);
         await Migration.CheckWithin(connection, tx, token);
+        if (!finishedStock) await FinishedStock.RequireLegacyHistory(connection, tx, positionId, false, token);
 
         var positions = await Rows(connection, tx, "SELECT " + PositionRows.RegisterSelect + "\n" +
             PositionRows.RegisterFrom + "\nWHERE p.id=$1", r => PositionRows.ReadRegister(r, quarantine), token, positionId);

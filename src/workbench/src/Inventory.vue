@@ -75,7 +75,7 @@ const searchPending = computed(() => term.value.trim() !== (criteria.value.q || 
 const lastRead = computed(() => !props.connected || loading.value || Boolean(error.value))
 const canCount = computed(() => props.controls.enabled && result.value?.complete && !lastRead.value)
 const canSelect = computed(() => canCount.value && !searchPending.value)
-const canSelectPage = computed(() => canSelect.value && !containsFinished.value && eligibleRows.value.length > 0)
+const canSelectPage = computed(() => canSelect.value && eligibleRows.value.length > 0)
 const preview = shallowRef<{ selected: RecountSelection; filter: StockQuery; route: string }>()
 const previewButton = ref<HTMLButtonElement>()
 const canPreview = computed(() => canSelect.value && !!result.value &&
@@ -325,14 +325,14 @@ onBeforeUnmount(() => {
           <input type="checkbox" :disabled="!canSelectPage" :checked="pageSelected"
             :indeterminate="selectedOnPage > 0 && !pageSelected"
             @change="selectPage(($event.target as HTMLInputElement).checked)" />
-          Select this page for recount
+          {{ containsFinished ? 'Select eligible positions on this page for recount' : 'Select this page for recount' }}
         </label>
         <button ref="previewButton" :disabled="!canPreview" @click="openPreview">Preview recount</button>
         <span v-if="checked.size" aria-live="polite">{{ checked.size }} selected · {{ outsidePage }} outside this page</span>
         <button v-if="checked.size" @click="checked.clear()">Clear selection</button>
       </div>
       <p v-if="result?.opening" class="inventory-note">Count opening stock one position at a time. A recount can include both opening stock and receipt positions.</p>
-      <p v-if="containsFinished" class="inventory-note">These matches include finished items. Select eligible positions individually for a recount.</p>
+      <p v-if="containsFinished" class="inventory-note">Recounts include selected receipt and opening positions. Finished items require separate review.</p>
       <div v-if="result && rows.length" class="table-wrap">
         <table class="position-table"><caption class="sr">Stock positions</caption>
           <thead><tr><th scope="col">Catalog item</th><th scope="col" class="bin-col">Bin</th><th scope="col" class="receipt-col">{{ result.opening || containsFinished ? 'Source' : 'Receipt' }}</th><th scope="col">Stock</th></tr></thead>

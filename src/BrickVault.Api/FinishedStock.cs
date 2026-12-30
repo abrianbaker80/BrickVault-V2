@@ -16,10 +16,24 @@ internal sealed record FinishedRegisterPage(long MatchingPositions, IReadOnlyLis
 // stock identity and remains outside receipt backing and buyer allocation.
 internal static class FinishedStock
 {
+    private static Fault Upgrade() => new(426, "finished_stock_upgrade_required",
+        "Update Workbench to review finished build inventory.");
+    internal static bool Supported(HttpContext context) => context.Request.Headers["X-BrickVault-Finished-Stock"] == "1";
+
     internal static void Require(HttpContext context)
     {
-        if (context.Request.Headers["X-BrickVault-Finished-Stock"] != "1")
-            throw new Fault(426, "finished_stock_upgrade_required", "Update Workbench to review finished build inventory.");
+        if (!Supported(context)) throw Upgrade();
+    }
+
+    // Earlier timeline readers describe every permanent deduction as personal use.
+    internal static async Task RequireLegacyHistory(NpgsqlConnection connection, NpgsqlTransaction tx,
+        Guid id, bool byDelivery, CancellationToken token)
+    {
+        await using var check = Query(connection, tx, """
+            SELECT 1 FROM brickvault.project_consumption_inputs i JOIN brickvault.project_outputs o USING(command_id)
+            WHERE
+            """ + (byDelivery ? " i.delivery_id=$1" : " i.position_id=$1") + " LIMIT 1", id);
+        if (await check.ExecuteScalarAsync(token) is not null) throw Upgrade();
     }
 
     internal static CatalogRow Catalog(NpgsqlDataReader r, int index) =>

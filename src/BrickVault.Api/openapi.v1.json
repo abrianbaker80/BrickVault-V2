@@ -283,7 +283,8 @@
       "get": {
         "operationId": "readLockedPartHistory",
         "description": "Open the recorded positions for the saved part and color across bins and conditions. Includes emptied positions. Check the lock version on each page.",
-        "parameters": [{"name":"X-Workspace-Id","in":"header","required":true,"schema":{"type":"string","format":"uuid"}},{"name":"locationId","required":true,"schema":{"type":"string","format":"uuid"},"in":"query"},{"name":"version","required":true,"schema":{"type":"integer","minimum":1},"in":"query"},{"name":"after","required":false,"schema":{"type":"string","format":"uuid"},"in":"query"}],
+        "parameters": [{"name":"X-BrickVault-Finished-Stock","in":"header","description":"Accept finished positions in part history.","schema":{"type":"string","enum":["1"]}},
+          {"name":"X-Workspace-Id","in":"header","required":true,"schema":{"type":"string","format":"uuid"}},{"name":"locationId","required":true,"schema":{"type":"string","format":"uuid"},"in":"query"},{"name":"version","required":true,"schema":{"type":"integer","minimum":1},"in":"query"},{"name":"after","required":false,"schema":{"type":"string","format":"uuid"},"in":"query"}],
         "responses": {"200":{"description":"Success","content":{"application/json":{"schema":{"$ref":"#/components/schemas/StorageLockHistory"}}}},"default":{"description":"Application error","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}}}
       }
     },
@@ -3624,6 +3625,7 @@
         "operationId": "getStockPositionTimeline",
         "description": "Read retained immutable facts for one receipt position, including a depleted position. The page is ordered by committed purchase revision descending, then kind and stable ID and includes physical, witness, reservation and offer backing evidence. Each cursor belongs to the exact selected position and event.",
         "parameters": [
+          {"name":"X-BrickVault-Finished-Stock","in":"header","description":"Distinguish transfers to finished builds from personal use.","schema":{"type":"string","enum":["1"]}},
           {"name":"X-BrickVault-Fulfillment-Stock","in":"header","required":false,"schema":{"type":"string","enum":["1"]}},
           {
             "name": "buyerAfter",
@@ -4129,6 +4131,7 @@
         "operationId": "getStockReceiptLot",
         "description": "Read one complete delivery layer with independent position and evidence pages, including depleted positions. Transfers change location within this layer and count once. Reload both lists from the start after a stale purchase revision.",
         "parameters": [
+          {"name":"X-BrickVault-Finished-Stock","in":"header","description":"Distinguish transfers to finished builds from personal use.","schema":{"type":"string","enum":["1"]}},
           {"$ref":"#/components/parameters/OfferPriceScale"},
           {"$ref":"#/components/parameters/ReceiptPrecision"},
           {"name":"X-BrickVault-Fulfillment-Stock","in":"header","required":false,"schema":{"type":"string","enum":["1"]}},

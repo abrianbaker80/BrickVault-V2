@@ -77,7 +77,14 @@ for (const mixed of [false, true]) {
     const path = '/api/v1/build-projects/' + projectId + '/use/' + commandId
     expect((await page.request.get(path, { headers: f.headers })).status()).toBe(426)
     const original = await page.request.get(path, { headers })
-    expect(await original.json()).toMatchObject({ command: { output: { catalogId, catalogRevision: 1, locationId: f.b.id,
+    const proof = await original.json()
+    for (const url of ['/api/v1/inventory/positions/' + proof.command.inputs[0].positionId + '/timeline',
+      '/api/v1/inventory/receipt-lots/' + proof.materials[0].deliveryId]) {
+      const previous = await page.request.get(url, { headers: f.headers })
+      expect(previous.status()).toBe(426)
+      expect((await previous.json()).code).toBe('finished_stock_upgrade_required')
+    }
+    expect(proof).toMatchObject({ command: { output: { catalogId, catalogRevision: 1, locationId: f.b.id,
       setContents: { includesBox: true, includesInstructions: false } } } })
     const after = await purchases(page, ids)
     for (const p of before) {
@@ -96,10 +103,21 @@ for (const mixed of [false, true]) {
     const inspector = page.getByRole('complementary', { name: 'Finished item inspector' })
     await expect(inspector).toContainText('1 unlisted unit · ' + f.b.code)
     await expect(inspector).toContainText('Box included · No instructions')
-    await expect(page.getByRole('checkbox', { name: 'Select this page for recount' })).toBeDisabled()
+    const select = page.getByRole('checkbox', { name: 'Select eligible positions on this page for recount' })
+    await expect(select).toBeEnabled()
+    await select.check()
+    await expect(page.getByRole('button', { name: 'Preview recount' })).toBeEnabled()
+    await select.uncheck()
+    await expect(page.getByRole('button', { name: 'Preview recount' })).toBeDisabled()
     await expect(inspector.getByRole('link', { name: 'Posted costs for ' + name })).toHaveAttribute('href', '#projects/' + projectId)
     await audit(page)
 
+    const legacyPath = '/api/v1/inventory/positions?quarantine=true&locationId=' + f.b.id
+    const legacy = await page.request.get(legacyPath + '&itemType=part', { headers: f.headers })
+    expect(legacy.status(), await legacy.text()).toBe(200)
+    expect(await legacy.json()).toMatchObject({ matchingUnits: 2, matchingPositions: 1 })
+    expect((await page.request.get(legacyPath + '&q=' + f.paid.purchase, { headers: f.headers })).status()).toBe(200)
+    expect((await page.request.get(legacyPath, { headers: f.headers })).status()).toBe(426)
     const stockPath = '/api/v1/inventory/positions?opening=true&quarantine=true&locationId=' + f.b.id
     expect((await page.request.get(stockPath, { headers: f.headers })).status()).toBe(426)
     const seen: string[] = []
@@ -143,6 +161,11 @@ for (const mixed of [false, true]) {
     await page.getByRole('button', { name: 'Inventory', exact: true }).click()
     const values = page.getByRole('region', { name: 'Finished resale inventory' })
     await expect(values).toContainText(name)
+    if (mixed) {
+      const model = values.getByRole('row').filter({ hasText: name })
+      await expect(model).toContainText('EUR · Incomplete cost')
+      await expect(model).toContainText('Known item cost · Unknown')
+    }
     await expect(values.getByRole('link', { name, exact: true })).toHaveAttribute('href', '#projects/' + projectId)
     await expect(values).toContainText(/USD\s*3\.08/)
     await expect(values).toContainText(/USD\s*0\.10/)

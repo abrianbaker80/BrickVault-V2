@@ -25,9 +25,6 @@ internal sealed class StockRegister(NpgsqlDataSource db)
     internal static async Task RequireReceiptScope(NpgsqlConnection connection, NpgsqlTransaction tx,
         CancellationToken ct, Guid? locationId = null, Guid? positionId = null)
     {
-        if (await FinishedStock.Matches(connection, tx, Filters(null, null, locationId, positionId), ct))
-            throw new Fault(409, "finished_stock_in_scope",
-                "Count the individual receipt positions in this bin. It also contains a finished build.");
         await using var command = Query(connection, tx, """
             SELECT 1 FROM brickvault.opening_stock_scopes
             WHERE ($1::uuid IS NULL OR location_id=$1)
