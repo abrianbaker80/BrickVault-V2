@@ -27,7 +27,7 @@ Under **Permanent use**, choose **Personal use** to retain consumed cost on this
 
 ## Review material costs
 
-Open a build with held pieces and choose **Review material costs**. Check the intended use, the estimate for each currency, and the purchase, delivery and bin beside every included quantity. **Refresh costs** checks the latest receipt and invoice data. If a reservation or its eligibility changed, use **Refresh projects** and reopen the preview. An earlier estimate cannot confirm a later use.
+Open a build with held pieces and choose **Review material costs**. Check the intended use, the estimate for each currency and the purchase and delivery behind each amount. For a mixed receipt, match each bin and quantity to its own item, color and condition. **Refresh costs** checks the latest receipt and invoice data. If a reservation or its eligibility changed, use **Refresh projects** and reopen the preview. A routine refresh keeps the timestamped estimate open while the plan and holds match. An earlier estimate cannot confirm a later use.
 
 A hold reserves a quantity at a bin. Its final cost depends on which receipt units are still on hand when consumed. The estimate uses the earliest open units of each delivery, once across all bins for the selected project. A shipment, a confirmed loss or a recovered piece can change that order. Separate previews can use the same cost units. Never add previews across builds.
 
@@ -35,7 +35,7 @@ A hold reserves a quantity at a bin. Its final cost depends on which receipt uni
 - Check excluded quantities separately. A stale catalog identity, open shortage or customer priority review keeps the hold protected and excludes its pieces from the estimate.
 - The read leaves stock, reservations, cost records and offers unchanged. It cannot complete a project, consume pieces or create sellable inventory.
 
-**Verification.** Hold three pieces at USD 0.001 each on a paused resale build. Confirm USD 0.003 then add USD 0.10 freight and check USD 0.103. Add an unresolved fee and verify the incomplete warning. Also check split bins, a prior loss and recovery, a partial release, a changed catalog revision, independent currencies, a known zero and an unknown cost. Compare the protected pieces and purchase revisions before and after each preview.
+**Verification.** Hold three pieces at USD 0.001 each on a paused resale build. Confirm USD 0.003 then add USD 0.10 freight and check USD 0.103. Add an unresolved fee and verify the incomplete warning. Also check split bins, a prior loss and recovery, a partial release, a changed catalog revision, independent currencies, a known zero and an unknown cost. Check that two different items from one mixed receipt retain their identities and that an unchanged background read preserves keyboard focus. Compare the protected pieces and purchase revisions before and after each preview.
 
 ## Check availability
 

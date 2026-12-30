@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { ApiFailure, ContractFailure, explain, read } from './api'
-import { useLabels, type Project } from './buildProjects'
+import { partDescription, useLabels, type Project } from './buildProjects'
 import { minorText, scaledMinor } from './minorAmounts'
 import { time } from './presentation'
 import { money } from './receiving'
@@ -14,7 +14,7 @@ type Preview = components['schemas']['ProjectMaterialCosts']
 const preview = shallowRef<Preview>()
 const opened = ref(false), loading = ref(false), changed = ref(false), error = ref('')
 const byHold = computed(() => new Map(props.project.lines.flatMap(line =>
-  line.holds.map(hold => [hold.holdId, { hold, item: line.catalog.itemNumber }] as const))))
+  line.holds.map(hold => [hold.holdId, { hold, item: line.catalog }] as const))))
 const totals = computed(() => {
   const rows = new Map<string, { units: number; unknown: number; known: bigint; adjustments: bigint; incomplete: boolean }>()
   for (const receipt of preview.value?.receipts ?? []) {
@@ -62,7 +62,11 @@ function close() {
   preview.value = undefined
   error.value = ''
 }
-watch(() => [props.project, props.workspaceId, props.enabled], close, { flush: 'sync' })
+// Polling replaces the snapshot and temporarily disables actions. Keep the
+// timestamped estimate and focus until its project or hold evidence changes.
+const evidence = computed(() => JSON.stringify([props.workspaceId, props.project.id, props.project.revision,
+  props.project.commandId, props.project.lines.flatMap(line => line.holds)]))
+watch(evidence, close, { flush: 'sync' })
 onBeforeUnmount(close)
 async function load() {
   if (!props.enabled || loading.value) return
@@ -120,9 +124,14 @@ async function load() {
         </div>
         <ul>
           <li v-for="row in preview.receipts" :key="row.deliveryId">
-            <strong>{{ byHold.get(row.holds[0].holdId)?.item }}</strong>
-            <span class="hint">{{ row.holds[0].purchaseReference }} · {{ row.holds[0].deliveryReference }}</span>
-            <span v-for="hold in row.holds" :key="hold.holdId">{{ hold.code }} × {{ hold.remainingQuantity }}{{ hold.credited ? '' : ' · Excluded' }}</span>
+            <strong>{{ row.holds[0].purchaseReference }} · {{ row.holds[0].deliveryReference }}</strong>
+            <div v-for="hold in row.holds" :key="hold.holdId" class="material">
+              <span>{{ hold.code }} × {{ hold.remainingQuantity }}{{ hold.credited ? '' : ' · Excluded' }}</span>
+              <template v-if="byHold.has(hold.holdId)">
+                <span>{{ byHold.get(hold.holdId)!.item.itemNumber }} · {{ byHold.get(hold.holdId)!.item.name }}</span>
+                <span class="hint">{{ partDescription(byHold.get(hold.holdId)!.item) }}</span>
+              </template>
+            </div>
             <span v-if="row.quantity">{{ row.quantity }} included · {{ row.itemCostMinor === null ? 'Unknown item cost' : money(row.itemCostMinor, row.currency) + ' item cost' }}</span>
             <span v-if="row.adjustmentMinor !== '0'">Known adjustments · {{ money(row.adjustmentMinor, row.currency) }}</span>
             <span v-if="row.quantity && !row.adjustmentsComplete" class="warning">Check invoice allocations.</span>
@@ -130,7 +139,7 @@ async function load() {
         </ul>
       </template>
       <button v-if="changed" type="button" :disabled="!enabled" @click="emit('refresh')">Refresh projects</button>
-      <button v-else type="button" :disabled="loading || !enabled" @click="load">Refresh costs</button>
+      <button v-else type="button" :aria-disabled="loading || !enabled" @click="load">Refresh costs</button>
     </template>
   </section>
 </template>
@@ -139,6 +148,8 @@ async function load() {
 .costs { display: grid; gap: .7rem; padding: 1rem; overflow-wrap: anywhere }
 header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem }
 button { justify-self: start }
+button[aria-disabled=true] { opacity: .65; cursor: wait }
+.material { display: grid; gap: .2rem; padding-left: .6rem; border-left: 3px solid var(--line) }
 ul, h3, p { margin: 0; padding: 0 }
 .total, li { display: grid; gap: .3rem }
 .total { padding: .7rem; background: var(--surface-muted, #f1f5f4); border-radius: .5rem }

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { expect, type Response } from '@playwright/test'
-import { audit, fixture, purchases } from './bin-fixture'
+import { audit, duringBackgroundRead, fixture, purchases } from './bin-fixture'
 import { test } from './trusted'
 
 test('material costs distinguish known and unknown receipt basis and clear stale totals after a hold changes', async ({ page }) => {
@@ -151,4 +151,54 @@ test('a paused resale project keeps thousandths and refreshes known and unresolv
   await expect(costs).toContainText('3 held pieces excluded pending review.')
   await expect(costs).not.toContainText('Known item cost')
   await expect(costs).not.toContainText('estimated cost')
+})
+
+test('one mixed receipt shows the exact item at each bin and retains focus across an unchanged background read', async ({ page }) => {
+  const f = await fixture(page)
+  const otherNumber = 'CLIP-' + f.b.code
+  const other = await f.write('catalog', 0, { itemNumber: otherNumber, itemType: 'part', variant: null, name: 'Fictional clip',
+    colorState: 'known', colorId: 5, condition: 'used', completeness: 'complete',
+    source: 'Fictional supplier catalog', license: 'operator-owned', mapping: 'confirmed' })
+  const purchaseId = await f.write('receiving/purchases', 0, {
+    reference: 'MIX-' + f.a.code, source: 'Fictional supplier', currency: 'USD', orderedQuantity: 2, pendingChargeMinor: null
+  })
+  const deliveryId = await f.write('receiving/deliveries', 1, { purchaseId, reference: 'Mixed materials',
+    catalogId: null, quantity: 2, itemCostMinor: null })
+  const items = [{ catalogId: f.catalogId, bin: f.a }, { catalogId: other, bin: f.empty }]
+  const id = randomUUID(), name = 'Fictional mixed build ' + f.a.code
+  await f.write('build-projects', 0, { id, name, priority: 5, notes: '', archived: false,
+    lines: items.map(({ catalogId }) => ({ catalogId, catalogRevision: 1, quantity: 1 })) })
+  let revision = 2
+  for (const { catalogId, bin } of items) {
+    const placement = { purchaseId, locationId: bin.id, confirmedLocationCode: bin.code, quantity: 1 }
+    const positionId = await f.write('receiving/putaway', revision++, {
+      ...placement, deliveryId, catalogId, confirmedCatalogRevision: 1
+    })
+    await f.write('receiving/holds', revision++, { ...placement, project: { id, revision: 1 }, purpose: name,
+      reason: 'Fictional material reservation', positionId })
+  }
+  await page.getByRole('link', { name: 'Build projects', exact: true }).click()
+  await page.getByRole('button', { name: 'Open ' + name, exact: true }).click()
+  await page.getByRole('button', { name: 'Review material costs' }).click()
+  const costs = page.getByRole('region', { name: 'Material costs' })
+  await expect(costs.getByRole('listitem')).toHaveCount(1)
+  const first = costs.locator('.material').filter({ hasText: f.a.code + ' × 1' })
+  const second = costs.locator('.material').filter({ hasText: f.empty.code + ' × 1' })
+  await expect(first).toContainText(f.item)
+  await expect(first).toContainText('Color ID 7 · new')
+  await expect(second).toContainText(otherNumber)
+  await expect(second).toContainText('Color ID 5 · used')
+  const refresh = costs.getByRole('button', { name: 'Refresh costs' })
+  await refresh.focus()
+  await duringBackgroundRead(page, url => url.pathname === '/api/v1/build-projects', async () => {
+    await expect(refresh).toBeFocused()
+    await expect(second).toBeVisible()
+  })
+  await expect(refresh).toBeEnabled()
+  await expect(refresh).toBeFocused()
+  await expect(first).toBeVisible()
+  await f.revise()
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click()
+  await expect(costs.getByRole('listitem')).toHaveCount(0)
+  await expect(costs.getByRole('button', { name: 'Review material costs' })).toBeVisible()
 })
