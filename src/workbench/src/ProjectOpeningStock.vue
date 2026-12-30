@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, shallowRef, watch } from 'vue'
+import { nextTick, ref, shallowRef, watch } from 'vue'
 import { ContractFailure, explain, read, verifyOpeningRows } from './api'
 import { partDescription, type Project, type Requirement } from './buildProjects'
 import { time } from './presentation'
@@ -47,8 +47,16 @@ function navigate(result?: Page) {
   }
   else refresh()
 }
-watch([() => props.ready, () => props.asOf, expanded], refresh)
-watch([expanded, request, () => props.ready], async ([show, cursor, ready], _, cleanup) => {
+watch(expanded, refresh)
+let focusKey: string | undefined
+watch([expanded, request, () => props.ready, () => props.asOf], async ([show, cursor, ready], _, cleanup) => {
+  // Workspace polling must retire the old quantities without dropping focus to the document.
+  const focused = document.activeElement
+  if (!show || !panel.value?.contains(focused)) focusKey = undefined
+  else if (focused instanceof HTMLElement && focused !== panel.value) {
+    focusKey = focused.dataset.control
+    panel.value.focus({ preventScroll: true })
+  }
   error.value = ''
   page.value = undefined
   if (!ready || !show) return
@@ -64,6 +72,13 @@ watch([expanded, request, () => props.ready], async ([show, cursor, ready], _, c
     if (controller.signal.aborted) return
     verify(result, cursor)
     page.value = result
+    await nextTick()
+    if (controller.signal.aborted) return
+    if (focusKey && panel.value && document.activeElement === panel.value) {
+      const controls = panel.value.querySelectorAll<HTMLElement>('[data-control]')
+      Array.from(controls).find(el => el.dataset.control === focusKey)?.focus({ preventScroll: true })
+    }
+    focusKey = undefined
   } catch (reason) {
     if (controller.signal.aborted) return
     error.value = explain(reason)
@@ -78,9 +93,10 @@ watch([expanded, request, () => props.ready], async ([show, cursor, ready], _, c
       :disabled="!ready && !expanded" @click="expanded = !expanded">
       {{ expanded ? 'Hide opening stock' : 'Check opening stock' }}
     </button>
-    <section v-if="expanded && ready" ref="panel" tabindex="-1"
+    <section v-if="expanded" ref="panel" tabindex="-1"
       :aria-label="'Opening stock for ' + line.catalog.itemNumber + ' · ' + partDescription(line.catalog)">
-      <p v-if="error" role="alert">Opening stock could not be verified. {{ error }}</p>
+      <p v-if="!ready" role="status">Waiting for current project details…</p>
+      <p v-else-if="error" role="alert">Opening stock could not be verified. {{ error }}</p>
       <p v-else-if="!page" role="status">Checking opening stock…</p>
       <template v-else>
         <p role="status">
@@ -92,7 +108,7 @@ watch([expanded, request, () => props.ready], async ([show, cursor, ready], _, c
           <p>Unclaimed pieces may still be listed for sale. This check leaves holds, shortages and wanted lists unchanged.</p>
           <ul>
             <li v-for="{ position: p, archived, demandReview } in page.rows" :key="p.positionId">
-              <div><a :href="'#locations/' + p.locationId">{{ p.binCode }}</a> · {{ p.binQuantity }} in bin · Listing {{ p.inventoryId }}</div>
+              <div><a :data-control="p.positionId" :href="'#locations/' + p.locationId">{{ p.binCode }}</a> · {{ p.binQuantity }} in bin · Listing {{ p.inventoryId }}</div>
               <div><b>{{ p.unclaimedQuantity }} unclaimed</b> · {{ p.buildQuantity }} held for builds · {{ p.customerQuantity }} reserved for customers</div>
               <div v-if="p.openQuantity > p.binQuantity">{{ p.openQuantity - p.binQuantity }} of the reserved pieces already picked or packed</div>
               <strong v-if="p.countShortageOpen">Count shortage under review</strong>
@@ -103,10 +119,10 @@ watch([expanded, request, () => props.ready], async ([show, cursor, ready], _, c
         </template>
       </template>
       <div v-if="page || error" class="actions">
-        <button type="button" @click="navigate()">
+        <button type="button" data-control="refresh" @click="navigate()">
           {{ error ? 'Retry opening stock' : request.offset ? 'Refresh from start' : 'Refresh opening stock' }}
         </button>
-        <button v-if="page?.nextAfter" type="button" @click="navigate(page)">Next positions</button>
+        <button v-if="page?.nextAfter" type="button" data-control="next" @click="navigate(page)">Next positions</button>
       </div>
     </section>
   </div>

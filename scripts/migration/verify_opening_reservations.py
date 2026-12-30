@@ -149,7 +149,8 @@ def verify(lab, workbench):
     if not workbench:
         project = project_route(owner, part)
         settle_setup(owner)
-        require(not any(r["demandReview"] for r in owner.call(project)["rows"]))
+        # The opening claim has no current provider observation yet.
+        require(all(r["demandReview"] for r in owner.call(project)["rows"]))
     choice = passes(lab, owner, orders, market, first=True)
     freeze.stock(owner, pick)
     if workbench:
@@ -234,6 +235,17 @@ def verify(lab, workbench):
     require(send(owner, body) == saved)
     verify_saved(lab, owner, pick, key)
 
+    # A new hint invalidates the evidence for suppressing the warning, even
+    # when the immutable reservation and the last accepted revision still agree.
+    lab.sql(f"INSERT INTO brickvault.sim_order_collection_hints(id,order_id) VALUES ('{uuid4()}',502)",
+            lab.database, "bv_worker")
+    flagged = owner.call(project)["rows"]
+    require(len(flagged) == 2 and all(r["demandReview"] for r in flagged))
+    require(sum(r["position"]["customerQuantity"] for r in flagged) == 4)
+    with freeze.running_simulator(orders) as port:
+        require(freeze.collect(lab, port, order_id=502)["status"] == "unchanged")
+    require(not any(r["demandReview"] for r in owner.call(project)["rows"]))
+
     # Removing the opening line must not expose an ordinary fulfillment path.
     for version, status in ((2, "PAID"), (3, "CANCELLED")):
         header, items = freeze.order_documents(502)
@@ -248,6 +260,7 @@ def verify(lab, workbench):
         require((result["status"], result["revision"]) == ("accepted", version))
         verify_saved(lab, owner, pick, key)
         require(owner.call(ORDER)["lines"][0]["reserved"] == 0)
+        require(all(r["demandReview"] for r in owner.call(project)["rows"]))
     require(all(row[0] == "GET" for row in orders.requests + market.requests))
 
 

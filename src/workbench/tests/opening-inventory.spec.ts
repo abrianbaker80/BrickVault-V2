@@ -184,6 +184,23 @@ test('an opening lookup explains project shortages without crediting claimed or 
   await expect(opening).toContainText('1 reserved for customers')
   await expect(opening).toContainText('may still be listed for sale')
   await opening.screenshot({ path: info.outputPath('project-opening.png') })
+  // Background project reads must retire old quantities without losing a keyboard user.
+  let resume!: () => void
+  const held = new Promise<void>(resolve => { resume = resolve })
+  await page.route(matches, async route => {
+    await held
+    await route.continue()
+  }, { times: 1 })
+  const refreshed = page.waitForRequest(r => matches(new URL(r.url())))
+  await opening.getByRole('link', { name: 'A-02' }).focus()
+  try {
+    await page.getByRole('button', { name: 'Refresh', exact: true }).evaluate(button => (button as HTMLButtonElement).click())
+    await refreshed
+    await expect(opening.getByRole('listitem')).toHaveCount(0)
+    await expect(opening).toBeFocused()
+  } finally { resume() }
+  await expect(opening.getByRole('listitem')).toHaveCount(3)
+  await expect(opening.getByRole('link', { name: 'A-02' })).toBeFocused()
   await page.setViewportSize({ width: 320, height: 780 })
   await audit(page)
   await expect(opening).toBeVisible()

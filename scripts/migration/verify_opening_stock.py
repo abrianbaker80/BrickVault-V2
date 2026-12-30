@@ -323,6 +323,14 @@ def project_pages(lab):
                    SELECT * FROM brickvault.complete_inventory ORDER BY position_id LIMIT 26;
                GRANT SELECT ON brickvault.financial_opening_inventory TO bv_api""", lab.database, "bv_migrator")
     require(owner.call(route, expected=409)["code"] == "opening_valuation_incomplete")
+    # Keep every valid valuation and add a mismatched twin of one selected position.
+    lab.sql("""CREATE OR REPLACE VIEW brickvault.financial_opening_inventory AS
+               SELECT * FROM brickvault.complete_inventory UNION ALL
+               (SELECT run_id,position_id,location_id,code,listing,item_number,color_id+1,condition_code,currency,
+                       quantity,on_hand,shipped,build_units,customer_units,unclaimed_units,unit_cost,recorded_cost,
+                       on_hand_cost,shipped_cost
+                FROM brickvault.complete_inventory ORDER BY position_id LIMIT 1)""", lab.database, "bv_migrator")
+    require(owner.call(route, expected=409)["code"] == "opening_valuation_incomplete")
 
 
 def race(lab):

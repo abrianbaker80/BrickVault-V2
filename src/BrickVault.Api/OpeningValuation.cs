@@ -74,8 +74,13 @@ internal sealed record OpeningValuation(FinancialOpeningPosition Position, Guid 
             LEFT JOIN brickvault.locations l ON l.id=a.location_id
             LEFT JOIN brickvault.catalog c ON c.id=s.catalog_id AND c.revision=s.catalog_revision
                 AND c.license IN ('operator-owned','permitted')
-            WHERE $5::uuid IS NULL OR (a.catalog_id,a.catalog_revision)=($5,$6::integer)
-               OR (s.catalog_id,s.catalog_revision)=($5,$6) OR (b.catalog_id,b.catalog_revision)=($5,$6)
+            -- Keep every projection of a selected position. A conflicting valuation
+            -- can lose all catalog columns in the full join and must still fail.
+            WHERE $5::uuid IS NULL OR coalesce(a.position_id,s.position_id,b.position_id,v.position_id) IN (
+                SELECT position_id FROM roster WHERE (catalog_id,catalog_revision)=($5,$6::integer)
+                UNION ALL SELECT position_id FROM scope WHERE (catalog_id,catalog_revision)=($5,$6)
+                UNION ALL SELECT position_id FROM bins WHERE (catalog_id,catalog_revision)=($5,$6)
+            )
             ORDER BY CASE WHEN $3 IS NOT NULL OR $5 IS NOT NULL THEN v.position_id END,v.code,v.item_number,v.listing,v.position_id
             """, [.. Scope(), Nullable(NpgsqlDbType.Text, registerSearch), Nullable(NpgsqlDbType.Uuid, exact),
                 Nullable(NpgsqlDbType.Uuid, catalogId), Nullable(NpgsqlDbType.Integer, catalogRevision)]);

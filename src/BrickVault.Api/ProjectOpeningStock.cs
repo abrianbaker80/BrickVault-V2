@@ -69,22 +69,32 @@ internal sealed partial class BuildProjects
             WITH demand AS MATERIALIZED (
                 SELECT * FROM brickvault.current_customer_demands WHERE state='review' AND inventory_id::text=ANY($1)
             ), protected AS (
-                SELECT s.listing,s.remote_order,s.order_revision,sum(s.reserved) AS quantity
+                SELECT s.listing,s.remote_order,s.order_revision,sum(s.reserved) AS quantity,
+                       bool_and(s.ready IS TRUE AND proof.matched IS TRUE AND s.in_bin=s.reserved
+                                AND s.loose=0 AND s.packed=0 AND s.shipped=0) AS proven
                 FROM brickvault.opening_pack_sources s
                 LEFT JOIN brickvault.opening_demand_proof proof USING(run_id,claim_id,position_id,order_id)
-                WHERE s.listing IN (SELECT inventory_id::text FROM demand)
+                WHERE s.listing=ANY($1) AND s.reserved>0
                 GROUP BY s.listing,s.remote_order,s.order_revision
-                HAVING bool_and(s.ready IS TRUE AND proof.matched IS TRUE AND s.in_bin=s.reserved
-                                AND s.loose=0 AND s.packed=0 AND s.shipped=0)
                 UNION ALL
-                SELECT listing,remote_order,order_revision,quantity FROM brickvault.opening_reservations
-                WHERE listing IN (SELECT inventory_id::text FROM demand)
+                SELECT listing,remote_order,order_revision,quantity,true FROM brickvault.opening_reservations
+                WHERE listing=ANY($1)
             )
-            SELECT DISTINCT d.inventory_id::text FROM demand d
-            WHERE d.reason IS DISTINCT FROM 'no_historical_binding'
-               OR d.binding_id IS NOT NULL OR d.protected_quantity<>0
-               OR NOT EXISTS (SELECT FROM protected p WHERE p.remote_order=d.order_id AND p.order_revision=d.revision
-                              AND p.listing=d.inventory_id::text AND p.quantity=d.required_quantity)
+            -- A changed or removed order line cannot erase an existing claim.
+            -- New hints and unfinished reads supersede the last accepted snapshot.
+            SELECT DISTINCT coalesce(d.inventory_id::text,p.listing) FROM demand d
+            FULL JOIN protected p ON p.remote_order=d.order_id AND p.listing=d.inventory_id::text
+            LEFT JOIN LATERAL (
+                SELECT req.started_at,a.status,a.revision
+                FROM brickvault.sim_order_read_requests req
+                LEFT JOIN brickvault.sim_order_read_attempts a ON a.request_id=req.id
+                WHERE req.order_id=d.order_id ORDER BY req.sequence_no DESC LIMIT 1
+            ) recent ON true
+            WHERE (d.reason='no_historical_binding' AND d.binding_id IS NULL AND d.protected_quantity=0
+                   AND p.proven AND p.order_revision=d.revision AND p.quantity=d.required_quantity
+                   AND recent.status IN ('accepted','unchanged') AND recent.revision=d.revision
+                   AND NOT EXISTS (SELECT FROM brickvault.sim_order_collection_hints h
+                                   WHERE h.order_id=d.order_id AND h.recorded_at>recent.started_at)) IS NOT TRUE
             """, r => r.GetString(0), token, (object)positions.Select(p => p.InventoryId).Distinct().ToArray());
         return (bins.ToHashSet(), listings.ToHashSet(StringComparer.Ordinal));
     }
