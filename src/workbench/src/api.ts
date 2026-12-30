@@ -601,6 +601,12 @@ function verifyRegister(page: StockPage, query: StockQuery) {
     bins.set(row.locationId, row.binCode)
   }
   const finished = page.finished?.rows ?? []
+  // An older server can ignore the new filter and return a perfectly valid stock page.
+  // Only display a review count when the response confirms the narrower scope.
+  if (!!query.finishedReview !== !!page.finishedReview) throw new ContractFailure()
+  if (query.finishedReview && (page.opening || page.rows.length ||
+      page.matchingPositions !== (page.finished?.matchingPositions ?? 0) || page.matchingUnits !== page.matchingPositions ||
+      finished.some(row => !row.inspection?.current || !row.inspection.reviewRequired))) throw new ContractFailure()
   for (const row of finished) {
     checkFinished(row, positions)
     if ((query.positionId && query.positionId !== row.positionId) ||
