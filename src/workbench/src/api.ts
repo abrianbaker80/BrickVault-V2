@@ -1199,7 +1199,7 @@ export const api = {
     return result
   },
   async positionHolds(binId: string, positionId: string, after = '', commandId = '') {
-    const params = new URLSearchParams({ limit: '25', quarantine:'true', buyerDemand: 'true' })
+    const params = new URLSearchParams({ limit: '25', quarantine:'true', buyerDemand: 'true', projectHolds: 'true' })
     if (after) params.set('after', after)
     if (commandId) params.set('commandId', commandId)
     const result = await read('receiving/bins/' + encodeURIComponent(binId) + '/positions/' +

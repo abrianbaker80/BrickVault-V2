@@ -37,18 +37,24 @@ internal abstract record BuildHoldCommand
     }
 }
 
+internal sealed record BuildProjectLink([property: JsonRequired] Guid Id, [property: JsonRequired] int Revision);
+
 internal sealed record StockHoldCommand : BuildHoldCommand
 {
     public required Guid PositionId { get; init; }
     public required Guid LocationId { get; init; }
     public required string ConfirmedLocationCode { get; init; }
     public required string Purpose { get; init; }
+    // Retain the original hold digest for commands recorded before project linking.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BuildProjectLink? Project { get; init; }
 
     [JsonIgnore]
     public override string Kind => "hold";
 
     protected override bool ValidSelection() => PositionId != Guid.Empty && LocationId != Guid.Empty &&
-        TextFits(ConfirmedLocationCode, 48) && TextFits(Purpose, 120);
+        TextFits(ConfirmedLocationCode, 48) && TextFits(Purpose, 120) &&
+        (Project is null || Project.Id != Guid.Empty && Project.Revision > 0);
 }
 
 internal sealed record StockHoldReleaseCommand : BuildHoldCommand
@@ -65,7 +71,8 @@ internal sealed record StockHoldReleaseCommand : BuildHoldCommand
 }
 
 internal sealed record StockHoldRow(Guid Id, Guid CommandId, Guid CorrelationId, string Purpose, string Reason,
-    int Quantity, int ReleasedQuantity, int RemainingQuantity, DateTime CreatedAt, int ExpectedPurchaseRevision, string ConfirmedLocationCode);
+    int Quantity, int ReleasedQuantity, int RemainingQuantity, DateTime CreatedAt, int ExpectedPurchaseRevision, string ConfirmedLocationCode,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BuildProjectLink? Project = null);
 internal sealed record StockHoldPositionSnapshot(string Scope, DateTime AsOf, bool Complete, LocationRow Location,
     Guid PositionId, Guid PurchaseId, int PurchaseRevision, string PurchaseReference, string DeliveryReference,
     int CatalogRevision, CatalogRow CurrentCatalog, int LedgerQuantity, int OfferBackedQuantity,

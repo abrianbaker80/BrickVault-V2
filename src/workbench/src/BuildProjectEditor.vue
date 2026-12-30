@@ -3,7 +3,7 @@ import { computed, nextTick, ref } from 'vue'
 import type { Catalog, ProjectCommand } from './api'
 import { sameIdentity } from './catalogEntry'
 import WantedListImport from './WantedListImport.vue'
-import { partDescription, type Project } from './buildProjects'
+import { heldFor, partDescription, type Project } from './buildProjects'
 
 const props = defineProps<{
   original?: Project; catalog: Catalog[]; stale: boolean; enabled: boolean; locked: boolean
@@ -65,6 +65,13 @@ const archivingOriginal = computed(() => {
 const issue = computed(() => {
   if (props.stale) return 'Another save changed this project. Cancel to review the latest plan before editing again.'
   if (importing.value) return 'Finish or cancel the wanted list import.'
+  for (const original of props.original?.lines ?? []) {
+    const reserved = heldFor(original)
+    if (!reserved) continue
+    const line = lines.value.find(entry => entry.catalog.id === original.catalog.id)
+    if (archived.value || !line || line.catalog.revision !== original.catalog.revision || Number(line.quantity) < reserved)
+      return 'Release or review the ' + reserved + ' held for ' + original.catalog.itemNumber + ' before making this change.'
+  }
   if (archivingOriginal.value) return ''
   if (!name.value.trim()) return 'Enter a project name.'
   if (!whole(priority.value, 10)) return 'Choose a priority from 1 to 10.'
@@ -134,7 +141,7 @@ function submit() {
           <button v-if="limit < matches.length" type="button" @click="limit += 12">Show more results</button>
         </div>
       </div>
-      <p v-if="archivingOriginal" role="status">Archiving keeps the original requirements, including any changed catalog entries.</p>
+      <p v-if="archivingOriginal && !issue" role="status">Archiving keeps the original requirements, including any changed catalog entries.</p>
       <p v-if="issue" role="status">{{ issue }}</p>
       <footer class="actions">
         <button type="button" :disabled="locked" @click="emit('cancel')">Cancel</button>

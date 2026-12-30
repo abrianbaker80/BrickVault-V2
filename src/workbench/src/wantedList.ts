@@ -27,6 +27,8 @@ export function wantedList(projects: Project[]) {
   const active = projects.filter(project => !project.archived)
   for (const plan of active) {
     for (const line of plan.lines) {
+      if (line.holds.some(hold => !hold.credited))
+        issues.add(plan.name + ' · Review the protected hold for ' + line.catalog.itemNumber + ' before exporting.')
       if (line.catalog.revision !== line.currentRevision)
         issues.add(plan.name + ' · Review catalog change for ' + line.catalog.itemNumber + ' before exporting.')
     }

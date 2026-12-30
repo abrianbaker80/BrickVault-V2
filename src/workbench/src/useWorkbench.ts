@@ -303,25 +303,24 @@ export function useWorkbench(page: Ref<string>) {
             lossLink = lossReceiptLink(command.body.locationId,command.body.positionId,recovered.postingId)
           }
         } else if (command.kind === 'hold' || command.kind === 'hold-release') {
-          try {
-            if (command.kind === 'hold') {
-              const data = await api.positionHolds(command.body.locationId, command.body.positionId, '', command.body.commandId)
-              const hold = data.holds[0]
-              if (!data.complete || data.purchaseId !== command.body.purchaseId || hold.purpose !== command.body.purpose ||
-                  hold.reason !== command.body.reason || hold.quantity !== command.body.quantity ||
-                  hold.expectedPurchaseRevision !== command.body.expectedRevision || !sameLabel(hold.confirmedLocationCode,command.body.confirmedLocationCode)) throw new Error('Hold receipt mismatch')
-              committed = hold
-            } else {
-              const data = await api.holdReleases(command.locationId, command.positionId, command.body.holdId, '', command.body.commandId)
-              const release = data.releases[0]
-              if (!data.complete || release.reason !== command.body.reason || release.quantity !== command.body.quantity ||
-                  release.purchaseId !== command.body.purchaseId || release.expectedPurchaseRevision !== command.body.expectedRevision ||
-                  release.shortageId !== (command.body.shortageId ?? null) ||
-                  release.expectedObservationId !== (command.body.expectedObservationId ?? null)) throw new Error('Release receipt mismatch')
-              committed = release
-            }
-          } catch (failure) {
-            if (!(failure instanceof ApiFailure && failure.status === 404 && failure.detail?.code === 'unknown_hold_command')) throw failure
+          // A delayed original can still commit after an empty receipt lookup.
+          // Keep the pending command on every failed read, including a scoped 404.
+          if (command.kind === 'hold') {
+            const data = await api.positionHolds(command.body.locationId, command.body.positionId, '', command.body.commandId)
+            const hold = data.holds[0]
+            if (!data.complete || data.purchaseId !== command.body.purchaseId || hold.purpose !== command.body.purpose ||
+                hold.reason !== command.body.reason || hold.quantity !== command.body.quantity ||
+                hold.project?.id !== command.body.project?.id || hold.project?.revision !== command.body.project?.revision ||
+                hold.expectedPurchaseRevision !== command.body.expectedRevision || !sameLabel(hold.confirmedLocationCode,command.body.confirmedLocationCode)) throw new Error('Hold receipt mismatch')
+            committed = hold
+          } else {
+            const data = await api.holdReleases(command.locationId, command.positionId, command.body.holdId, '', command.body.commandId)
+            const release = data.releases[0]
+            if (!data.complete || release.reason !== command.body.reason || release.quantity !== command.body.quantity ||
+                release.purchaseId !== command.body.purchaseId || release.expectedPurchaseRevision !== command.body.expectedRevision ||
+                release.shortageId !== (command.body.shortageId ?? null) ||
+                release.expectedObservationId !== (command.body.expectedObservationId ?? null)) throw new Error('Release receipt mismatch')
+            committed = release
           }
         } else if (command.kind === 'count') {
           try {
@@ -543,8 +542,9 @@ export function useWorkbench(page: Ref<string>) {
         loadPending()
         await refresh()
         error.value = explain(reason) + ' Review current lot ownership before confirming again.'
-      } else if (command.kind === 'build-project' && reason instanceof ApiFailure && reason.detail?.code === 'command_mismatch') {
-        error.value = 'Confirmation is still pending. The recorded command differs from this project save. Review the original command. Reference ' +
+      } else if ((command.kind === 'build-project' || command.kind === 'hold' || command.kind === 'hold-release') &&
+          reason instanceof ApiFailure && reason.detail?.code === 'command_mismatch') {
+        error.value = 'Confirmation is still pending. The recorded command differs from this project or hold command. Review the original command. Reference ' +
           reason.detail.correlationId + '.'
         readState.value = 'disconnected'
       } else if (command.kind === 'opening-count' && reason instanceof ApiFailure && reason.detail?.code === 'command_mismatch') {

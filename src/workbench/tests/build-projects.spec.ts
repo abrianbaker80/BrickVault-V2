@@ -40,7 +40,7 @@ async function saveProject(page: Page) {
 }
 
 async function projectRecord(page: Page, f: Awaited<ReturnType<typeof fixture>>, id: string) {
-  const response = await page.request.get(path, { headers: { 'X-Workspace-Id': f.headers['X-Workspace-Id'] } })
+  const response = await page.request.get(path, { headers: { 'X-Workspace-Id': f.headers['X-Workspace-Id'], 'X-BrickVault-Project-Holds': '1' } })
   expect(response.status()).toBe(200)
   const snapshot = await response.json()
   expect(snapshot).toMatchObject({ scope: 'build-projects', complete: true, asOf: expect.any(String) })
@@ -253,7 +253,7 @@ test('a missing catalog record keeps its project visible without contributing st
     try {
       const snapshot = await response.json()
       const plan = snapshot.projects.find((row: { id: string }) => row.id === receipt.entityId)
-      Object.assign(plan.lines[0], { currentRevision: 0, availableQuantity: 0, missingQuantity: 10, bins: [] })
+      Object.assign(plan.lines[0], { currentRevision: 0, availableQuantity: 0, missingQuantity: 10, bins: [], positions: [] })
       await route.fulfill({ response, json: snapshot })
     } finally { await response.dispose() }
   })
