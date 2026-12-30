@@ -317,6 +317,13 @@ try
     api.MapGet("/workspace", (HttpContext c, CancellationToken ct) =>
         references.Workspace(ct, c.Request.Query["audit"] == "all", SetContentsContract.Negotiate(c), PurchaseInvoices.Negotiate(c)));
     api.MapPost("/catalog", (HttpContext c, CancellationToken ct) => Save<CatalogCommand>(c, references.Save, ct));
+    api.MapPost("/build-projects/use", (HttpContext c, CancellationToken ct) =>
+        Save<ProjectUseCommand>(c, buildProjects.RecordUse, ct, 1024 * 1024));
+    api.MapGet("/build-projects/{projectId:guid}/use/{commandId:guid}", (Guid projectId, Guid commandId, HttpContext c, CancellationToken ct) =>
+    {
+        ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
+        return buildProjects.UseEvidence(projectId, commandId, ct);
+    });
     var projectCustody = new ProjectCustody(db);
     api.MapPost("/build-projects/custody", (HttpContext c, CancellationToken ct) =>
         Save<ProjectCustodyCommand>(c, projectCustody.Save, ct));
@@ -334,6 +341,8 @@ try
     {
         ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
         var snapshot = await buildProjects.Snapshot(ct, c.Request.Headers["X-BrickVault-Project-Putaway"] == "1");
+        if (c.Request.Headers["X-BrickVault-Project-Use"] != "1" && snapshot.Projects.Any(p => p.UseCommandId is not null))
+            throw new Fault(426, "project_use_upgrade_required", "Update Workbench to see the pieces already used in a personal build.");
         if (c.Request.Headers["X-BrickVault-Project-Workflow"] != "1" || c.Request.Headers["X-BrickVault-Project-Holds"] != "1")
             snapshot = snapshot.WithoutWorkflow();
         if (c.Request.Headers["X-BrickVault-Project-Custody"] != "1")

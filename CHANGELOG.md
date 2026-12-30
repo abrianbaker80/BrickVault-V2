@@ -2,6 +2,8 @@
 
 ## M8.5 workflow completion
 
+- [Record personal use](docs/verification/m8-5-build-projects.md#record-personal-use) after checking every bin and receipt quantity. Complete the build and retire the exact stock once. Follow later invoice charges and credits back to the pieces used.
+
 - [Pick by bin](docs/verification/m8-5-build-projects.md#pick-by-bin) in Build projects. Separate pieces still to reserve or review from those ready to pick or already checked out.
 
 - [Trace a project movement](docs/verification/m8-5-build-projects.md#trace-a-project-movement) from a checkout through inspected returns, quarantine and stock loss. Reopen the original lot after a rename or archive.

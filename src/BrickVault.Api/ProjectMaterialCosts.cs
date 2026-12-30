@@ -26,6 +26,39 @@ internal sealed partial class BuildProjects
             )
             """;
 
+    // Compute both quotes and posted costs on their supplied slots. A later invoice
+    // changes the attributed charges, never the units or the original receipt amount.
+    private const string MaterialLayerCosts = """
+            , ancestry(root,id) AS (
+                SELECT id,id FROM selected WHERE units>0
+                UNION
+                SELECT a.root,t.source_delivery_id FROM ancestry a
+                JOIN brickvault.financial_transform_weights t ON t.child_delivery_id=a.id
+            )
+            , priced AS (
+            SELECT s.*,
+                CASE WHEN s.units>0 THEN brickvault.basis_slot_amount(s.slots,s.quantity,s.known_item_cost_minor,s.item_cost_extra_digits) END AS known_cost,
+                COALESCE(layers.known,0)::numeric AS allocated,
+                layers.complete AND NOT EXISTS (
+                    SELECT FROM brickvault.financial_invoice_residuals invoice
+                    JOIN brickvault.financial_layer_purchases origin ON origin.purchase_id=invoice.purchase_id
+                    WHERE origin.delivery_id=s.id AND (invoice.residual_minor IS NULL OR invoice.residual_minor<>0)
+                ) AS charges_complete,
+                (SELECT COALESCE(sum(upper(span)-lower(span)),0) FROM unnest(s.slots) span) AS slot_count,
+                EXISTS (
+                    SELECT FROM ancestry a JOIN brickvault.figure_repairs repair ON repair.output_delivery_id=a.id
+                    CROSS JOIN LATERAL jsonb_array_elements(repair.replacements) AS parts(line)
+                    WHERE a.root=s.id AND (line->>'untracked')::integer>0
+                ) AS untracked
+            FROM selected s
+            CROSS JOIN LATERAL (
+                SELECT sum(brickvault.basis_slot_amount(s.slots,l.slot_denominator,l.slot_amount)) AS known,
+                    COALESCE(bool_and(l.slot_amount IS NOT NULL),true) AS complete
+                FROM brickvault.financial_cost_layers l WHERE l.delivery_id=s.id
+            ) layers
+            )
+            """;
+
     private sealed record LinkedHold((Guid Project, Guid Catalog, int Revision) Key, BuildProjectHold Hold, Guid DeliveryId);
 
     // Use the same current hold attribution and dispute checks as the feasibility calculation.
@@ -86,33 +119,8 @@ internal sealed partial class BuildProjects
 
         // Reservations do not own particular cost slots. Model a single consumption now,
         // merging bins of the same delivery before slicing its earliest open slots.
-        var rows = await Rows(connection, tx, SelectedMaterials + "\n" + """
-            , ancestry(root,id) AS (
-                SELECT id,id FROM selected WHERE units>0
-                UNION
-                SELECT a.root,t.source_delivery_id FROM ancestry a
-                JOIN brickvault.financial_transform_weights t ON t.child_delivery_id=a.id
-            )
-            SELECT s.id,s.currency,s.units,
-                CASE WHEN s.units>0 THEN brickvault.basis_slot_amount(s.slots,s.quantity,s.known_item_cost_minor,s.item_cost_extra_digits) END,
-                COALESCE(layers.known,0)::numeric,
-                layers.complete AND NOT EXISTS (
-                    SELECT FROM brickvault.financial_invoice_residuals invoice
-                    JOIN brickvault.financial_layer_purchases origin ON origin.purchase_id=invoice.purchase_id
-                    WHERE origin.delivery_id=s.id AND (invoice.residual_minor IS NULL OR invoice.residual_minor<>0)
-                ),
-                (SELECT COALESCE(sum(upper(span)-lower(span)),0) FROM unnest(s.slots) span),
-                EXISTS (
-                    SELECT FROM ancestry a JOIN brickvault.figure_repairs repair ON repair.output_delivery_id=a.id
-                    CROSS JOIN LATERAL jsonb_array_elements(repair.replacements) AS parts(line)
-                    WHERE a.root=s.id AND (line->>'untracked')::integer>0
-                )
-            FROM selected s
-            CROSS JOIN LATERAL (
-                SELECT sum(brickvault.basis_slot_amount(s.slots,l.slot_denominator,l.slot_amount)) AS known,
-                    COALESCE(bool_and(l.slot_amount IS NOT NULL),true) AS complete
-                FROM brickvault.financial_cost_layers l WHERE l.delivery_id=s.id
-            ) layers
+        var rows = await Rows(connection, tx, SelectedMaterials + MaterialLayerCosts + "\n" + """
+            SELECT id,currency,units,known_cost,allocated,charges_complete,slot_count,untracked FROM priced s
             ORDER BY s.currency,s.id
             """, r =>
             {

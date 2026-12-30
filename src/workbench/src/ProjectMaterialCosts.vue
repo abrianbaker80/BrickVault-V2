@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
-import { ApiFailure, ContractFailure, explain, read } from './api'
+import { ApiFailure, ContractFailure, explain } from './api'
 import { openPlan, partDescription, useLabels, type Project } from './buildProjects'
 import { minorText, scaledMinor } from './minorAmounts'
 import { time } from './presentation'
 import ProjectResaleShares from './ProjectResaleShares.vue'
 import { money } from './receiving'
 import type { components } from './schema'
-import * as valid from './validators.cjs'
+import { materialHoldsMatch, materialTotals, readProjectMaterialCosts } from './projectCosts'
 
 const props = defineProps<{ project: Project; workspaceId: string; enabled: boolean }>()
 const emit = defineEmits<{ failure: [unknown]; refresh: [] }>()
@@ -46,47 +46,8 @@ function calculate(amount: number, currency: string) {
 const opened = ref(false), loading = ref(false), changed = ref(false), error = ref('')
 const byHold = computed(() => new Map(props.project.lines.flatMap(line =>
   line.holds.map(hold => [hold.holdId, { hold, item: line.catalog }] as const))))
-const totals = computed(() => {
-  const rows = new Map<string, { units: number; unknown: number; untracked: boolean; known: bigint; adjustments: bigint; incomplete: boolean }>()
-  for (const receipt of preview.value?.receipts ?? []) {
-    if (!receipt.quantity) continue
-    const row = rows.get(receipt.currency) ?? { units: 0, unknown: 0, untracked: false, known: 0n, adjustments: 0n, incomplete: false }
-    row.untracked ||= !!receipt.untrackedMaterials
-    row.units += receipt.quantity
-    if (receipt.itemCostMinor === null) row.unknown += receipt.quantity
-    else row.known += scaledMinor(receipt.itemCostMinor)
-    row.adjustments += scaledMinor(receipt.adjustmentMinor)
-    row.incomplete ||= !receipt.adjustmentsComplete
-    rows.set(receipt.currency, row)
-  }
-  return rows
-})
+const totals = computed(() => materialTotals(preview.value?.receipts ?? []))
 const excluded = computed(() => preview.value?.receipts.reduce((sum, row) => sum + row.reviewQuantity, 0) ?? 0)
-
-// A release or buyer claim can change feasibility without editing the project.
-function stillMatches(result: Preview) {
-  const remaining = new Map(byHold.value)
-  const deliveries = new Set<string>()
-  for (const row of result.receipts) {
-    if (deliveries.has(row.deliveryId)) throw new ContractFailure()
-    deliveries.add(row.deliveryId)
-    let units = 0, review = 0
-    for (const hold of row.holds) {
-      const original = remaining.get(hold.holdId)?.hold
-      if (!original || Object.keys(original).some(key => {
-        const field = key as keyof typeof hold
-        // An invoice adjustment can advance the purchase without changing any held quantity.
-        return field !== 'purchaseRevision' && original[field] !== hold[field]
-      })) return false
-      remaining.delete(hold.holdId)
-      if (hold.credited) units += hold.remainingQuantity
-      else review += hold.remainingQuantity
-    }
-    if (units !== row.quantity || review !== row.reviewQuantity ||
-        (!units && (row.itemCostMinor !== null || row.adjustmentMinor !== '0'))) throw new ContractFailure()
-  }
-  return remaining.size === 0
-}
 
 let generation = 0
 function close() {
@@ -113,16 +74,10 @@ async function load() {
   try {
     const { id, revision } = props.project
     const sale = applied.value
-    const query = new URLSearchParams({ revision: String(revision) })
-    if (sale) {
-      query.set('saleMinor', String(sale.amount))
-      query.set('saleCurrency', sale.currency)
-    }
-    const result = await read('build-projects/' + encodeURIComponent(id) + '/material-costs?' + query,
-      valid.ProjectMaterialCosts, { headers: { 'X-BrickVault-Project-Custody': '1', 'X-Workspace-Id': props.workspaceId, 'X-BrickVault-Project-Sources': '1' } })
+    const result = await readProjectMaterialCosts(props.workspaceId, id, revision, sale)
     if (request !== generation) return
-    if (result.projectId !== id || result.revision !== revision) throw new ContractFailure()
-    if (!stillMatches(result)) changed.value = true
+    // Invoice changes can advance purchase revisions without changing held quantities.
+    if (!materialHoldsMatch(props.project, result)) changed.value = true
     else {
       verifySale(result, sale)
       const currencies = [...new Set(result.receipts.map(row => row.currency))]

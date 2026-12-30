@@ -14,7 +14,7 @@ export async function fixture(page: Page) {
   await page.goto('/#locations')
   await signIn(page)
   const { workspaceId, csrfToken } = await (await page.request.get('/api/v1/session')).json()
-  const headers = { Origin: new URL(page.url()).origin, 'X-CSRF-Token': csrfToken, 'X-Workspace-Id': workspaceId, 'X-BrickVault-Price-Scale': '1' }
+  const headers = { Origin: new URL(page.url()).origin, 'X-CSRF-Token': csrfToken, 'X-Workspace-Id': workspaceId, 'X-BrickVault-Price-Scale': '1', 'X-BrickVault-Project-Use': '1' }
   async function write(path: string, expectedRevision: number, fields: object) {
     const response = await page.request.post('/api/v1/' + path, { headers, data: {
       commandId: randomUUID(), expectedRevision, ...fields

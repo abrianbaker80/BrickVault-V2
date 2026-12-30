@@ -1,6 +1,6 @@
 # Build projects
 
-Track W03 under [M8.5](https://github.com/abrianbaker80/BrickVault-V2/issues/99). This checkpoint covers saved plans, receipt-level project holds, checkout and inspected return, feasibility against received stock and local wanted-list XML.
+Track W03 under [M8.5](https://github.com/abrianbaker80/BrickVault-V2/issues/99). This checkpoint covers saved plans, receipt-level project holds, checkout and inspected return, confirmed personal use, feasibility against received stock and local wanted-list XML.
 
 ## Plan a build
 
@@ -72,6 +72,20 @@ A hold reserves a quantity at a bin. Its final cost depends on which receipt uni
 - The read leaves stock, reservations, cost records and offers unchanged. It cannot complete a project, consume pieces or create sellable inventory.
 
 **Verification.** Hold three pieces at USD 0.001 each on a paused resale build. Confirm USD 0.003 then add USD 0.10 freight and check USD 0.103. Add an unresolved fee and verify the incomplete warning. Also check split bins, a prior loss and recovery, a partial release, a changed catalog revision, independent currencies, a known zero and an unknown cost. Check that two different items from one mixed receipt retain their identities and that an unchanged background read preserves keyboard focus. Compare the protected pieces and purchase revisions before and after each preview.
+
+## Record personal use
+
+Choose **In progress** and **Personal use** for a saved build. Check out every required quantity from the right receipt. Resolve shortages, disputed holds, stale catalog records and outstanding requirements first. A change of status alone records no use.
+
+1. Select **Review personal use**. Compare the exact receipt quantities, known item cost and allocated supplier charges by currency. Unverified amounts and untracked repair materials stay visible as incomplete. They never acquire an assumed zero price.
+2. Check the physical items, enter each project bin label once and count each receipt separately. A registered alternate label is valid. Changing any label or count clears the final confirmation. Cancel if the quantities differ.
+3. Choose **Confirm personal use** only after the physical build is complete. This permanently removes those pieces from stock and ends their reservations in one transaction. The build becomes completed. The recorded plan can be archived. Use a separate project to make another copy.
+4. In **Recorded personal use**, open a source receipt and **Source evidence**. Confirm the item, quantity, scanned bin and original cost slots even after the bin empties. **Project movements** shows one personal use entry per checkout. No listing, buyer sale or finished stock is created.
+5. Use **Refresh recorded costs** after an invoice changes. A dated supplier adjustment follows the original consumed slots. Financial reports record the material and adjustment as transfers of cost. They do not create a second purchase expense.
+
+The endpoint accepts 1–2,000 exact checkouts in ascending hold ID order, with each purchase’s revision from the review. A receipt split across bins uses disjoint earliest open units of that receipt. The purchase advances once per release. An incorrect label or changed purchase, plan, reservation or quantity rejects the entire posting. Clients send the project-use header to read plans with posted materials. Older readers must update before using a workspace containing a posting.
+
+**Verification.** Use two bins from one receipt of three units costing USD 0.011 in total. Use two units in a personal project. The first two units cost USD 0.007 together and the remaining stock costs USD 0.004. Add USD 0.05 freight. The posted materials receive USD 0.03 and remaining stock USD 0.02. Check separate unknown-cost and mixed-currency receipts, a duplicate confirmation and the original evidence after archiving. On a lost response, reopen **Pending confirmations** and retry the saved command. If a retry is too large, clear it only after checking every input against the original receipt. A mismatch must leave the original command pending.
 
 ## Estimate a sale by purchase
 
@@ -169,8 +183,9 @@ The supported format is the V1 parts wanted list in UTF-8 XML, up to 512 KiB and
 - Check the migration from schema 59 in a disposable instance and retain the source as a rollback candidate. Schema 60 adds the append-only project history. Any changed revision, including an archive, requires preservation during migration.
 - Upgrade a stopped fictional schema 60 copy with both a plan and a same-name standalone hold that has been partly released. Schema 61 must preserve both, leave both link fields empty and retain the original as a verified rollback source.
 - Upgrade a stopped fictional schema 64 copy and verify that schema 65 creates no checkout from an existing hold. Confirm that the source retains its original project, hold and buyer records.
-- Exercise the browser scenarios in `build-projects.spec.ts`, `project-holds.spec.ts`, `project-pick-list.spec.ts`, `project-checkout.spec.ts`, `project-custody-issues.spec.ts`, `project-custody-backing.spec.ts`, `project-colors.spec.ts`, `project-status.spec.ts`, `project-material-costs.spec.ts`, `project-resale-shares.spec.ts`, `project-repaired-shares.spec.ts`, `project-replenishment.spec.ts` and `wanted-list.spec.ts` and the PostgreSQL cases in `BuildProjectTests.cs`, `ProjectHoldTests.cs`, `ProjectCustodyTests.cs`, `ProjectMovementTests.cs`, `ProjectWorkflowTests.cs`, `ProjectMaterialCostTests.cs`, `ProjectResaleShareTests.cs` and `ProjectColorTests.cs`. Check both desktop and narrow layouts.
+- Upgrade a stopped fictional schema 65 copy. Verify schema 66 creates no permanent posting from a hold and the source retains its original tables and rows.
+- Exercise the browser scenarios in `build-projects.spec.ts`, `project-holds.spec.ts`, `project-pick-list.spec.ts`, `project-use.spec.ts`, `project-checkout.spec.ts`, `project-custody-issues.spec.ts`, `project-custody-backing.spec.ts`, `project-colors.spec.ts`, `project-status.spec.ts`, `project-material-costs.spec.ts`, `project-resale-shares.spec.ts`, `project-repaired-shares.spec.ts`, `project-replenishment.spec.ts` and `wanted-list.spec.ts` and the PostgreSQL cases in `BuildProjectTests.cs`, `ProjectHoldTests.cs`, `ProjectCustodyTests.cs`, `ProjectUseTests.cs`, `ProjectMovementTests.cs`, `ProjectWorkflowTests.cs`, `ProjectMaterialCostTests.cs`, `ProjectResaleShareTests.cs` and `ProjectColorTests.cs`. Check both desktop and narrow layouts.
 
 ## Remaining W03 work
 
-Account for opening inventory and verify permanent consumption. Implement and verify the permanent-use posting against the saved decision, including personal project costs, one resale output, subsequent cost adjustments and known and unknown receipt layers. Reconcile the shipped output with D28 purchase revenue, D17 fee shares and a dated correction without rewriting earlier facts. Supplier orders and unplaced receipts stay out of coverage. Pick a Brick sourcing remains a separate X10 decision. Repeat the wanted-list checks with opening inventory in the integrated workflow. Keep customer priority and explicit choices about existing holds throughout.
+Account for opening inventory and verify resale consumption. Transfer the confirmed materials to one unlisted finished resale item, including subsequent cost adjustments and known and unknown receipt layers. Reconcile the shipped output with D28 purchase revenue, D17 fee shares and a dated correction without rewriting earlier facts. Supplier orders and unplaced receipts stay out of coverage. Pick a Brick sourcing remains a separate X10 decision. Repeat the wanted-list checks with opening inventory in the integrated workflow. Keep customer priority and explicit choices about existing holds throughout.
