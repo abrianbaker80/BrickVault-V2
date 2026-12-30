@@ -23,6 +23,7 @@ internal static class BuildRevenue
         if (!fullyHeld || receipts.Count == 0) return Unallocated("missing-materials");
         if (receipts.Any(r => r.Currency != currency)) return Unallocated("different-currencies");
         if (receipts.Any(r => r.ItemCostMinor is null)) return Unallocated("unknown-cost");
+        if (receipts.Any(r => r.UntrackedMaterials)) return Unallocated("unverified-source");
         if (receipts.Any(r => !r.AdjustmentsComplete)) return Unallocated("incomplete-charges");
 
         var sources = contributions.ToLookup(row => row.DeliveryId);

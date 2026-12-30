@@ -1,12 +1,13 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { money, parseMoney } from './receiving'
 import type { components } from './schema'
 
 type Allocation = components['schemas']['ProjectResaleAllocation']
-const props = defineProps<{ currencies: string[]; result?: Allocation; enabled: boolean }>()
+const props = defineProps<{ defaultCurrency: string; result?: Allocation; enabled: boolean }>()
 const emit = defineEmits<{ calculate: [amount: number, currency: string]; clear: [] }>()
-const currency = ref(props.currencies.includes('USD') ? 'USD' : props.currencies[0])
+const code = ref(props.defaultCurrency)
+const currency = computed(() => code.value.toUpperCase())
 const entered = ref(''), error = ref('')
 const reasons: Record<Exclude<Allocation['reason'], 'allocated'>, string> = {
   'review-holds': 'Review the protected pieces before using their costs.',
@@ -38,10 +39,9 @@ function calculate() {
     <h4>Sale by purchase</h4>
     <p>Estimate each purchase’s share of the item price using its material cost, including allocated freight and discounts. No sale is recorded.</p>
     <form @submit.prevent="calculate">
-      <label v-if="currencies.length > 1">Sale currency
-        <select v-model="currency" @change="clear">
-          <option v-for="code in currencies" :key="code">{{ code }}</option>
-        </select>
+      <label>Sale currency
+        <input v-model="code" class="currency" maxlength="3" required pattern="[A-Za-z]{3}" autocomplete="off"
+          title="Enter a three-letter currency code" @input="clear" />
       </label>
       <label>Expected sale amount ({{ currency }})
         <input v-model="entered" type="text" inputmode="decimal" maxlength="24" autocomplete="off"
@@ -76,7 +76,8 @@ h4, p, ul { margin: 0; padding: 0 }
 p, li span { color: var(--muted); font-size: .9rem }
 p[role=alert] { color: #854213 }
 form { display: flex; flex-wrap: wrap; align-items: end; gap: .65rem }
-input, select { width: 100%; min-width: 0 }
+input { width: 100%; min-width: 0 }
+.currency { width: 7rem; text-transform: uppercase }
 button[aria-disabled=true] { opacity: .65; cursor: wait }
 .result { padding: .8rem; background: var(--soft); border-radius: .5rem; font-variant-numeric: tabular-nums }
 li { display: grid; gap: .2rem; padding-top: .55rem; border-top: 1px solid var(--line) }

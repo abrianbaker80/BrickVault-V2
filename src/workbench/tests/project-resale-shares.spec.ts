@@ -40,12 +40,12 @@ async function setup(page: Page, secondCost: number | null) {
   return { f, plan, first, second, details, openCosts, costs, sale }
 }
 
-function quote(page: Page, projectId: string, amount: number) {
+function quote(page: Page, projectId: string, amount: number, currency = 'USD') {
   return page.waitForResponse(response => {
     const url = new URL(response.url())
     return response.request().method() === 'GET' && url.pathname === `/api/v1/build-projects/${projectId}/material-costs` &&
       url.searchParams.get('revision') === '1' && url.searchParams.get('saleMinor') === String(amount) &&
-      url.searchParams.get('saleCurrency') === 'USD'
+      url.searchParams.get('saleCurrency') === currency
   })
 }
 
@@ -174,4 +174,50 @@ test('a late response never restores an edited estimate or changes stock', async
   await expectShare(sale, first.reference, 15, 15)
   await expectShare(sale, second.reference, 5, 5)
   expect(await purchases(page, ids)).toEqual(before)
+})
+
+test('the sale currency can differ from a single material currency without assuming an exchange rate', async ({ page }) => {
+  const { plan, sale } = await setup(page, 500)
+  const currency = sale.getByRole('textbox', { name: 'Sale currency', exact: true })
+  const price = sale.getByRole('textbox', { name: /Expected sale amount/ })
+  const calculate = sale.getByRole('button', { name: 'Calculate shares' })
+  await expect(currency).toHaveValue('USD')
+  await price.fill('100')
+  await calculate.click()
+  await expect(sale.getByRole('listitem')).toHaveCount(2)
+  await currency.fill('jpy')
+  await expect(sale.getByRole('listitem')).toHaveCount(0)
+  await expect(price).toHaveAccessibleName('Expected sale amount (JPY)')
+  await price.fill('100.01')
+  await calculate.click()
+  await expect(sale.getByRole('alert')).toContainText('JPY')
+  await price.fill('100')
+  const requested = quote(page, plan.id, 100, 'JPY')
+  await calculate.click()
+  expect((await requested).status()).toBe(200)
+  await expect(sale).toContainText(/Unallocated sale · JPY\s*100/)
+  await expect(sale).toContainText('No currency conversion was made.')
+  await expect(sale.getByRole('listitem')).toHaveCount(0)
+  await currency.fill('USD')
+  await expect(sale).not.toContainText('Unallocated sale')
+  await calculate.click()
+  await expect(sale.getByRole('listitem')).toHaveCount(2)
+})
+
+test('an open resale plan with no protected materials cannot attribute a sale', async ({ page }) => {
+  const f = await fixture(page)
+  const name = 'Fictional unfunded build ' + f.a.code
+  await f.write('build-projects', 0, { id: randomUUID(), name, priority: 5, notes: '', archived: false,
+    workflow: { status: 'planned', permanentUse: 'resale' },
+    lines: [{ catalogId: f.catalogId, catalogRevision: 1, quantity: 1 }] })
+  await page.getByRole('link', { name: 'Build projects', exact: true }).click()
+  await page.getByRole('button', { name: 'Open ' + name }).click()
+  await page.getByRole('button', { name: 'Review material costs' }).click()
+  const sale = page.getByRole('region', { name: 'Sale by purchase' })
+  const price = sale.getByRole('textbox', { name: 'Expected sale amount (USD)' })
+  await price.fill('100')
+  await price.press('Enter')
+  await expectUnallocated(sale, 100)
+  await expect(price).toHaveValue('100')
+  await expect(sale).toContainText('Reserve all required pieces')
 })

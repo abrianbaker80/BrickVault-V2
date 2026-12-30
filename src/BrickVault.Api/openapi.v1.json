@@ -10333,6 +10333,7 @@
           "itemCostMinor":{"anyOf":[{"type":"string","pattern":"^[0-9]+([.][0-9]{1,3})?$"},{"type":"null"}]},
           "adjustmentMinor":{"type":"string","pattern":"^-?[0-9]+$"},
           "adjustmentsComplete":{"type":"boolean"},
+          "untrackedMaterials":{"type":"boolean","description":"An input contains a spare with no recorded purchase cost. The item amount covers tracked costs only."},
           "holds":{"type":"array","minItems":1,"items":{"$ref":"#/components/schemas/BuildProjectHold"}}
         }
       },
