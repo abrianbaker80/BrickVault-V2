@@ -175,6 +175,17 @@ Check a named build hold separately. An existing hold remains protected, even if
 
 Saving a plan does not modify receipts, costs, reservations, offers or holds. Inspect a changed catalog record before using its new revision. If its physical identity changes, remove the requirement and choose the correct entry again. Earlier stock retains its recorded identity. An unchanged plan can be archived with obsolete entries intact. Reactivation requires current, eligible entries.
 
+## Check opening stock
+
+On an open or paused plan, find a missing part with a current catalog entry and known color. Choose **Check opening stock**. The check reads only that saved requirement, including its exact catalog identity and revision. A changed plan or catalog requires a fresh review. No inspection starts in the background when the project opens.
+
+- Follow a bin code to inspect the location. Each row identifies a listing at that bin. A listing can span multiple bins. A bin can contain several listings for the same part.
+- Compare the physical bin count with build holds, customer reservations and the unclaimed balance. Any reserved units already picked or packed are outside the bin count. Fully emptied positions stay out of this physical lookup.
+- Review a count discrepancy, retired location or unresolved customer demand before relying on a row. Unclaimed pieces may still be listed for sale. This check cannot authorize a pick, create a hold, change availability or reduce a wanted list.
+- Each page checks the current ledger and shows up to 25 positions. Refresh from the beginning if the stock changes. A failed or incomplete check must clear the previous rows and provide a retry.
+
+In the fictional mixed-bin exercise, require nine plates. Two received plates count toward this project and seven remain missing. The three opening positions contain another five plates. One is held for a build and one is reserved for a customer. Reopen the wanted list and confirm that it still requests seven. Check narrow screens, wrong-color rejection, customer demand and its resolution, count review, archived bins and stale references. Across 27 positions, a dropped valuation on the second page must also block the first page.
+
 ## Receive missing pieces
 
 Check the shortage for one plan or open the combined wanted list. **Awaiting putaway** shows matching deliveries still at intake. Review those pieces before ordering more. A single receipt can help several builds. The combined view shows each delivery once. Downloaded quantities still reflect the confirmed bin shortage. Place the pieces first and review the updated list if they are suitable for the build.
@@ -255,4 +266,4 @@ The supported format is the V1 parts wanted list in UTF-8 XML, up to 512 KiB and
 
 ## Remaining W03 work
 
-Account for opening inventory. Repeat the finished loss and inspected recovery checks with the integrated inventory and order workflows. Carry the verified finished position through offer backing, picking, handoff and return. Reconcile the shipped output with D28 purchase revenue, D17 fee shares and a dated correction without rewriting earlier facts. Supplier orders and unplaced receipts stay out of coverage. Pick a Brick sourcing remains a separate X10 decision. Repeat the wanted-list checks with opening inventory in the integrated workflow. Keep customer priority and explicit choices about existing holds throughout.
+Qualify holds, checkout and coverage for eligible opening stock after protecting customer claims and active listings. Repeat the finished loss and inspected recovery checks with the integrated inventory and order workflows. Carry the verified finished position through offer backing, picking, handoff and return. Reconcile the shipped output with D28 purchase revenue, D17 fee shares and a dated correction without rewriting earlier facts. Supplier orders and unplaced receipts stay out of coverage. Pick a Brick sourcing remains a separate X10 decision. Repeat the wanted-list checks with opening inventory in the integrated workflow. Keep customer priority and explicit choices about existing holds throughout.

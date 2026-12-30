@@ -19,18 +19,19 @@ from verify import poll
 from verify_add_part import ADD_PART, base_request, bin_with_capacity, save
 from verify_bin_locks import LOCKS, lock
 from verify_intake_receiving import item, purchase
-from verify_intake_stations import unique_id
+from verify_intake_stations import unique_id, write
 from verify_location_registry import detail
 from verify_management_exports import download
 from verify_receiving import post
 
 
-def mixed():
+def mixed(extra=1):
     bundle = example()
     lots = bundle["sources"]["inventory_items"]["rows"]
-    lots.append(dict(lots[0], inventory_id=14, quantity=2, bl_inventory_id=1014))
     places = bundle["sources"]["inventory_locations"]["rows"]
-    places.append(dict(places[0], inventory_location_id=35, inventory_id=14))
+    for index in range(extra):
+        lots.append(dict(lots[0], inventory_id=14 + index, quantity=2, bl_inventory_id=1014 + index))
+        places.append(dict(places[0], inventory_location_id=35 + index, inventory_id=14 + index))
     return opening_plan(snapshot(bundle))
 
 
@@ -91,6 +92,32 @@ def check_bin(owner, location, positions, quantity, receipt=None):
             require(not result[name])
         if suffix:
             require(not result["movements"])
+
+
+def project_route(owner, part):
+    project = write(owner, "build-projects", 0, id=unique_id(), name="Training tower", priority=5,
+                    notes="", archived=False, lines=[dict(catalogId=part, catalogRevision=1, quantity=9)])
+    return f"build-projects/{project}/opening-stock?projectRevision=1&catalogId={part}&catalogRevision=1"
+
+
+def project_review(owner, part, other, opening):
+    route = project_route(owner, part)
+    require(owner.call(route, headers={"X-Workspace-Id": unique_id()}, expected=409)["code"] == "workspace_mismatch")
+    for invalid in (route.replace(part, other), route.replace("Revision=1", "Revision=2")):
+        require(owner.call(invalid, expected=409)["code"] == "revision_conflict")
+    headers = {"X-BrickVault-Project-Holds": "1"}
+    before = owner.call("build-projects", headers=headers)["projects"]
+    line, = before[0]["lines"]
+    require((line["availableQuantity"], line["missingQuantity"], line["holds"]) == (2, 7, []))
+    page = owner.call(route)
+    require(page["complete"] and page["matchingPositions"] == len(opening) and page["nextAfter"] is None)
+    ordered = sorted(opening, key=lambda row: row["positionId"])
+    require([row["position"] for row in page["rows"]] == ordered)
+    require(not any(row["archived"] for row in page["rows"]))
+    rest = owner.call(route + "&after=" + ordered[0]["positionId"])
+    require(rest["matchingPositions"] == len(opening) and rest["rows"] == page["rows"][1:])
+    require(owner.call("build-projects", headers=headers)["projects"] == before)
+    return route
 
 
 def verify(lab, *, workbench=False):
@@ -192,6 +219,8 @@ def verify(lab, *, workbench=False):
     check_bin(owner, a, rows, 6, saved)
     Browser(lab).call(REGISTER, expected=401)
     verify_register(owner, rows, saved, a, b, spare, part, other)
+    project_path = project_review(owner, part, other, rows)
+    Browser(lab).call(project_path, expected=401)
     if workbench:
         from verify import run_workbench_tests
         settle_setup(owner)
@@ -227,6 +256,8 @@ def verify(lab, *, workbench=False):
     require(owner.call("locations/archives", "POST", archive, expected=409)["code"] == "location_archive_stock_changed")
     owner.call("locations/archives", "POST", dict(archive, commandId=unique_id(),
                expectedPhysicalQuantity=6, expectedPositionCount=3))
+    archived = owner.call(project_path)["rows"]
+    require(len(archived) == 3 and all(row["archived"] == (row["position"]["locationId"] == a) for row in archived))
     admit(lab, run, reviewed)
     require(sql("SELECT origin,sum(quantity) FROM brickvault.physical_stock_positions GROUP BY origin ORDER BY origin")
             == "opening|5\nreceipt|2")
@@ -238,6 +269,7 @@ def verify(lab, *, workbench=False):
                itemNumber="Fiction-1", variant=None, name="Training plate", colorId=2, colorState="known",
                condition="used", completeness="complete", source="Fictional intake catalog",
                license="restricted", mapping="confirmed"), expected=(200, 201))
+    require(owner.call(project_path, expected=409)["code"] == "revision_conflict")
     verify_pages(owner, rows, saved, q="Fiction-1")
     require(owner.call(REGISTER + "&q=Training%20plate")["opening"]["matchingPositions"] == 0)
     redacted = download(owner, "positions")
@@ -265,6 +297,32 @@ def verify(lab, *, workbench=False):
     require(owner.call(REGISTER + "&limit=1", expected=409)["code"] == "opening_valuation_incomplete")
     for path in (f"receiving/bins/{a}", f"receiving/bins/{a}/movements"):
         require(owner.call(path + "?opening=true", expected=409)["code"] == "opening_valuation_incomplete")
+
+
+def project_pages(lab):
+    plan = mixed(extra=25)
+    run = plan["runs"][0]["run_id"]
+    _apply_with_custody(lab, lab.database, plan, opening_cost=_terms(plan, "all_listed", "0.001"))
+    owner = signed_in(Browser, lab)
+    bin_with_capacity(owner, "A-01", 52)
+    bin_with_capacity(owner, "A-02", 1)
+    part = item(owner, "part", "Fiction-1", "Training plate", 2)
+    proposal = preview(lab, run)
+    admit(lab, run, proposal["reviewed_sha256"])
+    route = project_route(owner, part)
+    first = owner.call(route)
+    require(first["matchingPositions"] == 27 and len(first["rows"]) == 25)
+    require(first["nextAfter"] == first["rows"][-1]["position"]["positionId"])
+    last = owner.call(route + "&after=" + first["nextAfter"])
+    require(last["matchingPositions"] == 27 and len(last["rows"]) == 2 and last["nextAfter"] is None)
+    require([r["position"]["positionId"] for r in first["rows"] + last["rows"]] ==
+            sorted(str(p["position_id"]) for p in proposal["positions"]))
+    # A missing valuation on page two invalidates page one too.
+    lab.sql("""ALTER VIEW brickvault.financial_opening_inventory RENAME TO complete_inventory;
+               CREATE VIEW brickvault.financial_opening_inventory AS
+                   SELECT * FROM brickvault.complete_inventory ORDER BY position_id LIMIT 26;
+               GRANT SELECT ON brickvault.financial_opening_inventory TO bv_api""", lab.database, "bv_migrator")
+    require(owner.call(route, expected=409)["code"] == "opening_valuation_incomplete")
 
 
 def race(lab):
@@ -314,6 +372,8 @@ if __name__ == "__main__":
         if not args.workbench:
             with isolated_instance(Path(root), "concurrent", local_port(probe_listener)) as peer:
                 race(peer)
+            with isolated_instance(Path(root), "project-pages", local_port(probe_listener)) as projects:
+                project_pages(projects)
     if args.workbench:
         print("Mixed receipt and opening bin inspection verified in Workbench.")
     else:

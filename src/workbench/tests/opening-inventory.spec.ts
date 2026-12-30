@@ -154,3 +154,55 @@ test('incomplete opening pages and wrong thousandths cannot produce usable total
     await totals(page, 4, 7)
   }
 })
+
+test('an opening lookup explains project shortages without crediting claimed or listed pieces', async ({ page }, info) => {
+  await page.goto('/#projects')
+  await signIn(page)
+  await page.getByRole('button', { name: 'Open Training tower', exact: true }).click()
+  const sheet = page.getByRole('region', { name: 'Project details' })
+  const opening = sheet.getByRole('region', { name: /^Opening stock for Fiction-1/ })
+  const matches = (url: URL) => url.pathname.endsWith('/opening-stock')
+  const check = sheet.getByRole('button', { name: 'Check opening stock' })
+  const assertWanted = async () => {
+    await sheet.getByRole('button', { name: 'Review wanted list', exact: true }).click()
+    const list = page.getByRole('region', { name: 'Wanted list', exact: true })
+    await expect(list).toContainText('9 required · 2 available · 7 missing')
+    await list.getByRole('button', { name: 'Close list' }).click()
+  }
+  await expect(sheet).toContainText('7 missing')
+  await assertWanted()
+  await expect(opening).toHaveCount(0)
+  const response = page.waitForResponse(r => matches(new URL(r.url())) && r.ok())
+  await check.click()
+  const result = await response
+  expect(result.request().headers()['x-workspace-id']).toBeTruthy()
+  expect(result.request().method()).toBe('GET')
+  await expect(opening).toContainText('Positions 1–3 of 3')
+  await expect(opening.getByRole('link', { name: 'A-01' })).toHaveCount(2)
+  await expect(opening.getByRole('link', { name: 'A-02' })).toHaveCount(1)
+  await expect(opening).toContainText('1 held for builds')
+  await expect(opening).toContainText('1 reserved for customers')
+  await expect(opening).toContainText('may still be listed for sale')
+  await opening.screenshot({ path: info.outputPath('project-opening.png') })
+  await page.setViewportSize({ width: 320, height: 780 })
+  await audit(page)
+  await expect(opening).toBeVisible()
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320)
+  await opening.screenshot({ path: info.outputPath('project-opening-narrow.png') })
+
+  // A valid response for the wrong color must not replace an exact match or masquerade as an empty bin.
+  await page.route(matches, async route => {
+    const original = await route.fetch()
+    const json = await original.json()
+    json.rows[0].position.colorId = 22
+    await route.fulfill({ response: original, json })
+  }, { times: 1 })
+  await opening.getByRole('button', { name: 'Refresh opening stock' }).click()
+  await expect(opening).toBeFocused()
+  await expect(opening.getByRole('alert')).toContainText('could not be verified')
+  await expect(opening.getByRole('listitem')).toHaveCount(0)
+  await opening.getByRole('button', { name: 'Retry opening stock' }).click()
+  await expect(opening.getByRole('listitem')).toHaveCount(3)
+  await sheet.getByRole('button', { name: 'Hide opening stock' }).click()
+  await assertWanted()
+})
