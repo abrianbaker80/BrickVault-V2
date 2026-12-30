@@ -125,7 +125,7 @@ async function save(body: ProjectCommand['body']) {
         <button type="button" class="sorting" :disabled="!enabled || !!editor || !projects.some(row => !row.archived)"
           @click="showList('all')">All active projects · Wanted list</button>
       </div>
-      <ul v-if="queue.length">
+      <ul v-if="queue.length" aria-label="Saved projects" tabindex="0">
         <li v-for="{ project, required, missing, reviews, score } in queue" :key="project.id">
           <button type="button" :aria-label="'Open ' + project.name" :aria-pressed="project.id === selected"
             :aria-describedby="'queue-' + project.id" :disabled="!!editor || busy" @click="select(project.id)">
