@@ -1,16 +1,16 @@
 <script setup lang="ts">
 import ProjectPutaway from './ProjectPutaway.vue'
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
-import { partDescription, type Project, type Projects } from './buildProjects'
+import { listPlan, partDescription, type Project, type Projects } from './buildProjects'
 import { wantedList, wantedXml } from './wantedList'
 
 const props = defineProps<{
   projects: Project[]; projectId?: string; enabled: boolean; refresh: () => Promise<Projects | undefined>
 }>()
 defineEmits<{ close: [] }>()
-const plans = computed(() => props.projects.filter(row => !row.archived && (!props.projectId || row.id === props.projectId)))
-const preview = computed(() => wantedList(plans.value))
-const signature = computed(() => JSON.stringify([props.projectId, preview.value]))
+const plans = computed(() => props.projects.filter(row => listPlan(row, props.projectId)))
+const preview = computed(() => wantedList(plans.value, props.projectId))
+const signature = computed(() => JSON.stringify([props.projectId, plans.value.map(plan => [plan.id, plan.revision]), preview.value]))
 const confirmed = ref<string[]>([])
 const notice = ref(''), checking = ref(false)
 const ready = computed(() => props.enabled && !checking.value && !preview.value.issues.length && preview.value.rows.length > 0 &&
@@ -55,6 +55,8 @@ async function download() {
     <div class="intro">
       <strong v-if="projectId">{{ plans[0]?.name ?? 'This project is no longer active.' }}</strong>
       <strong v-else>All active projects ({{ preview.count }})</strong>
+      <p v-if="!projectId && projects.some(plan => !plan.archived && plan.workflow?.status === 'paused')">Paused builds are excluded. Their holds stay reserved.</p>
+      <p v-if="projectId && plans[0]?.workflow?.status === 'paused'">This paused build has its own list and stays out of the combined list until resumed.</p>
       <p>Available pieces count once across the selected plans. Only received stock is included. Opening inventory is excluded.</p>
       <p>Check each BrickLink part number, color and condition. The file omits source, variant and project details. Nothing is sent to BrickLink.</p>
       <p v-if="!preview.rows.length && !preview.issues.length && plans.length">No pieces missing.</p>

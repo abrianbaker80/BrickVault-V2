@@ -331,6 +331,17 @@ public sealed partial class ProjectHoldTests
         public Task<ProjectColorPage> ReadColors(Guid id, int through, int? before = null) =>
             projects.ColorChanges(id, through, before, token);
 
+        public Task<ProjectHistoryPage> ReadHistory(Guid id, int through, int? before = null) =>
+            projects.History(id, through, before, token);
+
+        public async Task<DateTime> AuditTime(Guid commandId)
+        {
+            await using var connection = await db.OpenConnectionAsync(token);
+            return Assert.Single(await Database.Rows(connection, null,
+                "SELECT occurred_at FROM brickvault.audit WHERE command_id=$1",
+                row => row.GetDateTime(0), token, commandId));
+        }
+
         public async Task<BuildProjectRow> ReadProject(Guid id) =>
             Assert.Single((await projects.Snapshot(token)).Projects, project => project.Id == id);
 

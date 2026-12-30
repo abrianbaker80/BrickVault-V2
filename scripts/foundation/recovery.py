@@ -140,11 +140,13 @@ SCHEMA_FACTS[60] = SCHEMA_FACTS[59] + ("build_project_revisions",)
 SCHEMA_FACTS[61] = SCHEMA_FACTS[60]  # New holds can reference a specific build project revision.
 SCHEMA_FACTS[62] = SCHEMA_FACTS[61]  # Customer-demand releases can record the reviewed project revision.
 SCHEMA_FACTS[63] = SCHEMA_FACTS[62]  # Project revisions may record an explicit color substitution.
+SCHEMA_FACTS[64] = SCHEMA_FACTS[63]  # Build status and permanent-use choice on project revisions.
 
 
 # Only the stopped-copy upgrade uses these column introductions to reconstruct
 # the historical row shape. Backups and restores sign every current column.
 ADDED_COLUMNS = {
+    64: {"build_project_revisions": ("build_status", "permanent_use")},
     63: {"build_project_revisions": ("color_change",)},
     62: {"sim_customer_demand_events": ("reviewed_project_revision",)},
     61: {"stock_build_holds": ("project_id", "project_revision")},

@@ -1174,7 +1174,7 @@ def qualify_staged_upgrade(lab, port, source_version):
                 if source_version >= 9:
                     from verify_withdrawals import seed_prior_withdrawal
                     prior_withdrawal = seed_prior_withdrawal(original, records[0], records[2])
-        if source_version in (60, 61, 62):
+        if source_version in (60, 61, 62, 63):
             from verify_project_hold_upgrade import check_project_hold, seed_project_hold
             project_hold = seed_project_hold(original, records[1], source_version)
         if source_version == 18:
@@ -1262,7 +1262,7 @@ def qualify_staged_upgrade(lab, port, source_version):
                 inst.sql(query, role="bv_api") == "OLD-01",
                 "Upgrade lost a baseline location.",
             )
-            if source_version in (60, 61, 62):
+            if source_version in (60, 61, 62, 63):
                 check_project_hold(inst, project_hold, source_version, upgraded=inst is candidate)
             if source_version == 58:
                 require(inst.sql(f"""

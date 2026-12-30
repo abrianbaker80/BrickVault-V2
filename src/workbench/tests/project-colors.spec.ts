@@ -35,7 +35,7 @@ async function setup(page: Page) {
 }
 
 async function readProject(page: Page, f: Awaited<ReturnType<typeof setup>>) {
-  const response = await page.request.get(projectsPath, { headers: { ...f.headers, 'X-BrickVault-Project-Holds': '1' } })
+  const response = await page.request.get(projectsPath, { headers: { ...f.headers, 'X-BrickVault-Project-Holds': '1', 'X-BrickVault-Project-Workflow': '1' } })
   expect(response.status()).toBe(200)
   const workspace: Projects = await response.json()
   expect(workspace.complete).toBe(true)

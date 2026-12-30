@@ -3,7 +3,7 @@ import { computed, nextTick, ref } from 'vue'
 import type { Catalog, ProjectCommand } from './api'
 import { sameIdentity } from './catalogEntry'
 import WantedListImport from './WantedListImport.vue'
-import { heldFor, partDescription, type Project } from './buildProjects'
+import { heldFor, partDescription, statusLabels, useLabels, type Project, type Workflow } from './buildProjects'
 
 const props = defineProps<{
   original?: Project; catalog: Catalog[]; stale: boolean; enabled: boolean; locked: boolean
@@ -11,6 +11,8 @@ const props = defineProps<{
 const emit = defineEmits<{ cancel: []; save: [body: ProjectCommand['body']] }>()
 type Line = { catalog: Catalog; quantity: number | '' }
 const id = props.original?.id ?? crypto.randomUUID()
+const status = ref<Workflow['status']>(props.original?.workflow?.status ?? 'planned')
+const use = ref<'personal' | 'resale' | ''>(props.original?.workflow?.permanentUse === 'undecided' ? '' : props.original?.workflow?.permanentUse ?? '')
 const name = ref(props.original?.name ?? ''), priority = ref<number | ''>(props.original?.priority ?? 5)
 const notes = ref(props.original?.notes ?? ''), archived = ref(props.original?.archived ?? false)
 const lines = ref<Line[]>(props.original?.lines.map(line => ({ catalog: line.catalog, quantity: line.quantity })) ?? [])
@@ -55,9 +57,11 @@ function update(line: Line) {
   if (current && canUpdate(line.catalog)) line.catalog = current
 }
 const whole = (n: number | '', max: number) => typeof n === 'number' && Number.isSafeInteger(n) && n >= 1 && n <= max
-const archivingOriginal = computed(() => {
+const retainingOriginal = computed(() => {
   const old = props.original
-  return old && !old.archived && archived.value && old.name === name.value.trim() &&
+  const pauseOnly = status.value === 'paused' && (old?.workflow?.status === 'planned' || old?.workflow?.status === 'in-progress') &&
+    (use.value || 'undecided') === old.workflow.permanentUse
+  return old && !old.archived && (archived.value || pauseOnly) && old.name === name.value.trim() &&
     old.notes === notes.value.trim() && old.priority === priority.value && old.lines.length === lines.value.length &&
     old.lines.every((line, i) => line.catalog.id === lines.value[i].catalog.id &&
       line.catalog.revision === lines.value[i].catalog.revision && line.quantity === lines.value[i].quantity)
@@ -68,11 +72,12 @@ const issue = computed(() => {
   for (const original of props.original?.lines ?? []) {
     const reserved = heldFor(original)
     if (!reserved) continue
+    if (status.value === 'completed') return 'Resolve the outstanding holds before completing this build.'
     const line = lines.value.find(entry => entry.catalog.id === original.catalog.id)
     if (archived.value || !line || line.catalog.revision !== original.catalog.revision || Number(line.quantity) < reserved)
       return 'Release or review the ' + reserved + ' held for ' + original.catalog.itemNumber + ' before making this change.'
   }
-  if (archivingOriginal.value) return ''
+  if (retainingOriginal.value) return ''
   if (!name.value.trim()) return 'Enter a project name.'
   if (!whole(priority.value, 10)) return 'Choose a priority from 1 to 10.'
   if (!lines.value.length) return 'Add at least one catalog item.'
@@ -87,6 +92,7 @@ function submit() {
   if (!props.enabled || props.locked || issue.value) return
   emit('save', { commandId: crypto.randomUUID(), id, expectedRevision: props.original?.revision ?? 0,
     name: name.value.trim(), priority: Number(priority.value), notes: notes.value.trim(), archived: archived.value,
+    workflow: { status: status.value, permanentUse: use.value || 'undecided' },
     lines: lines.value.map(line => ({ catalogId: line.catalog.id, catalogRevision: line.catalog.revision, quantity: Number(line.quantity) })) })
 }
 </script>
@@ -101,8 +107,20 @@ function submit() {
       <fieldset class="fields" :disabled="locked">
         <legend>Plan</legend>
         <label>Project name<input v-model="name" required maxlength="120" /></label>
-        <label>Priority<input v-model.number="priority" type="number" min="1" :max="archivingOriginal && original ? Math.max(10, original.priority) : 10" required aria-describedby="priority-help" /></label>
+        <label>Priority<input v-model.number="priority" type="number" min="1" :max="retainingOriginal && original ? Math.max(10, original.priority) : 10" required aria-describedby="priority-help" /></label>
         <small id="priority-help" class="span">Use 1 to 10. Priority 10 comes first. Ordering the queue does not reserve stock.</small>
+        <label>Build status<select v-model="status">
+          <option v-for="(text, value) in statusLabels" :key="value" :value="value">{{ text }}</option>
+        </select></label>
+        <label>Permanent use<select v-model="use">
+          <option value="">Decide later</option>
+          <option value="personal">{{ useLabels.personal }}</option>
+          <option value="resale">{{ useLabels.resale }}</option>
+        </select></label>
+        <small v-if="status === 'paused'" class="span">Existing holds stay reserved. Leave its missing pieces off combined wanted lists until you resume.</small>
+        <small v-if="status === 'completed'" class="span">Completion removes this plan from sourcing. It does not consume any pieces.</small>
+        <small class="span" v-if="use">{{ use === 'personal' ? 'Keep the cost of used pieces on this project.' : 'Assign the cost to one finished inventory item for resale.' }}
+          Saving a plan records your choice. Stock, costs and listings stay unchanged.</small>
         <label class="span">Notes<input v-model="notes" maxlength="500" /></label>
         <label v-if="original" class="archive span"><input v-model="archived" type="checkbox" />Archive this plan</label>
       </fieldset>
@@ -115,7 +133,7 @@ function submit() {
           <label>Required quantity<input v-model.number="line.quantity" required type="number" min="1" max="1000000"
             :disabled="locked" @keydown.enter.prevent="search?.focus()" /></label>
           <button type="button" :disabled="locked" :aria-label="'Remove ' + line.catalog.name" @click="remove(index)">Remove</button>
-          <div v-if="!catalog.has(line.catalog.id)" class="changed">Current catalog entry unavailable. Replace the requirement or archive the unchanged plan.</div>
+          <div v-if="!catalog.has(line.catalog.id)" class="changed">Current catalog entry unavailable. Replace the requirement or pause or archive the unchanged plan.</div>
           <div v-else-if="newer(line.catalog)" class="changed">
             <strong>Review catalog change</strong>
             <small>Saved revision {{ line.catalog.revision }} · Current revision {{ newer(line.catalog)?.revision }}</small>
@@ -141,7 +159,7 @@ function submit() {
           <button v-if="limit < matches.length" type="button" @click="limit += 12">Show more results</button>
         </div>
       </div>
-      <p v-if="archivingOriginal && !issue" role="status">Archiving keeps the original requirements, including any changed catalog entries.</p>
+      <p v-if="retainingOriginal && !issue" role="status">{{ archived ? 'Archiving' : 'Pausing' }} keeps the original requirements, including any changed catalog entries.</p>
       <p v-if="issue" role="status">{{ issue }}</p>
       <footer class="actions">
         <button type="button" :disabled="locked" @click="emit('cancel')">Cancel</button>

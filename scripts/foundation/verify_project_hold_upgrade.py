@@ -143,7 +143,18 @@ def check_project_hold(instance, evidence, source_version, *, upgraded):
                 SELECT reviewed_project_revision=1 FROM brickvault.sim_customer_demand_events
                 WHERE hold_release_id='{buyer_release}'
             """, role="bv_api") == "t", "The confirmed buyer release revision changed."
-            if upgraded:
+            if source_version == 63:
+                if upgraded:
+                    assert instance.sql(f"""
+                        SELECT build_status IS NULL AND permanent_use IS NULL FROM brickvault.build_project_revisions
+                        WHERE project_id='{project}'
+                    """, role="bv_api") == "t", "The upgrade invented a project decision."
+                else:
+                    assert instance.sql("""
+                        SELECT count(*) FROM pg_attribute WHERE attrelid='brickvault.build_project_revisions'::regclass
+                            AND attname IN ('build_status','permanent_use') AND NOT attisdropped
+                    """) == "0", "The rollback source acquired workflow columns."
+            elif upgraded:
                 assert instance.sql(f"""
                     SELECT color_change IS NULL FROM brickvault.build_project_revisions WHERE project_id='{project}'
                 """, role="bv_api") == "t", "Upgrade inferred a color change for an older plan."
