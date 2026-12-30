@@ -25,6 +25,7 @@ on:
       - 'src/BrickVault.Api/Migrations/057_opening_reservations.sql'
       - 'src/BrickVault.Api/Migrations/058_storage_rules.sql'
       - 'src/BrickVault.Api/Migrations/059_storage_item_types.sql'
+      - 'src/BrickVault.Api/Migrations/060_build_projects.sql'
 permissions:
   contents: read
 jobs:

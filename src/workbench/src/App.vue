@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import blocks from 'lucide-static/icons/blocks.svg?raw'
 import boxes from 'lucide-static/icons/boxes.svg?raw'
 import locations from 'lucide-static/icons/layout-grid.svg?raw'
 import stockIcon from 'lucide-static/icons/package-search.svg?raw'
@@ -25,6 +26,7 @@ import { migratePublicationJournal } from './publicationJournal'
 import { time } from './presentation'
 
 const Receiving = defineAsyncComponent(() => import('./Receiving.vue'))
+const BuildProjects = defineAsyncComponent(() => import('./BuildProjects.vue'))
 const AddPart = defineAsyncComponent(() => import('./AddPart.vue'))
 const Inventory = defineAsyncComponent(() => import('./Inventory.vue'))
 const InventoryObservations = defineAsyncComponent(() => import('./InventoryObservations.vue'))
@@ -47,6 +49,7 @@ const pages = {
   fulfillment: { title: 'Orders', icon: listChecks, description: 'Review orders, pick reserved stock and prepare parcels for handoff.' },
   catalog: { title: 'Catalog', icon: boxes, description: 'Inspect item identity, source rights and catalog mappings.' },
   inventory: { title: 'Inventory', icon: stockIcon, description: 'Find stock across bins and see which pieces are held, reserved or unclaimed.' },
+  projects: { title: 'Build projects', icon: blocks, description: 'Plan exact parts, compare available pieces by bin and find what is missing.' },
   locations: { title: 'Locations', icon: locations, description: 'Register storage locations and inspect the stock confirmed in each bin.' },
   'add-part': { title: 'Add Part', icon: intake, description: 'Identify, count and put away stock in one save.' },
   receiving: { title: 'Receiving', icon: intake, description: 'Receive deliveries, confirm bin counts and prepare unpublished offers.' },
@@ -66,6 +69,7 @@ const route = () => {
   if (hash === 'inventory' || hash.startsWith('inventory/')) return 'inventory'
   if (hash === 'receiving' || hash.startsWith('receiving/')) return 'receiving'
   if (hash === 'add-part' || repairRoute.test(window.location.hash)) return 'add-part'
+  if (hash === 'projects') return 'projects'
   if (hash === 'locations' || hash.startsWith('locations/')) return 'locations'
   if (hash === 'observations' || hash.startsWith('observations/')) return 'observations'
   if (hash === 'order-discovery' || hash.startsWith('order-discovery/')) return 'order-discovery'
@@ -111,7 +115,7 @@ const pageDescription = computed(() => {
 const countLink = computed(() => readCountLink(hash.value))
 const { session, workspace, activityWorkspace, receiving, signedOut, readState, error, notice, pending, held, journalError, authBusy, submitting,
   canSend, canCreate, refresh, signIn, signOut, create, record, send, expired } = useWorkbench(page)
-const catalogControls = computed(() => ({
+const commandControls = computed(() => ({
   enabled: canCreate.value, pending: !!pending.value.length, feedback: error.value || journalError.value,
   workspaceId: session.value?.workspaceId ?? '', dispatch: record
 }))
@@ -347,6 +351,8 @@ function openBenchCatalog(seed: import('./addPart').CatalogSeed) {
                 :csrf="session.csrfToken" :as-of="workspace.asOf" :connected="readState === 'ready'" :enabled="canCreate" @failure="expired" />
               <StoragePolicySettings :key="session.workspaceId" />
             </template>
+            <BuildProjects v-else-if="page === 'projects'" :key="session.workspaceId" :workspace="workspace"
+              :controls="commandControls" :ready="readState === 'ready'" :saved="notice?.buildProject" @failure="expired" @refresh="refresh()" />
             <Inventory v-else-if="page === 'inventory'" :key="session.workspaceId" :workspace="workspace" :connected="readState !== 'disconnected'"
               :csrf="session.csrfToken" :controls="{ enabled: canCreate, pending: pending.length > 0, feedback: error || journalError, workspaceId: session.workspaceId, dispatch: record }" @failure="expired" @refresh="refresh()" />
             <InventoryObservations v-else-if="page === 'observations'" :key="session.workspaceId" :workspace="workspace" :workspace-id="session.workspaceId"
@@ -358,14 +364,14 @@ function openBenchCatalog(seed: import('./addPart').CatalogSeed) {
               <p v-else role="status">{{ readState === 'loading' ? 'Loading receiving records…' : 'Receiving records are unavailable.' }}</p>
             </template>
             <template v-else-if="page === 'add-part'">
-              <AddPart v-if="receiving" :key="session.workspaceId + ':' + session.actor" :stock="receiving" :workspace="workspace" :catalog-controls="catalogControls"
+              <AddPart v-if="receiving" :key="session.workspaceId + ':' + session.actor" :stock="receiving" :workspace="workspace" :catalog-controls="commandControls"
                 :workspace-id="session.workspaceId" :actor="session.actor" :csrf="session.csrfToken"
                 :ready="readState === 'ready'" :enabled="canCreate" :saved="notice?.addPart" :saved-bag="notice?.savedBag" :dispatch="record"
                 :repair-purchase="repairRoute.exec(hash)?.[1]"
                 :catalog-open="!!dialogKind" :registered-catalog-id="addPartCatalogId" @failure="expired" @register-item="openBenchCatalog" />
               <p v-else role="status">{{ readState === 'loading' ? 'Loading purchases and catalog…' : 'Purchases are unavailable.' }}</p>
             </template>
-            <Register v-else :catalog-controls="catalogControls" :key="session.workspaceId + page" :page="page" :workspace="workspace" :connected="readState !== 'disconnected'" :workspace-ready="readState === 'ready'" :workspace-loading="readState === 'loading'"
+            <Register v-else :catalog-controls="commandControls" :key="session.workspaceId + page" :page="page" :workspace="workspace" :connected="readState !== 'disconnected'" :workspace-ready="readState === 'ready'" :workspace-loading="readState === 'loading'"
               :csrf="session.csrfToken"
               :transfers="{ enabled: canCreate, pending: pending.length > 0, feedback: error || journalError, workspaceId: session.workspaceId, dispatch: record }"
               :count-link="countLink" :confirmed-source-id="notice?.sourceLocationId" @failure="expired" />

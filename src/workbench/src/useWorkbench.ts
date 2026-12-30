@@ -24,7 +24,7 @@ export function useWorkbench(page: Ref<string>) {
   const signedOut = ref(false)
   const readState = ref<ReadState>('loading')
   const error = ref('')
-  const notice = ref<{ message: string; correlationId: string; sourceLocationId?: string; transferDestination?: string; putawayPosition?: string; countLink?: string; openingCountLink?: string; lossLink?: string; recountLink?: string; quarantineReceipt?: string; withdrawalLink?: string; closureReceipt?:string; recoveryReceipt?:string; partOutReceipt?:string; registryReceipt?:string; capacityReceipt?:string; setReceipt?:string; addPart?:AddPartNotice; savedBag?:string } | null>(null)
+  const notice = ref<{ buildProject?: { id: string; commandId: string; revision: number }; message: string; correlationId: string; sourceLocationId?: string; transferDestination?: string; putawayPosition?: string; countLink?: string; openingCountLink?: string; lossLink?: string; recountLink?: string; quarantineReceipt?: string; withdrawalLink?: string; closureReceipt?:string; recoveryReceipt?:string; partOutReceipt?:string; registryReceipt?:string; capacityReceipt?:string; setReceipt?:string; addPart?:AddPartNotice; savedBag?:string } | null>(null)
   const pending = shallowRef<Command[]>([])
   const held = shallowRef<Held[]>([])
   const journalError = ref('')
@@ -148,7 +148,7 @@ export function useWorkbench(page: Ref<string>) {
   }
   watch(page, (next, previous) => {
     // Both registers share a snapshot. Recheck it on entry before allowing a write.
-    if (session.value && (next === 'catalog' || next === 'locations' || readScope(next) !== readScope(previous))) {
+    if (session.value && (next === 'catalog' || next === 'locations' || next === 'projects' || readScope(next) !== readScope(previous))) {
       void refresh()
     }
   })
@@ -175,9 +175,9 @@ export function useWorkbench(page: Ref<string>) {
   const canCreate = computed(() => canSend.value && !pending.value.length)
 
   async function resolveSizeRejection(command: Command, reason: ApiFailure, firstAttempt: boolean) {
-    if (!firstAttempt && (isOwnershipCommand(command) || command.kind === 'opening-count' || command.kind === 'figure-repair' || command.kind === 'figure-bag' ||
+    if (!firstAttempt && (command.kind === 'build-project' || isOwnershipCommand(command) || command.kind === 'opening-count' || command.kind === 'figure-repair' || command.kind === 'figure-bag' ||
         command.kind === 'customer-demand-hold-release')) {
-      const original = command.kind === 'opening-count' ? 'opening count'
+      const original = command.kind === 'build-project' ? 'project save' : command.kind === 'opening-count' ? 'opening count'
         : command.kind === 'figure-repair' || command.kind === 'figure-bag' ? 'figure save'
         : command.kind === 'customer-demand-hold-release' ? 'buyer hold release' : 'lot ownership command'
       error.value = 'The retry was too large. Confirmation is still pending for the original ' + original + '.'
@@ -449,6 +449,7 @@ export function useWorkbench(page: Ref<string>) {
       const savedNotice = { message: 'figure' in receipt
           ? receipt.figure.reference + (receipt.figure.placementId ? ' · Repair complete. One figure placed in stock.' : ' · Saved to Awaiting Parts. Write this code on the bag.')
           : 'Saved ' + commandLabel(command) + ' · revision ' + receipt.revision + '.',
+        buildProject: command.kind === 'build-project' ? { id: receipt.entityId, commandId: receipt.commandId, revision: receipt.revision } : undefined,
         savedBag: command.kind === 'figure-bag' ? command.body.commandId : undefined,
         addPart: command.kind === 'add-part' && 'addPart' in receipt ? { receipt: receipt.addPart,
           catalogId: command.body.catalogId, catalogRevision: command.body.catalogRevision, quantity: command.body.quantity,
@@ -542,6 +543,10 @@ export function useWorkbench(page: Ref<string>) {
         loadPending()
         await refresh()
         error.value = explain(reason) + ' Review current lot ownership before confirming again.'
+      } else if (command.kind === 'build-project' && reason instanceof ApiFailure && reason.detail?.code === 'command_mismatch') {
+        error.value = 'Confirmation is still pending. The recorded command differs from this project save. Review the original command. Reference ' +
+          reason.detail.correlationId + '.'
+        readState.value = 'disconnected'
       } else if (command.kind === 'opening-count' && reason instanceof ApiFailure && reason.detail?.code === 'command_mismatch') {
         error.value = 'Confirmation is still pending. The saved opening count differs from this command. Reference ' +
           reason.detail.correlationId + '.'

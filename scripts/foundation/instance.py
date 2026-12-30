@@ -726,6 +726,10 @@ class Instance:
                     GRANT EXECUTE ON FUNCTION brickvault.storage_candidates(uuid,integer,integer,uuid),
                         brickvault.storage_grid(numeric,numeric,numeric,numeric,numeric,numeric,boolean) TO bv_api;
                 END IF;
+                IF (SELECT max(version) FROM brickvault.schema_version) >= 60 THEN
+                    REVOKE ALL ON brickvault.build_project_revisions FROM PUBLIC, bv_api, bv_worker;
+                    GRANT SELECT,INSERT ON brickvault.build_project_revisions TO bv_api;
+                END IF;
             END $grants$;
             COMMIT;
         """,

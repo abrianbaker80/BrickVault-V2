@@ -2,6 +2,8 @@
 
 ## M8.5 workflow completion
 
+- [Build projects](docs/verification/m8-5-build-projects.md) saves named plans with exact item requirements and priority. Inspect available pieces by bin, missing quantities and changed catalog entries. Each plan checks received stock independently without claiming pieces.
+
 - [Review a blocked catalog mapping](docs/verification/m7-workstation.md#resolve-a-blocked-catalog-mapping) on the original record. Filter for entries that need only a mapping check and keep incomplete or restricted records blocked.
 - [Add another color or condition](docs/verification/m7-workstation.md#add-another-color-or-condition) from a confirmed part in Add Part or Catalog. Pick an exact match or register a new variant without entering the part number again. Count and confirm its bin separately.
 

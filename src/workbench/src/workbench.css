@@ -21,7 +21,7 @@ button:disabled { opacity: .55; cursor: default }
 .sr, .skip:not(:focus) { clip-path: inset(50%); width: 1px; height: 1px; position: absolute; overflow: hidden }
 .skip:focus { position: fixed; z-index: 10; background: white; color: #183e32; padding: 8px; top: 6px; left: 6px }
 .frame { display: grid; grid-template-columns: 184px minmax(0,1fr); min-height: 100vh }
-.rail { position: sticky; top: 0; align-self: start; display: flex; flex-direction: column; height: 100dvh; background: #26312c; color: #fffdf1; padding: 24px 13px 16px }
+.rail { position: sticky; overflow-y: auto; top: 0; align-self: start; display: flex; flex-direction: column; height: 100dvh; background: #26312c; color: #fffdf1; padding: 24px 13px 16px }
 .brand { display: flex; align-items: center; gap: 6px; padding: 0 1px 27px; font-size: 23px; letter-spacing: -1.4px; line-height: 1 }
 .brand b { font-weight: 720 }
 .brand img { object-fit: contain }
