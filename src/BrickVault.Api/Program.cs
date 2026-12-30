@@ -320,6 +320,11 @@ try
     var projectCustody = new ProjectCustody(db);
     api.MapPost("/build-projects/custody", (HttpContext c, CancellationToken ct) =>
         Save<ProjectCustodyCommand>(c, projectCustody.Save, ct));
+    api.MapGet("/build-projects/{projectId:guid}/custody", (Guid projectId, int through, Guid? before, HttpContext c, CancellationToken ct) =>
+    {
+        ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
+        return buildProjects.Movements(projectId, through, before, ct);
+    });
     api.MapGet("/build-projects/{projectId:guid}/custody/{commandId:guid}", (Guid projectId, Guid commandId, HttpContext c, CancellationToken ct) =>
     {
         ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);

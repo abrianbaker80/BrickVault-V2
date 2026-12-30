@@ -2,6 +2,8 @@
 
 ## M8.5 workflow completion
 
+- [Trace a project movement](docs/verification/m8-5-build-projects.md#trace-a-project-movement) from a checkout through inspected returns, quarantine and stock loss. Reopen the original lot after a rename or archive.
+
 - [Check out reserved pieces and return inspected quantities](docs/verification/m8-5-build-projects.md#check-out-and-return-pieces) between registered bins. Keep the exact receipt and protect pieces still in use. Quarantine damaged pieces or review a witnessed loss against the named checkout.
 
 - [Estimate a finished build’s sale by purchase](docs/verification/m8-5-build-projects.md#estimate-a-sale-by-purchase) using each purchase’s share of material cost. Check donor parts, freight and discounts. Leave the full sale unallocated when source amounts cannot be verified.

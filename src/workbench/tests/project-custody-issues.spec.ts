@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { expect, type Page } from '@playwright/test'
-import { countReceiptLink, lossCaseLink, lossReceiptLink } from '../src/countLinks'
-import { fixture, purchases } from './bin-fixture'
+import { countReceiptLink, lossCaseLink, lossReceiptLink, quarantineLink } from '../src/countLinks'
+import { audit, fixture, purchases } from './bin-fixture'
 import { test } from './trusted'
 
 const projectsPath = '/api/v1/build-projects'
@@ -132,4 +132,23 @@ test('damage and witnessed loss remove only the affected pieces from one checked
   const [lot] = paid.deliveries
   expect(lot).toMatchObject({ id: f.paid.deliveryId, quantity: 8, lostQuantity: 2, itemCostMinor: original.deliveries[0].itemCostMinor })
   expect(Number(lot.allocatedLostItemCostMinor) + Number(lot.remainingItemCostMinor)).toBe(Number(lot.itemCostMinor))
+
+  await page.setViewportSize({ width: 320, height: 800 })
+  await page.goto('/#projects/' + projectId)
+  const history = page.getByRole('region', { name: 'Project movements', exact: true })
+  await history.getByRole('button', { name: 'Project movements' }).click()
+  const moves = history.getByRole('listitem')
+  await expect(moves).toHaveCount(3)
+  await expect(moves.nth(0)).toContainText('Witnessed loss · 2')
+  await expect(moves.nth(0)).toContainText(lossReason)
+  await expect(moves.nth(0).getByText('View receipt')).toHaveAttribute('href', lossReceiptLink(f.empty.id, positionId, loss.entityId))
+  await expect(moves.nth(1)).toContainText('Quarantined · 1')
+  await expect(moves.nth(1).getByText('View receipt')).toHaveAttribute('href', quarantineLink(f.empty.id, positionId, damage.entityId))
+  await expect(moves.nth(2)).toContainText('Checked out · 3')
+  for (const movement of await moves.all()) await expect(movement).toContainText(commandId)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true)
+  await audit(page)
+  await moves.nth(0).getByText('View receipt').click()
+  await expect(proof).toContainText('2 units of stock loss posted')
+  expect(await purchases(page, ids)).toEqual(end)
 })
