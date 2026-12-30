@@ -63,13 +63,14 @@ const pages = {
 }
 type Page = keyof typeof pages
 const repairRoute = /^#add-part\/awaiting-parts\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/
+const projectRoute = /^#projects\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/
 const route = () => {
   const hash = window.location.hash.slice(1)
   if (hash === 'fulfillment' || hash.startsWith('fulfillment/')) return 'fulfillment'
   if (hash === 'inventory' || hash.startsWith('inventory/')) return 'inventory'
   if (hash === 'receiving' || hash.startsWith('receiving/')) return 'receiving'
   if (hash === 'add-part' || repairRoute.test(window.location.hash)) return 'add-part'
-  if (hash === 'projects') return 'projects'
+  if (hash === 'projects' || projectRoute.test(window.location.hash)) return 'projects'
   if (hash === 'locations' || hash.startsWith('locations/')) return 'locations'
   if (hash === 'observations' || hash.startsWith('observations/')) return 'observations'
   if (hash === 'order-discovery' || hash.startsWith('order-discovery/')) return 'order-discovery'
@@ -351,7 +352,8 @@ function openBenchCatalog(seed: import('./addPart').CatalogSeed) {
                 :csrf="session.csrfToken" :as-of="workspace.asOf" :connected="readState === 'ready'" :enabled="canCreate" @failure="expired" />
               <StoragePolicySettings :key="session.workspaceId" />
             </template>
-            <BuildProjects v-else-if="page === 'projects'" :key="session.workspaceId" :workspace="workspace"
+            <BuildProjects v-else-if="page === 'projects'" :key="session.workspaceId + hash" :workspace="workspace"
+              :initial-id="projectRoute.exec(hash)?.[1]"
               :controls="commandControls" :ready="readState === 'ready'" :saved="notice?.buildProject" @failure="expired" @refresh="refresh()" />
             <Inventory v-else-if="page === 'inventory'" :key="session.workspaceId" :workspace="workspace" :connected="readState !== 'disconnected'"
               :csrf="session.csrfToken" :controls="{ enabled: canCreate, pending: pending.length > 0, feedback: error || journalError, workspaceId: session.workspaceId, dispatch: record }" @failure="expired" @refresh="refresh()" />

@@ -36,6 +36,14 @@ A plan with outstanding holds can change name or priority. The hold retains its 
 
 **Verification.** Start with ten required and eight free. Reserve two and check six free, two held and two missing. Release one and check seven free, one held and two missing. A same-name hold created separately in Locations never counts toward the project's coverage. Try two different purchases competing for the final project unit, and a plan archive racing its first reservation. In each case only one operation may commit. Retry a lost receipt and verify one hold and one purchase revision change.
 
+## Review a hold requested by a buyer
+
+From an order, open **Customer demand and reservations**. Match the receipt position and hold ID. **Open project** takes you to the saved plan, even after a rename. Workbench shows the name and revision when the pieces were held alongside the current plan. A **Standalone hold** stays independent. Use the browser Back button to return to the order.
+
+Check what the buyer needs, the latest witnessed count and how many pieces must be released before any can go to the buyer. Choose one hold and give a quantity and reason. If the selected plan changes during review, reload before making another decision. The release receipt shows how many pieces went to the buyer and links back to the plan. Rename the plan again and verify that **Reviewed for release** still shows the name and revision you confirmed. Schema 62 preserves this decision for new linked releases. Earlier decisions retain their existing evidence. Check the remaining hold and coverage after reopening.
+
+Run the [competing buyer scenario](m4-customer-demand.md#a-buyer-and-two-existing-builds). A shortage keeps the affected pieces out of project coverage and prevents wanted-list download even after the buyer has enough. Verify the competing session fails, retry the same lost receipt, and check the result after a service restart.
+
 ## Compare active projects
 
 Give two active projects exact requirements for five and six of the same part when eight are available. Each project is covered individually. **Shared requirements** should show eleven required, eight available and three short. Follow the other project from the comparison. Search filters and the **Missing items only** display do not narrow this comparison.
@@ -69,4 +77,4 @@ The supported format is the V1 parts wanted list in UTF-8 XML, up to 512 KiB and
 
 ## Remaining W03 work
 
-Verify the integrated competing-order workflow and substitutions, account for opening inventory, and prove physical custody through return or consumption. Repeat the wanted-list checks with opening inventory in the integrated workflow. Keep customer priority and explicit choices about existing holds throughout.
+Verify substitutions, account for opening inventory, and prove physical custody through return or consumption. Repeat the wanted-list checks with opening inventory in the integrated workflow. Keep customer priority and explicit choices about existing holds throughout.

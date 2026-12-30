@@ -2,6 +2,8 @@
 
 ## M8.5 workflow completion
 
+- [Review the saved project from a buyer shortage](docs/verification/m8-5-build-projects.md#review-a-hold-requested-by-a-buyer). Check both names after a rename, choose which hold to release and follow the receipt back to the remaining pieces.
+
 - [Reserve pieces for a saved project](docs/verification/m8-5-build-projects.md#reserve-pieces-for-a-saved-project) against the exact purchase, delivery and bin. Release all or part of the hold and check the remaining shortage. Existing standalone holds retain their original identity.
 
 - [Review missing pieces](docs/verification/m8-5-build-projects.md#review-a-wanted-list) for one build or all active projects. Verify the BrickLink matches, download a local parts wanted list and import reviewed XML into a separate draft.

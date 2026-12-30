@@ -139,7 +139,7 @@ internal sealed partial class CustomerDemand(NpgsqlDataSource db)
         }
         if (remaining > 0)
         {
-            var supplies = (await Supplies(connection, tx, orderId, plan.Lot, bindingId, token))
+            var supplies = (await SupplyBalances(connection, tx, orderId, plan.Lot, bindingId, token))
                 .Where(supply => supply.Verified && supply.Available > 0 &&
                     (freedPositions is null || freedPositions.Contains(supply.Position.PositionId))).ToList();
             foreach (var (index, added, converted) in AllocateAcrossSources(remaining,
@@ -153,7 +153,7 @@ internal sealed partial class CustomerDemand(NpgsqlDataSource db)
             allocations.Values, token);
     }
 
-    internal async Task<CustomerDemandPage> Get(string orderId, CancellationToken token)
+    internal async Task<CustomerDemandPage> Get(string orderId, CancellationToken token, bool projectHolds = false)
     {
         if (!OrderRevisions.ParseOrderId(orderId, out var id)) throw Invalid();
         await using var connection = await db.OpenConnectionAsync(token);
@@ -173,7 +173,7 @@ internal sealed partial class CustomerDemand(NpgsqlDataSource db)
             var lot = DecimalId(demand.InventoryId);
             int? sourceLineRevision = currentInventory.Contains(lot) ? order.Revision
                 : historicRevisions.TryGetValue(lot, out var historic) ? historic : null;
-            lines.Add(await ReadLine(connection, tx, id, order, demand, sourceLineRevision, trusted, token));
+            lines.Add(await ReadLine(connection, tx, id, order, demand, sourceLineRevision, trusted, token, projectHolds));
         }
         var seen = demands.Select(demand => DecimalId(demand.InventoryId)).ToHashSet();
         lines.AddRange(order.Lines.Where(line => !seen.Contains(line.InventoryId)).Select(line =>
@@ -204,6 +204,13 @@ internal sealed partial class CustomerDemand(NpgsqlDataSource db)
         var orderLine = order.Lines.Single(line => line.InventoryId == command.InventoryId);
         var identity = (await LotOwnership.OrderLines(connection, tx, orderId, order, [orderLine], token, useSavedResolution: false)).Single();
         if (identity.Binding?.Id != bindingId || identity.Reason is not (null or "unverified_backing" or "insufficient_backing")) throw Stale();
+        // Purchase locks are already held. Use the same lock order as a new linked hold.
+        // The selected plan cannot be renamed between verifying the choice and releasing its pieces.
+        await using (var projectLock = Query(connection, tx, """
+            SELECT pg_advisory_xact_lock(8503,hashtext(project_id::text))
+            FROM brickvault.stock_build_holds WHERE id=$1 AND project_id IS NOT NULL
+            """, command.HoldId))
+            await projectLock.ExecuteNonQueryAsync(token);
         var view = await ReadLine(connection, tx, orderId, order, demand, order.Revision, true, token);
         if (view.SelectionToken != command.SelectionToken) throw Stale();
 
@@ -212,6 +219,10 @@ internal sealed partial class CustomerDemand(NpgsqlDataSource db)
         var hold = chosen?.Position.ProjectHolds.SingleOrDefault(hold => hold.Id == command.HoldId);
         if (chosen is null || !chosen.Verified || hold is null || hold.RemainingQuantity < command.Quantity || view.ShortfallQuantity == 0 ||
             MinimumRelease(chosen.Room, hold.RemainingQuantity) is not int minimum || command.Quantity < minimum) throw Blocked();
+        // An older reader may have a valid line token for a different, standalone hold.
+        // A linked release requires the exact project the operator reviewed, including its current revision.
+        if (command.ReviewedProject != (hold.Project is { } project ? new BuildProjectLink(project.Id, project.CurrentRevision) : null))
+            throw Stale();
         var releaseId = Guid.NewGuid();
         await using (var release = Query(connection, tx, """
             INSERT INTO brickvault.stock_build_hold_releases(id,command_id,purchase_id,expected_purchase_revision,quantity,reason,
@@ -220,7 +231,7 @@ internal sealed partial class CustomerDemand(NpgsqlDataSource db)
             command.HoldId, Nullable(NpgsqlDbType.Uuid, chosen.Position.ShortageId), Nullable(NpgsqlDbType.Uuid, chosen.Position.ObservationId)))
             await release.ExecuteNonQueryAsync(token);
 
-        var adjusted = (await Supplies(connection, tx, orderId, inventoryId, bindingId, token))
+        var adjusted = (await SupplyBalances(connection, tx, orderId, inventoryId, bindingId, token))
             .Single(source => source.Position.PositionId == chosen.Position.PositionId);
         var allocated = AllocateReleased(view.ShortfallQuantity, command.Quantity, adjusted.Available);
         if (allocated <= 0) throw Blocked();

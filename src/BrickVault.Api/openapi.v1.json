@@ -7377,6 +7377,7 @@
         "operationId": "customerDemand",
         "description": "Read the current buyer obligations, reservations, shortfalls and named hold choices for one simulated order.",
         "parameters": [
+          {"name":"X-BrickVault-Project-Holds","in":"header","schema":{"type":"string","enum":["1"]},"description":"Include saved plan identity and release choices for linked holds. Older clients retain standalone hold choices."},
           {
             "in": "path",
             "name": "orderId",
@@ -26009,6 +26010,7 @@
       "ReleaseCustomerDemandHoldCommand": {
         "type": "object",
         "properties": {
+          "reviewedProject": {"$ref":"#/components/schemas/BuildProjectLink","description":"Required for a linked hold. Supply the saved project ID and its current revision at review. Omit for standalone holds."},
           "commandId": {
             "type": "string",
             "format": "uuid"
@@ -26054,9 +26056,22 @@
         ],
         "additionalProperties": false
       },
+      "DemandProject": {
+        "type":"object",
+        "additionalProperties":false,
+        "required":["id","revision","originalName","currentRevision","currentName"],
+        "properties":{
+          "id":{"type":"string","format":"uuid"},
+          "revision":{"type":"integer","minimum":1},
+          "originalName":{"type":"string","minLength":1,"maxLength":120},
+          "currentRevision":{"type":"integer","minimum":1},
+          "currentName":{"type":"string","minLength":1,"maxLength":120}
+        }
+      },
       "CustomerDemandHold": {
         "type": "object",
         "properties": {
+          "project": {"$ref":"#/components/schemas/DemandProject"},
           "id": {
             "type": "string",
             "format": "uuid"
@@ -26180,6 +26195,12 @@
       "CustomerDemandHoldRelease": {
         "type": "object",
         "properties": {
+          "reviewedProject": {
+            "type":"object","additionalProperties":false,"required":["revision","name"],
+            "description":"Immutable name and revision confirmed for this release. Absent if no review was recorded.",
+            "properties":{"revision":{"type":"integer","minimum":1},"name":{"type":"string","minLength":1,"maxLength":120}}
+          },
+          "project": {"$ref":"#/components/schemas/DemandProject"},
           "commandId": {
             "type": "string",
             "format": "uuid"

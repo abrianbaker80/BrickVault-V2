@@ -569,7 +569,7 @@ function validOrderSweep(sweep: OrderDiscoverySweepSummary) {
 export const api = {
   async customerDemand(workspaceId: string, orderId: string) {
     const page = await read('marketplace/orders/' + encodeURIComponent(orderId) + '/customer-demand', valid.CustomerDemandPage,
-      { headers: { 'X-Workspace-Id': workspaceId } })
+      { headers: { 'X-Workspace-Id': workspaceId, 'X-BrickVault-Project-Holds': '1' } })
     if (page.orderId !== orderId || new Set(page.lines.map(line => line.inventoryId)).size !== page.lines.length)
       throw new ContractFailure()
     for (const line of page.lines) {
@@ -582,9 +582,15 @@ export const api = {
             position.totalBuyerReservedQuantity > position.physicalQuantity ||
             Boolean(position.shortageId) !== Boolean(position.observationId) ||
             Boolean(position.observationId) !== (position.observedQuantity !== null) ||
+            position.projectHolds.some(hold => hold.project && (hold.project.revision > hold.project.currentRevision ||
+              hold.project.originalName !== hold.purpose)) ||
             position.projectHolds.some(hold => hold.minimumReleaseQuantity !== null &&
               (hold.minimumReleaseQuantity < 1 || hold.minimumReleaseQuantity > hold.remainingQuantity)) ||
             new Set(position.projectHolds.map(hold => hold.id)).size !== position.projectHolds.length) ||
+          (line.lastHoldRelease?.project && line.lastHoldRelease.project.revision > line.lastHoldRelease.project.currentRevision) ||
+          (line.lastHoldRelease?.reviewedProject && (!line.lastHoldRelease.project ||
+            line.lastHoldRelease.reviewedProject.revision < line.lastHoldRelease.project.revision ||
+            line.lastHoldRelease.reviewedProject.revision > line.lastHoldRelease.project.currentRevision)) ||
           (line.lastHoldRelease && line.lastHoldRelease.allocatedQuantity > line.lastHoldRelease.quantity)) throw new ContractFailure()
     }
     return page

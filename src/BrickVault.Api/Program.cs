@@ -505,7 +505,8 @@ try
     api.MapPost("/marketplace/lot-ownership/bind", (HttpContext c, CancellationToken ct) => Save<BindSimLotCommand>(c, lotOwnership.Bind, ct));
     api.MapPost("/marketplace/lot-ownership/retire", (HttpContext c, CancellationToken ct) => Save<RetireSimLotCommand>(c, lotOwnership.Retire, ct));
     api.MapPost("/marketplace/lot-ownership/resolve", (HttpContext c, CancellationToken ct) => Save<ResolveSimOrderLotCommand>(c, lotOwnership.Resolve, ct));
-    api.MapGet("/marketplace/orders/{orderId}/customer-demand", (string orderId, CancellationToken ct) => customerDemand.Get(orderId, ct));
+    api.MapGet("/marketplace/orders/{orderId}/customer-demand", (string orderId, HttpContext c, CancellationToken ct) =>
+        customerDemand.Get(orderId, ct, c.Request.Headers["X-BrickVault-Project-Holds"] == "1"));
     api.MapPost("/marketplace/customer-demand/release-hold", (HttpContext c, CancellationToken ct) => Save<ReleaseCustomerDemandHoldCommand>(c, customerDemand.ReleaseHold, ct));
     api.MapGet("/receiving", (HttpContext c, CancellationToken ct) =>
         receiving.LegacySnapshot(ct, ReceiptPrecision.Negotiate(c))).WithSetDetails().WithOfferPrices();
