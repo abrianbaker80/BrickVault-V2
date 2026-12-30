@@ -7,13 +7,13 @@ import { useBinRegistry } from './useBinRegistry'
 
 type FinishedPosition = NonNullable<StockPage['finished']>['rows'][number]
 const props = defineProps<{
-  position: FinishedPosition; revision: number; controls: TransferControls
+  position: FinishedPosition; revision: number; inspectionVersion: number; controls: TransferControls
   connected: boolean; current: boolean; checking: boolean
 }>()
 const emit = defineEmits<{
   close: []; saved: [result: { code: string; revision: number; correlationId: string }]; pending: []
 }>()
-const { position, revision } = props
+const { position, revision, inspectionVersion } = props
 const dialog = ref<HTMLDialogElement>()
 const destinationId = ref(''), sourceLabel = ref(''), destinationLabel = ref(''), reason = ref('')
 const sending = ref(false), rejected = ref(false)
@@ -43,7 +43,8 @@ async function submit() {
   const body: FinishedTransferCommand = {
     commandId: crypto.randomUUID(), positionId: position.positionId, expectedRevision: revision,
     sourceLocationId: position.locationId, confirmedSourceLocationCode: labels.value[0],
-    destinationLocationId: target.id, confirmedDestinationLocationCode: labels.value[1], reason: reason.value.trim()
+    destinationLocationId: target.id, confirmedDestinationLocationCode: labels.value[1], reason: reason.value.trim(),
+    ...(inspectionVersion > 0 ? { expectedInspectionVersion: inspectionVersion } : {})
   }
   sending.value = true
   try {
@@ -77,7 +78,7 @@ async function submit() {
       </p>
       <p v-else-if="!connected" role="status">Connect to verify this position and its bins.</p>
       <p v-else-if="!current && checking" role="status">Checking the position and registered bins…</p>
-      <p v-else-if="!current" class="warning" role="alert">The source or position revision changed. Close this form and review the current position.</p>
+      <p v-else-if="!current" class="warning" role="alert">The position or inspection changed. Close this form and verify the current records.</p>
       <fieldset :disabled="fieldsDisabled">
         <label>Destination bin
           <select v-model="destinationId" required>
