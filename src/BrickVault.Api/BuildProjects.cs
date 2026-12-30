@@ -105,7 +105,7 @@ internal sealed record BuildProjectWorkspace(string Scope, DateTime AsOf, bool C
     }
 }
 
-internal sealed class BuildProjects(NpgsqlDataSource db)
+internal sealed partial class BuildProjects(NpgsqlDataSource db)
 {
     private const string Kind = "build-project";
     private sealed record SavedLine(CatalogRow Catalog, int Quantity);
@@ -242,21 +242,7 @@ internal sealed class BuildProjects(NpgsqlDataSource db)
             """, r => (Id: r.GetGuid(0), Revision: r.GetInt32(1)), token, ids)).ToDictionary(row => row.Id, row => row.Revision);
         var stock = await AvailablePositions(connection, tx, ids, token);
         var unplaced = includePutaway ? await UnplacedReceipts(connection, tx, ids, token) : null;
-        var holds = (await Rows(connection, tx, """
-            SELECT link.project_id,p.catalog_id,p.catalog_revision,h.id,h.position_id,l.id,l.code,
-                   h.purchase_id,b.reference,d.reference,link.project_revision,h.remaining_quantity,
-                   c.revision=p.catalog_revision AND c.integration_eligible
-                   AND NOT EXISTS (SELECT FROM brickvault.stock_shortage_cases s WHERE s.position_id=p.id AND s.resolved_by_command_id IS NULL)
-                   AND NOT EXISTS (SELECT FROM brickvault.customer_priority_positions q WHERE q.position_id=p.id)
-            FROM brickvault.stock_build_holds link JOIN brickvault.current_build_holds h ON h.id=link.id
-            JOIN brickvault.current_placement_stock p ON p.id=h.position_id
-            JOIN brickvault.locations l ON l.id=p.location_id JOIN brickvault.catalog c ON c.id=p.catalog_id
-            JOIN brickvault.purchases b ON b.id=h.purchase_id JOIN brickvault.deliveries d ON d.id=p.delivery_id
-            WHERE link.project_id IS NOT NULL AND h.remaining_quantity>0
-            ORDER BY l.code,b.reference,d.reference,h.id
-            """, r => (Key: (r.GetGuid(0),r.GetGuid(1),r.GetInt32(2)),
-                Hold: new BuildProjectHold(r.GetGuid(3),r.GetGuid(4),r.GetGuid(5),r.GetString(6),r.GetGuid(7),r.GetString(8),
-                    r.GetString(9),r.GetInt32(10),r.GetInt32(11),r.GetBoolean(12))), token)).ToLookup(row => row.Key, row => row.Hold);
+        var holds = (await LinkedHolds(connection, tx, null, token)).ToLookup(row => row.Key, row => row.Hold);
 
         BuildProjectLine ProjectLine(Guid projectId, SavedLine line)
         {

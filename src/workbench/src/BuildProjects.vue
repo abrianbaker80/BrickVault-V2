@@ -9,6 +9,7 @@ import BuildProjectEditor from './BuildProjectEditor.vue'
 import ProjectWantedList from './ProjectWantedList.vue'
 import ProjectHolds from './ProjectHolds.vue'
 import ProjectHistory from './ProjectHistory.vue'
+import ProjectMaterialCosts from './ProjectMaterialCosts.vue'
 import ProjectSubstitution from './ProjectSubstitution.vue'
 import ProjectColorHistory from './ProjectColorHistory.vue'
 
@@ -189,6 +190,8 @@ async function save(body: ProjectCommand['body']) {
           <button v-if="openPlan(current)" type="button" :disabled="!enabled" @click="showList('selected')">Review wanted list</button>
           <label><input v-model="missingOnly" type="checkbox" />Missing items only</label>
         </div>
+        <ProjectMaterialCosts :project="current" :workspace-id="controls.workspaceId" :enabled="enabled"
+          @failure="emit('failure', $event)" @refresh="refresh" />
         <section v-if="shared.length" class="shared" aria-label="Shared requirements">
           <h3>Shared requirements</h3>
           <p>These plans need the same pieces. Priority sets the review order. Comparing plans does not assign pieces.</p>

@@ -115,6 +115,21 @@
         }
       }
     },
+    "/api/v1/build-projects/{projectId}/material-costs": {
+      "get": {
+        "operationId": "readProjectMaterialCosts",
+        "description": "Estimate held material cost for the current project revision if consumed next. No slots are reserved or consumed.",
+        "parameters": [
+          {"name":"X-Workspace-Id","in":"header","required":true,"schema":{"type":"string","format":"uuid"}},
+          {"name":"projectId","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},
+          {"name":"revision","in":"query","required":true,"schema":{"type":"integer","minimum":1}}
+        ],
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"$ref":"#/components/schemas/ProjectMaterialCosts"}}}},
+          "default": {"description":"Application error","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}}
+        }
+      }
+    },
     "/api/v1/build-projects/{projectId}/history": {
       "get": {
         "operationId": "readProjectHistory",
@@ -10269,6 +10284,32 @@
         "properties": {
           "part": {"$ref":"#/components/schemas/BinLockPart"},
           "quantity": {"type":"integer","minimum":1,"maximum":9007199254740991}
+        }
+      },
+      "ProjectMaterialCosts": {
+        "type":"object",
+        "additionalProperties":false,
+        "required":["projectId","revision","asOf","receipts"],
+        "properties": {
+          "projectId":{"type":"string","format":"uuid"},
+          "revision":{"type":"integer","minimum":1},
+          "asOf":{"type":"string","format":"date-time"},
+          "receipts":{"type":"array","items":{"$ref":"#/components/schemas/ProjectMaterialReceipt"}}
+        }
+      },
+      "ProjectMaterialReceipt": {
+        "type":"object",
+        "additionalProperties":false,
+        "required":["deliveryId","currency","quantity","reviewQuantity","itemCostMinor","adjustmentMinor","adjustmentsComplete","holds"],
+        "properties": {
+          "deliveryId":{"type":"string","format":"uuid"},
+          "currency":{"type":"string","pattern":"^[A-Z]{3}$"},
+          "quantity":{"type":"integer","minimum":0,"maximum":1000000},
+          "reviewQuantity":{"type":"integer","minimum":0,"maximum":1000000},
+          "itemCostMinor":{"anyOf":[{"type":"string","pattern":"^[0-9]+([.][0-9]{1,3})?$"},{"type":"null"}]},
+          "adjustmentMinor":{"type":"string","pattern":"^-?[0-9]+$"},
+          "adjustmentsComplete":{"type":"boolean"},
+          "holds":{"type":"array","minItems":1,"items":{"$ref":"#/components/schemas/BuildProjectHold"}}
         }
       },
       "ProjectWorkflow": {
