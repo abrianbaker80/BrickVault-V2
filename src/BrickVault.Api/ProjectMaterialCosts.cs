@@ -1,5 +1,7 @@
 using System.Data;
 using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using Npgsql;
 using NpgsqlTypes;
 using static BrickVault.Api.Database;
@@ -7,11 +9,23 @@ using static BrickVault.Api.Database;
 namespace BrickVault.Api;
 
 internal sealed record ProjectMaterialReceipt(Guid DeliveryId, string Currency, int Quantity, int ReviewQuantity,
-    string? ItemCostMinor, string AdjustmentMinor, bool AdjustmentsComplete, IReadOnlyList<BuildProjectHold> Holds);
-internal sealed record ProjectMaterialCosts(Guid ProjectId, int Revision, DateTime AsOf, IReadOnlyList<ProjectMaterialReceipt> Receipts);
+    string? ItemCostMinor, string AdjustmentMinor, bool AdjustmentsComplete, IReadOnlyList<BuildProjectHold> Holds,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool UntrackedMaterials = false);
+internal sealed record ProjectMaterialCosts(Guid ProjectId, int Revision, DateTime AsOf, IReadOnlyList<ProjectMaterialReceipt> Receipts,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ProjectResaleAllocation? Resale = null);
 
 internal sealed partial class BuildProjects
 {
+    private const string SelectedMaterials = """
+            WITH RECURSIVE selected AS MATERIALIZED (
+                SELECT d.id,d.quantity,d.item_cost_extra_digits,b.currency,precision.known_item_cost_minor,
+                    q.units,brickvault.slice_basis_slots(brickvault.open_stock_basis_slots(d.id),0,q.units) AS slots
+                FROM unnest($1::uuid[], $2::integer[]) AS q(id,units)
+                JOIN brickvault.deliveries d ON d.id=q.id JOIN brickvault.purchases b ON b.id=d.purchase_id
+                JOIN brickvault.financial_receipt_precision precision ON precision.delivery_id=d.id
+            )
+            """;
+
     private sealed record LinkedHold((Guid Project, Guid Catalog, int Revision) Key, BuildProjectHold Hold, Guid DeliveryId);
 
     // Use the same current hold attribution and dispute checks as the feasibility calculation.
@@ -33,36 +47,49 @@ internal sealed partial class BuildProjects
                 new BuildProjectHold(r.GetGuid(3),r.GetGuid(4),r.GetGuid(5),r.GetString(6),r.GetGuid(7),r.GetString(8),
                     r.GetString(9),r.GetInt32(10),r.GetInt32(11),r.GetBoolean(12)),r.GetGuid(13)), token, Nullable(NpgsqlDbType.Uuid, projectId));
 
-    public async Task<ProjectMaterialCosts> MaterialCosts(Guid id, int revision, CancellationToken token)
+    public async Task<ProjectMaterialCosts> MaterialCosts(Guid id, int revision, CancellationToken token,
+        int? saleMinor = null, string? saleCurrency = null)
     {
-        if (id == Guid.Empty || revision < 1) throw Fault.Invalid();
+        if (id == Guid.Empty || revision < 1 || saleMinor.HasValue != (saleCurrency is not null) ||
+            saleMinor is < 1 or > 100_000_000 || saleCurrency is not null &&
+            (saleCurrency.Length != 3 || saleCurrency.Any(c => c is < 'A' or > 'Z'))) throw Fault.Invalid();
         await using var connection = await db.OpenConnectionAsync(token);
         await using var tx = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
         var asOf = await LocationRegistry.BeginRead(connection, tx, token);
+        SavedLine[] requirements = [];
         await using (var current = Query(connection, tx, """
-            SELECT revision FROM brickvault.build_project_revisions WHERE project_id=$1 ORDER BY revision DESC LIMIT 1
-            """, id))
+            SELECT revision,NOT archived AND permanent_use='resale' AND build_status<>'completed',
+                CASE WHEN $2 THEN lines END
+            FROM brickvault.build_project_revisions WHERE project_id=$1 ORDER BY revision DESC LIMIT 1
+            """, id, saleMinor.HasValue))
+        await using (var reader = await current.ExecuteReaderAsync(token))
         {
-            if (await current.ExecuteScalarAsync(token) is not int latest)
+            if (!await reader.ReadAsync(token))
                 throw new Fault(404, "invalid_reference", "Choose a saved project.");
-            if (latest != revision)
+            if (reader.GetInt32(0) != revision)
                 throw new Fault(409, "revision_conflict", "Refresh projects to review the current build before checking costs.");
+            if (saleMinor.HasValue)
+            {
+                if (reader.IsDBNull(1) || !reader.GetBoolean(1))
+                    throw new Fault(409, "revision_conflict", "Choose an open resale build to estimate purchase shares.");
+                requirements = JsonSerializer.Deserialize<SavedLine[]>(reader.GetString(2), Wire.Json) ?? throw new InvalidOperationException();
+            }
         }
         var linked = await LinkedHolds(connection, tx, id, token);
-        if (linked.Count == 0) return new(id, revision, asOf, []);
+        if (linked.Count == 0)
+            return new(id, revision, asOf, [], saleMinor is { } sale ? BuildRevenue.Split(sale, saleCurrency!, [], [], false) : null);
         var receipts = linked.ToLookup(row => row.DeliveryId, row => row.Hold);
         var ids = receipts.Select(group => group.Key).ToArray();
         var amounts = ids.Select(key => receipts[key].Where(h => h.Credited).Sum(h => h.RemainingQuantity)).ToArray();
 
         // Reservations do not own particular cost slots. Model a single consumption now,
         // merging bins of the same delivery before slicing its earliest open slots.
-        var rows = await Rows(connection, tx, """
-            WITH selected AS MATERIALIZED (
-                SELECT d.id,d.quantity,d.item_cost_extra_digits,b.currency,precision.known_item_cost_minor,
-                    q.units,brickvault.slice_basis_slots(brickvault.open_stock_basis_slots(d.id),0,q.units) AS slots
-                FROM unnest($1::uuid[], $2::integer[]) AS q(id,units)
-                JOIN brickvault.deliveries d ON d.id=q.id JOIN brickvault.purchases b ON b.id=d.purchase_id
-                JOIN brickvault.financial_receipt_precision precision ON precision.delivery_id=d.id
+        var rows = await Rows(connection, tx, SelectedMaterials + "\n" + """
+            , ancestry(root,id) AS (
+                SELECT id,id FROM selected WHERE units>0
+                UNION
+                SELECT a.root,t.source_delivery_id FROM ancestry a
+                JOIN brickvault.financial_transform_weights t ON t.child_delivery_id=a.id
             )
             SELECT s.id,s.currency,s.units,
                 CASE WHEN s.units>0 THEN brickvault.basis_slot_amount(s.slots,s.quantity,s.known_item_cost_minor,s.item_cost_extra_digits) END,
@@ -72,7 +99,12 @@ internal sealed partial class BuildProjects
                     JOIN brickvault.financial_layer_purchases origin ON origin.purchase_id=invoice.purchase_id
                     WHERE origin.delivery_id=s.id AND (invoice.residual_minor IS NULL OR invoice.residual_minor<>0)
                 ),
-                (SELECT COALESCE(sum(upper(span)-lower(span)),0) FROM unnest(s.slots) span)
+                (SELECT COALESCE(sum(upper(span)-lower(span)),0) FROM unnest(s.slots) span),
+                EXISTS (
+                    SELECT FROM ancestry a JOIN brickvault.figure_repairs repair ON repair.output_delivery_id=a.id
+                    CROSS JOIN LATERAL jsonb_array_elements(repair.replacements) AS parts(line)
+                    WHERE a.root=s.id AND (line->>'untracked')::integer>0
+                )
             FROM selected s
             CROSS JOIN LATERAL (
                 SELECT sum(brickvault.basis_slot_amount(s.slots,l.slot_denominator,l.slot_amount)) AS known,
@@ -89,10 +121,19 @@ internal sealed partial class BuildProjects
                 return new ProjectMaterialReceipt(delivery, r.GetString(1), units,
                     holds.Where(h => !h.Credited).Sum(h => h.RemainingQuantity),
                     Optional<decimal>(r, 3)?.ToString("0.###", CultureInfo.InvariantCulture),
-                    r.GetDecimal(4).ToString("0", CultureInfo.InvariantCulture), r.GetBoolean(5), holds);
+                    r.GetDecimal(4).ToString("0", CultureInfo.InvariantCulture), r.GetBoolean(5), holds, r.GetBoolean(7));
             }, token, ids, amounts);
         if (rows.Count != ids.Length) throw new InvalidOperationException("Missing receipt for held materials.");
+        ProjectResaleAllocation? resale = null;
+        if (saleMinor is { } price)
+        {
+            var held = linked.ToLookup(row => (row.Key.Catalog, row.Key.Revision));
+            bool fullyHeld = held.Count == requirements.Length && requirements.All(line =>
+                held[(line.Catalog.Id, line.Catalog.Revision)].Sum(row => row.Hold.RemainingQuantity) == line.Quantity);
+            var origins = await MaterialSources(connection, tx, ids, amounts, token);
+            resale = BuildRevenue.Split(price, saleCurrency!, rows, origins, fullyHeld);
+        }
         await tx.CommitAsync(token);
-        return new(id, revision, asOf, rows);
+        return new(id, revision, asOf, rows, resale);
     }
 }

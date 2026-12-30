@@ -1,0 +1,78 @@
+using Xunit;
+
+namespace BrickVault.Api.Tests;
+
+public sealed class BuildRevenueTests
+{
+    private static readonly Guid First = Guid.Parse("00000001-0000-0000-0000-000000000001");
+    private static readonly Guid Second = Guid.Parse("00000002-0000-0000-0000-000000000002");
+    private static readonly Guid Third = Guid.Parse("00000003-0000-0000-0000-000000000003");
+
+    [Theory]
+    [InlineData("USD")]
+    [InlineData("JPY")]
+    [InlineData("KWD")]
+    public void GroupOriginalPurchasesBeforeAssigningIndivisibleSaleUnits(string currency)
+    {
+        var mixed = Guid.NewGuid();
+        var single = Guid.NewGuid();
+        ProjectMaterialReceipt[] receipts =
+        [
+            new(mixed, currency, 1, 0, "0.3", "0", true, []),
+            new(single, currency, 1, 0, "0.2", "0", true, [])
+        ];
+        MaterialContribution[] sources =
+        [
+            new(mixed, Second, "Donor", currency, 0.2m, 0, true),
+            new(mixed, First, "Original", currency, 0.1m, 0, true),
+            new(single, First, "Original", currency, 0.2m, 0, true)
+        ];
+        var result = BuildRevenue.Split(101, currency, receipts, sources, true);
+        Assert.Equal("allocated", result.Reason);
+        Assert.Equal(0, result.UnallocatedMinor);
+        Assert.Equal(new ProjectPurchaseShare(First, "Original", "0.3", 60), result.Purchases[0]);
+        Assert.Equal(new ProjectPurchaseShare(Second, "Donor", "0.2", 41), result.Purchases[1]);
+        Assert.Equal(2, result.Purchases.Count);
+        var reversed = BuildRevenue.Split(101, currency, receipts.Reverse().ToArray(), sources.Reverse().ToArray(), true);
+        Assert.Equal(result.Purchases.ToArray(), reversed.Purchases.ToArray());
+    }
+
+    [Fact]
+    public void AVerifiedFreeComponentReceivesZeroWhileDiscountsChangeTheOtherWeights()
+    {
+        var delivery = Guid.NewGuid();
+        ProjectMaterialReceipt[] receipts = [new(delivery, "USD", 1, 0, "40", "-10", true, [])];
+        MaterialContribution[] sources =
+        [
+            new(delivery, First, "Free", "USD", 0, 0, true),
+            new(delivery, Second, "Discounted", "USD", 20, -10, true),
+            new(delivery, Third, "Paid", "USD", 20, 0, true)
+        ];
+        var sale = BuildRevenue.Split(100, "USD", receipts, sources, true);
+        Assert.Equal(new[] { 0, 33, 67 }, sale.Purchases.Select(row => row.ShareMinor));
+        Assert.Equal(100, sale.Purchases.Sum(row => row.ShareMinor));
+        Assert.Equal(0, sale.UnallocatedMinor);
+    }
+
+    [Fact]
+    public void DisputedAndUnreconciledEntriesCannotRedirectRevenueToTheRemainingPurchases()
+    {
+        var delivery = Guid.NewGuid();
+        var receipt = new ProjectMaterialReceipt(delivery, "USD", 1, 0, "20", "0", true, []);
+        var source = new MaterialContribution(delivery, First, "Known", "USD", 20, 0, true);
+        void Reject(string reason, ProjectMaterialReceipt input, params MaterialContribution[] sources)
+        {
+            var result = BuildRevenue.Split(101, "USD", [input], sources, true);
+            Assert.Equal(reason, result.Reason);
+            Assert.Empty(result.Purchases);
+            Assert.Equal(101, result.UnallocatedMinor);
+        }
+        Reject("unverified-source", receipt, source with { SourceVerified = false });
+        Reject("unverified-source", receipt, source with { ItemMinor = 19 });
+        Reject("unverified-source", receipt, source with { AdjustmentMinor = 1 });
+        Reject("unverified-source", receipt, source with { Currency = "EUR" });
+        Reject("review-holds", receipt with { ReviewQuantity = 1 }, source);
+        Reject("negative-cost", receipt with { AdjustmentMinor = "-1" }, source,
+            new MaterialContribution(delivery, Second, "Credit", "USD", 0, -1, true));
+    }
+}
