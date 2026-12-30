@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
-import { explain, type Catalog, type Dispatch, type ReceivingWorkspace, type Workspace } from './api'
+import { explain, type Catalog, type CatalogControls, type Dispatch, type ReceivingWorkspace, type Workspace } from './api'
 import { exactReceiptCost, matchingOfferPrices, suggestAddPartPrice, unitCostSyntax, type AddPartBody, type AddPartDestination, type AddPartGuide, type AddPartNotice, type CatalogSeed } from './addPart'
 import AddPartBins from './AddPartBins.vue'
 import FigureValues from './FigureValues.vue'
 import FigureInspection from './FigureInspection.vue'
 import AwaitingParts from './AwaitingParts.vue'
 import { useFigures, type FigureBagCommand, type FigureRepairCommand } from './figures'
+import PartVariantPicker from './PartVariantPicker.vue'
 import CatalogReferences from './CatalogReferences.vue'
 import { similarColors, sourceLabel, usePalette } from './catalogVisuals'
 import ReceivingIntakeAssist from './ReceivingIntakeAssist.vue'
@@ -23,7 +24,7 @@ import { fractionDigits, itemLabel, money, parseMoney } from './receiving'
 
 const props = defineProps<{
   repairPurchase?: string; savedBag?: string; workspaceId: string; actor: string; csrf: string; ready: boolean; enabled: boolean; saved?: AddPartNotice;
-  workspace: Workspace; stock: ReceivingWorkspace; dispatch: Dispatch; catalogOpen?: boolean; registeredCatalogId?: string
+  workspace: Workspace; catalogControls: CatalogControls; stock: ReceivingWorkspace; dispatch: Dispatch; catalogOpen?: boolean; registeredCatalogId?: string
 }>()
 const emit = defineEmits<{ failure: [unknown]; registerItem: [seed: CatalogSeed] }>()
 type Condition = 'new' | 'used'
@@ -220,6 +221,16 @@ function chooseItem(id: string, suggested = false) {
   identitySuggested.value = suggested
   confirmedIdentity.value = suggested ? '' : row.id + ':' + row.revision
   void nextTick(() => (suggested ? physicalCheck.value : quantityField.value)?.focus())
+}
+function usePartVariant(item: Catalog) {
+  if (item.condition === 'unknown') return
+  manualEntryStarted()
+  cancelShortcut()
+  intake.value?.leaveReview()
+  resetEntry(false)
+  confirmedBin.value = undefined
+  preferences.value.condition = item.condition
+  chooseItem(item.id)
 }
 function narrow(item: string, itemType: string) {
   kind.value = itemType === 'minifig' ? 'minifigure' : itemType as ItemType
@@ -833,6 +844,9 @@ onBeforeUnmount(() => {
             <div><strong>{{ candidate.itemNumber }}</strong><span>{{ candidate.name }}</span>
               <small><svg v-if="colorReference(candidate)?.rgb" class="swatch" aria-hidden="true"><rect width="100%" height="100%" :fill="colorReference(candidate)?.rgb ?? undefined" /></svg>{{ identityDetails }}</small>
             </div>
+            <PartVariantPicker v-if="identityConfirmed && partColor(candidate) !== undefined"
+              :item="candidate" :catalog="workspace.catalog" :controls="catalogControls" :palette="palette"
+              intake :disabled="switchBlocked" @select="usePartVariant" />
             <CatalogReferences v-if="ready" :key="catalogBasis" :item="candidate" :context="context" :enabled="enabled"
               :color="colorReference(candidate)" :colors-ready="!!palette" :refresh-color="refreshColor" @failure="emit('failure',$event)" />
             <div v-if="shades.length" class="shades" role="group" aria-label="Similar colors">

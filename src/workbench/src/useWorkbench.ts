@@ -32,7 +32,10 @@ export function useWorkbench(page: Ref<string>) {
   const submitting = ref(false)
   let generation = 0
   let timer: number | undefined
-  const needsReceiving = () => page.value === 'receiving' || page.value === 'add-part'
+  function readScope(view: string) {
+    if (view === 'receiving' || view === 'add-part') return 'receiving'
+    return view === 'activity' ? 'activity' : 'references'
+  }
 
   function loadPending() {
     if (!session.value) return
@@ -84,7 +87,7 @@ export function useWorkbench(page: Ref<string>) {
       const allAudit = page.value === 'activity'
       const finished = Promise.all([
         (page.value === 'catalog' || page.value === 'locations' ? verified?.references : undefined) ?? api.workspace(allAudit),
-        needsReceiving() ? api.receiving() : null
+        readScope(page.value) === 'receiving' ? api.receiving() : null
       ]).then(([result, stock]) => {
         if (current !== generation) return
         if (result.complete && stock?.complete && !validOfferCatalog(stock,result.catalog)) throw new ContractFailure()
@@ -143,8 +146,12 @@ export function useWorkbench(page: Ref<string>) {
     if (document.visibilityState === 'visible' && session.value && readState.value === 'ready' &&
         !submitting.value && !authBusy.value) void refresh(true)
   }
-  watch(() => needsReceiving() ? 'receiving' : page.value === 'activity' ? 'activity' : 'references',
-    () => { if (session.value) void refresh() })
+  watch(page, (next, previous) => {
+    // Both registers share a snapshot. Recheck it on entry before allowing a write.
+    if (session.value && (next === 'catalog' || next === 'locations' || readScope(next) !== readScope(previous))) {
+      void refresh()
+    }
+  })
   onMounted(() => {
     loadPending()
     void refresh()

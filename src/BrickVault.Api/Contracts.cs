@@ -54,6 +54,8 @@ internal abstract record ReferenceCommand
         kind + "\n" + JsonSerializer.Serialize(this, GetType(), Wire.Json)));
 }
 
+internal sealed record PartVariantOrigin(Guid CatalogId, int Revision);
+
 internal sealed record CatalogCommand : ReferenceCommand
 {
     public required string ItemType { get; init; }
@@ -68,8 +70,16 @@ internal sealed record CatalogCommand : ReferenceCommand
     public required string License { get; init; }
     public required string Mapping { get; init; }
 
+    // Commands saved before variant entry must retain their original serialized digest.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public PartVariantOrigin? VariantOf { get; init; }
+
     protected override void ValidateFields()
     {
+        if (VariantOf is { } origin && (origin.CatalogId == Guid.Empty || origin.Revision <= 0 ||
+            ExpectedRevision != 0 || Id is not null || ItemType != "part" || ColorState != "known" ||
+            Condition == "unknown" || Completeness == "unknown" || Mapping != "confirmed" ||
+            License is not ("operator-owned" or "permitted"))) throw Fault.Invalid();
         if (ItemType is not ("part" or "set" or "minifigure" or "book" or "gear" or "instruction" or "original-box" or "catalog") ||
             !TextFits(ItemNumber, 64) || (Variant is not null && !TextFits(Variant, 64)) ||
             !TextFits(Name, 160) || !TextFits(Source, 80) ||

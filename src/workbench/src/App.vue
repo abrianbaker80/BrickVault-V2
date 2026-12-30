@@ -111,6 +111,10 @@ const pageDescription = computed(() => {
 const countLink = computed(() => readCountLink(hash.value))
 const { session, workspace, activityWorkspace, receiving, signedOut, readState, error, notice, pending, held, journalError, authBusy, submitting,
   canSend, canCreate, refresh, signIn, signOut, create, record, send, expired } = useWorkbench(page)
+const catalogControls = computed(() => ({
+  enabled: canCreate.value, pending: !!pending.value.length, feedback: error.value || journalError.value,
+  workspaceId: session.value?.workspaceId ?? '', dispatch: record
+}))
 const stockReceipt = computed(() => {
   const link = countLink.value
   return !!(link?.receiptId || link?.quarantineReceiptId || link?.lossReceiptId || link?.recovery?.receipt)
@@ -354,14 +358,14 @@ function openBenchCatalog(seed: import('./addPart').CatalogSeed) {
               <p v-else role="status">{{ readState === 'loading' ? 'Loading receiving records…' : 'Receiving records are unavailable.' }}</p>
             </template>
             <template v-else-if="page === 'add-part'">
-              <AddPart v-if="receiving" :key="session.workspaceId + ':' + session.actor" :stock="receiving" :workspace="workspace"
+              <AddPart v-if="receiving" :key="session.workspaceId + ':' + session.actor" :stock="receiving" :workspace="workspace" :catalog-controls="catalogControls"
                 :workspace-id="session.workspaceId" :actor="session.actor" :csrf="session.csrfToken"
                 :ready="readState === 'ready'" :enabled="canCreate" :saved="notice?.addPart" :saved-bag="notice?.savedBag" :dispatch="record"
                 :repair-purchase="repairRoute.exec(hash)?.[1]"
                 :catalog-open="!!dialogKind" :registered-catalog-id="addPartCatalogId" @failure="expired" @register-item="openBenchCatalog" />
               <p v-else role="status">{{ readState === 'loading' ? 'Loading purchases and catalog…' : 'Purchases are unavailable.' }}</p>
             </template>
-            <Register v-else :key="session.workspaceId + page" :page="page" :workspace="workspace" :connected="readState !== 'disconnected'" :workspace-ready="readState === 'ready'" :workspace-loading="readState === 'loading'"
+            <Register v-else :catalog-controls="catalogControls" :key="session.workspaceId + page" :page="page" :workspace="workspace" :connected="readState !== 'disconnected'" :workspace-ready="readState === 'ready'" :workspace-loading="readState === 'loading'"
               :csrf="session.csrfToken"
               :transfers="{ enabled: canCreate, pending: pending.length > 0, feedback: error || journalError, workspaceId: session.workspaceId, dispatch: record }"
               :count-link="countLink" :confirmed-source-id="notice?.sourceLocationId" @failure="expired" />

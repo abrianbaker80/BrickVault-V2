@@ -1,5 +1,9 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import CatalogMappingReview from './CatalogMappingReview.vue'
+import { needsMapping } from './catalogEntry'
+import PartVariantPicker from './PartVariantPicker.vue'
+import { sourceLabel, usePalette } from './catalogVisuals'
 import BinStock from './BinStock.vue'
 import BinLookup from './BinLookup.vue'
 import BinRegistry from './BinRegistry.vue'
@@ -19,10 +23,21 @@ import BuildHolds from './BuildHolds.vue'
 import StockLossWorkspace from './StockLossWorkspace.vue'
 import type { CountLink } from './countLinks'
 import { label } from './presentation'
-import type { Catalog, Location, TransferControls, Workspace } from './api'
-const props = defineProps<{ page: 'catalog' | 'locations'; workspace: Workspace; connected: boolean; workspaceReady: boolean; workspaceLoading: boolean; csrf: string; transfers: TransferControls; confirmedSourceId?: string; countLink?: CountLink }>()
+import type { Catalog, CatalogControls, Location, TransferControls, Workspace } from './api'
+const props = defineProps<{ page: 'catalog' | 'locations'; catalogControls: CatalogControls; workspace: Workspace; connected: boolean; workspaceReady: boolean; workspaceLoading: boolean; csrf: string; transfers: TransferControls; confirmedSourceId?: string; countLink?: CountLink }>()
 const emit = defineEmits<{ failure: [reason: unknown] }>()
 const bins=useBinRegistry()
+const catalogWorkspaceId = computed(() => props.catalogControls.workspaceId)
+const { palette, lookup: colorReference } = usePalette(
+  computed(() => ({ workspaceId: catalogWorkspaceId.value, csrf: props.csrf })),
+  () => props.page === 'catalog' && props.workspaceReady, reason => emit('failure', reason))
+function focusDetails() {
+  void nextTick(() => detail.value?.querySelector<HTMLButtonElement>('button')?.focus())
+}
+function selectVariant(item: Catalog) {
+  inspectedId.value = item.id
+  focusDetails()
+}
 const locks = useBinLocks(() => props.transfers.workspaceId, () => props.page === 'locations' && props.workspaceReady,
   reason => emit('failure', reason), () => props.workspace.asOf, () => props.csrf)
 function lockStatus(locationId: string) {
@@ -44,7 +59,15 @@ const inspected = computed<Catalog | Location | undefined>(previous =>
   current.value || (!props.workspace.complete && previous?.id === inspectedId.value ? previous : undefined))
 const title = computed(() => props.page === 'catalog' ? 'Catalog register' : 'Location register')
 const matches = (values: string[]) => values.some(v => v.toLowerCase().includes(query.value.trim().toLowerCase()))
-const catalog = computed(() => props.workspace.catalog.filter(r => matches([r.name, r.itemNumber, r.variant || '', r.itemType])))
+const catalogStatus = ref<'all' | 'eligible' | 'blocked' | 'mapping'>('all')
+const hasFilters = computed(() => !!query.value || (props.page === 'catalog' && catalogStatus.value !== 'all'))
+const catalog = computed(() => props.workspace.catalog.filter(r => {
+  if (catalogStatus.value === 'mapping' && !needsMapping(r)) return false
+  if (catalogStatus.value === 'blocked' && r.integrationEligible) return false
+  if (catalogStatus.value === 'eligible' && !r.integrationEligible) return false
+  return !query.value || matches([r.name, r.itemNumber, r.variant || '', r.itemType, sourceLabel(r),
+    r.condition, r.colorId === null ? '' : 'ID ' + r.colorId, colorReference(r)?.name ?? ''])
+}))
 const locations = computed(() => props.workspace.locations.filter(r => matches([r.name, r.code])).map(location => {
   const registry = bins.rows.value.get(location.id)
   return { location, registry, capacity: registry?.capacity }
@@ -129,11 +152,16 @@ onBeforeUnmount(() => {
   <BinRegistry v-else-if="countLink?.registry" :key="[transfers.workspaceId,countLink.binId,countLink.registryEvent].join('/')" :id="countLink.binId" :event-id="countLink.registryEvent" :as-of="workspace.asOf" :connected="connected" :ready="workspaceReady" :controls="transfers" @failure="emit('failure',$event)" />
   <section v-else v-show="!operationOpen" class="panel" :aria-label="title">
     <header class="panel-head"><h2>{{ title }}</h2><span class="count" aria-live="polite">{{ count }} {{ count === 1 ? 'record' : 'records' }}</span></header>
-    <div class="toolbar"><label class="search">
+    <div class="toolbar" :class="{ filters: page === 'catalog' }"><label class="search">
       <span class="lens" aria-hidden="true"></span>
-      <input ref="search" v-model="query" :aria-label="'Search ' + page" type="search" :placeholder="page === 'catalog' ? 'Search item numbers, names, variants…' : 'Search location codes or names…'" />
+      <input ref="search" v-model="query" :aria-label="'Search ' + page" type="search" :placeholder="page === 'catalog' ? 'Search item, color, condition or source…' : 'Search location codes or names…'" />
       <kbd aria-hidden="true">/</kbd>
-    </label></div>
+    </label>
+      <select v-if="page === 'catalog'" v-model="catalogStatus" aria-label="Catalog status">
+        <option value="all">All records</option><option value="eligible">Eligible</option>
+        <option value="blocked">Blocked</option><option value="mapping">Needs mapping only</option>
+      </select>
+    </div>
     <BinLookup v-if="page==='locations'" :ready="workspaceReady && !operationOpen" :as-of="workspace.asOf" @failure="emit('failure',$event)" />
     <StorageCapacityBrowser v-if="page === 'locations' && !operationOpen" :workspace-id="transfers.workspaceId"
       :as-of="workspace.asOf" :connected="connected" :ready="workspaceReady" :locations="workspace.locations"
@@ -144,12 +172,14 @@ onBeforeUnmount(() => {
     <div v-if="!operationOpen && count" class="table-wrap">
       <table v-if="page === 'catalog'">
         <caption class="sr">Catalog items</caption>
-        <thead><tr><th scope="col">Item</th><th scope="col">Color</th><th scope="col">Integration</th></tr></thead>
+        <thead><tr><th scope="col">Item</th><th scope="col">Color and details</th><th scope="col">Integration</th></tr></thead>
         <tbody><tr v-for="row in catalog" :key="row.id">
-          <td><button class="row-link" @click="inspect(row, $event)" :aria-label="'Inspect ' + row.name">
-            <strong>{{ row.name }}</strong><small>{{ label(row.itemType) }} · {{ row.itemNumber }}{{ row.variant ? ' · ' + row.variant : '' }}</small>
+          <td><button class="row-link" @click="inspect(row, $event)" :aria-label="'Inspect ' + row.name"
+            :aria-describedby="'number-' + row.id + ' color-' + row.id">
+            <strong>{{ row.name }}</strong><small :id="'number-' + row.id">{{ label(row.itemType) }} · {{ row.itemNumber }}{{ row.variant ? ' · ' + row.variant : '' }}</small>
           </button></td>
-          <td>{{ row.colorState === 'known' ? 'ID ' + row.colorId : label(row.colorState) }}</td>
+          <td :id="'color-' + row.id" class="catalog-color">{{ row.colorState === 'known' ? [colorReference(row)?.name, 'ID ' + row.colorId].filter(Boolean).join(' · ') : label(row.colorState) }}
+            <small>{{ label(row.condition) }} · {{ label(row.completeness) }}</small><small>{{ sourceLabel(row) }}</small></td>
           <td><span class="tag" :class="{ held: !row.integrationEligible }">{{ row.integrationEligible ? 'Eligible' : 'Blocked' }}</span></td>
         </tr></tbody>
       </table>
@@ -169,8 +199,8 @@ onBeforeUnmount(() => {
       </table>
     </div>
     <div v-else-if="!operationOpen" class="empty">
-      <strong>{{ !workspace.complete ? 'No records in the partial read' : query ? 'No matching records' : page === 'catalog' ? 'No catalog items' : 'No locations' }}</strong>
-      <button v-if="query" @click="query = ''; search?.focus()">Clear search</button>
+      <strong>{{ !workspace.complete ? 'No records in the partial read' : hasFilters ? 'No matching records' : page === 'catalog' ? 'No catalog items' : 'No locations' }}</strong>
+      <button v-if="hasFilters" @click="query = ''; catalogStatus = 'all'; search?.focus()">Clear search</button>
       <p v-else-if="workspace.complete">{{ page === 'catalog' ? 'Add the first item to the catalog register.' : 'Add a location to start the register.' }}</p>
     </div>
   </section>
@@ -185,7 +215,7 @@ onBeforeUnmount(() => {
         <dt>Item number</dt><dd>{{ inspected.itemNumber }}</dd><dt>Variant</dt><dd>{{ inspected.variant || 'None recorded' }}</dd>
         <dt>Color</dt><dd>{{ inspected.colorState === 'known' ? 'ID ' + inspected.colorId : label(inspected.colorState) }}</dd>
         <dt>Condition</dt><dd>{{ label(inspected.condition) }}</dd><dt>Completeness</dt><dd>{{ label(inspected.completeness) }}</dd>
-        <dt>Catalog source</dt><dd>{{ inspected.source }}</dd><dt>Source license</dt><dd>{{ label(inspected.license) }}</dd>
+        <dt>Catalog source</dt><dd>{{ sourceLabel(inspected) }}</dd><dt>Source license</dt><dd>{{ label(inspected.license) }}</dd>
         <dt>Catalog mapping</dt><dd>{{ label(inspected.mapping) }}</dd><dt>Integration</dt><dd>{{ inspected.integrationEligible ? 'Eligible' : 'Blocked' }}</dd>
       </template>
       <template v-else><dt>Location code</dt><dd>{{ inspected.code }}</dd><dt>Registered labels</dt><dd><a :href="registryLink(inspected.id)">Bin labels and archive</a></dd>
@@ -200,6 +230,11 @@ onBeforeUnmount(() => {
         </dd></template>
       <dt>Record ID</dt><dd>{{ inspected.id }}</dd><dt>Revision</dt><dd>{{ inspected.revision }}</dd>
     </dl>
+    <div v-if="'itemType' in inspected" class="catalog-actions">
+      <CatalogMappingReview :key="inspected.id" :item="inspected" :controls="catalogControls" @finished="focusDetails" />
+      <PartVariantPicker v-if="inspected.itemType === 'part' && inspected.integrationEligible && inspected.colorState === 'known'"
+        :item="inspected" :catalog="workspace.catalog" :controls="catalogControls" :palette="palette" @select="selectVariant" />
+    </div>
     <LocationBinLock v-if="'code' in inspected && !operationOpen" :key="inspected.id" :manager="locks" :location="inspected"
       :catalog="workspace.catalog" :archived="selectedRegistry?.archived" :workspace-id="transfers.workspaceId"
       :as-of="workspace.asOf" :connected="connected" :occupancy-ready="workspaceReady"
@@ -241,6 +276,11 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.filters { display: flex; gap: .6rem; flex-wrap: wrap }
+.filters .search { flex: 1 1 13rem; min-width: 0 }
+.filters select { max-width: 100%; width: auto }
+.catalog-actions:not(:empty) { padding: 0 16px 16px }
+.catalog-color small { display: block; color: var(--muted) }
 .location-table th:first-child { width: 36% }
 .location-table td { vertical-align: top }
 .location-table small { display: block; color: var(--muted) }

@@ -13645,6 +13645,16 @@
       "CatalogCommand": {
         "type": "object",
         "properties": {
+          "variantOf": {
+            "description": "On a new part only, require the eligible original at this exact revision, preserving source, number, variant, name and completeness.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["catalogId", "revision"],
+            "properties": {
+              "catalogId": { "type": "string", "format": "uuid" },
+              "revision": { "type": "integer", "minimum": 1, "maximum": 2147483647 }
+            }
+          },
           "commandId": {
             "type": "string",
             "format": "uuid"

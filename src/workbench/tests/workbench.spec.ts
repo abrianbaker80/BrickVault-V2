@@ -28,6 +28,9 @@ async function snapshot(page: Page): Promise<Workspace> {
 }
 async function openLocation(page: Page, code: string, name: string) {
   await page.getByRole('link', { name: 'Locations' }).click()
+  await fillLocation(page, code, name)
+}
+async function fillLocation(page: Page, code: string, name: string) {
   await page.getByRole('button', { name: 'New location' }).click()
   await page.getByLabel('Location code').fill(code)
   await page.getByLabel('Name', { exact: true }).fill(name)
@@ -422,6 +425,9 @@ test('a lineage change after session read fences the pending command at the serv
   const prior = randomUUID()
   const key = prefix()
   const name = 'Fenced shelf ' + key
+  // Enter the register before simulating the switch. Navigation now refreshes the session.
+  await page.getByRole('link', { name: 'Locations' }).click()
+  await expect(page.getByRole('button', { name: 'New location' })).toBeEnabled()
   // A session from the previous lineage is still on screen as the endpoint switches databases.
   await page.route('**/api/v1/session', async route => {
     const response = await route.fetch()
@@ -429,7 +435,7 @@ test('a lineage change after session read fences the pending command at the serv
   }, { times: 1 })
   await page.reload()
   await connected(page)
-  await openLocation(page, 'FENCE-' + key, name)
+  await fillLocation(page, 'FENCE-' + key, name)
   const post = page.waitForResponse(response => response.url().endsWith('/api/v1/locations'))
   await page.getByRole('button', { name: 'Save location' }).click()
   const rejected = await post
