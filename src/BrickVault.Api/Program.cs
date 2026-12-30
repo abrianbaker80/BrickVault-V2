@@ -156,6 +156,7 @@ try
     var openingCounts = new OpeningCounts(db);
     var closeShortages = new StockShortageClosures(db);
     var holds = new BuildHolds(db);
+    var buildProjects = new BuildProjects(db);
     var adjustmentReviews = new StockAdjustmentReviews(db);
     var stockLosses = new StockLosses(db);
     var stockPartOuts = new StockPartOuts(db);
@@ -315,6 +316,13 @@ try
     api.MapGet("/workspace", (HttpContext c, CancellationToken ct) =>
         references.Workspace(ct, c.Request.Query["audit"] == "all", SetContentsContract.Negotiate(c), PurchaseInvoices.Negotiate(c)));
     api.MapPost("/catalog", (HttpContext c, CancellationToken ct) => Save<CatalogCommand>(c, references.Save, ct));
+    api.MapGet("/build-projects", (HttpContext c, CancellationToken ct) =>
+    {
+        ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
+        return buildProjects.Snapshot(ct);
+    });
+    api.MapPost("/build-projects", (HttpContext c, CancellationToken ct) =>
+        Save<BuildProjectCommand>(c, buildProjects.Save, ct, BuildProjectCommand.MaxRequestBodyBytes));
     var storage = new StorageRules(db);
     api.MapGet("/storage-rules", (HttpContext c, CancellationToken ct) =>
     {

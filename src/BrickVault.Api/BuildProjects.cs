@@ -1,0 +1,153 @@
+using System.Data;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Npgsql;
+using NpgsqlTypes;
+using static BrickVault.Api.Database;
+
+namespace BrickVault.Api;
+
+internal sealed record BuildProjectLineInput([property: JsonRequired] Guid CatalogId,
+    [property: JsonRequired] int CatalogRevision, [property: JsonRequired] int Quantity);
+
+internal sealed record BuildProjectCommand
+{
+    internal const int MaxRequestBodyBytes = 128 * 1024;
+    public required Guid CommandId { get; init; }
+    public required Guid Id { get; init; }
+    public required int ExpectedRevision { get; init; }
+    public required string Name { get; init; }
+    public required int Priority { get; init; }
+    public required string Notes { get; init; }
+    public required bool Archived { get; init; }
+    public required BuildProjectLineInput[] Lines { get; init; }
+
+    internal void Validate()
+    {
+        if (CommandId == Guid.Empty || Id == Guid.Empty || ExpectedRevision is < 0 or int.MaxValue ||
+            Name is not { Length: >= 1 and <= 120 } || Name != Name.Trim() || Name.Any(char.IsControl) ||
+            Notes is not { Length: <= 500 } || Notes != Notes.Trim() || Notes.Any(char.IsControl) ||
+            Priority is < 1 or > 999 || Lines is not { Length: >= 1 and <= 500 })
+            throw Fault.Invalid();
+
+        HashSet<Guid> ids = [];
+        foreach (var line in Lines)
+        {
+            if (line is null || line.CatalogId == Guid.Empty || line.CatalogRevision < 1 ||
+                line.Quantity is < 1 or > 1_000_000 || !ids.Add(line.CatalogId))
+                throw Fault.Invalid();
+        }
+    }
+}
+
+internal sealed record BuildProjectBin(Guid LocationId, string Code, long AvailableQuantity);
+internal sealed record BuildProjectLine(CatalogRow Catalog, int CurrentRevision, long AvailableQuantity, int MissingQuantity,
+    int Quantity, IReadOnlyList<BuildProjectBin> Bins);
+internal sealed record BuildProjectRow(Guid Id, Guid CommandId, int Revision, string Name, int Priority, string Notes,
+    bool Archived, IReadOnlyList<BuildProjectLine> Lines);
+internal sealed record BuildProjectWorkspace(string Scope, DateTime AsOf, bool Complete, IReadOnlyList<BuildProjectRow> Projects);
+
+internal sealed class BuildProjects(NpgsqlDataSource db)
+{
+    private const string Kind = "build-project";
+    private sealed record SavedLine(CatalogRow Catalog, int Quantity);
+    private sealed record SavedProject(Guid Id, Guid CommandId, int Revision, string Name, int Priority, string Notes,
+        bool Archived, SavedLine[] Lines);
+
+    public async Task<Receipt> Save(BuildProjectCommand command, Guid correlation, CancellationToken token)
+    {
+        command.Validate();
+        var digest = SHA256.HashData(Encoding.UTF8.GetBytes(Kind + "\n" + JsonSerializer.Serialize(command, Wire.Json)));
+        await using var connection = await db.OpenConnectionAsync(token);
+        await using var tx = await connection.BeginTransactionAsync(token);
+        await Migration.CheckWithin(connection, tx, token);
+        if (await CommandJournal.Replay(connection, tx, command.CommandId, digest, token) is { } replay) return replay;
+
+        var receipt = new Receipt(command.CommandId, command.Id, command.ExpectedRevision + 1, Kind, correlation);
+        try
+        {
+            // The receipt's unique project revision arbitrates concurrent writes. The insert verifies the
+            // predecessor and records the exact catalog information while holding the current catalog rows.
+            await CommandJournal.Append(connection, tx, receipt, digest, null, token);
+            await using var insert = Query(connection, tx, """
+                INSERT INTO brickvault.build_project_revisions(project_id,revision,command_id,name,priority,notes,archived,lines)
+                VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+                """, receipt.EntityId, receipt.Revision, receipt.CommandId, command.Name, command.Priority, command.Notes,
+                command.Archived, new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Jsonb, Value = JsonSerializer.Serialize(command.Lines, Wire.Json) });
+            await insert.ExecuteNonQueryAsync(token);
+            await tx.CommitAsync(token);
+            return receipt;
+        }
+        catch (PostgresException error) when (error.ConstraintName is "build_project_revision_conflict" or
+            "commands_kind_entity_id_revision_key" or "build_project_revisions_pkey")
+        {
+            throw new Fault(409, "revision_conflict", "This build project has changed. Reload the current project and review the edit.");
+        }
+        catch (PostgresException error) when (error.ConstraintName == "build_project_catalog_stale")
+        {
+            throw new Fault(409, "revision_conflict", "A selected catalog identity has changed or is unavailable. Review the current item.");
+        }
+        catch (PostgresException error) when (error.ConstraintName == "build_project_invalid_lines")
+        {
+            throw Fault.Invalid();
+        }
+    }
+
+    public async Task<BuildProjectWorkspace> Snapshot(CancellationToken token)
+    {
+        await using var connection = await db.OpenConnectionAsync(token);
+        await using var tx = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
+        var asOf = await LocationRegistry.BeginRead(connection, tx, token);
+        var saved = await Rows(connection, tx, """
+            SELECT project_id,command_id,revision,name,priority,notes,archived,lines
+            FROM (SELECT DISTINCT ON (project_id) * FROM brickvault.build_project_revisions ORDER BY project_id,revision DESC) latest
+            ORDER BY priority,name,project_id
+            """, r => new SavedProject(r.GetGuid(0), r.GetGuid(1), r.GetInt32(2), r.GetString(3), r.GetInt32(4), r.GetString(5),
+                r.GetBoolean(6), JsonSerializer.Deserialize<SavedLine[]>(r.GetString(7), Wire.Json) ?? throw new InvalidOperationException()), token);
+        if (saved.Count == 0) return new("build-projects", asOf, true, []);
+
+        var ids = saved.SelectMany(project => project.Lines).Select(line => line.Catalog.Id).Distinct().ToArray();
+        var current = (await Rows(connection, tx, """
+            SELECT id,revision FROM brickvault.catalog WHERE id=ANY($1)
+            """, r => (Id: r.GetGuid(0), Revision: r.GetInt32(1)), token, ids)).ToDictionary(row => row.Id, row => row.Revision);
+        var stock = await AvailableBins(connection, tx, ids, token);
+
+        BuildProjectLine ProjectLine(SavedLine line)
+        {
+            var bins = stock[(line.Catalog.Id, line.Catalog.Revision)].Select(entry => entry.Bin).ToArray();
+            var available = bins.Sum(bin => bin.AvailableQuantity);
+            return new(line.Catalog, current.GetValueOrDefault(line.Catalog.Id), available,
+                (int)Math.Max(0, line.Quantity - available), line.Quantity, bins);
+        }
+
+        var projects = saved.Select(project => new BuildProjectRow(project.Id, project.CommandId, project.Revision, project.Name,
+            project.Priority, project.Notes, project.Archived, project.Lines.Select(ProjectLine).ToArray())).ToArray();
+        return new("build-projects", asOf, true, projects);
+    }
+
+    private static async Task<ILookup<(Guid CatalogId, int Revision), (Guid CatalogId, int Revision, BuildProjectBin Bin)>> AvailableBins(
+        NpgsqlConnection connection, NpgsqlTransaction tx, Guid[] catalogIds, CancellationToken token)
+    {
+        // Use the same receipt position balances and exclusions as BuildHolds.Snapshot.
+        var bins = await Rows(connection, tx, """
+            WITH available AS (
+                SELECT p.catalog_id,p.catalog_revision,p.location_id,p.quantity::bigint
+                    - COALESCE((SELECT sum(b.quantity) FROM brickvault.current_offer_backing b WHERE b.placement_id=p.id),0)
+                    - COALESCE((SELECT sum(h.remaining_quantity) FROM brickvault.current_build_holds h WHERE h.position_id=p.id),0)
+                    - COALESCE((SELECT q.quantity FROM brickvault.current_position_quarantine q WHERE q.position_id=p.id),0)
+                    - COALESCE((SELECT b.quantity FROM brickvault.current_buyer_reservation_totals b WHERE b.position_id=p.id),0) AS units
+                FROM brickvault.current_placement_stock p JOIN brickvault.catalog c ON c.id=p.catalog_id AND c.revision=p.catalog_revision
+                WHERE p.catalog_id=ANY($1) AND p.quantity>0 AND c.integration_eligible
+                  AND NOT EXISTS (SELECT FROM brickvault.stock_shortage_cases s WHERE s.position_id=p.id AND s.resolved_by_command_id IS NULL)
+                  AND NOT EXISTS (SELECT FROM brickvault.customer_priority_positions b WHERE b.position_id=p.id)
+            )
+            SELECT a.catalog_id,a.catalog_revision,l.id,l.code,sum(a.units)::bigint
+            FROM available a JOIN brickvault.locations l ON l.id=a.location_id
+            WHERE a.units>0 GROUP BY a.catalog_id,a.catalog_revision,l.id,l.code ORDER BY l.code,l.id
+            """, r => (CatalogId: r.GetGuid(0), Revision: r.GetInt32(1), Bin: new BuildProjectBin(r.GetGuid(2), r.GetString(3), r.GetInt64(4))),
+            token, catalogIds);
+        return bins.ToLookup(row => (row.CatalogId, row.Revision));
+    }
+}
