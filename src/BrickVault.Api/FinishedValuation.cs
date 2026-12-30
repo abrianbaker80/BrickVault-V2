@@ -134,7 +134,7 @@ internal sealed partial class BuildProjects
             if (costs.Length == 0) throw new InvalidOperationException("Missing finished stock currencies.");
             yield return new(r.GetGuid(0), r.GetGuid(1), r.GetString(2), r.GetString(3), catalog, r.GetGuid(7),
                 Optional<short>(r, 8), r.GetBoolean(9), costs, FinishedInspectionStatus.Read(r, 10),
-                r.IsDBNull(16) ? null : new(r.GetString(16), r.GetInt32(17), r.GetGuid(18), r.GetGuid(19)));
+                FinishedDispositionStatus.Read(r, 16));
         }
     }
 }

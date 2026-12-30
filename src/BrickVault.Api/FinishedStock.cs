@@ -76,7 +76,7 @@ internal static class FinishedStock
 
     private static FinishedPosition Position(NpgsqlDataReader r) =>
         new(r.GetGuid(0), r.GetGuid(1), r.GetString(2), r.GetGuid(3), r.GetString(4), Catalog(r, 5), SetContents.Read(r, 6), FinishedInspectionStatus.Read(r, 7),
-            r.IsDBNull(13) ? null : new(r.GetString(13), r.GetInt32(14), r.GetGuid(15), r.GetGuid(16)));
+            FinishedDispositionStatus.Read(r, 13));
 
     internal static async Task<List<FinishedPosition>?> InBin(NpgsqlConnection connection, NpgsqlTransaction tx,
         Guid id, CancellationToken token)

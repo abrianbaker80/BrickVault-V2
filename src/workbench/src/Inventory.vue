@@ -32,6 +32,8 @@ const term = ref('')
 const type = ref<StockQuery['itemType']>()
 const bin = ref('')
 const finishedReview = ref(false)
+const finishedExceptions = ref(false)
+const finishedFilter = computed(() => finishedReview.value || finishedExceptions.value)
 const criteria = shallowRef<StockQuery>({})
 const starts = ref<string[]>([''])
 const after = computed(() => starts.value[starts.value.length - 1])
@@ -81,7 +83,7 @@ const pageSelected = computed(() => eligibleRows.value.length > 0 && selectedOnP
 const searchPending = computed(() => term.value.trim() !== (criteria.value.q || ''))
 const lastRead = computed(() => !props.connected || loading.value || Boolean(error.value))
 const canCount = computed(() => props.controls.enabled && result.value?.complete && !lastRead.value)
-const canSelect = computed(() => !finishedReview.value && canCount.value && !searchPending.value)
+const canSelect = computed(() => !finishedFilter.value && canCount.value && !searchPending.value)
 const canSelectPage = computed(() => canSelect.value && eligibleRows.value.length > 0)
 const preview = shallowRef<{ selected: RecountSelection; filter: StockQuery; route: string }>()
 const previewButton = ref<HTMLButtonElement>()
@@ -129,18 +131,23 @@ const historyView = ref<'all' | 'transfers'>('all')
 const previousPosition = ref<string>(history.state?.timelineTo === selected.value ? history.state.timelineFrom : '')
 const lotFrom = ref<string>(history.state?.lotTo === selectedLot.value ? history.state.lotFrom : '')
 const positionFromLot = ref<string>(history.state?.lotPosition === selected.value ? history.state.returnLot : '')
-const filters = computed(() => Boolean(criteria.value.q || criteria.value.itemType || criteria.value.locationId || criteria.value.finishedReview))
+const filters = computed(() => Boolean(criteria.value.q || criteria.value.itemType || criteria.value.locationId || criteria.value.finishedReview || criteria.value.finishedExceptions))
 const totalsKnown = computed(() => result.value?.complete === true)
 const itemTypes: NonNullable<StockQuery['itemType']>[] = ['part','set','minifigure','book','gear','instruction','original-box','catalog']
 let observer: ResizeObserver | undefined
 
 function apply() {
   criteria.value = { q: term.value.trim(), itemType: type.value, locationId: bin.value,
-    finishedReview: finishedReview.value || undefined }
+    finishedReview: finishedReview.value || undefined, finishedExceptions: finishedExceptions.value || undefined }
   starts.value = ['']
 }
+function filterFinished(scope: 'review' | 'exceptions', selected: boolean) {
+  finishedReview.value = selected && scope === 'review'
+  finishedExceptions.value = selected && scope === 'exceptions'
+  apply()
+}
 function clear() {
-  term.value = ''; type.value = undefined; bin.value = ''; finishedReview.value = false
+  term.value = ''; type.value = undefined; bin.value = ''; finishedReview.value = false; finishedExceptions.value = false
   apply()
   search.value?.focus()
 }
@@ -316,10 +323,11 @@ onBeforeUnmount(() => {
     <div v-if="finishedReview" class="review-total"><span>Matching finished items awaiting review</span>
       <strong>{{ totalsKnown ? result?.matchingPositions : '—' }}</strong>
       <small>Transfers are on hold for these items. The recorded stock and cost are unchanged.</small></div>
-    <div v-else><span>Matching positions</span><strong>{{ totalsKnown ? result?.matchingPositions : '—' }}</strong>
+    <div v-else><span>{{ finishedExceptions ? 'Lost or quarantined items' : 'Matching positions' }}</span><strong>{{ totalsKnown ? result?.matchingPositions : '—' }}</strong>
       <small v-if="totalsKnown && result?.opening">{{ result.opening.matchingPositions }} from opening stock</small>
-      <small v-if="totalsKnown && containsFinished">{{ result?.finished?.matchingPositions }} from finished builds</small></div>
-    <div v-if="!finishedReview"><span>Units in matching positions</span><strong>{{ totalsKnown ? result?.matchingUnits : '—' }}</strong>
+      <small v-if="totalsKnown && finishedExceptions">{{ result?.finished?.matchingLost ?? 0 }} lost</small>
+      <small v-else-if="totalsKnown && containsFinished">{{ result?.finished?.matchingPositions }} from finished builds</small></div>
+    <div v-if="!finishedReview"><span>{{ finishedExceptions ? 'In quarantine' : 'Units in matching positions' }}</span><strong>{{ totalsKnown ? result?.matchingUnits : '—' }}</strong>
       <small v-if="totalsKnown && result?.opening">{{ result.opening.matchingUnits }} from opening stock in bins</small></div>
   </div>
   <div ref="host" class="register-workspace" :class="{ docked: inspectorOpen && !compact }">
@@ -329,7 +337,7 @@ onBeforeUnmount(() => {
       <form class="inventory-filters" aria-label="Inventory search" @submit.prevent="apply">
         <label class="search"><span class="lens" aria-hidden="true"></span>
           <input ref="search" v-model="term" type="search" maxlength="160" aria-label="Search stock positions"
-            :placeholder="finishedReview ? 'Item, bin, project or ID' : 'Item, bin, listing, purchase, delivery or ID'" /><kbd aria-hidden="true">/</kbd></label>
+            :placeholder="finishedFilter ? 'Item, bin, project or ID' : 'Item, bin, listing, purchase, delivery or ID'" /><kbd aria-hidden="true">/</kbd></label>
         <label>Item type<select v-model="type" @change="apply"><option :value="undefined">All types</option>
           <option v-for="t in itemTypes" :key="t" :value="t">{{ label(t) }}</option></select></label>
         <label>Bin<select v-model="bin" @change="apply"><option value="">All bins</option>
@@ -346,11 +354,15 @@ onBeforeUnmount(() => {
       <div class="recount-actions">
         <a href="#inventory/recounts">Recount queue</a>
         <label class="select-page">
-          <input v-model="finishedReview" type="checkbox" @change="apply" />
+          <input :checked="finishedReview" type="checkbox" @change="filterFinished('review', ($event.target as HTMLInputElement).checked)" />
           Finished items awaiting review
         </label>
-        <span v-if="finishedReview && checked.size" aria-live="polite">{{ checked.size }} recount {{ checked.size === 1 ? 'selection' : 'selections' }} kept outside this view</span>
-        <template v-if="!finishedReview">
+        <label class="select-page">
+          <input :checked="finishedExceptions" type="checkbox" @change="filterFinished('exceptions', ($event.target as HTMLInputElement).checked)" />
+          Lost or quarantined finished items
+        </label>
+        <span v-if="finishedFilter && checked.size" aria-live="polite">{{ checked.size }} recount {{ checked.size === 1 ? 'selection' : 'selections' }} kept outside this view</span>
+        <template v-if="!finishedFilter">
           <label class="select-page">
             <input type="checkbox" :disabled="!canSelectPage" :checked="pageSelected"
               :indeterminate="selectedOnPage > 0 && !pageSelected"
@@ -363,10 +375,11 @@ onBeforeUnmount(() => {
         </template>
       </div>
       <p v-if="result?.opening" class="inventory-note">Count opening stock one position at a time. A recount can include both opening stock and receipt positions.</p>
-      <p v-if="finishedReview && containsFinished" class="inventory-note">Open an item to review its count and record a physical recheck.</p>
+      <p v-if="finishedExceptions && containsFinished" class="inventory-note">Open a lost item to record its recovery. Inspect quarantined items before release.</p>
+      <p v-else-if="finishedReview && containsFinished" class="inventory-note">Open an item to review its count and record a physical recheck.</p>
       <p v-else-if="containsFinished" class="inventory-note">Recounts include selected receipt and opening positions. Finished items require separate review.</p>
       <div v-if="result && rows.length" class="table-wrap">
-        <table class="position-table" :class="{ 'review-list': finishedReview }"><caption class="sr">Stock positions</caption>
+        <table class="position-table" :class="{ 'review-list': finishedFilter }"><caption class="sr">Stock positions</caption>
           <thead><tr><th scope="col">Catalog item</th><th scope="col" class="bin-col">Bin</th><th scope="col" class="receipt-col">{{ result.opening || containsFinished ? 'Source' : 'Receipt' }}</th><th scope="col">Stock</th></tr></thead>
           <tbody><template v-for="{ id, layer, location, opening, finished } in rows" :key="id">
           <OpeningRegisterRow v-if="opening" :row="opening" :count-disabled="!canCount" @count="countOpening(id)"
@@ -377,15 +390,17 @@ onBeforeUnmount(() => {
                 :aria-label="'Inspect finished item ' + finished.catalog.name + ' in ' + finished.binCode + ', position ' + id"
                 @click.exact.prevent="inspect('finished/' + id)"><strong>{{ finished.catalog.name }}</strong>
                 <small>{{ finished.catalog.itemNumber }} · {{ partDescription(finished.catalog) }}</small></a>
-              <small class="bin-short">Bin {{ finished.binCode }}</small>
+              <small class="bin-short">{{ finished.disposition?.state === 'lost' ? 'Last bin' : 'Bin' }} {{ finished.binCode }}</small>
               <small v-if="finished.setContents">{{ contentLabel(finished.setContents) }}</small>
               <small class="receipt-short"><a :href="'#projects/' + finished.projectId">Posted costs for {{ finished.projectName }}</a></small>
             </td>
-            <td class="bin-col">{{ finished.binCode }}</td>
+            <td class="bin-col"><span v-if="finished.disposition?.state === 'lost'">Last bin </span>{{ finished.binCode }}</td>
             <td class="receipt-col"><a :href="'#projects/' + finished.projectId">Posted costs for {{ finished.projectName }}</a></td>
             <td>
-              <strong v-if="!finished.inspection?.reviewRequired">1 on hand</strong>
-              <FinishedInspectionSummary v-if="finished.inspection" :inspection="finished.inspection" />
+              <strong v-if="finished.disposition?.state === 'lost'">Lost · 0 on hand</strong>
+              <strong v-else-if="finished.disposition?.state === 'quarantined'">1 in quarantine</strong>
+              <strong v-else-if="!finished.inspection?.reviewRequired">1 on hand</strong>
+              <FinishedInspectionSummary v-if="finished.inspection" :inspection="finished.inspection" :disposition="finished.disposition" />
               <small>Unlisted finished item</small>
             </td>
           </tr>
@@ -407,6 +422,7 @@ onBeforeUnmount(() => {
       </div>
       <div v-else-if="result && !lastRead && result.complete" class="empty">
         <strong>{{ after && result.matchingPositions ? 'No positions remain on this page.'
+          : finishedExceptions ? 'No lost or quarantined finished items match this search.'
           : finishedReview ? 'No finished items awaiting review match this search.'
           : filters ? 'No matching stock positions.' : 'No current stock positions.' }}</strong>
       </div>
