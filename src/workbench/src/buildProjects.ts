@@ -53,6 +53,7 @@ export function byPriority(a: Project, b: Project) {
 
 type Shared = {
   catalog: Catalog; required: number; available: number; held: number
+  awaitingPutaway: Requirement['awaitingPutaway']
   plans: { id: string; name: string; priority: number; quantity: number }[]
 }
 
@@ -66,7 +67,8 @@ export function activeDemand(projects: Project[]) {
       if (reserved === line.quantity) continue
       const { id, name, priority } = plan
       const group: Shared = demand.get(line.catalog.id) ?? {
-        catalog: line.catalog, required: 0, available: line.availableQuantity, held: 0, plans: []
+        catalog: line.catalog, required: 0, available: line.availableQuantity, held: 0, plans: [],
+        awaitingPutaway: line.awaitingPutaway
       }
       group.required += line.quantity
       group.held += reserved
@@ -92,7 +94,7 @@ export function sharedShortages(projects: Project[]) {
 }
 
 export async function getProjects(workspaceId: string) {
-  const result = await read('build-projects', valid.BuildProjectWorkspace, { headers: { 'X-Workspace-Id': workspaceId, 'X-BrickVault-Project-Holds': '1' } })
+  const result = await read('build-projects', valid.BuildProjectWorkspace, { headers: { 'X-Workspace-Id': workspaceId, 'X-BrickVault-Project-Holds': '1', 'X-BrickVault-Project-Putaway': '1' } })
   const projects = new Set<string>()
   const holdIds = new Set<string>()
   const revisions = new Map<string, number>()
@@ -104,6 +106,10 @@ export async function getProjects(workspaceId: string) {
     const items = new Set<string>()
     for (const line of project.lines) {
       const { catalog, currentRevision, bins, availableQuantity, missingQuantity, quantity } = line
+      const pending = line.awaitingPutaway
+      if (!pending || (pending.length > 0 && currentRevision !== catalog.revision) ||
+          new Set(pending.map(delivery => delivery.deliveryId)).size !== pending.length ||
+          pending.some(delivery => !Number.isSafeInteger(delivery.intakeQuantity))) throw new ContractFailure()
       const byBin = new Map<string, number>()
       const positionIds = new Set<string>()
       for (const position of line.positions) {
@@ -130,6 +136,7 @@ export async function getProjects(workspaceId: string) {
       if (currentRevision === catalog.revision) {
         const prior = current.get(catalog.id)
         if (prior && (!sameIdentity(prior.catalog, catalog) || prior.availableQuantity !== availableQuantity ||
+            JSON.stringify(prior.awaitingPutaway) !== JSON.stringify(pending) ||
             JSON.stringify(prior.positions) !== JSON.stringify(line.positions) || prior.bins.length !== bins.length || bins.some((bin, index) => {
               const other = prior.bins[index]
               return other.locationId !== bin.locationId || other.code !== bin.code || other.availableQuantity !== bin.availableQuantity

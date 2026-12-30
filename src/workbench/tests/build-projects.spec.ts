@@ -253,12 +253,13 @@ test('a missing catalog record keeps its project visible without contributing st
     try {
       const snapshot = await response.json()
       const plan = snapshot.projects.find((row: { id: string }) => row.id === receipt.entityId)
-      Object.assign(plan.lines[0], { currentRevision: 0, availableQuantity: 0, missingQuantity: 10, bins: [], positions: [] })
+      Object.assign(plan.lines[0], { currentRevision: 0, availableQuantity: 0, missingQuantity: 10, bins: [], positions: [], awaitingPutaway: [] })
       await route.fulfill({ response, json: snapshot })
     } finally { await response.dispose() }
   })
   await refresh(page)
   await expect(details(page)).toContainText('Current catalog entry unavailable')
+  await expect(details(page).getByRole('link', { name: /^Put away / })).toHaveCount(0)
   await expect(details(page)).toContainText('0 available')
   await expect(details(page)).toContainText('10 missing')
   await expect(page.getByRole('button', { name: 'Open ' + project.name, exact: true })).toBeEnabled()

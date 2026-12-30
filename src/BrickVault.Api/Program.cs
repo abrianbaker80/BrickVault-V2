@@ -319,7 +319,7 @@ try
     api.MapGet("/build-projects", async (HttpContext c, CancellationToken ct) =>
     {
         ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
-        var snapshot = await buildProjects.Snapshot(ct);
+        var snapshot = await buildProjects.Snapshot(ct, c.Request.Headers["X-BrickVault-Project-Putaway"] == "1");
         if (c.Request.Headers["X-BrickVault-Project-Holds"] == "1") return Results.Ok(snapshot);
         return Results.Ok(snapshot.WithoutProjectHolds());
     });

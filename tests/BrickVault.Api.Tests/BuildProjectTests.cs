@@ -134,6 +134,48 @@ public sealed class BuildProjectTests
 
     [Fact]
     [Trait("Requires", "PostgreSQL")]
+    public async Task OnlyExactCurrentIntakeLinksToPutawayAndNoIntakeCountsAsCoverage()
+    {
+        var token = TestContext.Current.CancellationToken;
+        await using var db = IsolatedDatabase();
+        var references = new References(db);
+        var receiving = new Receiving(db);
+        var projects = new BuildProjects(db);
+        var identity = Catalog("Fictional incoming plate");
+        var item = await references.Save(identity, Guid.NewGuid(), token);
+        var second = await references.Save(identity with { CommandId = Guid.NewGuid(), ColorId = 5 }, Guid.NewGuid(), token);
+        var plan = Project(new BuildProjectLineInput(item.EntityId, item.Revision, 2));
+        await projects.Save(plan, Guid.NewGuid(), token);
+        async Task<BuildProjectLine> Read(bool intake = true) =>
+            Assert.Single(Assert.Single((await projects.Snapshot(token, intake)).Projects, row => row.Id == plan.Id).Lines);
+        var number = Guid.NewGuid().ToString("N");
+        var purchase = await receiving.Save(new PurchaseCommand
+        {
+            CommandId = Guid.NewGuid(), ExpectedRevision = 0, Reference = number, Source = "Fictional build stock",
+            Currency = "USD", OrderedQuantity = 6, PendingChargeMinor = null
+        }, Guid.NewGuid(), token);
+        Task<Receipt> Receive(Guid? id, int revision, string label) => receiving.Save(new DeliveryCommand
+        {
+            CommandId = Guid.NewGuid(), ExpectedRevision = revision, PurchaseId = purchase.EntityId,
+            Reference = label, CatalogId = id, Quantity = 2, ItemCostMinor = null
+        }, Guid.NewGuid(), token);
+        var other = await Receive(second.EntityId, purchase.Revision, "Another color");
+        var mixed = await Receive(null, other.Revision, "Unknown pieces");
+        Assert.Empty((await Read()).AwaitingPutaway!);
+        var delivery = await Receive(item.EntityId, mixed.Revision, "Incoming plates");
+        var line = await Read();
+        Assert.Equal((0L, 2), (line.AvailableQuantity, line.MissingQuantity));
+        Assert.Equal(new ProjectPutawayReceipt(purchase.EntityId, number, delivery.EntityId, "Incoming plates", 2),
+            Assert.Single(line.AwaitingPutaway!));
+        var previous = await Read(false);
+        Assert.DoesNotContain("awaitingPutaway", JsonSerializer.Serialize(previous, Wire.Json));
+        await references.Save(identity with { CommandId = Guid.NewGuid(), Id = item.EntityId, ExpectedRevision = 1,
+            Name = "Revised fictional plate" }, Guid.NewGuid(), token);
+        Assert.Empty((await Read()).AwaitingPutaway!);
+    }
+
+    [Fact]
+    [Trait("Requires", "PostgreSQL")]
     public async Task AvailabilityMatchesReceiptStockAcrossBinsWithoutAllocatingProjectDemand()
     {
         var token = TestContext.Current.CancellationToken;
