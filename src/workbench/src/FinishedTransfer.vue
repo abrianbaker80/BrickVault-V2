@@ -210,7 +210,8 @@ function pageInspections(direction: 'newer' | 'older') {
       </div>
     </template>
   </section>
-  <FinishedInspectionHistory :page="inspections" :page-number="inspectionStarts.length" :verified="matchingInspection"
+  <FinishedInspectionHistory :page="inspections" :recorded-contents="row.setContents"
+    :page-number="inspectionStarts.length" :verified="matchingInspection"
     :loading="checking || inspectionLoading" :error="inspectionError" :connected="connected" :current="current"
     @refresh="emit('refresh')" @page="pageInspections" />
   <FinishedTransferForm v-if="review?.action === 'transfer'" :position="review.row" :revision="review.revision"

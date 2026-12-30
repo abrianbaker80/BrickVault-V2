@@ -2,10 +2,11 @@
 import { ref } from 'vue'
 import type { readFinishedInspections } from './api'
 import { time } from './presentation'
-import { contentLabel } from './setContents'
+import { contentKey, contentLabel, type Contents } from './setContents'
 
 type InspectionPage = Awaited<ReturnType<typeof readFinishedInspections>>
-defineProps<{
+const props = defineProps<{
+  recordedContents?: Contents
   page?: InspectionPage; pageNumber: number; verified: boolean
   loading: boolean; error: string; connected: boolean; current: boolean
 }>()
@@ -14,6 +15,13 @@ const heading = ref<HTMLElement>()
 const assessments: Record<string, string> = {
   missing: 'Missing', extra: 'Extra units', match: 'Item matches', damaged: 'Damaged',
   mismatch: 'Item differs', uncertain: 'Uncertain'
+}
+
+function assessmentLabel(entry: InspectionPage['rows'][number]) {
+  if (entry.assessment === 'match' && contentKey(entry.observedContents) !== contentKey(props.recordedContents)) {
+    return 'Box or instructions differ'
+  }
+  return assessments[entry.assessment]
 }
 
 function changePage(direction: 'newer' | 'older') {
@@ -41,7 +49,7 @@ function changePage(direction: 'newer' | 'older') {
       <p v-if="!page.rows.length">No inspections recorded.</p>
       <ul v-else role="list">
         <li v-for="entry in page.rows" :key="entry.commandId">
-          <strong>{{ assessments[entry.assessment] }} · Counted {{ entry.countedQuantity }}</strong>
+          <strong>{{ assessmentLabel(entry) }} · Counted {{ entry.countedQuantity }}</strong>
           <span>{{ entry.locationCode }} · <time :datetime="entry.recordedAt">{{ time(entry.recordedAt) }}</time></span>
           <p v-if="entry.observedContents">Observed contents · {{ contentLabel(entry.observedContents) }}</p>
           <p>{{ entry.reason }}</p>
