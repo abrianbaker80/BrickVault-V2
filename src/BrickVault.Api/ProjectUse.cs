@@ -37,7 +37,11 @@ internal sealed record ProjectUsedMaterial(Guid HoldId, Guid DeliveryId, string 
     string BasisSlots, bool UntrackedMaterials);
 
 internal sealed record ProjectUseEvidence(ProjectUseCommand Command, Receipt Receipt, DateTime RecordedAt,
-    IReadOnlyList<ProjectUsedMaterial> Materials);
+    IReadOnlyList<ProjectUsedMaterial> Materials,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<ProjectSourceGroup>? Sources = null);
+
+internal sealed record ProjectSourceGroup(string Currency, string Reason, IReadOnlyList<ProjectSourcePurchase> Purchases);
+internal sealed record ProjectSourcePurchase(Guid PurchaseId, string PurchaseReference, string ItemCostMinor, string AdjustmentMinor);
 
 internal sealed partial class BuildProjects
 {
@@ -156,7 +160,7 @@ internal sealed partial class BuildProjects
         };
     }
 
-    public async Task<ProjectUseEvidence> UseEvidence(Guid projectId, Guid commandId, CancellationToken token)
+    public async Task<ProjectUseEvidence> UseEvidence(Guid projectId, Guid commandId, CancellationToken token, bool includeSources = false)
     {
         if (projectId == Guid.Empty || commandId == Guid.Empty) throw Fault.Invalid();
         await using var connection = await db.OpenConnectionAsync(token);
@@ -204,8 +208,41 @@ internal sealed partial class BuildProjects
                         r.GetDecimal(13).ToString("0", CultureInfo.InvariantCulture), r.GetBoolean(14), r.GetString(15), r.GetBoolean(16)));
             }, token, projectId, commandId, posting.Revision);
         if (rows.Count == 0) throw new InvalidOperationException("Missing personal build materials.");
+        var materials = rows.Select(x => x.Material).ToArray();
+        var sources = includeSources ? await PostedSources(connection, tx, commandId, materials, token) : null;
         await tx.CommitAsync(token);
         return new(new(commandId, projectId, posting.Revision, true, rows.Select(x => x.Input).ToArray()),
-            posting.Receipt, posting.RecordedAt, rows.Select(x => x.Material).ToArray());
+            posting.Receipt, posting.RecordedAt, materials, sources);
+    }
+
+    private static async Task<ProjectSourceGroup[]> PostedSources(NpgsqlConnection connection, NpgsqlTransaction tx,
+        Guid commandId, ProjectUsedMaterial[] materials, CancellationToken token)
+    {
+        // The open slots have changed since checkout. Use the disjoint ranges
+        // on this posting, even if other units have since left the same lot.
+        var contributions = await ReadMaterialSources(connection, tx, """
+            WITH selected AS MATERIALIZED (
+                SELECT delivery_id AS id,range_agg(basis_slots) AS slots,sum(quantity) AS units
+                FROM brickvault.project_consumption_inputs WHERE command_id=$1 GROUP BY delivery_id
+            )
+            """, token, commandId);
+        var byDelivery = contributions.ToLookup(row => row.DeliveryId);
+        return materials.GroupBy(row => row.Currency).OrderBy(group => group.Key, StringComparer.Ordinal)
+            .Select(group => SourceGroup(group, byDelivery)).ToArray();
+    }
+
+    private static ProjectSourceGroup SourceGroup(IGrouping<string, ProjectUsedMaterial> group,
+        ILookup<Guid, MaterialContribution> byDelivery)
+    {
+        var currency = group.Key;
+        if (group.Any(m => m.ItemCostMinor is null)) return new(currency, "unknown-cost", []);
+        if (group.Any(m => m.UntrackedMaterials)) return new(currency, "unverified-source", []);
+        if (group.Any(m => !m.AdjustmentsComplete)) return new(currency, "incomplete-charges", []);
+        var sources = group.Select(m => m.DeliveryId).Distinct().SelectMany(id => byDelivery[id]).ToArray();
+        var costs = BuildRevenue.Reconcile(currency, group.Select(m => (m.DeliveryId, m.ItemCostMinor, m.AdjustmentMinor)), sources);
+        if (costs is null) return new(currency, "unverified-source", []);
+        return new(currency, "verified", costs.Select(p => new ProjectSourcePurchase(p.PurchaseId, p.Reference,
+            p.ItemMinor.ToString("0.###", CultureInfo.InvariantCulture),
+            p.AdjustmentMinor.ToString("0", CultureInfo.InvariantCulture))).ToArray());
     }
 }

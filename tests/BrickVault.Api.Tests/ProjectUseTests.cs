@@ -58,6 +58,11 @@ public sealed partial class ProjectHoldTests
 
         Task<ProjectUseEvidence> Evidence() => projects.UseEvidence(plan.Id, use.CommandId, token);
         var proof = await Evidence();
+        Assert.Null(proof.Sources);
+        var original = Assert.Single((await projects.UseEvidence(plan.Id, use.CommandId, token, true)).Sources!);
+        Assert.Equal(("USD", "verified"), (original.Currency, original.Reason));
+        var originalCost = Assert.Single(original.Purchases);
+        Assert.Equal(new ProjectSourcePurchase(bins[0].PurchaseId, proof.Materials[0].PurchaseReference, "0.7", "0"), originalCost);
         Assert.Equal(result, proof.Receipt);
         Assert.Equal(use.Inputs, proof.Command.Inputs);
         Assert.Equal(["{[0,1)}", "{[1,2)}"], proof.Materials.Select(x => x.BasisSlots).ToArray());
@@ -73,7 +78,8 @@ public sealed partial class ProjectHoldTests
             Currency = "USD", ComponentKind = "freight", AmountMinor = 5, Source = "Fictional late freight charge"
         }, Guid.NewGuid(), token);
         Assert.Equal(revision + 3, freight.Revision);
-        var updated = await Evidence();
+        var updated = await projects.UseEvidence(plan.Id, use.CommandId, token, true);
+        Assert.Equal(originalCost with { AdjustmentMinor = "3" }, Assert.Single(Assert.Single(updated.Sources!).Purchases));
         Assert.Equal(proof.RecordedAt, updated.RecordedAt);
         Assert.Equal(proof.Command.Inputs, updated.Command.Inputs);
         Assert.Equal(["1", "2"], updated.Materials.Select(x => x.AdjustmentMinor).ToArray());
@@ -140,7 +146,13 @@ public sealed partial class ProjectHoldTests
         var scanned = alternate.ToLowerInvariant();
         use = use with { Inputs = use.Inputs.Select(row => row with { ConfirmedLocationCode = scanned }).ToArray() };
         Assert.Equal(await Submit(use), await Submit(use));
-        var evidence = await projects.UseEvidence(plan.Id, use.CommandId, token);
+        var evidence = await projects.UseEvidence(plan.Id, use.CommandId, token, true);
+        var euros = Assert.Single(evidence.Sources!, s => s.Currency == "EUR");
+        Assert.Equal("unknown-cost", euros.Reason);
+        Assert.Empty(euros.Purchases);
+        var dollars = Assert.Single(evidence.Sources!, s => s.Currency == "USD");
+        Assert.Equal("verified", dollars.Reason);
+        Assert.Equal("0.1", Assert.Single(dollars.Purchases).ItemCostMinor);
         Assert.Equal("0.1", Assert.Single(evidence.Materials, m => m.Currency == "USD").ItemCostMinor);
         Assert.Null(Assert.Single(evidence.Materials, m => m.Currency == "EUR").ItemCostMinor);
         Assert.Equal(use.Inputs, evidence.Command.Inputs);

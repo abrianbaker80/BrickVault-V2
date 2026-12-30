@@ -15,6 +15,37 @@ internal sealed record MaterialContribution(Guid DeliveryId, Guid PurchaseId, st
 // which materials were received. Use the same cumulative boundaries as M6.
 internal static class BuildRevenue
 {
+    internal sealed record PurchaseCost(Guid PurchaseId, string Reference, decimal ItemMinor, decimal AdjustmentMinor);
+
+    // A posted receipt can have several checked-out positions from the same
+    // delivery. Reconcile both amounts per delivery before combining purchases.
+    internal static PurchaseCost[]? Reconcile(string currency,
+        IEnumerable<(Guid DeliveryId, string? ItemCostMinor, string AdjustmentMinor)> receipts,
+        IReadOnlyList<MaterialContribution> contributions)
+    {
+        var sources = contributions.ToLookup(row => row.DeliveryId);
+        var expected = receipts.ToLookup(row => row.DeliveryId);
+        if (sources.Count == 0 || sources.Count != expected.Count ||
+            contributions.Any(row => !row.SourceVerified || row.Currency != currency)) return null;
+        foreach (var delivery in expected)
+        {
+            var items = sources[delivery.Key];
+            decimal cost = 0, charges = 0;
+            foreach (var row in delivery)
+            {
+                if (FinancialMoney.Parse(row.ItemCostMinor) is not { } amount ||
+                    FinancialMoney.Parse(row.AdjustmentMinor) is not { } adjustment) return null;
+                cost += amount;
+                charges += adjustment;
+            }
+            if (!items.Any() || items.Sum(r => r.ItemMinor) != cost || items.Sum(r => r.AdjustmentMinor) != charges) return null;
+        }
+
+        return contributions.GroupBy(row => row.PurchaseId).OrderBy(group => group.Key)
+            .Select(group => new PurchaseCost(group.Key, group.First().Reference, group.Sum(row => row.ItemMinor),
+                group.Sum(row => row.AdjustmentMinor))).ToArray();
+    }
+
     internal static ProjectResaleAllocation Split(int saleMinor, string currency, IReadOnlyList<ProjectMaterialReceipt> receipts,
         IReadOnlyList<MaterialContribution> contributions, bool fullyHeld)
     {
@@ -26,20 +57,9 @@ internal static class BuildRevenue
         if (receipts.Any(r => r.UntrackedMaterials)) return Unallocated("unverified-source");
         if (receipts.Any(r => !r.AdjustmentsComplete)) return Unallocated("incomplete-charges");
 
-        var sources = contributions.ToLookup(row => row.DeliveryId);
-        if (sources.Count != receipts.Count || contributions.Any(row => !row.SourceVerified || row.Currency != currency))
-            return Unallocated("unverified-source");
-        foreach (var receipt in receipts)
-        {
-            var items = sources[receipt.DeliveryId];
-            if (!items.Any() || items.Sum(r => r.ItemMinor) != FinancialMoney.Parse(receipt.ItemCostMinor) ||
-                items.Sum(r => r.AdjustmentMinor) != FinancialMoney.Parse(receipt.AdjustmentMinor))
-                return Unallocated("unverified-source");
-        }
-
-        var purchases = contributions.GroupBy(row => row.PurchaseId).OrderBy(group => group.Key)
-            .Select(group => new { Id = group.Key, group.First().Reference, Cost = group.Sum(row => row.ItemMinor + row.AdjustmentMinor) })
-            .ToArray();
+        var costs = Reconcile(currency, receipts.Select(r => (r.DeliveryId, r.ItemCostMinor, r.AdjustmentMinor)), contributions);
+        if (costs is null) return Unallocated("unverified-source");
+        var purchases = costs.Select(row => new { Id = row.PurchaseId, row.Reference, Cost = row.ItemMinor + row.AdjustmentMinor }).ToArray();
         if (purchases.Any(row => row.Cost < 0)) return Unallocated("negative-cost");
         if (purchases.All(row => row.Cost == 0)) return Unallocated("no-cost");
         var unit = FinancialMoney.Unit(currency);
@@ -59,7 +79,11 @@ internal sealed partial class BuildProjects
     // Do not infer the funding purchase from the current bin or output owner.
     private static Task<List<MaterialContribution>> MaterialSources(NpgsqlConnection connection, NpgsqlTransaction tx,
         Guid[] ids, int[] amounts, CancellationToken token) =>
-        Rows(connection, tx, SelectedMaterials + """
+        ReadMaterialSources(connection, tx, SelectedMaterials, token, ids, amounts);
+
+    private static Task<List<MaterialContribution>> ReadMaterialSources(NpgsqlConnection connection, NpgsqlTransaction tx,
+        string selection, CancellationToken token, params object[] parameters) =>
+        Rows(connection, tx, selection + """
             , sources AS (
                 SELECT s.id,coalesce(f.source_delivery_id,s.id) origin,coalesce(f.basis_slots,s.slots) slots
                 FROM selected s
@@ -85,5 +109,5 @@ internal sealed partial class BuildProjects
             FROM basis b FULL JOIN adjustments a USING(id,purchase_id)
             JOIN brickvault.purchases p ON p.id=coalesce(b.purchase_id,a.purchase_id)
             """, r => new MaterialContribution(r.GetGuid(0), r.GetGuid(1), r.GetString(2), r.GetString(3),
-                r.GetDecimal(4), r.GetDecimal(5), r.GetBoolean(6)), token, ids, amounts);
+                r.GetDecimal(4), r.GetDecimal(5), r.GetBoolean(6)), token, parameters);
 }
