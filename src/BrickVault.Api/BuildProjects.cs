@@ -12,6 +12,13 @@ namespace BrickVault.Api;
 internal sealed record BuildProjectLineInput([property: JsonRequired] Guid CatalogId,
     [property: JsonRequired] int CatalogRevision, [property: JsonRequired] int Quantity);
 
+internal sealed record ProjectSubstitution([property: JsonRequired] Guid FromCatalogId, [property: JsonRequired] int FromRevision,
+    [property: JsonRequired] Guid ToCatalogId, [property: JsonRequired] int ToRevision,
+    [property: JsonRequired] int Quantity, [property: JsonRequired] string Reason);
+internal sealed record ProjectColorChange(CatalogRow Original, CatalogRow Replacement, int Quantity, string Reason);
+internal sealed record ProjectColorReceipt(Guid CommandId, int Revision, ProjectColorChange Change);
+internal sealed record ProjectColorPage(Guid ProjectId, int ThroughRevision, IReadOnlyList<ProjectColorReceipt> Changes, bool More);
+
 internal sealed record BuildProjectCommand
 {
     internal const int MaxRequestBodyBytes = 128 * 1024;
@@ -23,6 +30,8 @@ internal sealed record BuildProjectCommand
     public required string Notes { get; init; }
     public required bool Archived { get; init; }
     public required BuildProjectLineInput[] Lines { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ProjectSubstitution? Substitution { get; init; }
 
     internal void Validate()
     {
@@ -32,6 +41,11 @@ internal sealed record BuildProjectCommand
             Priority is < 1 or > 999 || Lines is not { Length: >= 1 and <= 500 })
             throw Fault.Invalid();
 
+        if (Substitution is { } change && (ExpectedRevision == 0 || Archived ||
+            change.FromCatalogId == Guid.Empty || change.ToCatalogId == Guid.Empty || change.FromCatalogId == change.ToCatalogId ||
+            change.FromRevision < 1 || change.ToRevision < 1 || change.Quantity is < 1 or > 1_000_000 ||
+            change.Reason is not { Length: >= 1 and <= 200 } || change.Reason != change.Reason.Trim() || change.Reason.Any(char.IsControl)))
+            throw Fault.Invalid();
         HashSet<Guid> ids = [];
         foreach (var line in Lines)
         {
@@ -98,10 +112,11 @@ internal sealed class BuildProjects(NpgsqlDataSource db)
             // predecessor and records the exact catalog information while holding the current catalog rows.
             await CommandJournal.Append(connection, tx, receipt, digest, null, token);
             await using var insert = Query(connection, tx, """
-                INSERT INTO brickvault.build_project_revisions(project_id,revision,command_id,name,priority,notes,archived,lines)
-                VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+                INSERT INTO brickvault.build_project_revisions(project_id,revision,command_id,name,priority,notes,archived,lines,color_change)
+                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
                 """, receipt.EntityId, receipt.Revision, receipt.CommandId, command.Name, command.Priority, command.Notes,
-                command.Archived, new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Jsonb, Value = JsonSerializer.Serialize(command.Lines, Wire.Json) });
+                command.Archived, new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Jsonb, Value = JsonSerializer.Serialize(command.Lines, Wire.Json) },
+                Nullable(NpgsqlDbType.Jsonb, command.Substitution is null ? null : JsonSerializer.Serialize(command.Substitution, Wire.Json)));
             await insert.ExecuteNonQueryAsync(token);
             await tx.CommitAsync(token);
             return receipt;
@@ -119,7 +134,7 @@ internal sealed class BuildProjects(NpgsqlDataSource db)
         {
             throw new Fault(409, "revision_conflict", "A selected catalog identity has changed or is unavailable. Review the current item.");
         }
-        catch (PostgresException error) when (error.ConstraintName == "build_project_invalid_lines")
+        catch (PostgresException error) when (error.ConstraintName is "build_project_invalid_lines" or "project_color_invalid")
         {
             throw Fault.Invalid();
         }
@@ -137,6 +152,28 @@ internal sealed class BuildProjects(NpgsqlDataSource db)
         var lines = JsonSerializer.Deserialize<SavedLine[]>(prior, Wire.Json) ?? throw new InvalidOperationException();
         return lines.Select(line => new BuildProjectLineInput(line.Catalog.Id, line.Catalog.Revision, line.Quantity))
             .SequenceEqual(command.Lines);
+    }
+
+    public async Task<ProjectColorPage> ColorChanges(Guid id, int through, int? before, CancellationToken token)
+    {
+        if (id == Guid.Empty || through < 1 || before is <= 1 || before > through) throw Fault.Invalid();
+        await using var connection = await db.OpenConnectionAsync(token);
+        await using var tx = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
+        await Migration.CheckWithin(connection, tx, token);
+        await using (var check = Query(connection, tx, """
+            SELECT 1 FROM brickvault.build_project_revisions WHERE project_id=$1 AND revision=$2
+            """, id, through))
+            if (await check.ExecuteScalarAsync(token) is null)
+                throw new Fault(404, "invalid_reference", "Choose a saved project revision.");
+        var rows = await Rows(connection, tx, """
+            SELECT command_id,revision,color_change FROM brickvault.build_project_revisions
+            WHERE project_id=$1 AND revision<=$2 AND ($3::integer IS NULL OR revision<$3) AND color_change IS NOT NULL
+            ORDER BY revision DESC LIMIT 26
+            """, r => new ProjectColorReceipt(r.GetGuid(0), r.GetInt32(1),
+                JsonSerializer.Deserialize<ProjectColorChange>(r.GetString(2), Wire.Json) ?? throw new InvalidOperationException()),
+            token, id, through, Nullable(NpgsqlDbType.Integer, before));
+        await tx.CommitAsync(token);
+        return new(id, through, rows.Take(25).ToArray(), rows.Count > 25);
     }
 
     public async Task<BuildProjectWorkspace> Snapshot(CancellationToken token)

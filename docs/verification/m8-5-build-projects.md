@@ -44,6 +44,18 @@ Check what the buyer needs, the latest witnessed count and how many pieces must 
 
 Run the [competing buyer scenario](m4-customer-demand.md#a-buyer-and-two-existing-builds). A shortage keeps the affected pieces out of project coverage and prevents wanted-list download even after the buyer has enough. Verify the competing session fails, retry the same lost receipt, and check the result after a service restart.
 
+## Substitute a color on one plan
+
+In **Build projects**, open an active project and choose **Substitute color** beside a part with a known color. Select an eligible catalog entry with the same source, part number, variant, condition and completeness. Only the color may differ. Enter the quantity and reason. Review the two revised quantities and choose **Confirm substitution**. No colors are selected automatically.
+
+The original requirement must still cover every outstanding hold, including pieces that need review. Release or resolve the hold separately if the original pieces are no longer required. A substitution changes the plan only. It never moves stock, transfers a hold, edits a listing or changes cost.
+
+- Give a plan five of a part in color 7. Hold three. Changing three to color 5 must fail. Change two and confirm three required in color 7, two required in color 5 and the original hold intact. With no stock of color 5 the wanted list needs just two in that color.
+- If the replacement already has a requirement, add to it once. If the entire original requirement changes, remove its line. Check both individual and shared shortages after the edit.
+- Lose the save response and retry the original command. Check for one new revision. Under **Color changes**, check the reason and expand **Recorded identities**. Those snapshots keep the names and revisions reviewed at the time even after later edits.
+- Try an obsolete original, a different variant, a different condition and an unrelated edit in the same request. Verify all fail. Race a hold with a change for the same last piece. Only one decision can commit.
+- Upgrade a stopped schema 62 copy. The original plans keep their quantities, holds and buyer receipts. Schema 63 leaves earlier changes unclassified. The rollback source keeps its original schema.
+
 ## Compare active projects
 
 Give two active projects exact requirements for five and six of the same part when eight are available. Each project is covered individually. **Shared requirements** should show eleven required, eight available and three short. Follow the other project from the comparison. Search filters and the **Missing items only** display do not narrow this comparison.
@@ -73,8 +85,8 @@ The supported format is the V1 parts wanted list in UTF-8 XML, up to 512 KiB and
 - Lose a committed response, reload and retry under **Pending confirmations**. The original command returns the same project ID and revision. A new revision requires a distinct command.
 - Check the migration from schema 59 in a disposable instance and retain the source as a rollback candidate. Schema 60 adds the append-only project history. Any changed revision, including an archive, requires preservation during migration.
 - Upgrade a stopped fictional schema 60 copy with both a plan and a same-name standalone hold that has been partly released. Schema 61 must preserve both, leave both link fields empty and retain the original as a verified rollback source.
-- Exercise the browser scenarios in `build-projects.spec.ts`, `project-holds.spec.ts` and `wanted-list.spec.ts` and the PostgreSQL cases in `BuildProjectTests.cs` and `ProjectHoldTests.cs`. Check both desktop and narrow layouts.
+- Exercise the browser scenarios in `build-projects.spec.ts`, `project-holds.spec.ts`, `project-colors.spec.ts` and `wanted-list.spec.ts` and the PostgreSQL cases in `BuildProjectTests.cs`, `ProjectHoldTests.cs` and `ProjectColorTests.cs`. Check both desktop and narrow layouts.
 
 ## Remaining W03 work
 
-Verify substitutions, account for opening inventory, and prove physical custody through return or consumption. Repeat the wanted-list checks with opening inventory in the integrated workflow. Keep customer priority and explicit choices about existing holds throughout.
+Account for opening inventory, verify sourcing and prove physical custody through return or consumption. Repeat the wanted-list checks with opening inventory in the integrated workflow. Keep customer priority and explicit choices about existing holds throughout.

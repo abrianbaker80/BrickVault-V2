@@ -323,6 +323,11 @@ try
         if (c.Request.Headers["X-BrickVault-Project-Holds"] == "1") return Results.Ok(snapshot);
         return Results.Ok(snapshot.WithoutProjectHolds());
     });
+    api.MapGet("/build-projects/{projectId:guid}/color-changes", (Guid projectId, int through, int? before, HttpContext c, CancellationToken ct) =>
+    {
+        ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
+        return buildProjects.ColorChanges(projectId, through, before, ct);
+    });
     api.MapPost("/build-projects", (HttpContext c, CancellationToken ct) =>
         Save<BuildProjectCommand>(c, buildProjects.Save, ct, BuildProjectCommand.MaxRequestBodyBytes));
     var storage = new StorageRules(db);

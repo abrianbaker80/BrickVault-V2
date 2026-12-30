@@ -21,7 +21,7 @@ def seed_project_hold(instance, original_position, source_version):
         ("build-project", project, 1), ("hold", hold, 4), ("hold-release", release, 5)
     )]
     commands = {kind: command for kind, command, _, _ in facts}
-    linked = source_version == 61
+    linked = source_version >= 61
     link_columns = ",project_id,project_revision" if linked else ""
     link_values = f",'{project}',1" if linked else ""
     quantity = 3 if linked else 2
@@ -121,7 +121,7 @@ def seed_buyer_release(instance, purchase, position, hold):
 
 def check_project_hold(instance, evidence, source_version, *, upgraded):
     project, hold, buyer_release, expected = evidence
-    quantity = 3 if source_version == 61 else 2
+    quantity = 3 if source_version >= 61 else 2
     assert instance.sql(f"""
         SELECT p.name=h.purpose AND p.revision=1 AND p.lines#>>'{{0,quantity}}'='{quantity}'
             AND h.quantity={quantity} AND h.released_quantity={quantity - 1} AND h.remaining_quantity=1
@@ -138,7 +138,21 @@ def check_project_hold(instance, evidence, source_version, *, upgraded):
             JOIN brickvault.sim_customer_demand_allocations a ON a.event_id=e.id
             WHERE h.id='{hold}' AND r.id='{buyer_release}'
         """, role="bv_api") == "t", "The original project link or the buyer's release receipt changed."
-        if upgraded:
+        if source_version >= 62:
+            assert instance.sql(f"""
+                SELECT reviewed_project_revision=1 FROM brickvault.sim_customer_demand_events
+                WHERE hold_release_id='{buyer_release}'
+            """, role="bv_api") == "t", "The confirmed buyer release revision changed."
+            if upgraded:
+                assert instance.sql(f"""
+                    SELECT color_change IS NULL FROM brickvault.build_project_revisions WHERE project_id='{project}'
+                """, role="bv_api") == "t", "Upgrade inferred a color change for an older plan."
+            else:
+                assert instance.sql("""
+                    SELECT count(*) FROM pg_attribute WHERE attrelid='brickvault.build_project_revisions'::regclass
+                        AND attname='color_change' AND NOT attisdropped
+                """) == "0", "The rollback source acquired the color change column."
+        elif upgraded:
             assert instance.sql(f"""
                 SELECT reviewed_project_revision IS NULL FROM brickvault.sim_customer_demand_events
                 WHERE hold_release_id='{buyer_release}'

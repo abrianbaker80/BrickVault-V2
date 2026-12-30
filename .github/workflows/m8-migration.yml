@@ -28,6 +28,7 @@ on:
       - 'src/BrickVault.Api/Migrations/060_build_projects.sql'
       - 'src/BrickVault.Api/Migrations/061_project_holds.sql'
       - 'src/BrickVault.Api/Migrations/062_project_release_review.sql'
+      - 'src/BrickVault.Api/Migrations/063_project_colors.sql'
 permissions:
   contents: read
 jobs:

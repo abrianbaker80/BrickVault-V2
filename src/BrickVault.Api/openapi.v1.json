@@ -115,6 +115,22 @@
         }
       }
     },
+    "/api/v1/build-projects/{projectId}/color-changes": {
+      "get": {
+        "operationId": "readProjectColorChanges",
+        "description": "Read confirmed substitutions through the displayed plan revision, newest first. Continue before the last returned revision.",
+        "parameters": [
+          {"name":"X-Workspace-Id","in":"header","required":true,"schema":{"type":"string","format":"uuid"}},
+          {"name":"projectId","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},
+          {"name":"through","in":"query","required":true,"schema":{"type":"integer","minimum":1}},
+          {"name":"before","in":"query","schema":{"type":"integer","minimum":2}}
+        ],
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"$ref":"#/components/schemas/ProjectColorPage"}}}},
+          "default": {"description":"Application error","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}}
+        }
+      }
+    },
     "/api/v1/build-projects": {
       "get": {
         "operationId": "readBuildProjects",
@@ -10377,11 +10393,48 @@
           "quantity":{"type":"integer","minimum":1,"maximum":1000000}
         }
       },
+      "ProjectSubstitution": {
+        "type":"object","additionalProperties":false,
+        "required":["fromCatalogId","fromRevision","toCatalogId","toRevision","quantity","reason"],
+        "properties":{
+          "fromCatalogId":{"type":"string","format":"uuid"},
+          "fromRevision":{"type":"integer","minimum":1},
+          "toCatalogId":{"type":"string","format":"uuid"},
+          "toRevision":{"type":"integer","minimum":1},
+          "quantity":{"type":"integer","minimum":1,"maximum":1000000},
+          "reason":{"type":"string","minLength":1,"maxLength":200}
+        }
+      },
+      "ProjectColorPage": {
+        "type":"object","additionalProperties":false,
+        "required":["projectId","throughRevision","changes","more"],
+        "properties":{
+          "projectId":{"type":"string","format":"uuid"},
+          "throughRevision":{"type":"integer","minimum":1},
+          "more":{"type":"boolean"},
+          "changes":{"type":"array","maxItems":25,"items":{
+            "type":"object","additionalProperties":false,"required":["commandId","revision","change"],
+            "properties":{
+              "commandId":{"type":"string","format":"uuid"},
+              "revision":{"type":"integer","minimum":2},
+              "change":{"type":"object","additionalProperties":false,"required":["original","replacement","quantity","reason"],
+                "properties":{
+                  "original":{"$ref":"#/components/schemas/CatalogRow"},
+                  "replacement":{"$ref":"#/components/schemas/CatalogRow"},
+                  "quantity":{"type":"integer","minimum":1,"maximum":1000000},
+                  "reason":{"type":"string","minLength":1,"maxLength":200}
+                }
+              }
+            }
+          }}
+        }
+      },
       "BuildProjectCommand": {
         "type":"object",
         "additionalProperties":false,
         "required":["commandId","id","expectedRevision","name","priority","notes","archived","lines"],
         "properties": {
+          "substitution":{"$ref":"#/components/schemas/ProjectSubstitution","description":"An explicit color replacement, saved with only the two matching quantity changes."},
           "commandId":{"type":"string","format":"uuid"},
           "id":{"type":"string","format":"uuid","description":"The caller supplies the project UUID on creation and subsequent revisions."},
           "expectedRevision":{"type":"integer","minimum":0,"maximum":2147483646,"description":"Use zero when creating the project."},

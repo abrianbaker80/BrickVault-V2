@@ -2,6 +2,8 @@
 
 ## M8.5 workflow completion
 
+- [Substitute another color](docs/verification/m8-5-build-projects.md#substitute-a-color-on-one-plan) for a chosen quantity on one build. Keep the original holds, check the updated shortage and see the exact catalog entries and reason in project history.
+
 - [Review the saved project from a buyer shortage](docs/verification/m8-5-build-projects.md#review-a-hold-requested-by-a-buyer). Check both names after a rename, choose which hold to release and follow the receipt back to the remaining pieces.
 
 - [Reserve pieces for a saved project](docs/verification/m8-5-build-projects.md#reserve-pieces-for-a-saved-project) against the exact purchase, delivery and bin. Release all or part of the hold and check the remaining shortage. Existing standalone holds retain their original identity.
