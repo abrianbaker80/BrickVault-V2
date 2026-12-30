@@ -1,5 +1,5 @@
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch, type Ref } from 'vue'
-import { api, recoverFinishedInspection, recoverFinishedTransfer, recoverCustody, recoverProjectUse, ApiFailure, commandLabel, ContractFailure, explain, forget, InvalidCommand, isOwnershipCommand, readJournal, remember } from './api'
+import { api, recoverFinishedDisposition, recoverFinishedInspection, recoverFinishedTransfer, recoverCustody, recoverProjectUse, ApiFailure, commandLabel, ContractFailure, explain, forget, InvalidCommand, isOwnershipCommand, readJournal, remember } from './api'
 import { recoverPutaway } from './recoverPutaway'
 import { recoverTransfer } from './recoverTransfer'
 import { recoverPartOut } from './recoverPartOut'
@@ -24,7 +24,7 @@ export function useWorkbench(page: Ref<string>) {
   const signedOut = ref(false)
   const readState = ref<ReadState>('loading')
   const error = ref('')
-  const notice = ref<{ buildProject?: { id: string; commandId: string; revision: number; use?: true; finished?: boolean }; message: string; correlationId: string; sourceLocationId?: string; inspectedPosition?: string; finishedPosition?: string; transferDestination?: string; putawayPosition?: string; countLink?: string; openingCountLink?: string; lossLink?: string; recountLink?: string; quarantineReceipt?: string; withdrawalLink?: string; closureReceipt?:string; recoveryReceipt?:string; partOutReceipt?:string; registryReceipt?:string; capacityReceipt?:string; setReceipt?:string; addPart?:AddPartNotice; savedBag?:string } | null>(null)
+  const notice = ref<{ buildProject?: { id: string; commandId: string; revision: number; use?: true; finished?: boolean }; message: string; correlationId: string; sourceLocationId?: string; inspectedPosition?: string; finishedPosition?: string; disposedPosition?: string; transferDestination?: string; putawayPosition?: string; countLink?: string; openingCountLink?: string; lossLink?: string; recountLink?: string; quarantineReceipt?: string; withdrawalLink?: string; closureReceipt?:string; recoveryReceipt?:string; partOutReceipt?:string; registryReceipt?:string; capacityReceipt?:string; setReceipt?:string; addPart?:AddPartNotice; savedBag?:string } | null>(null)
   const pending = shallowRef<Command[]>([])
   const held = shallowRef<Held[]>([])
   const journalError = ref('')
@@ -211,7 +211,14 @@ export function useWorkbench(page: Ref<string>) {
         let withdrawalLink: string | undefined
         let quarantineReceipt: string | undefined
         let buildProject: NonNullable<typeof notice.value>['buildProject']
-        if (command.kind === 'finished-inspection') {
+        if (command.kind === 'finished-disposition') {
+          committed = await recoverFinishedDisposition(command.workspaceId, command.body)
+          if (checking !== generation) return
+          if (!committed) {
+            error.value = 'The original finished item action is still pending. Retry the same command before changing this item.'
+            return
+          }
+        } else if (command.kind === 'finished-inspection') {
           committed = await recoverFinishedInspection(command.workspaceId, command.body)
           if (checking !== generation) return
           if (!committed) {
@@ -420,6 +427,7 @@ export function useWorkbench(page: Ref<string>) {
           notice.value = { message: 'Confirmed the original ' + commandLabel(command) + '.', buildProject,
             inspectedPosition: command.kind === 'finished-inspection' ? command.body.positionId : undefined,
             finishedPosition: command.kind === 'finished-transfer' ? command.body.positionId : undefined,
+            disposedPosition: command.kind === 'finished-disposition' ? command.body.positionId : undefined,
             correlationId: committed.correlationId, transferDestination, putawayPosition, setReceipt, capacityReceipt, registryReceipt, countLink, lossLink, recountLink, quarantineReceipt, withdrawalLink, closureReceipt, recoveryReceipt, partOutReceipt, sourceLocationId: command.kind === 'transfer' || command.kind === 'project-custody' ? command.body.sourceLocationId : undefined }
           const read = await beginRefresh(false, { session: authenticated, references })
           await read?.finished
@@ -502,6 +510,7 @@ export function useWorkbench(page: Ref<string>) {
           ? '#inventory/opening-count/' + command.body.positionId + '/' + command.body.commandId : undefined,
         inspectedPosition: command.kind === 'finished-inspection' ? receipt.entityId : undefined,
         finishedPosition: command.kind === 'finished-transfer' ? receipt.entityId : undefined,
+        disposedPosition: command.kind === 'finished-disposition' ? receipt.entityId : undefined,
         transferDestination: command.kind === 'transfer' || command.kind === 'project-custody' ? receipt.entityId : undefined,
         putawayPosition: command.kind === 'putaway' ? receipt.entityId : undefined,
         sourceLocationId: command.kind === 'transfer' || command.kind === 'project-custody' ? command.body.sourceLocationId : undefined }
@@ -578,10 +587,11 @@ export function useWorkbench(page: Ref<string>) {
         loadPending()
         await refresh()
         error.value = explain(reason) + ' Review current lot ownership before confirming again.'
-      } else if ((command.kind === 'finished-transfer' || command.kind === 'finished-inspection' || command.kind === 'build-project' || command.kind === 'project-use' || command.kind === 'project-custody' ||
+      } else if ((command.kind === 'finished-transfer' || command.kind === 'finished-inspection' || command.kind === 'finished-disposition' || command.kind === 'build-project' || command.kind === 'project-use' || command.kind === 'project-custody' ||
           ((command.kind === 'stock-loss' || command.kind === 'quarantine') && command.body.projectRelease) || command.kind === 'hold' || command.kind === 'hold-release') &&
           reason instanceof ApiFailure && reason.detail?.code === 'command_mismatch') {
-        error.value = 'Confirmation is still pending. The recorded command differs from this project or hold command. Review the original command. Reference ' +
+        const original = command.kind === 'finished-disposition' ? 'finished item' : 'project or hold'
+        error.value = 'Confirmation is still pending. The recorded command differs from this ' + original + ' command. Review the original command. Reference ' +
           reason.detail.correlationId + '.'
         readState.value = 'disconnected'
       } else if (command.kind === 'opening-count' && reason instanceof ApiFailure && reason.detail?.code === 'command_mismatch') {
@@ -622,7 +632,7 @@ export function useWorkbench(page: Ref<string>) {
             'bin_lock_conflict','bin_lock_stale','bin_lock_disabled','bin_lock_identity','bin_lock_state','bin_lock_archived','bin_lock_policy_stale',
             'location_archive_stock_changed','location_already_archived','location_label_mismatch','invalid_reference', 'duplicate_reference', 'invalid_receiving', 'duplicate_receiving_reference',
             'revision_conflict', 'command_mismatch', 'invoice_currency_mismatch', 'catalog_ineligible', 'catalog_reconfirmation_required', 'bin_confirmation_mismatch',
-            'quantity_unavailable', 'delivery_mismatch', 'backing_mismatch', 'invalid_transfer', 'transfer_source_mismatch', 'invalid_finished_inspection', 'finished_review_required',
+            'quantity_unavailable', 'delivery_mismatch', 'backing_mismatch', 'invalid_transfer', 'transfer_source_mismatch', 'invalid_finished_inspection', 'invalid_finished_disposition', 'finished_review_required',
             'station_evidence_unavailable', 'intake_identity_changed', 'intake_evidence_mismatch', 'intake_evidence_used', 'intake_weight_stale',
             'intake_label_not_minifigure', 'intake_label_station_missing', 'invalid_station_request',
             'transfer_bin_confirmation_mismatch', 'transfer_quantity_unavailable', 'transfer_backing_unavailable', 'transfer_all_backing_requires_full', 'unknown_location',

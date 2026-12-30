@@ -9,9 +9,11 @@ namespace BrickVault.Api;
 internal sealed record FinishedPosition(Guid PositionId, Guid ProjectId, string ProjectName, Guid LocationId,
     string BinCode, CatalogRow Catalog,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SetContents? SetContents,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] FinishedInspectionStatus? Inspection);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] FinishedInspectionStatus? Inspection,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] FinishedDispositionStatus? Disposition = null);
 
-internal sealed record FinishedRegisterPage(long MatchingPositions, IReadOnlyList<FinishedPosition> Rows);
+internal sealed record FinishedRegisterPage(long MatchingPositions, IReadOnlyList<FinishedPosition> Rows,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] long MatchingLost = 0);
 
 // The output belongs to a build, not to any one supplier. It has its own
 // stock identity and remains outside receipt backing and buyer allocation.
@@ -29,6 +31,7 @@ internal static class FinishedStock
     internal static void Require(HttpContext context, IReadOnlyList<FinishedPosition> rows)
     {
         Require(context);
+        if (rows.Any(row => row.Disposition is not null)) FinishedDispositions.Require(context);
         if (rows.Any(row => row.Inspection is not null)) FinishedInspectionStatus.Require(context);
     }
 
@@ -48,7 +51,8 @@ internal static class FinishedStock
 
     private const string Columns = """
         SELECT o.command_id,u.project_id,plan.name,o.location_id,l.code,o.catalog,o.set_contents,
-               o.inspection_version,o.inspection_stock_revision,o.counted_quantity,o.assessment,o.review_required,o.revision
+               o.inspection_version,o.inspection_stock_revision,o.counted_quantity,o.assessment,o.review_required,o.revision,
+               o.disposition_state,o.disposition_revision,o.disposition_id,o.loss_id
         """;
     private const string From = """
 
@@ -71,33 +75,38 @@ internal static class FinishedStock
         """;
 
     private static FinishedPosition Position(NpgsqlDataReader r) =>
-        new(r.GetGuid(0), r.GetGuid(1), r.GetString(2), r.GetGuid(3), r.GetString(4), Catalog(r, 5), SetContents.Read(r, 6), FinishedInspectionStatus.Read(r, 7));
+        new(r.GetGuid(0), r.GetGuid(1), r.GetString(2), r.GetGuid(3), r.GetString(4), Catalog(r, 5), SetContents.Read(r, 6), FinishedInspectionStatus.Read(r, 7),
+            FinishedDispositionStatus.Read(r, 13));
 
     internal static async Task<List<FinishedPosition>?> InBin(NpgsqlConnection connection, NpgsqlTransaction tx,
         Guid id, CancellationToken token)
     {
-        var rows = await Rows(connection, tx, Columns + From + " WHERE o.location_id=$1 ORDER BY o.command_id",
+        var rows = await Rows(connection, tx, Columns + From + " WHERE o.location_id=$1 AND o.disposition_state IS DISTINCT FROM 'lost' ORDER BY o.command_id",
             Position, token, id);
         return rows.Count > 0 ? rows : null;
     }
 
     internal static async Task<bool> Matches(NpgsqlConnection c, NpgsqlTransaction tx, object[] filters, CancellationToken token)
     {
-        await using var check = Query(c, tx, "SELECT 1" + Filtered + " LIMIT 1", filters);
+        await using var check = Query(c, tx, "SELECT 1" + Filtered + " AND o.disposition_state IS DISTINCT FROM 'lost' LIMIT 1", filters);
         return await check.ExecuteScalarAsync(token) is not null;
     }
 
     internal static async Task<FinishedRegisterPage?> Read(NpgsqlConnection connection, NpgsqlTransaction tx,
-        Func<object[]> filters, Guid? after, int limit, CancellationToken token, bool reviewOnly = false)
+        Func<object[]> filters, Guid? after, int limit, CancellationToken token, bool reviewOnly = false,
+        bool exceptionsOnly = false)
     {
-        var where = reviewOnly ? Filtered + " AND o.review_required" : Filtered;
-        long count;
-        await using (var tally = Query(connection, tx, "SELECT count(*)" + where, filters()))
-            count = (long)(await tally.ExecuteScalarAsync(token))!;
+        // A lost unit has an inspectable position and cost history but occupies no bin.
+        var where = Filtered + (reviewOnly ? " AND o.review_required"
+            : exceptionsOnly ? " AND o.disposition_state IN ('lost','quarantined')"
+            : " AND ($5::uuid IS NOT NULL OR o.disposition_state IS DISTINCT FROM 'lost')");
+        var (count, lost) = (await Rows(connection, tx,
+            "SELECT count(*),count(*) FILTER (WHERE o.disposition_state='lost')" + where,
+            r => (r.GetInt64(0), r.GetInt64(1)), token, filters())).Single();
         if (count == 0) return null;
         var rows = await Rows(connection, tx, Columns + where +
             " AND ($6::uuid IS NULL OR o.command_id>$6) ORDER BY o.command_id LIMIT $7",
             Position, token, [.. filters(), Nullable(NpgsqlDbType.Uuid, after), limit + 1]);
-        return new(count, rows);
+        return new(count, rows, lost);
     }
 }

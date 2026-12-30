@@ -34,7 +34,7 @@ internal sealed record OpeningRegisterPage(long MatchingPositions, long Matching
     {
         var built = finished?.MatchingPositions ?? 0;
         var extraPositions = (opening?.MatchingPositions ?? 0) + built;
-        var extraUnits = (opening?.MatchingUnits ?? 0) + built;
+        var extraUnits = (opening?.MatchingUnits ?? 0) + built - (finished?.MatchingLost ?? 0);
         if (receiptPositions < 0 || receiptUnits < 0 || receiptPositions > MaxExactCount - extraPositions ||
             receiptUnits > MaxExactCount - extraUnits) throw OpeningValuation.Incomplete();
 

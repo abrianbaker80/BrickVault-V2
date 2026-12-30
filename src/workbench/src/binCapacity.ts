@@ -14,6 +14,9 @@ export function confirmsCapacityRejection(command:Command, failure:ApiFailure) {
       return command.body.locationId.toLowerCase() === bin && c.requestedNetQuantity === 1
     case 'add-part': case 'putaway':
       return command.body.locationId.toLowerCase()===bin && command.body.quantity===c.requestedNetQuantity
+    case 'finished-disposition':
+      return command.body.action === 'recover' && command.body.destinationLocationId.toLowerCase() === bin &&
+        c.requestedNetQuantity === 1
     case 'finished-transfer':
       return command.body.destinationLocationId.toLowerCase() === bin && command.body.sourceLocationId.toLowerCase() !== bin &&
         c.requestedNetQuantity === 1

@@ -13,8 +13,10 @@ defineProps<{ row: FinishedPosition; linkToPosition?: boolean }>()
     <strong>{{ row.catalog.name }} · {{ row.catalog.itemNumber }}</strong>
     <p>{{ partDescription(row.catalog) }} · Catalog revision {{ row.catalog.revision }}</p>
     <p v-if="row.setContents">{{ contentLabel(row.setContents) }}</p>
-    <p>1 unlisted unit · {{ row.binCode }}</p>
-    <FinishedInspectionSummary v-if="row.inspection" :inspection="row.inspection" />
+    <p v-if="row.disposition?.state === 'lost'"><strong>Lost · 0 on hand</strong> · Last recorded bin {{ row.binCode }}</p>
+    <p v-else-if="row.disposition?.state === 'quarantined'"><strong>Quarantined</strong> · 1 unlisted unit in {{ row.binCode }}</p>
+    <p v-else>1 unlisted unit · {{ row.binCode }}</p>
+    <FinishedInspectionSummary v-if="row.inspection" :inspection="row.inspection" :disposition="row.disposition" />
     <small v-if="!linkToPosition">Position ID {{ row.positionId }}</small>
     <nav aria-label="Finished item records">
       <a v-if="linkToPosition" :href="'#inventory/finished/' + row.positionId">Inspect finished item</a>

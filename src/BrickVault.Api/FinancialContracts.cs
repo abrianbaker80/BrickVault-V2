@@ -61,7 +61,8 @@ internal sealed record FinancialReport(
     IReadOnlyList<FinancialInventoryPosition> Inventory, IReadOnlyList<FinancialOpeningPosition> OpeningInventory,
     IReadOnlyList<FinancialEstimate> Estimates,
     IReadOnlyList<FinancialOrderContext> Orders, IReadOnlyList<FinancialInvoiceCandidate> InvoiceCandidates,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<FinishedValue>? FinishedInventory = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<FinishedValue>? FinishedInventory = null,
+    [property: JsonIgnore] bool HasFinishedDispositions = false);
 
 internal sealed record FinancialSettlementCommand(Guid CommandId, string OrderId, int ExpectedRevision, string Kind,
     string Currency, [property:System.Text.Json.Serialization.JsonRequired] decimal Amount,

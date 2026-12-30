@@ -36,6 +36,7 @@ internal static class FinancialRoutes
         {
             ((Session)context.Items[typeof(Session)]!).RequireWorkspace(context.Request.Headers);
             var report = await reports.Read(from, through, token);
+            if (report.HasFinishedDispositions) FinishedDispositions.Require(context);
             if (report.FinishedInventory is { Count: > 0 }) FinishedStock.Require(context);
             if (report.FinishedInventory?.Any(p => p.Inspection is not null) == true) FinishedInspectionStatus.Require(context);
             return Results.Json(report, ReportJson);

@@ -143,7 +143,14 @@ def check_project_hold(instance, evidence, source_version, *, upgraded):
                 SELECT reviewed_project_revision=1 FROM brickvault.sim_customer_demand_events
                 WHERE hold_release_id='{buyer_release}'
             """, role="bv_api") == "t", "The confirmed buyer release revision changed."
-            if source_version == 68:
+            if source_version == 69:
+                if upgraded:
+                    assert instance.sql("SELECT count(*) FROM brickvault.project_output_dispositions", role="bv_api") == "0", \
+                        "The upgrade inferred a finished item disposition."
+                else:
+                    assert instance.sql("SELECT to_regclass('brickvault.project_output_dispositions') IS NULL") == "t", \
+                        "The rollback source acquired finished item dispositions."
+            elif source_version == 68:
                 if upgraded:
                     assert instance.sql("SELECT count(*) FROM brickvault.project_output_inspections", role="bv_api") == "0", \
                         "The upgrade inferred a finished item inspection."

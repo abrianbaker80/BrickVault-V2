@@ -42,7 +42,7 @@ function changePage(direction: 'newer' | 'older') {
     <p v-else-if="!current" role="status">Verify the position to read its inspection history.</p>
     <template v-else-if="page">
       <div v-if="verified" class="inspection-status" :class="{ warning: page.reviewRequired }" role="status">
-        <strong>{{ page.reviewRequired ? 'Review required' : 'No open review' }}</strong>
+        <strong>{{ page.disposition?.state === 'lost' ? 'Lost · inspection history retained' : page.reviewRequired ? 'Review required' : 'No open review' }}</strong>
         <span>Inspection version {{ page.inspectionVersion }}</span>
         <p v-if="page.reviewRequired">Transfer is on hold until a clean physical recheck closes the review.</p>
       </div>

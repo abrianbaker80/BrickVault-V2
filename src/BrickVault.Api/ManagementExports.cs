@@ -91,7 +91,8 @@ internal sealed class ManagementExports(NpgsqlDataSource db)
             coalesce((SELECT sum(h.remaining_quantity) FROM brickvault.current_build_holds h WHERE h.position_id=p.id),0)::bigint,
             coalesce(res.quantity,0),coalesce(q.quantity,0),
             basis.basis_minor,basis.landed_adjustment_minor,basis.landed_coverage_complete,basis.item_cost_precision,basis.known_basis_units,
-            'receipt'::text,NULL::uuid,NULL::text,NULL::int,NULL::int,NULL::int,NULL::text,NULL::bool,NULL::bool
+            'receipt'::text,NULL::uuid,NULL::text,NULL::int,NULL::int,NULL::int,NULL::text,NULL::bool,NULL::bool,
+            NULL::text,NULL::uuid,NULL::uuid
         FROM brickvault.current_placement_stock p JOIN brickvault.purchases buy ON buy.id=p.purchase_id
         JOIN brickvault.deliveries d ON d.id=p.delivery_id JOIN brickvault.locations l ON l.id=p.location_id
         LEFT JOIN brickvault.catalog c ON c.id=p.catalog_id AND c.revision=p.catalog_revision AND c.license IN ('operator-owned','permitted')
@@ -106,7 +107,7 @@ internal sealed class ManagementExports(NpgsqlDataSource db)
          "bin_units","offer_backed_units","build_hold_units","buyer_reserved_in_bins","quarantined_units",
          "known_item_basis_minor","known_landed_adjustment_minor","landed_coverage_complete","item_cost_precision","known_basis_units",
          "origin","opening_run_id","opening_inventory_id","finished_inspection_version","inspected_stock_revision",
-         "observed_units","inspection_assessment","review_required","inspection_current"],
+         "observed_units","inspection_assessment","review_required","inspection_current","finished_state","finished_disposition_id","finished_loss_id"],
         ["bin_units","offer_backed_units","build_hold_units","buyer_reserved_in_bins","quarantined_units","known_item_basis_minor",
          "known_landed_adjustment_minor","known_basis_units"]);
 

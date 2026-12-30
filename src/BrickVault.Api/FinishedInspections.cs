@@ -43,7 +43,8 @@ internal sealed record FinishedInspectionRow(Guid CommandId, Guid CorrelationId,
 
 internal sealed record FinishedInspectionHistory(Guid PositionId, Guid LocationId, int Revision,
     int InspectionVersion, bool ReviewRequired, List<FinishedInspectionRow> Rows,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? NextBefore);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? NextBefore,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] FinishedDispositionStatus? Disposition = null);
 
 internal sealed record FinishedInspectionStatus(int Version, int StockRevision, int CountedQuantity,
     string Assessment, bool ReviewRequired, bool Current)
@@ -65,7 +66,7 @@ internal sealed class FinishedInspections(NpgsqlDataSource db)
 {
     private const string Kind = "finished-inspection";
 
-    public async Task<Receipt> Save(FinishedInspectionCommand command, Guid correlation, CancellationToken token)
+    public async Task<Receipt> Save(FinishedInspectionCommand command, Guid correlation, CancellationToken token, bool dispositionsSupported = true)
     {
         command.Validate();
         var digest = SHA256.HashData(Encoding.UTF8.GetBytes(Kind + "\n" + JsonSerializer.Serialize(command, Wire.Json)));
@@ -73,6 +74,7 @@ internal sealed class FinishedInspections(NpgsqlDataSource db)
         await using var tx = await connection.BeginTransactionAsync(token);
         await Migration.CheckWithin(connection, tx, token);
         if (await CommandJournal.Replay(connection, tx, command.CommandId, digest, token) is { } replay) return replay;
+        if (!dispositionsSupported) await FinishedDispositions.RequireLegacyPosition(connection, tx, command.PositionId, token);
         var receipt = new Receipt(command.CommandId, command.PositionId, command.ExpectedInspectionVersion + 1, Kind, correlation);
         try
         {
@@ -84,6 +86,8 @@ internal sealed class FinishedInspections(NpgsqlDataSource db)
                 command.ConfirmedLocationCode, command.CountedQuantity, command.Assessment,
                 SetContents.Parameter(command.ObservedContents), command.Reason, command.CloseReview);
             await save.ExecuteNonQueryAsync(token);
+            // The guard holds the origin lock here, including after a concurrent disposition.
+            if (!dispositionsSupported) await FinishedDispositions.RequireLegacyPosition(connection, tx, command.PositionId, token);
             await CommandJournal.Append(connection, tx, receipt, digest, "record-receiving", token);
             await tx.CommitAsync(token);
             return receipt;
@@ -112,9 +116,9 @@ internal sealed class FinishedInspections(NpgsqlDataSource db)
         await using var tx = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
         await LocationRegistry.BeginRead(connection, tx, token);
         var current = await Rows(connection, tx, """
-            SELECT location_id,revision,inspection_version,review_required
+            SELECT location_id,revision,inspection_version,review_required,disposition_state,disposition_revision,disposition_id,loss_id
             FROM brickvault.current_project_outputs WHERE command_id=$1
-            """, r => (Bin: r.GetGuid(0), Revision: r.GetInt32(1), Version: r.GetInt32(2), Review: r.GetBoolean(3)), token, positionId);
+            """, r => (Bin: r.GetGuid(0), Revision: r.GetInt32(1), Version: r.GetInt32(2), Review: r.GetBoolean(3), Disposition: FinishedDispositionStatus.Read(r, 4)), token, positionId);
         if (current.Count == 0) throw new Fault(404, "unknown_finished_item", "This finished item could not be found.");
         var rows = await Rows(connection, tx, """
             SELECT t.command_id,c.correlation_id,t.version,t.stock_revision,t.location_id,t.location_revision,t.location_code,
@@ -134,6 +138,6 @@ internal sealed class FinishedInspections(NpgsqlDataSource db)
             next = rows[^1].Version;
         }
         var item = current.Single();
-        return new(positionId, item.Bin, item.Revision, item.Version, item.Review, rows, next);
+        return new(positionId, item.Bin, item.Revision, item.Version, item.Review, rows, next, item.Disposition);
     }
 }

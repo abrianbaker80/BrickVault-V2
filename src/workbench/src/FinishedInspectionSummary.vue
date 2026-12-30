@@ -1,12 +1,13 @@
 <script setup lang="ts">
-import type { StockPage } from './api'
+import type { FinishedDispositionStatus, StockPage } from './api'
 
 type FinishedPosition = NonNullable<StockPage['finished']>['rows'][number]
-defineProps<{ inspection: NonNullable<FinishedPosition['inspection']> }>()
+defineProps<{ inspection: NonNullable<FinishedPosition['inspection']>; disposition?: FinishedDispositionStatus }>()
 </script>
 
 <template>
-  <small v-if="!inspection.current">Moved since last inspection</small>
+  <small v-if="!inspection.current && disposition && disposition.revision > inspection.stockRevision">Earlier inspection · {{ inspection.countedQuantity }} observed before the stock action</small>
+  <small v-else-if="!inspection.current">Moved since last inspection</small>
   <small v-else :class="{ 'review-flag': inspection.reviewRequired }">
     <strong v-if="inspection.reviewRequired">Review required · </strong>1 recorded · {{ inspection.countedQuantity }} observed
     <span v-if="inspection.assessment === 'contents-differ'"> · Box or instructions differ</span>

@@ -151,6 +151,46 @@ internal sealed partial class FinancialReports
                 r.GetBoolean(10) ? "Supplier adjustment on finished resale materials" : "Supplier adjustment on personal build materials",
                 r.GetGuid(1).ToString(),PurchaseId:r.GetGuid(2),DeliveryId:r.GetGuid(3),PositionId:r.GetGuid(4),
                 Quantity:r.GetInt32(5),Slots:r.GetString(9)),token,start,end));
+        // Keep the posted inputs consumed. A loss moves each original layer out
+        // of the finished unit, and its recovery reverses that same layer once.
+        facts.AddRange(await Rows(c, tx, """
+            SELECT e.command_id,e.loss_id,d.purchase_id,i.delivery_id,e.position_id,i.quantity,
+                CASE WHEN e.action='loss' THEN i.item_cost_minor ELSE -i.item_cost_minor END,
+                e.recorded_at,b.currency,i.basis_slots::text,p.item_cost_precision,e.action
+            FROM brickvault.project_output_dispositions e
+            JOIN brickvault.project_consumption_inputs i ON i.command_id=e.position_id
+            JOIN brickvault.deliveries d ON d.id=i.delivery_id
+            JOIN brickvault.purchases b ON b.id=d.purchase_id
+            JOIN brickvault.financial_receipt_precision p ON p.delivery_id=i.delivery_id
+            WHERE e.action IN ('loss','recover') AND e.recorded_at >= $1 AND e.recorded_at < $2
+            """, r => new FinancialFact(r.GetString(11) == "loss" ? "finished-loss" : "finished-recovery",
+                "basis-transfer",r.GetDateTime(7),"stock-adjustment-recorded",r.GetString(8),
+                Receipt(KnownMinor(r,6,10),r.GetString(8)),r.GetGuid(0),
+                r.GetString(11) == "loss" ? "Finished item loss by source material" : "Restored finished item material basis",
+                r.GetGuid(1).ToString(),PurchaseId:r.GetGuid(2),DeliveryId:r.GetGuid(3),PositionId:r.GetGuid(4),
+                Quantity:r.GetInt32(5),Slots:r.GetString(9),RecordedMinor:Optional<decimal>(r,6),AmountPrecision:r.GetString(10)),
+                token,start,end));
+        // An invoice effective during the loss belongs to that loss from the
+        // adjustment date. Components effective after recovery never left stock.
+        facts.AddRange(await Rows(c, tx, """
+            SELECT e.command_id,e.loss_id,l.purchase_id,i.delivery_id,e.position_id,i.quantity,
+                (CASE WHEN e.action='loss' THEN 1 ELSE -1 END) *
+                    brickvault.basis_slot_amount(i.basis_slots,l.slot_denominator,l.slot_amount),
+                greatest(e.recorded_at,f.effective_at),l.currency,i.basis_slots::text,l.allocation_id
+            FROM brickvault.project_output_dispositions e
+            JOIN brickvault.project_consumption_inputs i ON i.command_id=e.position_id
+            JOIN brickvault.financial_cost_layers l ON l.delivery_id=i.delivery_id
+            JOIN brickvault.financial_component_allocations f ON f.allocation_id=l.allocation_id
+            LEFT JOIN brickvault.project_output_dispositions recovered
+              ON recovered.reference_id=e.loss_id AND recovered.action='recover'
+            WHERE e.action IN ('loss','recover')
+              AND (recovered.command_id IS NULL OR f.effective_at<=recovered.recorded_at)
+              AND greatest(e.recorded_at,f.effective_at) >= $1 AND greatest(e.recorded_at,f.effective_at) < $2
+            """, r => new FinancialFact("finished-loss-adjustment","basis-transfer",r.GetDateTime(7),"stock-adjustment-recorded",
+                r.GetString(8),Receipt(Optional<decimal>(r,6),r.GetString(8)),r.GetGuid(0),
+                "Supplier adjustment on finished loss or recovery · " + r.GetGuid(10),
+                r.GetGuid(1).ToString(),PurchaseId:r.GetGuid(2),DeliveryId:r.GetGuid(3),PositionId:r.GetGuid(4),
+                Quantity:r.GetInt32(5),Slots:r.GetString(9)),token,start,end));
         return facts;
     }
 
