@@ -128,3 +128,56 @@ test('a conflicting catalog revision requires a new mapping review and preserves
   })
   expect(f.writes).toEqual([catalogPath, catalogPath])
 })
+
+test('mapping queue excludes incomplete identities and restricted sources and clears with search', async ({ page }) => {
+  const f = await sample(page, 'operator-owned')
+  await inspector(page).getByRole('button', { name: 'Close details' }).click()
+  const prefix = f.fields.itemNumber
+  for (const [index, extra] of [{ colorState: 'unknown', colorId: null }, { condition: 'unknown' },
+    { completeness: 'unknown' }, { license: 'restricted' }, { license: 'unknown' }, { mapping: 'confirmed' }].entries()) {
+    await f.write('catalog', 0, { ...f.fields, ...extra, itemNumber: prefix + '-' + index })
+  }
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click()
+  const status = page.getByRole('combobox', { name: 'Catalog status' })
+  const results = page.getByRole('button', { name: 'Inspect ' + f.fields.name, exact: true })
+  await expect(results).toHaveCount(7)
+  await status.selectOption('blocked')
+  await expect(results).toHaveCount(6)
+  await status.selectOption('mapping')
+  await expect(results).toHaveCount(1)
+  await expect(results).toHaveAccessibleDescription(new RegExp(prefix + ' .*ID 0'))
+  await page.getByRole('searchbox', { name: 'Search catalog' }).fill(prefix + '-0')
+  await expect(results).toHaveCount(0)
+  await page.getByRole('button', { name: 'Clear search' }).click()
+  await expect(status).toHaveValue('all')
+  await expect(results).toHaveCount(7)
+  expect(f.writes).toEqual([])
+})
+
+test('entering either register refreshes the shared snapshot before a write', async ({ page }) => {
+  const f = await fixture(page)
+  const number = 'FRESH-' + f.a.code
+  await f.write('catalog', 0, { itemType: 'part', itemNumber: number, name: number, variant: null, colorId: 0,
+    colorState: 'known', condition: 'new', completeness: 'complete', source: 'Practice', license: 'permitted', mapping: 'confirmed' })
+  async function enter(view: 'Catalog' | 'Locations', label: string, create: string) {
+    let release!: () => void
+    const gate = new Promise<void>(resolve => { release = resolve })
+    const path = '**/api/v1/workspace'
+    await page.route(path, async route => {
+      await gate
+      await route.continue()
+    }, { times: 1 })
+    const get = page.waitForRequest(path, { timeout: 5000 })
+    try {
+      await page.getByRole('link', { name: view, exact: true }).click()
+      await get
+      await expect(page.getByRole('button', { name: create, exact: true })).toBeDisabled()
+    } finally { release() }
+    await expect(page.getByRole('button', { name: create, exact: true })).toBeEnabled()
+    await page.getByRole('searchbox', { name: 'Search ' + view.toLowerCase() }).fill(label)
+    await expect(page.getByRole('button', { name: 'Inspect ' + label, exact: true })).toBeVisible()
+  }
+  await enter('Catalog', number, 'New catalog item')
+  await f.write('locations', 0, { name: number, code: number })
+  await enter('Locations', number, 'New location')
+})

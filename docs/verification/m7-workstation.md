@@ -24,6 +24,27 @@ Repeat with the same part in another color. Verify which fields carry over and w
 
 Check the minifigure and set paths independently. Reopen a minifigure label from the saved receipt after a lost response and a reload. Release the held job only after verifying the media. Reconcile output before issuing another copy of the same label. Check that a catalog edit leaves the original receipt and label available. Record actual box and instructions with each set.
 
+### Add another color or condition
+
+Select a confirmed part in **Add Part** or inspect an eligible part with a known color in **Catalog**. Choose **Add another color or condition**. Pick a named color from the same catalog source or enter its ID, including zero. Check the condition against the physical piece.
+
+- If the exact entry exists, **Use existing variant** selects it without writing anything. The source, type, number, variant and completeness must all match. An entry with a blocked mapping or license cannot be duplicated.
+- For a new entry, verify source rights and mapping for this specific color and condition before **Save and select variant**. Check that the original remains unchanged. Catalog registration records no receipt or placement.
+- In Add Part, verify that **Cancel** keeps the count and bin. After switching, check that the purchase and station remain selected. Enter the new count, review cost and offer details and confirm the destination before saving stock.
+- If a reply is lost, close the dialog and resolve the original request under **Pending confirmations**. Confirm that only one catalog record exists and explicitly select it before changing the intake draft.
+
+Exercise these cases with fictional parts in the Workbench browser tests in `variant-entry.spec.ts`.
+
+### Resolve a blocked catalog mapping
+
+Open **Catalog** after another session registers a new part. Verify that the item appears on entry and that writes remain disabled until the register refreshes. Check the reverse direction with a new bin in **Locations**.
+
+In **Catalog**, filter by **Needs mapping only**. Use **Blocked** for the wider list, including records with incomplete identification or missing rights. Search by number, condition, source or color. The catalog keeps entries from different sources separate, including colors with the same ID.
+
+Inspect a record and choose **Review catalog mapping**. This action also appears in **Add another color or condition** when an exact entry only needs its mapping confirmed. Check the source record, number, variant, color, condition and completeness. Leave the entry blocked if any detail remains uncertain. Confirm only after verifying the exact match. A restricted or unknown license cannot be changed here.
+
+Check that the existing ID advances by one revision, that only the mapping changes and that no stock moves. Measurements need review at the new revision. In Add Part, select the confirmed entry separately. If another session changes the record, close the stale review, inspect the latest revision and verify it again. Exercise these cases with `catalog-mapping.spec.ts` and `variant-entry.spec.ts`.
+
 ### Check exact item costs
 
 Enter up to three decimal places in Cost per piece. Leave it blank when unknown. An explicit zero records a known cost. Review the extended amount before saving. Three pieces at USD 0.001 cost USD 0.003 in total. The selling price has its own currency rules.

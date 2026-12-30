@@ -2,6 +2,9 @@
 
 ## M8.5 workflow completion
 
+- [Review a blocked catalog mapping](docs/verification/m7-workstation.md#resolve-a-blocked-catalog-mapping) on the original record. Filter for entries that need only a mapping check and keep incomplete or restricted records blocked.
+- [Add another color or condition](docs/verification/m7-workstation.md#add-another-color-or-condition) from a confirmed part in Add Part or Catalog. Pick an exact match or register a new variant without entering the part number again. Count and confirm its bin separately.
+
 - [Select a page of inventory for recount](docs/verification/m3-receiving.md#queue-and-complete-a-recount), exclude individual positions and keep earlier selections while browsing. Check the exact list before queuing.
 - [Recover a transfer](docs/verification/m3-receiving.md#recover-a-transfer) when a reply is lost and the retry exceeds a request limit. Workbench keeps unresolved moves pending and links confirmed transfers to the destination timeline.
 - [Split a delivery across bins](docs/verification/m8-5-placement.md#split-one-delivery-across-bins) in Receiving. Resume the same receipt after a reload, check the remaining count and inspect the original cost and placements from Stock balance.

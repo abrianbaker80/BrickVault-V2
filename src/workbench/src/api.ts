@@ -74,6 +74,10 @@ export type OpeningCountCommand = Schema['OpeningCountCommand']
 export type OpeningCountEvent = OpeningCountPage['events'][number]
 export type TransferPosition = BinTransferSnapshot['positions'][number]
 export type TransferCommand = Schema['TransferCommand']
+export type CatalogControls = {
+  enabled: boolean; pending: boolean; feedback: string; workspaceId: string
+  dispatch: (command: Extract<Command, { kind: 'catalog' }>) => Promise<{ entityId: string; revision: number } | undefined>
+}
 export type TransferControls = { enabled: boolean; pending: boolean; feedback: string; workspaceId: string; dispatch: Dispatch }
 export type ReceivingWorkspace = Schema['LossReceivingWorkspace'] & {
   pooledOffersSupported?: boolean; setContentsSupported?: boolean; invoiceSupported?: boolean; receiptPrecisionSupported?: boolean

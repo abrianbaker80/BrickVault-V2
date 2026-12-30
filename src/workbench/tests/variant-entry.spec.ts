@@ -1,7 +1,8 @@
 import { expect, type Page } from '@playwright/test'
 import type { Catalog, Workspace } from '../src/api'
 import type { AddPartReceipt } from '../src/addPart'
-import { fixture, purchases } from './bin-fixture'
+import { randomUUID } from 'node:crypto'
+import { audit, fixture, purchases } from './bin-fixture'
 import { test } from './trusted'
 
 const catalogPath = '/api/v1/catalog'
@@ -284,5 +285,95 @@ test('recovering a committed variant with a lost reply leaves the original intak
   await expect(draft.scan).toHaveValue('')
   await expect(draft.save).toBeDisabled()
   expect(posts).toEqual([catalogPath, catalogPath])
+  expect(await purchases(page, [f.purchaseId])).toEqual(before)
+})
+
+test('compact catalog uses only its own named colors and switches to the saved identity', async ({ page }) => {
+  const f = await setup(page)
+  const source = 'Workshop ' + f.a.code
+  const name = 'Small plate ' + f.a.code
+  const fields = { ...identityFields(f.original), itemNumber: 'Short-' + f.a.code, name, variant: null, source }
+  await f.write('catalog', 0, fields)
+  const target = 'Sea green ' + f.a.code
+  const other = 'Blue gray ' + f.a.code
+  for (const [index, colorName] of [target, other].entries()) {
+    const catalogId = await f.write('catalog', 0, { ...fields, colorId: 0, itemNumber: 'Sample-' + f.a.code,
+      source: index ? source + ' II' : source, name: 'Palette sample' })
+    const response = await page.request.post(catalogPath + '/visuals/colors', { headers: f.headers, data: {
+      commandId: randomUUID(), catalogId, catalogRevision: 1, expectedVersion: 0, name: colorName, rgb: null,
+      source: 'Fictional training palette', license: 'operator-owned'
+    } })
+    expect(response.status()).toBe(200)
+  }
+  await page.setViewportSize({ width: 320, height: 640 })
+  await page.goto('/#catalog')
+  const search = page.getByRole('searchbox', { name: 'Search catalog' })
+  await search.fill(fields.itemNumber)
+  await page.getByRole('button', { name: 'Inspect ' + name, exact: true }).click()
+  const details = page.getByRole('dialog', { name, exact: true })
+  const pick = details.getByRole('button', { name: 'Add another color or condition' })
+  await pick.click()
+  const dialog = variantDialog(page)
+  await page.keyboard.press('Escape')
+  await expect(pick).toBeFocused()
+  await pick.click()
+  const choices = dialog.getByRole('combobox', { name: 'Saved color' })
+  await expect(choices).toContainText(target)
+  await expect(choices).not.toContainText(other)
+  await choices.selectOption('0')
+  await expect(dialog.getByRole('spinbutton', { name: 'Color ID' })).toHaveValue('0')
+  await dialog.getByRole('combobox', { name: 'Source license' }).selectOption('operator-owned')
+  await dialog.getByRole('combobox', { name: 'Catalog mapping' }).selectOption('confirmed')
+  await audit(page)
+  expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+  await dialog.getByRole('button', { name: 'Save and select variant' }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(details.getByText('ID 0', { exact: true })).toBeVisible()
+  const selected = (await catalog(page)).find(row => row.itemNumber === fields.itemNumber && row.colorId === 0)!
+  expect(selected).toMatchObject({ ...fields, colorId: 0, revision: 1 })
+  await expect(details).toContainText(selected.id)
+  await details.getByRole('button', { name: 'Close details' }).click()
+  await search.fill(target)
+  await expect(page.getByRole('button', { name: 'Inspect ' + name, exact: true })).toHaveCount(1)
+})
+
+test('reviewing an exact mapping inside intake preserves the counted draft until selection', async ({ page }) => {
+  const f = await setup(page)
+  const fields = { ...identityFields(f.original), colorId: 0, mapping: 'unmapped' }
+  const id = await f.write('catalog', 0, fields)
+  const before = await purchases(page, [f.purchaseId])
+  const draft = await countedDraft(page, f)
+  const posts = observeWrites(page)
+  await draft.addVariant.click()
+  const picker = variantDialog(page)
+  const color = picker.getByRole('spinbutton', { name: 'Color ID' })
+  await color.fill('0')
+  const review = picker.getByRole('button', { name: 'Review catalog mapping' })
+  await review.click()
+  const dialog = page.getByRole('dialog', { name: 'Confirm catalog mapping' })
+  await expect(dialog).toContainText(f.original.itemNumber)
+  await page.keyboard.press('Escape')
+  await expect(review).toBeFocused()
+  expect(posts).toEqual([])
+  await review.click()
+  await dialog.getByRole('checkbox', { name: /I verified/ }).check()
+  await dialog.getByRole('button', { name: 'Confirm mapping' }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(color).toBeFocused()
+  await expect(picker.getByRole('button', { name: 'Use existing variant' })).toBeEnabled()
+  await picker.getByRole('button', { name: 'Cancel' }).click()
+  await expect(draft.quantity).toHaveValue('3')
+  await expect(draft.scan).toHaveValue(f.a.code)
+  await expect(draft.save).toBeEnabled()
+  await draft.addVariant.click()
+  await color.fill('0')
+  await picker.getByRole('button', { name: 'Use existing variant' }).click()
+  await expect(draft.quantity).toHaveValue('')
+  await expect(draft.scan).toHaveValue('')
+  await expect(draft.quantity).toBeFocused()
+  expect(posts).toEqual([catalogPath])
+  expect((await catalog(page)).find(row => row.id === id)).toEqual({
+    ...fields, id, revision: 2, mapping: 'confirmed', integrationEligible: true
+  })
   expect(await purchases(page, [f.purchaseId])).toEqual(before)
 })
