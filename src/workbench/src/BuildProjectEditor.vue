@@ -53,8 +53,16 @@ function update(line: Line) {
   if (current && canUpdate(line.catalog)) line.catalog = current
 }
 const whole = (n: number | '', max: number) => typeof n === 'number' && Number.isSafeInteger(n) && n >= 1 && n <= max
+const archivingOriginal = computed(() => {
+  const old = props.original
+  return old && !old.archived && archived.value && old.name === name.value.trim() &&
+    old.notes === notes.value.trim() && old.priority === priority.value && old.lines.length === lines.value.length &&
+    old.lines.every((line, i) => line.catalog.id === lines.value[i].catalog.id &&
+      line.catalog.revision === lines.value[i].catalog.revision && line.quantity === lines.value[i].quantity)
+})
 const issue = computed(() => {
   if (props.stale) return 'Another save changed this project. Cancel to review the latest plan before editing again.'
+  if (archivingOriginal.value) return ''
   if (!name.value.trim()) return 'Enter a project name.'
   if (!whole(priority.value, 999)) return 'Choose a priority from 1 to 999.'
   if (!lines.value.length) return 'Add at least one catalog item.'
@@ -95,7 +103,8 @@ function submit() {
           <label>Required quantity<input v-model.number="line.quantity" required type="number" min="1" max="1000000"
             :disabled="locked" @keydown.enter.prevent="search?.focus()" /></label>
           <button type="button" :disabled="locked" :aria-label="'Remove ' + line.catalog.name" @click="remove(index)">Remove</button>
-          <div v-if="newer(line.catalog)" class="changed">
+          <div v-if="!catalog.has(line.catalog.id)" class="changed">Current catalog entry unavailable. Replace the requirement or archive the unchanged plan.</div>
+          <div v-else-if="newer(line.catalog)" class="changed">
             <strong>Review catalog change</strong>
             <small>Saved revision {{ line.catalog.revision }} · Current revision {{ newer(line.catalog)?.revision }}</small>
             <template v-if="canUpdate(line.catalog)">
@@ -108,7 +117,7 @@ function submit() {
       </div>
       <div>
         <label>Find catalog item<input ref="search" v-model="query" type="search" :disabled="locked"
-          placeholder="Number, name, variant, color ID or condition" @input="limit = 12"
+          placeholder="Number, name or color ID" @input="limit = 12"
           @keydown.enter.prevent="matches.length === 1 && add(matches[0])" /></label>
         <p v-if="query.trim() && !matches.length" role="status">No eligible catalog items match.</p>
         <div v-if="matches.length" class="results">
@@ -120,6 +129,7 @@ function submit() {
           <button v-if="limit < matches.length" type="button" @click="limit += 12">Show more results</button>
         </div>
       </div>
+      <p v-if="archivingOriginal" role="status">Archiving keeps the original requirements, including any changed catalog entries.</p>
       <p v-if="issue" role="status">{{ issue }}</p>
       <footer class="actions">
         <button type="button" :disabled="locked" @click="emit('cancel')">Cancel</button>

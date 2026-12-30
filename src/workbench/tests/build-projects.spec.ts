@@ -114,6 +114,19 @@ test('a committed project survives a lost reply and replays the same command aft
   await expect(pending.getByRole('button', { name: 'Retry command' })).toBeVisible()
   expect(committed).toBe(true)
   await page.reload()
+  for (const [status, code] of [[413, 'request_too_large'], [409, 'command_mismatch']] as const) {
+    await expect(page.getByRole('button', { name: 'Open ' + project.name, exact: true })).toBeVisible()
+    await page.route('**' + path, async route => {
+      expect(route.request().postDataJSON()).toEqual(original)
+      await route.fulfill({ status, json: { code, message: 'Project replay check', correlationId: randomUUID() } })
+    }, { times: 1 })
+    const rejected = posted(page)
+    await pending.getByRole('button', { name: 'Retry command' }).click()
+    expect((await rejected).status()).toBe(status)
+    await expect(pending).toContainText(original.commandId)
+    await expect(pending.getByRole('button', { name: 'Retry command' })).toBeDisabled()
+    await page.reload()
+  }
   const reply = posted(page)
   await pending.getByRole('button', { name: 'Retry command' }).click()
   const replay = await reply
@@ -137,6 +150,22 @@ test('refresh flags the recorded catalog revision and excludes its stock after r
   }
   expect(await projectRecord(page, f, receipt.entityId)).toMatchObject({ revision: 1,
     lines: [{ catalog: { id: f.catalogId, revision: 1 }, currentRevision: 2, availableQuantity: 0, missingQuantity: 10 }] })
+  await details(page).getByRole('button', { name: 'Edit project' }).click()
+  await expect(save(page)).toBeDisabled()
+  await page.getByRole('checkbox', { name: 'Archive this plan' }).check()
+  await required(page).fill('20')
+  await expect(save(page)).toBeDisabled()
+  await required(page).fill('10')
+  await saveProject(page)
+  await expect(details(page)).toContainText('Archived')
+  expect(await projectRecord(page, f, receipt.entityId)).toMatchObject({ archived: true, revision: 2,
+    lines: [{ catalog: { id: f.catalogId, revision: 1 }, currentRevision: 2, quantity: 10 }] })
+  await details(page).getByRole('button', { name: 'Edit project' }).click()
+  await page.getByRole('checkbox', { name: 'Archive this plan' }).uncheck()
+  await expect(save(page)).toBeDisabled()
+  await page.getByRole('button', { name: 'Use current revision' }).click()
+  expect((await saveProject(page)).command).toMatchObject({ archived: false, expectedRevision: 2,
+    lines: [{ catalogId: f.catalogId, catalogRevision: 2, quantity: 10 }] })
 })
 
 test('project priorities, missing items and archive state survive reopening at phone width', async ({ page }, info) => {
@@ -202,4 +231,25 @@ test('a later project edit cannot be silently overwritten by an old draft', asyn
   await page.getByRole('button', { name: 'Cancel', exact: true }).click()
   await expect(view).toContainText('Inspect the deck')
   await expect(view).toContainText('10 required')
+})
+
+test('a missing catalog record keeps its project visible without contributing stock', async ({ page }) => {
+  const f = await fixture(page)
+  const project = await draft(page, f)
+  const { receipt } = await saveProject(page)
+  await expect(details(page)).toContainText('8 available')
+  await page.route('**' + path, async route => {
+    const response = await route.fetch()
+    try {
+      const snapshot = await response.json()
+      const plan = snapshot.projects.find((row: { id: string }) => row.id === receipt.entityId)
+      Object.assign(plan.lines[0], { currentRevision: 0, availableQuantity: 0, missingQuantity: 10, bins: [] })
+      await route.fulfill({ response, json: snapshot })
+    } finally { await response.dispose() }
+  })
+  await refresh(page)
+  await expect(details(page)).toContainText('Current catalog entry unavailable')
+  await expect(details(page)).toContainText('0 available')
+  await expect(details(page)).toContainText('10 missing')
+  await expect(page.getByRole('button', { name: 'Open ' + project.name, exact: true })).toBeEnabled()
 })

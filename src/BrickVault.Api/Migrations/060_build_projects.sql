@@ -31,6 +31,7 @@ DECLARE
     valid_items integer;
     matched_items integer;
     snapshots jsonb;
+    prior brickvault.build_project_revisions%ROWTYPE;
 BEGIN
     -- The unique command receipt for this kind, project and revision serializes competing writers.
     IF NOT EXISTS (SELECT FROM brickvault.commands WHERE command_id=NEW.command_id AND kind='build-project'
@@ -46,6 +47,23 @@ BEGIN
     line_count:=jsonb_array_length(NEW.lines);
     IF line_count NOT BETWEEN 1 AND 500 THEN
         RAISE check_violation USING CONSTRAINT='build_project_invalid_lines';
+    END IF;
+
+    -- Retiring an unchanged plan copies its historical snapshots. Never bind an
+    -- obsolete requirement to a new identity merely to take it out of the queue.
+    IF NEW.archived AND NEW.revision > 1 THEN
+        SELECT * INTO prior FROM brickvault.build_project_revisions
+        WHERE project_id=NEW.project_id AND revision=NEW.revision-1;
+
+        IF NOT prior.archived AND (NEW.name,NEW.priority,NEW.notes) = (prior.name,prior.priority,prior.notes)
+           AND NEW.lines = (
+               SELECT jsonb_agg(jsonb_build_object('catalogId',value#>'{catalog,id}',
+                   'catalogRevision',value#>'{catalog,revision}','quantity',value->'quantity') ORDER BY ordinality)
+               FROM jsonb_array_elements(prior.lines) WITH ORDINALITY
+           ) THEN
+            NEW.lines:=prior.lines;
+            RETURN NEW;
+        END IF;
     END IF;
 
     WITH requested AS MATERIALIZED (

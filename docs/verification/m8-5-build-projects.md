@@ -17,7 +17,7 @@ Use fictional receipts for a part with a known color. Place six pieces in one bi
 
 Check a named build hold separately. An existing hold remains protected, even if its purpose matches the project name. Availability follows the receipt position's eligibility for a new hold. Exclude backing, holds, quarantine and customer reservations. Exclude positions with an unresolved shortage, customer priority, ineligible catalog record or an older catalog revision. Opening inventory is tracked separately and is outside this estimate.
 
-Planning does not modify receipts, costs, reservations, offers or holds. Inspect a changed catalog record before using its new revision. If its physical identity changes, remove the requirement and choose the correct entry again. Earlier stock retains its recorded identity.
+Planning does not modify receipts, costs, reservations, offers or holds. Inspect a changed catalog record before using its new revision. If its physical identity changes, remove the requirement and choose the correct entry again. Earlier stock retains its recorded identity. An unchanged plan can be archived with obsolete entries intact. Reactivation requires current, eligible entries.
 
 ## Verify recovery and conflicts
 

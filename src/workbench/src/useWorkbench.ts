@@ -543,6 +543,10 @@ export function useWorkbench(page: Ref<string>) {
         loadPending()
         await refresh()
         error.value = explain(reason) + ' Review current lot ownership before confirming again.'
+      } else if (command.kind === 'build-project' && reason instanceof ApiFailure && reason.detail?.code === 'command_mismatch') {
+        error.value = 'Confirmation is still pending. The recorded command differs from this project save. Review the original command. Reference ' +
+          reason.detail.correlationId + '.'
+        readState.value = 'disconnected'
       } else if (command.kind === 'opening-count' && reason instanceof ApiFailure && reason.detail?.code === 'command_mismatch') {
         error.value = 'Confirmation is still pending. The saved opening count differs from this command. Reference ' +
           reason.detail.correlationId + '.'

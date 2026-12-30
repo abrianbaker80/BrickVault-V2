@@ -36,7 +36,7 @@ export async function getProjects(workspaceId: string) {
     const items = new Set<string>()
     for (const line of project.lines) {
       const { catalog, currentRevision, bins, availableQuantity, missingQuantity, quantity } = line
-      if (items.has(catalog.id) || !catalog.integrationEligible || currentRevision < catalog.revision ||
+      if (items.has(catalog.id) || !catalog.integrationEligible || (currentRevision !== 0 && currentRevision < catalog.revision) ||
           (currentRevision !== catalog.revision && availableQuantity !== 0) ||
           !Number.isSafeInteger(availableQuantity) || availableQuantity < 0 ||
           missingQuantity !== Math.max(0, quantity - availableQuantity) ||

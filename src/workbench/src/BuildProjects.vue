@@ -141,7 +141,8 @@ async function save(body: ProjectCommand['body']) {
           <h3>{{ line.catalog.itemNumber }} · {{ line.catalog.name }}</h3>
           <small>{{ partDescription(line.catalog) }}</small>
           <p v-if="line.catalog.revision !== line.currentRevision" class="changed">
-            Review catalog change · Saved revision {{ line.catalog.revision }}, now {{ line.currentRevision }}. Edit the plan to review.
+            Review catalog change · Saved revision {{ line.catalog.revision }}.
+            {{ line.currentRevision ? 'Current revision ' + line.currentRevision + '.' : 'Current catalog entry unavailable.' }} Edit the plan to review.
           </p>
           <div class="counts">
             <span>{{ line.quantity }} required</span>

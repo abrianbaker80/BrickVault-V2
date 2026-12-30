@@ -176,6 +176,19 @@ public sealed class BuildProjectTests
         var conflict = await Assert.ThrowsAsync<Fault>(() => projects.Save(staleCommand, Guid.NewGuid(), token));
         Assert.Equal((409, "revision_conflict"), (conflict.Status, conflict.Code));
         Assert.Equal(originalSave, await projects.Save(one, Guid.NewGuid(), token));
+
+        var archive = staleCommand with { Archived = true, CommandId = Guid.NewGuid() };
+        var altered = archive with { Lines = [archive.Lines[0] with { Quantity = 17 }] };
+        Assert.Equal("revision_conflict", (await Assert.ThrowsAsync<Fault>(() =>
+            projects.Save(altered, Guid.NewGuid(), token))).Code);
+        var archived = await projects.Save(archive, Guid.NewGuid(), token);
+        Assert.Equal(archived, await projects.Save(archive, Guid.NewGuid(), token));
+        var retired = Assert.Single((await projects.Snapshot(token)).Projects, p => p.Id == archive.Id);
+        Assert.True(retired.Archived);
+        Assert.Equal(staleLine.Catalog, Assert.Single(retired.Lines).Catalog);
+        var reopen = staleCommand with { ExpectedRevision = archived.Revision, CommandId = Guid.NewGuid() };
+        Assert.Equal("revision_conflict", (await Assert.ThrowsAsync<Fault>(() =>
+            projects.Save(reopen, Guid.NewGuid(), token))).Code);
     }
 
     private static BuildProjectCommand Project(params BuildProjectLineInput[] lines) => new()
@@ -193,11 +206,11 @@ public sealed class BuildProjectTests
 
     private static NpgsqlDataSource IsolatedDatabase()
     {
-        var connection = Environment.GetEnvironmentVariable("BV_TEST_DB");
-        Assert.SkipWhen(string.IsNullOrEmpty(connection), "BV_TEST_DB with a dedicated bv_m2_test_ database is required.");
+        var connection = Environment.GetEnvironmentVariable("BV_TEST_PROJECTS_DB");
+        Assert.SkipWhen(string.IsNullOrEmpty(connection), "BV_TEST_PROJECTS_DB with a dedicated bv_m2_test_ database is required.");
         var settings = new NpgsqlConnectionStringBuilder(connection);
         Assert.True(settings.Host is "127.0.0.1" or "::1" && settings.Username == "bv_api" &&
-            settings.Database?.StartsWith("bv_m2_test_", StringComparison.Ordinal) == true);
+            settings.Database == "bv_m2_test_projects");
         return NpgsqlDataSource.Create(settings.ConnectionString);
     }
 }

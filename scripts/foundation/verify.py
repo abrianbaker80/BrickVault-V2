@@ -1848,7 +1848,9 @@ def run_api_tests(instance):
     # Storage qualification leaves active holds and quarantined pieces and
     # changes workspace-wide policy. A legacy reader must never inherit them.
     storage_db = "bv_m2_test_storage"
-    for database in (testdb, part_out_db, pool_db, invoice_db, storage_db):
+    # Planning fixtures retain holds, quarantine and shortages across catalog revisions.
+    projects_db = "bv_m2_test_projects"
+    for database in (testdb, part_out_db, pool_db, invoice_db, storage_db, projects_db):
         instance.create_db(database)
         instance.migrate(database)
         instance.grants(database)
@@ -1858,6 +1860,7 @@ def run_api_tests(instance):
     testenv["BV_TEST_POOL_DB"] = instance.app_env("bv_api", pool_db)["BV_DB"]
     testenv["BV_TEST_INVOICE_DB"] = instance.app_env("bv_api", invoice_db)["BV_DB"]
     testenv["BV_TEST_STORAGE_DB"] = instance.app_env("bv_api", storage_db)["BV_DB"]
+    testenv["BV_TEST_PROJECTS_DB"] = instance.app_env("bv_api", projects_db)["BV_DB"]
     project = ROOT / "tests/BrickVault.Api.Tests"
     subprocess.run(
         [DOTNET, "restore", project, "--locked-mode"],
