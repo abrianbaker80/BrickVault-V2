@@ -170,6 +170,7 @@ try
     var draftBacking = new DraftBackingWithdrawals(db);
     var transfers = new Transfers(db);
     var finishedTransfers = new FinishedTransfers(db);
+    var finishedInspections = new FinishedInspections(db);
     var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions
     {
         Args = [], EnvironmentName = "Development", ContentRootPath = AppContext.BaseDirectory
@@ -318,12 +319,21 @@ try
     api.MapGet("/workspace", (HttpContext c, CancellationToken ct) =>
         references.Workspace(ct, c.Request.Query["audit"] == "all", SetContentsContract.Negotiate(c), PurchaseInvoices.Negotiate(c)));
     api.MapPost("/catalog", (HttpContext c, CancellationToken ct) => Save<CatalogCommand>(c, references.Save, ct));
-    api.MapPost("/finished-transfers", (HttpContext c, CancellationToken ct) =>
-        Save<FinishedTransferCommand>(c, finishedTransfers.Save, ct));
-    api.MapGet("/finished-transfers/{positionId:guid}", (Guid positionId, int? before, HttpContext c, CancellationToken ct) =>
+    api.MapPost("/finished-inspections", (HttpContext c, CancellationToken ct) =>
+        Save<FinishedInspectionCommand>(c, finishedInspections.Save, ct));
+    api.MapGet("/finished-inspections/{positionId:guid}", (Guid positionId, int? before, HttpContext c, CancellationToken ct) =>
     {
         ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
-        return finishedTransfers.History(positionId, before, ct);
+        return finishedInspections.History(positionId, before, ct);
+    });
+    api.MapPost("/finished-transfers", (HttpContext c, CancellationToken ct) =>
+        Save<FinishedTransferCommand>(c, finishedTransfers.Save, ct));
+    api.MapGet("/finished-transfers/{positionId:guid}", async (Guid positionId, int? before, HttpContext c, CancellationToken ct) =>
+    {
+        ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
+        var history = await finishedTransfers.History(positionId, before, ct);
+        if (history.InspectionVersion > 0) FinishedInspectionStatus.Require(c);
+        return history;
     });
     api.MapPost("/build-projects/use", (HttpContext c, CancellationToken ct) =>
         Save<ProjectUseCommand>(c, buildProjects.RecordUse, ct, 1024 * 1024));
@@ -658,7 +668,7 @@ try
     {
         if (opening == true) ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
         var page = await inventory.Search(q, itemType, locationId, positionId, after, limit ?? 25, ct, quarantine == true, opening == true);
-        if (page.Finished is not null) FinishedStock.Require(c);
+        if (page.Finished is not null) FinishedStock.Require(c, page.Finished.Rows);
         return page;
     }).WithSetDetails();
     api.MapGet("/inventory/positions/{positionId:guid}/movements", (Guid positionId, Guid? after, int? limit, CancellationToken ct) =>
@@ -685,7 +695,7 @@ try
     {
         if (opening == true) ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
         var page = await bins.Snapshot(locationId, ct, quarantine == true, opening == true);
-        if (page.FinishedInventory is not null) FinishedStock.Require(c);
+        if (page.FinishedInventory is not null) FinishedStock.Require(c, page.FinishedInventory);
         return page;
     }).WithSetDetails();
     api.MapGet("/inventory/positions/{positionId:guid}/draft-backing", (HttpContext c, Guid positionId, string? after, int? limit, bool? quarantine, CancellationToken ct) =>
@@ -704,7 +714,7 @@ try
         {
             if (opening == true) ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
             var page = await bins.Movements(locationId, ct, quarantine == true, opening == true);
-            if (page.FinishedInventory is not null) FinishedStock.Require(c);
+            if (page.FinishedInventory is not null) FinishedStock.Require(c, page.FinishedInventory);
             return page;
         }).WithSetDetails().WithOfferPrices();
     api.MapPost("/receiving/transfers", (HttpContext c, CancellationToken ct) =>

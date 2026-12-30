@@ -115,6 +115,130 @@
         }
       }
     },
+    "/api/v1/finished-inspections": {
+      "post": {
+        "operationId": "inspectFinishedItem",
+        "description": "Record the physical count and inspection at one location. Use missing for zero and extra for more than one. For a single matching set, record both the box and printed instructions. Only explicit confirmation on a matching recheck closes an existing discrepancy. The recorded stock and costs do not change.",
+        "parameters": [
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-BV-Location-Contract",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "2"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FinishedInspectionCommand"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Finished inspection recorded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FinishedInspectionReceipt"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/finished-inspections/{positionId}": {
+      "get": {
+        "operationId": "finishedInspectionHistory",
+        "description": "Current stock revision and review status with witnessed observations, newest first. Use nextBefore for previous pages.",
+        "parameters": [
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "in": "path",
+            "name": "positionId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "before",
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Finished item inspection history",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FinishedInspectionHistory"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/finished-transfers": {
       "post": {
         "operationId": "transferFinishedItem",
@@ -187,6 +311,7 @@
         "operationId": "finishedTransferHistory",
         "description": "Current bin and stock revision, with transfers in descending revision order. Use nextBefore for the next page.",
         "parameters": [
+          {"name":"X-BrickVault-Finished-Inspections","in":"header","description":"Recognize counts and open reviews on finished stock. Required when returning inspection evidence.","schema":{"type":"string","enum":["1"]}},
           {
             "name": "X-Workspace-Id",
             "in": "header",
@@ -2200,6 +2325,7 @@
         },
         "description": "Read all placements in one registered location, across purchases. Current reference fields may differ from the catalog revision recorded at putaway.",
         "parameters": [
+          {"name":"X-BrickVault-Finished-Inspections","in":"header","description":"Recognize counts and open reviews on finished stock. Required when returning inspection evidence.","schema":{"type":"string","enum":["1"]}},
           {"name":"X-BrickVault-Finished-Stock","in":"header","description":"Accept one unlisted position per finished resale build.","schema":{"type":"string","enum":["1"]}},
           {
             "$ref": "#/components/parameters/BinOpening"
@@ -2296,6 +2422,7 @@
         },
         "description": "Read current stock in one registered bin. Transfer positions and their movement history cover only receipt stock.",
         "parameters": [
+          {"name":"X-BrickVault-Finished-Inspections","in":"header","description":"Recognize counts and open reviews on finished stock. Required when returning inspection evidence.","schema":{"type":"string","enum":["1"]}},
           {"name":"X-BrickVault-Finished-Stock","in":"header","description":"Accept one unlisted position per finished resale build.","schema":{"type":"string","enum":["1"]}},
           {
             "$ref": "#/components/parameters/BinOpening"
@@ -2685,6 +2812,7 @@
         "operationId": "searchStockPositions",
         "description": "Search receipt positions and optionally admitted opening parts. A single UUID cursor and page limit cover both arrays together. Opening quantities count physical bin units. Count an opening position separately from receipt stock.",
         "parameters": [
+          {"name":"X-BrickVault-Finished-Inspections","in":"header","description":"Recognize counts and open reviews on finished stock. Required when returning inspection evidence.","schema":{"type":"string","enum":["1"]}},
           {"name":"X-BrickVault-Finished-Stock","in":"header","description":"Accept one unlisted position per finished resale build.","schema":{"type":"string","enum":["1"]}},
           {
             "name": "q",
@@ -9037,6 +9165,7 @@
           }
         },
         "parameters": [
+          {"name":"X-BrickVault-Finished-Inspections","in":"header","description":"Recognize counts and open reviews on finished stock. Required when returning inspection evidence.","schema":{"type":"string","enum":["1"]}},
           {"name":"X-BrickVault-Finished-Stock","in":"header","description":"Accept one unlisted position per finished resale build.","schema":{"type":"string","enum":["1"]}},
           {
             "name": "from",
@@ -10788,6 +10917,7 @@
         "type":"object","additionalProperties":false,
         "required":["positionId","projectId","projectName","binCode","catalog","locationId"],
         "properties": {
+          "inspection": {"$ref":"#/components/schemas/FinishedInspectionStatus"},
           "positionId":{"type":"string","format":"uuid"},
           "projectId":{"type":"string","format":"uuid"},
           "projectName":{"type":"string","minLength":1},
@@ -10809,6 +10939,7 @@
         "type":"object","additionalProperties":false,
         "required":["positionId","projectId","projectName","binCode","catalog","costs"],
         "properties": {
+          "inspection": {"$ref":"#/components/schemas/FinishedInspectionStatus"},
           "positionId":{"type":"string","format":"uuid"},
           "projectId":{"type":"string","format":"uuid"},
           "projectName":{"type":"string","minLength":1},
@@ -10827,9 +10958,306 @@
           "complete":{"type":"boolean"}
         }
       },
+      "FinishedInspectionCommand": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "commandId",
+          "positionId",
+          "expectedRevision",
+          "expectedInspectionVersion",
+          "locationId",
+          "confirmedLocationCode",
+          "countedQuantity",
+          "assessment",
+          "reason",
+          "closeReview"
+        ],
+        "properties": {
+          "commandId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "positionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "expectedRevision": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          },
+          "expectedInspectionVersion": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0,
+            "maximum": 2147483646
+          },
+          "locationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "confirmedLocationCode": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 48
+          },
+          "countedQuantity": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0,
+            "maximum": 1000000
+          },
+          "assessment": {
+            "type": "string",
+            "enum": [
+              "match",
+              "mismatch",
+              "damaged",
+              "uncertain",
+              "missing",
+              "extra"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 240
+          },
+          "closeReview": {
+            "type": "boolean"
+          },
+          "observedContents": {
+            "$ref": "#/components/schemas/SetContents"
+          }
+        }
+      },
+      "FinishedInspectionReceipt": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "commandId",
+          "entityId",
+          "revision",
+          "kind",
+          "correlationId"
+        ],
+        "properties": {
+          "commandId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "entityId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "finished-inspection"
+            ]
+          },
+          "correlationId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "FinishedInspectionRow": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "commandId",
+          "correlationId",
+          "version",
+          "stockRevision",
+          "locationId",
+          "locationRevision",
+          "locationCode",
+          "countedQuantity",
+          "assessment",
+          "reason",
+          "closedReview",
+          "reviewRequired",
+          "recordedAt"
+        ],
+        "properties": {
+          "commandId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "correlationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          },
+          "stockRevision": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          },
+          "locationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "locationRevision": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          },
+          "locationCode": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 48
+          },
+          "countedQuantity": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0,
+            "maximum": 1000000
+          },
+          "assessment": {
+            "type": "string",
+            "enum": [
+              "match",
+              "mismatch",
+              "damaged",
+              "uncertain",
+              "missing",
+              "extra"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 240
+          },
+          "closedReview": {
+            "type": "boolean"
+          },
+          "reviewRequired": {
+            "type": "boolean"
+          },
+          "recordedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "observedContents": {
+            "$ref": "#/components/schemas/SetContents"
+          },
+          "discrepancyId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "FinishedInspectionHistory": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "positionId",
+          "locationId",
+          "revision",
+          "inspectionVersion",
+          "reviewRequired",
+          "rows"
+        ],
+        "properties": {
+          "positionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "locationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          },
+          "inspectionVersion": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "reviewRequired": {
+            "type": "boolean"
+          },
+          "rows": {
+            "type": "array",
+            "maxItems": 25,
+            "items": {
+              "$ref": "#/components/schemas/FinishedInspectionRow"
+            }
+          },
+          "nextBefore": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          }
+        }
+      },
+      "FinishedInspectionStatus": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "version",
+          "stockRevision",
+          "countedQuantity",
+          "assessment",
+          "reviewRequired",
+          "current"
+        ],
+        "properties": {
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          },
+          "stockRevision": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          },
+          "countedQuantity": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0,
+            "maximum": 1000000
+          },
+          "assessment": {
+            "type": "string",
+            "enum": [
+              "match",
+              "mismatch",
+              "damaged",
+              "uncertain",
+              "missing",
+              "extra"
+            ]
+          },
+          "reviewRequired": {
+            "type": "boolean"
+          },
+          "current": {
+            "type": "boolean"
+          }
+        }
+      },
       "FinishedTransferCommand": {
         "type": "object",
         "properties": {
+          "expectedInspectionVersion": {"type":"integer","format":"int32","minimum":0},
           "commandId": {
             "type": "string",
             "format": "uuid"
@@ -10930,6 +11358,7 @@
           "recordedAt"
         ],
         "properties": {
+          "inspectionVersion": {"type":"integer","format":"int32","minimum":1},
           "commandId": {
             "type": "string",
             "format": "uuid"
@@ -10982,6 +11411,7 @@
           "rows"
         ],
         "properties": {
+          "inspectionVersion": {"type":"integer","format":"int32","minimum":1},
           "positionId": {
             "type": "string",
             "format": "uuid"

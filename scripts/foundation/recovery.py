@@ -145,11 +145,13 @@ SCHEMA_FACTS[65] = SCHEMA_FACTS[64] + ("project_custody", "project_custody_excep
 SCHEMA_FACTS[66] = SCHEMA_FACTS[65] + ("project_consumptions", "project_consumption_inputs")
 SCHEMA_FACTS[67] = SCHEMA_FACTS[66] + ("project_outputs",)
 SCHEMA_FACTS[68] = SCHEMA_FACTS[67] + ("project_output_transfers",)
+SCHEMA_FACTS[69] = SCHEMA_FACTS[68] + ("project_output_inspections",)
 
 
 # Only the stopped-copy upgrade uses these column introductions to reconstruct
 # the historical row shape. Backups and restores sign every current column.
 ADDED_COLUMNS = {
+    69: {"project_output_transfers": ("inspection_version",)},
     66: {"project_custody": ("reviewed_catalog_revision",)},
     64: {"build_project_revisions": ("build_status", "permanent_use")},
     63: {"build_project_revisions": ("color_change",)},
