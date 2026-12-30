@@ -1104,6 +1104,7 @@ export const api = {
     return workspace
   },
   async positions(query: StockQuery, workspaceId?: string) {
+    if (query.finishedReview && !workspaceId) throw new ContractFailure()
     const params = new URLSearchParams({ quarantine: 'true' })
     for (const [key, value] of Object.entries(query))
       if (value !== undefined && value !== '') params.set(key, String(value))
@@ -1114,7 +1115,7 @@ export const api = {
     const supported = capability(response, 'X-BrickVault-Set-Contents')
     for (const {layer} of page.rows) verifyPositionContents(layer, supported)
     if (workspaceId !== undefined) verifyRegister(page, query)
-    else if (page.opening) throw new ContractFailure()
+    else if (page.opening || page.finishedReview) throw new ContractFailure()
     return page
   },
   positionMovements(id: string, after: string) {
