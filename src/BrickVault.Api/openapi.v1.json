@@ -115,10 +115,134 @@
         }
       }
     },
+    "/api/v1/finished-transfers": {
+      "post": {
+        "operationId": "transferFinishedItem",
+        "description": "Move one unlisted finished build between registered bins. Its identity and original costs stay with it. The expected stock revision starts at 1.",
+        "parameters": [
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-BV-Location-Contract",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "2"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FinishedTransferCommand"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Finished item transferred",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FinishedTransferReceipt"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/finished-transfers/{positionId}": {
+      "get": {
+        "operationId": "finishedTransferHistory",
+        "description": "Current bin and stock revision, with transfers in descending revision order. Use nextBefore for the next page.",
+        "parameters": [
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "in": "path",
+            "name": "positionId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "before",
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 2
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Finished item movements",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FinishedTransferHistory"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/build-projects/use": {
       "post": {
         "operationId": "recordProjectUse",
-        "description": "Permanently consume all checked-out materials of an in-progress personal build. Confirm physical labels and quantities. Inputs must be in ascending hold ID order. The receipt identifies the completed project revision.",
+        "description": "Permanently consume all checked-out materials for personal use or one inspected resale item. Confirm physical labels and quantities. Inputs must be in ascending hold ID order. The receipt identifies the completed project revision.",
         "parameters": [
           {"name":"X-Workspace-Id","in":"header","required":true,"schema":{"type":"string","format":"uuid"}},
           {"name":"X-CSRF-Token","in":"header","required":true,"schema":{"type":"string"}},
@@ -126,7 +250,7 @@
         ],
         "requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ProjectUseCommand"}}}},
         "responses": {
-          "200":{"description":"Personal use recorded","content":{"application/json":{"schema":{"$ref":"#/components/schemas/ProjectUseReceipt"}}}},
+          "200":{"description":"Build use recorded","content":{"application/json":{"schema":{"$ref":"#/components/schemas/ProjectUseReceipt"}}}},
           "default":{"description":"Application error","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}}
         }
       }
@@ -10701,6 +10825,188 @@
           "knownItemMinor":{"anyOf":[{"type":"string","pattern":"^[0-9]+([.][0-9]{1,3})?$"},{"type":"null"}]},
           "adjustmentMinor":{"anyOf":[{"type":"string","pattern":"^-?[0-9]+$"},{"type":"null"}]},
           "complete":{"type":"boolean"}
+        }
+      },
+      "FinishedTransferCommand": {
+        "type": "object",
+        "properties": {
+          "commandId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "expectedRevision": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483646
+          },
+          "sourceLocationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "confirmedSourceLocationCode": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 48
+          },
+          "destinationLocationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "confirmedDestinationLocationCode": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 48
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 240
+          },
+          "positionId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "commandId",
+          "expectedRevision",
+          "sourceLocationId",
+          "confirmedSourceLocationCode",
+          "destinationLocationId",
+          "confirmedDestinationLocationCode",
+          "reason",
+          "positionId"
+        ],
+        "additionalProperties": false
+      },
+      "FinishedTransferReceipt": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "commandId",
+          "entityId",
+          "revision",
+          "kind",
+          "correlationId"
+        ],
+        "properties": {
+          "commandId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "entityId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 2
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "finished-transfer"
+            ]
+          },
+          "correlationId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "FinishedTransferRow": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "commandId",
+          "correlationId",
+          "revision",
+          "sourceLocationId",
+          "sourceLocationCode",
+          "destinationLocationId",
+          "destinationLocationCode",
+          "reason",
+          "recordedAt"
+        ],
+        "properties": {
+          "commandId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "correlationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 2
+          },
+          "sourceLocationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sourceLocationCode": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 48
+          },
+          "destinationLocationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "destinationLocationCode": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 48
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 240
+          },
+          "recordedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "FinishedTransferHistory": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "positionId",
+          "locationId",
+          "revision",
+          "rows"
+        ],
+        "properties": {
+          "positionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "locationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          },
+          "rows": {
+            "type": "array",
+            "maxItems": 25,
+            "items": {
+              "$ref": "#/components/schemas/FinishedTransferRow"
+            }
+          },
+          "nextBefore": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 2
+          }
         }
       },
       "ProjectUseCommand": {

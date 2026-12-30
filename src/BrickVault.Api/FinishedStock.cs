@@ -44,7 +44,7 @@ internal static class FinishedStock
         """;
     private const string From = """
 
-        FROM brickvault.project_outputs o
+        FROM brickvault.current_project_outputs o
         JOIN brickvault.project_consumptions u USING(command_id)
         JOIN brickvault.build_project_revisions plan ON plan.command_id=u.completion_id
         JOIN brickvault.locations l ON l.id=o.location_id

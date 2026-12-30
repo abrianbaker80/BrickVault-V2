@@ -37,7 +37,7 @@ internal sealed partial class StorageRules
                 FROM brickvault.opening_stock_scopes
                 UNION ALL
                 SELECT command_id,location_id,catalog_id,catalog_revision,1,'project-output'
-                FROM brickvault.project_outputs
+                FROM brickvault.current_project_outputs
             ), page AS (
                 SELECT p.id,p.location_id,l.code,p.origin,i.condition,p.introduced_quantity
                 FROM positions p JOIN brickvault.locations l ON l.id=p.location_id
@@ -47,7 +47,7 @@ internal sealed partial class StorageRules
                 ORDER BY p.id LIMIT 26
             )
             SELECT p.id,p.location_id,p.code,p.origin,p.condition,p.introduced_quantity,coalesce(s.quantity,0)::bigint
-            FROM page p LEFT JOIN brickvault.physical_stock_positions s ON s.position_id=p.id AND s.origin=p.origin
+            FROM page p LEFT JOIN brickvault.physical_stock_positions s ON s.position_id=p.id AND s.origin=p.origin AND s.location_id=p.location_id
             ORDER BY p.id
             """, r => new StorageHistoryPosition(r.GetGuid(0), r.GetGuid(1), r.GetString(2), r.GetString(3),
                 r.GetString(4), r.GetInt32(5), r.GetInt64(6)), token, part.Source, part.ItemNumber,

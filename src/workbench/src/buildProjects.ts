@@ -41,7 +41,9 @@ export function receiptPositions(line: Requirement) {
 }
 
 export function partDescription(item: Catalog) {
-  return [item.itemType, item.variant, item.colorId === null ? item.colorState : 'Color ID ' + item.colorId,
+  const color = item.colorId !== null ? 'Color ID ' + item.colorId :
+    item.colorState === 'not-applicable' ? '' : item.colorState
+  return [item.itemType, item.variant, color,
     item.condition, item.completeness, sourceLabel(item)].filter(Boolean).join(' · ')
 }
 

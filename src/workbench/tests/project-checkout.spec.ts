@@ -114,6 +114,16 @@ test('partial checkout and inspected return retain exact custody across lost rep
     return confirm
   }
 
+  const crowded = await move('checkout', f.a, f.b, 2)
+  await f.write('locations/capacities', 1, { locationId: f.b.id, pieceLimit: 2, reason: 'Two places' })
+  const rejected = page.waitForResponse(r => r.url().endsWith('/build-projects/custody'))
+  await crowded.click()
+  expect((await rejected).status()).toBe(409)
+  const blocked = page.getByRole('dialog', { name: 'Check out pieces', exact: true })
+  await expect(blocked).toContainText('has room for 0 more pieces')
+  await blocked.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(page.getByRole('region', { name: 'Pending confirmations' })).toHaveCount(0)
+
   const checkout = await loseReply(page, await move('checkout', f.a, f.empty, 2))
   expect(checkout.command).toMatchObject({ action: 'checkout', inspected: false, purchaseId: f.paid.purchaseId,
     projectId: project.id, projectRevision: 1, expectedRevision: 6, holdId,

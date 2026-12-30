@@ -33,6 +33,7 @@ on:
       - 'src/BrickVault.Api/Migrations/065_project_custody.sql'
       - 'src/BrickVault.Api/Migrations/066_personal_builds.sql'
       - 'src/BrickVault.Api/Migrations/067_finished_builds.sql'
+      - 'src/BrickVault.Api/Migrations/068_finished_transfers.sql'
 permissions:
   contents: read
 jobs:

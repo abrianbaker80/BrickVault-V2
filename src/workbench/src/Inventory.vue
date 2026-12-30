@@ -15,13 +15,18 @@ import SavedStockNotes from './SavedStockNotes.vue'
 import OpeningRegisterRow from './OpeningRegisterRow.vue'
 import OpeningCount from './OpeningCount.vue'
 import FinishedStockDetails from './FinishedStockDetails.vue'
+import FinishedTransfer from './FinishedTransfer.vue'
 
 const props = defineProps<{ workspace: Workspace; connected: boolean; controls: TransferControls; csrf: string }>()
 const emit = defineEmits<{ failure: [reason: unknown]; refresh: [] }>()
 const search = ref<HTMLInputElement>()
 const host = ref<HTMLElement>()
 const inspector = ref<HTMLElement>()
-const compact = ref(true)
+const narrow = ref(true)
+// Changing the inspector element unmounts its children. Keep the open transfer
+// mounted through a resize, then apply the latest layout when it closes.
+const transferLayout = ref<boolean>()
+const compact = computed(() => transferLayout.value ?? narrow.value)
 const term = ref('')
 const type = ref<StockQuery['itemType']>()
 const bin = ref('')
@@ -114,7 +119,8 @@ const selectedLot = ref(lotRoute())
 const inspectorOpen = computed(() => Boolean(selected.value || selectedLot.value))
 const finishedId = computed(() => /^finished\/([a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12})$/.exec(selected.value)?.[1])
 const finishedPosition = shallowRef<FinishedPosition>()
-const positionError = ref(''), retryPosition = ref(0)
+watch(finishedId, () => { transferLayout.value = undefined })
+const positionError = ref(''), positionLoading = ref(false), retryPosition = ref(0)
 const inspectorTitle = computed(() => selectedLot.value ? 'Receipt lot inspector' :
   finishedId.value ? 'Finished item inspector' : 'Position inspector')
 const historyView = ref<'all' | 'transfers'>('all')
@@ -166,11 +172,12 @@ watch([() => criteria.value, after, () => props.workspace.asOf, () => props.conn
 // original timeline or transfer read, including partial and failed reads.
 watch([finishedId, () => props.controls.workspaceId, () => props.workspace.asOf,
   () => props.connected, retryPosition] as const,
-  async ([id, workspaceId, , connected], _, onCleanup) => {
+  async ([id, workspaceId, , connected], [previousId, previousWorkspace], onCleanup) => {
     let active = true
     onCleanup(() => { active = false })
     positionError.value = ''
-    finishedPosition.value = undefined
+    if (id !== previousId || workspaceId !== previousWorkspace) finishedPosition.value = undefined
+    positionLoading.value = !!id && connected
     if (!id || !connected) return
     try {
       const page = await api.positions({ positionId: id, limit: 1 }, workspaceId)
@@ -180,8 +187,13 @@ watch([finishedId, () => props.controls.workspaceId, () => props.workspace.asOf,
       finishedPosition.value = finished
     } catch (reason) {
       if (active) { positionError.value = explain(reason); emit('failure', reason) }
-    }
+    } finally { if (active) positionLoading.value = false }
   }, { immediate: true })
+
+function refreshFinished() {
+  retryPosition.value++
+  emit('refresh')
+}
 
 function countOpening(positionId: string) {
   if (!canCount.value || !result.value?.opening?.rows.some(row => row.positionId === positionId)) return
@@ -206,11 +218,14 @@ async function closeOpeningCount() {
   else search.value?.focus()
 }
 function inspect(id: string) {
+  const oldURL = location.href
+  const notify = !!finishedId.value || id.startsWith('finished/')
   selected.value = id
   previousPosition.value = ''
   selectedLot.value = ''
   positionFromLot.value = ''
   history.replaceState({ ...history.state, timelineFrom: '', timelineTo: '', lotPosition: '', returnLot: '' }, '', '#inventory/' + id)
+  if (notify && oldURL !== location.href) window.dispatchEvent(new HashChangeEvent('hashchange', { oldURL, newURL: location.href }))
 }
 function inspectRelated(id: string) {
   const from = selected.value
@@ -228,10 +243,13 @@ function inspectFromLot(id: string) {
   routeChanged()
 }
 async function close() {
+  const oldURL = location.href
+  const notify = !!finishedId.value
   const id = finishedId.value || selected.value || lotFrom.value
   selected.value = ''
   selectedLot.value = ''
   history.replaceState(history.state, '', '#inventory')
+  if (notify) window.dispatchEvent(new HashChangeEvent('hashchange', { oldURL, newURL: location.href }))
   await nextTick()
   const button = host.value?.querySelector<HTMLElement>('[data-position="' + CSS.escape(id) + '"]')
   if (button) button.focus()
@@ -270,8 +288,8 @@ watch([inspector, selected, selectedLot], async () => {
 watch(host, element => {
   observer?.disconnect()
   if (!element) return
-  compact.value = element.clientWidth < 920
-  observer = new ResizeObserver(([entry]) => { compact.value = entry.contentRect.width < 920 })
+  narrow.value = element.clientWidth < 920
+  observer = new ResizeObserver(([entry]) => { narrow.value = entry.contentRect.width < 920 })
   observer.observe(element)
 }, { flush: 'post' })
 onMounted(() => {
@@ -390,11 +408,18 @@ onBeforeUnmount(() => {
       <template v-else>
         <p class="previous-position" v-if="previousPosition"><a :href="'#inventory/' + previousPosition">Return to previous position timeline</a></p>
         <p class="previous-position" v-if="positionFromLot"><a :href="'#inventory/lot/' + positionFromLot">Return to receipt lot</a></p>
-        <FinishedStockDetails v-if="finishedId && finishedPosition" :row="finishedPosition" class="finished-inspector" />
-        <p v-else-if="finishedId" class="inventory-note" role="status">
-          {{ positionError || (!connected ? 'Connect to read this position.' : 'Reading selected position…') }}
-          <button v-if="positionError && connected" type="button" @click="retryPosition++">Retry position read</button>
-        </p>
+        <template v-if="finishedId">
+          <FinishedStockDetails v-if="finishedPosition" :row="finishedPosition" class="finished-inspector">
+            <FinishedTransfer :key="controls.workspaceId + '/' + finishedId" :row="finishedPosition" :controls="controls"
+              :connected="connected" :checking="positionLoading" :current="connected && !positionLoading && !positionError"
+              @failure="emit('failure', $event)" @refresh="refreshFinished" @recovery="close"
+              @editing="transferLayout = $event ? compact : undefined" />
+          </FinishedStockDetails>
+          <p v-if="!finishedPosition || positionError || !connected || positionLoading" class="inventory-note" role="status">
+            {{ positionError || (!connected ? 'Connect to read this position.' : 'Reading selected position…') }}
+            <button v-if="positionError && connected" type="button" @click="retryPosition++">Retry position read</button>
+          </p>
+        </template>
         <PositionInspector v-else :history-view="historyView" @view="historyView = $event" @related="inspectRelated" :key="selected" :id="selected" :as-of="workspace.asOf" :connected="connected" @failure="emit('failure', $event)" @inspect="inspect" @lot="inspectLot" />
       </template>
     </component>

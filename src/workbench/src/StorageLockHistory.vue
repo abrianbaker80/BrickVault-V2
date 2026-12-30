@@ -59,7 +59,7 @@ watch([opened, () => props.ready, () => props.asOf, starts, retry], async (_, __
       <button v-else type="button" @click="retry++">Retry history</button>
     </p>
     <template v-else-if="result">
-      <p>Confirmed matches in all bins and conditions, including empty positions. Older positions without a confirmed identity are excluded. Moving the same pieces creates another position. Open a timeline to follow the moves.</p>
+      <p>Confirmed matches in all bins and conditions, including empty positions. Older positions without a confirmed identity are excluded. Receipt transfers create new positions. A finished item keeps one position. Open the item to see its previous bins.</p>
       <p v-if="!result.positions.length" role="status">No positions with a confirmed matching identity on this page.</p>
       <ul v-else aria-label="Matching stock positions">
         <li v-for="row of result.positions" :key="row.positionId">
