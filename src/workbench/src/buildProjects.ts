@@ -104,7 +104,7 @@ export function sharedShortages(projects: Project[]) {
 }
 
 export async function getProjects(workspaceId: string) {
-  const result = await read('build-projects', valid.BuildProjectWorkspace, { headers: { 'X-Workspace-Id': workspaceId, 'X-BrickVault-Project-Holds': '1', 'X-BrickVault-Project-Putaway': '1', 'X-BrickVault-Project-Workflow': '1' } })
+  const result = await read('build-projects', valid.BuildProjectWorkspace, { headers: { 'X-BrickVault-Project-Custody': '1', 'X-Workspace-Id': workspaceId, 'X-BrickVault-Project-Holds': '1', 'X-BrickVault-Project-Putaway': '1', 'X-BrickVault-Project-Workflow': '1' } })
   const projects = new Set<string>()
   const holdIds = new Set<string>()
   const revisions = new Map<string, number>()
@@ -129,7 +129,7 @@ export async function getProjects(workspaceId: string) {
         byBin.set(position.locationId, (byBin.get(position.locationId) ?? 0) + position.availableQuantity)
       }
       for (const hold of line.holds) {
-        if (!openPlan(project) || holdIds.has(hold.holdId) || hold.projectRevision > project.revision ||
+        if (hold.purchaseRevision === undefined || hold.checkedOut === undefined || !openPlan(project) || holdIds.has(hold.holdId) || hold.projectRevision > project.revision ||
             (hold.credited && currentRevision !== catalog.revision)) throw new ContractFailure()
         holdIds.add(hold.holdId)
       }

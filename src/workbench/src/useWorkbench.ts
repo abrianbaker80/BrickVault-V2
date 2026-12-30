@@ -1,5 +1,5 @@
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch, type Ref } from 'vue'
-import { api, ApiFailure, commandLabel, ContractFailure, explain, forget, InvalidCommand, isOwnershipCommand, readJournal, remember } from './api'
+import { api, recoverCustody, ApiFailure, commandLabel, ContractFailure, explain, forget, InvalidCommand, isOwnershipCommand, readJournal, remember } from './api'
 import { recoverPutaway } from './recoverPutaway'
 import { recoverTransfer } from './recoverTransfer'
 import { recoverPartOut } from './recoverPartOut'
@@ -175,6 +175,13 @@ export function useWorkbench(page: Ref<string>) {
   const canCreate = computed(() => canSend.value && !pending.value.length)
 
   async function resolveSizeRejection(command: Command, reason: ApiFailure, firstAttempt: boolean) {
+    // A plain loss or quarantine receipt does not identify the project release.
+    // Only replaying the exact paired command can prove both actions.
+    if (!firstAttempt && (command.kind === 'stock-loss' || command.kind === 'quarantine') && command.body.projectRelease) {
+      error.value = 'The retry was too large. The checkout decision is still pending. Retry the original command before moving pieces.'
+      readState.value = 'disconnected'
+      return
+    }
     if (!firstAttempt && (command.kind === 'build-project' || isOwnershipCommand(command) || command.kind === 'opening-count' || command.kind === 'figure-repair' || command.kind === 'figure-bag' ||
         command.kind === 'customer-demand-hold-release')) {
       const original = command.kind === 'build-project' ? 'project save' : command.kind === 'opening-count' ? 'opening count'
@@ -203,7 +210,11 @@ export function useWorkbench(page: Ref<string>) {
         let recountLink: string | undefined
         let withdrawalLink: string | undefined
         let quarantineReceipt: string | undefined
-        if(command.kind==='set-inspection'){
+        if (command.kind === 'project-custody') {
+          const receipt = await recoverCustody(command.workspaceId, command.body)
+          committed = receipt
+          transferDestination = receipt.entityId
+        } else if(command.kind==='set-inspection'){
           const body=command.body
           try {
             const row=await api.setInspection(body.positionId,{commandId:body.commandId})
@@ -388,7 +399,7 @@ export function useWorkbench(page: Ref<string>) {
           forget(command)
           loadPending()
           notice.value = { message: 'Confirmed the original ' + commandLabel(command) + '.',
-            correlationId: committed.correlationId, transferDestination, putawayPosition, setReceipt, capacityReceipt, registryReceipt, countLink, lossLink, recountLink, quarantineReceipt, withdrawalLink, closureReceipt, recoveryReceipt, partOutReceipt, sourceLocationId: command.kind === 'transfer' ? command.body.sourceLocationId : undefined }
+            correlationId: committed.correlationId, transferDestination, putawayPosition, setReceipt, capacityReceipt, registryReceipt, countLink, lossLink, recountLink, quarantineReceipt, withdrawalLink, closureReceipt, recoveryReceipt, partOutReceipt, sourceLocationId: command.kind === 'transfer' || command.kind === 'project-custody' ? command.body.sourceLocationId : undefined }
           const read = await beginRefresh(false, { session: authenticated, references })
           await read?.finished
           return
@@ -466,9 +477,9 @@ export function useWorkbench(page: Ref<string>) {
         countLink: command.kind === 'count' ? countReceiptLink(command.body.locationId, receipt.entityId) : undefined,
         openingCountLink: command.kind === 'opening-count'
           ? '#inventory/opening-count/' + command.body.positionId + '/' + command.body.commandId : undefined,
-        transferDestination: command.kind === 'transfer' ? receipt.entityId : undefined,
+        transferDestination: command.kind === 'transfer' || command.kind === 'project-custody' ? receipt.entityId : undefined,
         putawayPosition: command.kind === 'putaway' ? receipt.entityId : undefined,
-        sourceLocationId: command.kind === 'transfer' ? command.body.sourceLocationId : undefined }
+        sourceLocationId: command.kind === 'transfer' || command.kind === 'project-custody' ? command.body.sourceLocationId : undefined }
       if (command.kind === 'count' || command.kind === 'stock-loss' || command.kind === 'stock-loss-recovery' || command.kind === 'quarantine' || command.kind === 'quarantine-release') {
         // These flows open an authenticated, exact receipt. Keep writes fenced while the directory refreshes.
         const read = await beginRefresh()
@@ -542,7 +553,8 @@ export function useWorkbench(page: Ref<string>) {
         loadPending()
         await refresh()
         error.value = explain(reason) + ' Review current lot ownership before confirming again.'
-      } else if ((command.kind === 'build-project' || command.kind === 'hold' || command.kind === 'hold-release') &&
+      } else if ((command.kind === 'build-project' || command.kind === 'project-custody' ||
+          ((command.kind === 'stock-loss' || command.kind === 'quarantine') && command.body.projectRelease) || command.kind === 'hold' || command.kind === 'hold-release') &&
           reason instanceof ApiFailure && reason.detail?.code === 'command_mismatch') {
         error.value = 'Confirmation is still pending. The recorded command differs from this project or hold command. Review the original command. Reference ' +
           reason.detail.correlationId + '.'

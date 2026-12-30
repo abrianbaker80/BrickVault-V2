@@ -50,6 +50,8 @@ const attributed = computed(() => {
       !/^[0-9]+$/.test(amount) || Number(amount)<1 || Number(amount)>row.remainingQuantity)) return null
   return rows.reduce((sum,entry) => sum+Number(entry.amount),0)
 })
+const checkout = computed(() => page.value?.projectCustody)
+const releaseMissing = ref(false)
 const projection = computed(() => {
   const review = page.value, lostFromQuarantine = attributed.value
   if (!review || lostFromQuarantine === null || review.quarantinedQuantity === undefined) return
@@ -58,10 +60,15 @@ const projection = computed(() => {
   if (ordinaryLoss<0 || ordinaryLoss>review.ledgerQuantity-review.quarantinedQuantity || unavailableAfter<0) return
   const ordinaryAfter=review.postLossLedgerQuantity-unavailableAfter
   const reserved=review.protectedProjectQuantity+(review.buyerReservedQuantity ?? 0)
-  const holdShortfall=Math.max(0,reserved-ordinaryAfter)
-  const capacity=Math.max(0,ordinaryAfter-reserved)
-  return {ordinaryLoss,unavailableAfter,ordinaryAfter,holdShortfall,capacity,reduction:Math.max(0,review.offerBackedQuantity-capacity)}
+  const shortage = Math.max(0, reserved - ordinaryAfter)
+  const releasable = checkout.value && shortage <= checkout.value.remainingQuantity && shortage <= ordinaryLoss ? shortage : 0
+  const release = releaseMissing.value ? releasable : 0
+  const holdShortfall = shortage - release
+  const capacity = Math.max(0, ordinaryAfter - reserved + release)
+  return { releasable, release, ordinaryLoss,unavailableAfter,ordinaryAfter,holdShortfall,capacity,reduction:Math.max(0,review.offerBackedQuantity-capacity)}
 })
+watch([attributed, mode, () => checkout.value?.holdId, () => checkout.value?.projectRevision],
+  () => { releaseMissing.value = false })
 const permitted = computed(() => ready.value && !!page.value?.candidateLossQuantity && projection.value?.holdShortfall === 0)
 const canPost = computed(() => permitted.value && page.value && selected.value.every(validQuantity) &&
   chosen.value === projection.value?.reduction && bins.matches(page.value.location,code.value) && reason.value.trim() !== '')
@@ -76,7 +83,7 @@ watch(() => [props.caseId, props.asOf, props.connected, requested.value, quarant
   if (!caseId || !online) return
   error.value = ''
   try {
-    const value = await api.adjustmentReview(props.location.id,props.position,caseId,cursors.at(-1))
+    const value = await api.adjustmentReview(props.location.id,props.position,caseId,cursors.at(-1),props.controls.workspaceId)
     if (!active) return
     if (!value.complete) { error.value = 'Incomplete loss review. Refresh before posting.'; return }
     if (value.location.code !== props.location.code || (page.value && (value.purchaseRevision !== page.value.purchaseRevision ||
@@ -147,6 +154,7 @@ watch(() => [props.caseId, props.asOf, props.connected, requested.value, quarant
 }, {immediate:true})
 function clearDecision() {
   selections.value = {}; code.value = ''; reason.value = ''; attempted.value = false
+  releaseMissing.value = false
   stock.value=undefined; mode.value=''; entries.value={}
   if (quarantineCursors.value.length > 1) quarantineCursors.value=['']
   shownQuarantineCursors.value=['']
@@ -170,6 +178,10 @@ async function post() {
     const result = await props.controls.dispatch({kind:'stock-loss',workspaceId:props.controls.workspaceId,body:{
       commandId:crypto.randomUUID(),expectedRevision:current.purchaseRevision,purchaseId:current.purchaseId,positionId:props.position,
       locationId:props.location.id,confirmedLocationCode:code.value,caseId:current.caseId,expectedObservationId:current.latestObservation.id,
+      ...(checkout.value && projection.value?.release ? { projectRelease: {
+        projectId: checkout.value.projectId, projectRevision: checkout.value.projectRevision,
+        holdId: checkout.value.holdId, quantity: projection.value.release
+      } } : {}),
       ...(needsAttribution.value ? {quarantineAttributions:Object.values(entries.value).map(({row,amount})=>({quarantineId:row.id,quantity:Number(amount)}))} : {}),
       reason:reason.value.trim(),offerReductions:selected.value.map(s=>({offerId:s.offer.id,quantity:Number(s.quantity)}))
     }})
@@ -226,6 +238,12 @@ async function post() {
               <dt>Remaining in quarantine</dt><dd>{{ projection.unavailableAfter }}</dd><dt>Remaining outside quarantine</dt><dd>{{ projection.ordinaryAfter }}</dd></dl>
             <p v-else-if="mode==='none' || Object.keys(entries).length" class="warning">The selected quantities must fit each record, the units outside quarantine and the total loss of {{ page.candidateLossQuantity }}.</p>
           </template>
+          <div v-if="checkout && projection?.releasable" class="decision">
+            <strong>{{ checkout.projectName }} · Revision {{ checkout.projectRevision }}</strong>
+            <p>Posting this loss will release {{ projection.releasable }} missing from {{ checkout.remainingQuantity }} checked out.
+              {{ checkout.remainingQuantity - projection.releasable }} will stay protected.</p>
+            <label class="checkout"><input v-model="releaseMissing" type="checkbox" :disabled="!ready" /> Release missing pieces from this checkout</label>
+          </div>
           <h3 ref="heading" tabindex="-1">Choose offer reductions</h3>
           <p v-if="projection && !projection.holdShortfall">Reduce exactly {{ projection.reduction }} {{ projection.reduction===1 ? 'unit' : 'units' }} of backing on this position. Enter 0 or leave a field blank to keep that offer’s backing.</p>
           <ul v-if="page.offers.length" class="receipt-lines" aria-label="Offer backing on this position">
@@ -263,6 +281,8 @@ async function post() {
 </template>
 <style scoped>
 .loss-body, form, form label, .decision { display: grid; gap: 8px }
+form .checkout { display: flex; align-items: center }
+.checkout input { width: auto }
 .loss-body { padding: 16px; overflow-wrap: anywhere }
 .loss-body :is(p,h3,dl,ul) { margin: 0 }
 .loss-body small { display: block; color: var(--muted) }

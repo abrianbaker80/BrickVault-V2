@@ -185,7 +185,9 @@ async function save() {
                 @click="historyId = historyId === hold.id ? '' : hold.id">Release history</button>
               <HoldReleases v-if="historyId === hold.id" :key="hold.id" :bin="location.id" :position="positionId" :hold="hold.id"
                 :connected="connected" :as-of="snapshot.asOf" @failure="emit('failure', $event)" />
-              <button v-if="hold.remainingQuantity" :data-release="hold.id" :aria-label="'Release pieces from ' + hold.purpose + ' · Hold ID ' + hold.id" :disabled="!ready || snapshot.customerDemandPriority" @click="edit(hold)">Release pieces</button>
+              <p v-if="hold.remainingQuantity && hold.checkedOut && hold.project">Checked out. Inspect and return these pieces in
+                <a :href="'#projects/' + hold.project.id" @click="emit('close')">Build projects</a>.</p>
+              <button v-else-if="hold.remainingQuantity" :data-release="hold.id" :aria-label="'Release pieces from ' + hold.purpose + ' · Hold ID ' + hold.id" :disabled="!ready || snapshot.customerDemandPriority" @click="edit(hold)">Release pieces</button>
             </li>
           </ul>
           <p v-else-if="ready">{{ project ? 'No holds for this project on this page.' : 'No build holds recorded for this position.' }}</p>

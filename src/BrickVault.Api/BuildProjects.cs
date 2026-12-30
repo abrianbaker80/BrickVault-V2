@@ -69,7 +69,18 @@ internal sealed record BuildProjectBin(Guid LocationId, string Code, long Availa
 internal sealed record BuildProjectPosition(Guid PositionId, Guid LocationId, string Code, Guid PurchaseId,
     string PurchaseReference, string DeliveryReference, long AvailableQuantity);
 internal sealed record BuildProjectHold(Guid HoldId, Guid PositionId, Guid LocationId, string Code, Guid PurchaseId,
-    string PurchaseReference, string DeliveryReference, int ProjectRevision, int RemainingQuantity, bool Credited);
+    string PurchaseReference, string DeliveryReference, int ProjectRevision, int RemainingQuantity, bool Credited,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? PurchaseRevision,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? CheckedOut,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? ShortageId)
+{
+    internal BuildProjectHold WithoutCustody()
+    {
+        if (CheckedOut is true)
+            throw new Fault(426, "project_custody_upgrade_required", "Update Workbench to review checked-out project pieces.");
+        return this with { PurchaseRevision = null, CheckedOut = null, ShortageId = null };
+    }
+}
 internal sealed record ProjectPutawayReceipt(Guid PurchaseId, string PurchaseReference, Guid DeliveryId, string DeliveryReference,
     int IntakeQuantity);
 internal sealed record BuildProjectLine(CatalogRow Catalog, int CurrentRevision, long AvailableQuantity, int MissingQuantity,

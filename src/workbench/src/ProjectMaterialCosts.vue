@@ -75,7 +75,8 @@ function stillMatches(result: Preview) {
       const original = remaining.get(hold.holdId)?.hold
       if (!original || Object.keys(original).some(key => {
         const field = key as keyof typeof hold
-        return original[field] !== hold[field]
+        // An invoice adjustment can advance the purchase without changing any held quantity.
+        return field !== 'purchaseRevision' && original[field] !== hold[field]
       })) return false
       remaining.delete(hold.holdId)
       if (hold.credited) units += hold.remainingQuantity
@@ -118,7 +119,7 @@ async function load() {
       query.set('saleCurrency', sale.currency)
     }
     const result = await read('build-projects/' + encodeURIComponent(id) + '/material-costs?' + query,
-      valid.ProjectMaterialCosts, { headers: { 'X-Workspace-Id': props.workspaceId, 'X-BrickVault-Project-Sources': '1' } })
+      valid.ProjectMaterialCosts, { headers: { 'X-BrickVault-Project-Custody': '1', 'X-Workspace-Id': props.workspaceId, 'X-BrickVault-Project-Sources': '1' } })
     if (request !== generation) return
     if (result.projectId !== id || result.revision !== revision) throw new ContractFailure()
     if (!stillMatches(result)) changed.value = true

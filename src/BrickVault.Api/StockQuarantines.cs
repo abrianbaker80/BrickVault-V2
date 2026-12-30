@@ -12,6 +12,10 @@ namespace BrickVault.Api;
 internal record StockQuarantineCommand
 {
     public required Guid CommandId { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ProjectRelease? ProjectRelease { get; init; }
+
     public required Guid PurchaseId { get; init; }
     public required int ExpectedRevision { get; init; }
     public required Guid PositionId { get; init; }
@@ -86,9 +90,14 @@ internal sealed class StockQuarantines(NpgsqlDataSource db)
         await Migration.CheckWithin(connection, tx, token);
         if (await CommandJournal.Replay(connection, tx, request.CommandId, digest, token) is { } replay) return replay;
 
+        if (request.ProjectRelease is not null &&
+            (request is StockQuarantineReleaseCommand || request.ProjectRelease.Quantity != request.Quantity)) throw Fault.Invalid();
+        var released = request.ProjectRelease is null ? null : await request.ProjectRelease.Release(connection, tx,
+            request.PurchaseId, request.ExpectedRevision, request.PositionId, request.LocationId, request.Reason, null, null, token);
+        var prior = released?.Revision ?? request.ExpectedRevision;
         var id = Guid.NewGuid();
         object[] fields = [id,request.CommandId,request.PurchaseId,request.PositionId,request.LocationId,
-            request.ConfirmedLocationCode,request.CatalogId,request.CatalogRevision,request.ExpectedRevision,request.Quantity,
+            request.ConfirmedLocationCode,request.CatalogId,request.CatalogRevision,prior,request.Quantity,
             request.Reason];
         try
         {
@@ -104,8 +113,9 @@ internal sealed class StockQuarantines(NpgsqlDataSource db)
                     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
                     """, fields);
             await insert.ExecuteNonQueryAsync(token);
-            var receipt = new Receipt(request.CommandId, id, checked(request.ExpectedRevision + 1), request.Kind, correlationId);
+            var receipt = new Receipt(request.CommandId, id, checked(prior + 1), request.Kind, correlationId);
             await CommandJournal.Append(connection, tx, receipt, digest, "record-receiving", token);
+            if (released is not null) await request.ProjectRelease!.Link(connection, tx, released, receipt, token);
             await tx.CommitAsync(token);
             return receipt;
         }

@@ -156,7 +156,7 @@ internal sealed partial class Receiving(NpgsqlDataSource db)
             "stock_grade_mismatch" or "stock_notes_shape" or "stock_description_mismatch" or
             "invoice_revision_conflict" or "invoice_currency_mismatch" or
             "receiving_quantity" or "receiving_catalog" or "receiving_catalog_reconfirmation" or
-            "receiving_delivery" or "receiving_bin" or "receiving_backing" or "stock_shortage_open" or "reserved_stock_unavailable" or
+            "receiving_delivery" or "receiving_bin" or "receiving_backing" or "project_checkout_backing" or "stock_shortage_open" or "reserved_stock_unavailable" or
             "quarantine_capacity_unavailable" or "location_destination_archived" or "location_capacity_exceeded" or
             "set_contents_unverified" or "set_contents_mismatch" or "set_contents_not_set";
 
@@ -173,6 +173,8 @@ internal sealed partial class Receiving(NpgsqlDataSource db)
             "stock_shortage_open" => Fault.StockShortageOpen(),
             "set_contents_unverified" or "set_contents_mismatch" or "set_contents_not_set" => SetContents.Conflict(error.ConstraintName),
             "quarantine_capacity_unavailable" => StockQuarantines.ProtectedCapacity(),
+            "project_checkout_backing" => Rejected("reserved_stock_unavailable",
+                "This position still has checked-out pieces. Transfer free pieces to a different bin before using them for an offer."),
             "reserved_stock_unavailable" => Rejected("reserved_stock_unavailable", "Choose units that are free of build holds and other backing."),
             "receiving_quantity" => Rejected("quantity_unavailable", "There are fewer units available for this action."),
             "receiving_catalog" => Rejected("catalog_ineligible", "Confirm a matching, eligible catalog identity and condition."),
@@ -272,6 +274,7 @@ internal sealed partial class Receiving(NpgsqlDataSource db)
             SELECT delivery_id,p.id,p.catalog_id,p.catalog_revision,p.location_id,p.location_code,p.quantity,
                 COALESCE((SELECT sum(b.quantity) FROM brickvault.current_offer_backing b WHERE b.placement_id=p.id),0)::integer,
                 c.integration_eligible AND c.revision=p.catalog_revision AND (c.item_type<>'set' OR contents.set_contents IS NOT NULL)
+                    AND NOT EXISTS (SELECT FROM brickvault.active_checkout_positions WHERE position_id=p.id)
                     AND NOT EXISTS (SELECT 1 FROM brickvault.stock_shortage_cases sc WHERE sc.position_id=p.id AND sc.resolved_by_command_id IS NULL),
                 (COALESCE((SELECT sum(h.remaining_quantity) FROM brickvault.current_build_holds h WHERE h.position_id=p.id),0)
                     + COALESCE((SELECT b.quantity FROM brickvault.current_buyer_reservation_totals b WHERE b.position_id=p.id),0))::integer,

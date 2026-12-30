@@ -72,7 +72,8 @@ internal sealed record StockHoldReleaseCommand : BuildHoldCommand
 
 internal sealed record StockHoldRow(Guid Id, Guid CommandId, Guid CorrelationId, string Purpose, string Reason,
     int Quantity, int ReleasedQuantity, int RemainingQuantity, DateTime CreatedAt, int ExpectedPurchaseRevision, string ConfirmedLocationCode,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BuildProjectLink? Project = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BuildProjectLink? Project = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? CheckedOut = null);
 internal sealed record StockHoldPositionSnapshot(string Scope, DateTime AsOf, bool Complete, LocationRow Location,
     Guid PositionId, Guid PurchaseId, int PurchaseRevision, string PurchaseReference, string DeliveryReference,
     int CatalogRevision, CatalogRow CurrentCatalog, int LedgerQuantity, int OfferBackedQuantity,

@@ -125,7 +125,7 @@ const stockReceipt = computed(() => {
   return !!(link?.receiptId || link?.quarantineReceiptId || link?.lossReceiptId || link?.recovery?.receipt)
 })
 const bins=provideBinRegistry(()=>session.value?.workspaceId,()=>workspace.value,
-  ()=>(page.value==='locations' && !stockReceipt.value) || page.value==='receiving' || page.value==='add-part' || hash.value.startsWith('#inventory/part-out/'),
+  ()=>(page.value==='locations' && !stockReceipt.value) || page.value==='projects' || page.value==='receiving' || page.value==='add-part' || hash.value.startsWith('#inventory/part-out/'),
   ()=>readState.value!=='disconnected',expired)
 const referencePage = computed(() => page.value === 'catalog' || page.value === 'locations')
 const storageRules = provideStorageRules(() => session.value?.workspaceId, () => session.value?.actor,

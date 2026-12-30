@@ -108,6 +108,7 @@ internal sealed class StockReceiptLots(NpgsqlDataSource db)
             SELECT count(*)::integer, COALESCE(sum(s.quantity),0)::integer, COALESCE(sum(b.quantity),0)::integer,
                 COALESCE(sum(h.quantity),0)::integer,
                 COALESCE(sum(CASE WHEN c.integration_eligible AND c.revision=s.catalog_revision AND sc.id IS NULL
+                    AND NOT EXISTS (SELECT FROM brickvault.active_checkout_positions WHERE position_id=s.id)
                     AND (c.item_type<>'set' OR contents.set_contents IS NOT NULL)
                     THEN s.quantity-COALESCE(b.quantity,0)-COALESCE(h.quantity,0)-COALESCE(q.quantity,0)-COALESCE(buyer.quantity,0) ELSE 0 END),0)::integer,
                 COALESCE(sum(q.quantity),0)::integer,COALESCE(sum(buyer.quantity),0)::integer

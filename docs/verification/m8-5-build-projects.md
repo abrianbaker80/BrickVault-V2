@@ -1,6 +1,6 @@
 # Build projects
 
-Track W03 under [M8.5](https://github.com/abrianbaker80/BrickVault-V2/issues/99). This checkpoint covers saved plans, receipt-level project holds, feasibility against received stock and local wanted-list XML.
+Track W03 under [M8.5](https://github.com/abrianbaker80/BrickVault-V2/issues/99). This checkpoint covers saved plans, receipt-level project holds, checkout and inspected return, feasibility against received stock and local wanted-list XML.
 
 ## Plan a build
 
@@ -24,6 +24,26 @@ Choose **New project** or **Edit project**. Set **Build status** to Planned, In 
 Under **Permanent use**, choose **Personal use** to retain consumed cost on this project, or **Finished item for resale** to assign it to one finished item. You can choose **Decide later** during planning. These are instructions for permanent use. Saving a choice, completing or resuming a plan never moves pieces, posts cost, creates inventory or publishes a listing.
 
 **Verification.** Create two projects needing ten and seven of one item with eight pieces free. Reserve two for the first plan. The combined list needs nine. Pause the first plan. Its own list still needs two, and the combined list now needs one because the second plan can use only six. Resume to restore the combined shortage of nine. Verify the original hold and purchase balances before and after. Confirm the individual XML contains two missing units. Pause from a second session during the download check and confirm the earlier approval is cleared. Race completion with a reservation and check that only one operation commits. Verify the history across edits, exact retries, pagination and a schema 63 to 64 stopped-copy upgrade.
+
+## Check out and return pieces
+
+1. Open **Build projects** and select a plan. Find a held receipt by item, bin, purchase and delivery. Use **Manage holds** first if the project has no reserved pieces.
+2. Choose **Check out**. Select a different active bin registered for the build. Check the count, fit, capacity and lock. Confirm both physical labels. Confirm the checkout once. If the response is lost, use **Pending confirmations** before moving anything else.
+3. Look for **Checked out** at the destination. Choose **Inspect transfer destination** to trace the movement. Checkout preserves the receipt, on-hand total, cost, offer backing and project coverage. The project still owns the reservation. Other builds cannot claim those pieces.
+4. Choose **Return pieces** at the project bin. Count the pieces going back, select the receiving bin and confirm both labels. Check the item, color and condition. Confirm the return only for inspected pieces. Uncertain pieces stay protected. The returned quantity becomes free stock. No offer is created.
+5. Try three reserved pieces. Check out two. Check that one remains held in the original bin and two are checked out. Return one. Check one held in each bin, one newly available and unchanged stock and offer totals. A generic release must fail on the checked-out hold. Repeat with a stale project, a competing checkout or a wrong destination label. No partial release may survive a rejected move.
+
+Use the custody command ID to read the scoped receipt at `GET /api/v1/build-projects/{projectId}/custody/{commandId}`. It links the original hold, release, transfer and replacement hold when applicable. A checkout advances the purchase by three revisions and a return by two. The plan revision stays unchanged. Verify that repeating a lost command returns the original movement. A retry size rejection requires matching evidence before clearing the pending entry.
+
+### Resolve damage or missing pieces
+
+Choose **Quarantine pieces** at the checkout if an item is damaged or its catalog identity changed. Review both identities when they differ, confirm the current bin label, quantity and reason, then separate those units in the bin. Check the quarantine receipt. The named quantity leaves the project and stays unavailable in that position. A later quarantine release requires its own inspection.
+
+Buyer demand attaches to a receipt position. While any pieces there are checked out, free units from a quarantine release can move to another bin for sale. The checkout position becomes eligible for new offer backing after the last checked-out unit leaves protection. Verify that backing fails before that point and succeeds afterward. Other positions in the same bin remain independent.
+
+For a missing piece, record a count at the project position. Follow **Review shortage** from the project. Check the latest witness and any missing pieces from quarantine. If the checkout cannot be covered, review the project name, revision and shortfall before choosing **Release missing pieces from this checkout**. Posting records the release and stock loss together. A mistaken count still uses recount and closure. No loss follows from declining the release.
+
+Check three checked-out pieces with one damaged and two missing. Quarantine one. Count the one present, confirm that none of the missing pieces were from quarantine, and post the other two as missing from the checkout. Confirm one physical unit, one unavailable, zero reserved, unchanged offers and the exact cost of the two lost units. Retry both commands and verify no duplicate postings.
 
 ## Review material costs
 
@@ -132,8 +152,9 @@ The supported format is the V1 parts wanted list in UTF-8 XML, up to 512 KiB and
 - Lose a committed response, reload and retry under **Pending confirmations**. The original command returns the same project ID and revision. A new revision requires a distinct command.
 - Check the migration from schema 59 in a disposable instance and retain the source as a rollback candidate. Schema 60 adds the append-only project history. Any changed revision, including an archive, requires preservation during migration.
 - Upgrade a stopped fictional schema 60 copy with both a plan and a same-name standalone hold that has been partly released. Schema 61 must preserve both, leave both link fields empty and retain the original as a verified rollback source.
-- Exercise the browser scenarios in `build-projects.spec.ts`, `project-holds.spec.ts`, `project-colors.spec.ts`, `project-status.spec.ts`, `project-material-costs.spec.ts`, `project-resale-shares.spec.ts`, `project-repaired-shares.spec.ts`, `project-replenishment.spec.ts` and `wanted-list.spec.ts` and the PostgreSQL cases in `BuildProjectTests.cs`, `ProjectHoldTests.cs`, `ProjectWorkflowTests.cs`, `ProjectMaterialCostTests.cs`, `ProjectResaleShareTests.cs` and `ProjectColorTests.cs`. Check both desktop and narrow layouts.
+- Upgrade a stopped fictional schema 64 copy and verify that schema 65 creates no checkout from an existing hold. Confirm that the source retains its original project, hold and buyer records.
+- Exercise the browser scenarios in `build-projects.spec.ts`, `project-holds.spec.ts`, `project-checkout.spec.ts`, `project-custody-issues.spec.ts`, `project-colors.spec.ts`, `project-status.spec.ts`, `project-material-costs.spec.ts`, `project-resale-shares.spec.ts`, `project-repaired-shares.spec.ts`, `project-replenishment.spec.ts` and `wanted-list.spec.ts` and the PostgreSQL cases in `BuildProjectTests.cs`, `ProjectHoldTests.cs`, `ProjectCustodyTests.cs`, `ProjectWorkflowTests.cs`, `ProjectMaterialCostTests.cs`, `ProjectResaleShareTests.cs` and `ProjectColorTests.cs`. Check both desktop and narrow layouts.
 
 ## Remaining W03 work
 
-Account for opening inventory and prove physical custody through return or consumption. Implement and verify the permanent-use posting against the saved decision, including personal project costs, one resale output, subsequent cost adjustments and known and unknown receipt layers. Reconcile the shipped output with D28 purchase revenue, D17 fee shares and a dated correction without rewriting earlier facts. Supplier orders and unplaced receipts stay out of coverage. Pick a Brick sourcing remains a separate X10 decision. Repeat the wanted-list checks with opening inventory in the integrated workflow. Keep customer priority and explicit choices about existing holds throughout.
+Account for opening inventory and verify permanent consumption. Implement and verify the permanent-use posting against the saved decision, including personal project costs, one resale output, subsequent cost adjustments and known and unknown receipt layers. Reconcile the shipped output with D28 purchase revenue, D17 fee shares and a dated correction without rewriting earlier facts. Supplier orders and unplaced receipts stay out of coverage. Pick a Brick sourcing remains a separate X10 decision. Repeat the wanted-list checks with opening inventory in the integrated workflow. Keep customer priority and explicit choices about existing holds throughout.

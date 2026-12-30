@@ -16,6 +16,10 @@ internal sealed class StockLosses(NpgsqlDataSource db)
         await Migration.CheckWithin(connection, tx, token);
         if (await CommandJournal.Replay(connection, tx, command.CommandId, digest, token) is { } replay) return replay;
 
+        var released = command.ProjectRelease is null ? null : await command.ProjectRelease.Release(connection, tx,
+            command.PurchaseId, command.ExpectedRevision, command.PositionId, command.LocationId, command.Reason,
+            command.CaseId, command.ExpectedObservationId, token);
+        var prior = released?.Revision ?? command.ExpectedRevision;
         var id = Guid.NewGuid();
         try
         {
@@ -24,7 +28,7 @@ internal sealed class StockLosses(NpgsqlDataSource db)
                     case_id,observation_id,expected_purchase_revision,reason)
                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
                 """, id, command.CommandId, command.PurchaseId, command.PositionId, command.LocationId,
-                command.ConfirmedLocationCode, command.CaseId, command.ExpectedObservationId, command.ExpectedRevision,
+                command.ConfirmedLocationCode, command.CaseId, command.ExpectedObservationId, prior,
                 command.Reason))
                 await posting.ExecuteNonQueryAsync(token);
 
@@ -53,10 +57,15 @@ internal sealed class StockLosses(NpgsqlDataSource db)
                 await reductions.ExecuteNonQueryAsync(token);
             }
 
-            var receipt = new Receipt(command.CommandId, id, checked(command.ExpectedRevision + 1), "stock-loss", correlationId);
+            var receipt = new Receipt(command.CommandId, id, checked(prior + 1), "stock-loss", correlationId);
             await CommandJournal.Append(connection, tx, receipt, digest, "record-receiving", token);
+            if (released is not null) await command.ProjectRelease!.Link(connection, tx, released, receipt, token);
             await tx.CommitAsync(token);
             return receipt;
+        }
+        catch (PostgresException ex) when (ex.ConstraintName == "project_custody_invalid")
+        {
+            throw Fault.Conflict();
         }
         catch (PostgresException ex) when (ex.ConstraintName is
             "stock_loss_revision" or "stock_loss_position_mismatch" or "stock_loss_bin_confirmation_mismatch" or

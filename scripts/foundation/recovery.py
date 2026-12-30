@@ -141,6 +141,7 @@ SCHEMA_FACTS[61] = SCHEMA_FACTS[60]  # New holds can reference a specific build 
 SCHEMA_FACTS[62] = SCHEMA_FACTS[61]  # Customer-demand releases can record the reviewed project revision.
 SCHEMA_FACTS[63] = SCHEMA_FACTS[62]  # Project revisions may record an explicit color substitution.
 SCHEMA_FACTS[64] = SCHEMA_FACTS[63]  # Build status and permanent-use choice on project revisions.
+SCHEMA_FACTS[65] = SCHEMA_FACTS[64] + ("project_custody", "project_custody_exceptions")
 
 
 # Only the stopped-copy upgrade uses these column introductions to reconstruct
