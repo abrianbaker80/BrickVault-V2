@@ -149,7 +149,7 @@ export function commandLabel(command: Command) {
   switch (command.kind) {
     case 'project-custody': return (command.body.action === 'checkout' ? 'Project checkout of ' : 'Inspected return of ') +
       command.body.quantity + ' from ' + command.body.confirmedSourceLocationCode + ' to ' + command.body.confirmedDestinationLocationCode
-    case 'project-use': return 'personal use of ' + command.body.inputs.reduce((n, row) => n + row.quantity, 0) + ' project pieces'
+    case 'project-use': return (command.body.output ? 'one finished item from ' : 'personal use of ') + command.body.inputs.reduce((n, row) => n + row.quantity, 0) + ' project pieces'
     case 'build-project': return 'Build project ' + command.body.name
     case 'catalog': case 'location': return command.body.name
     case 'location-capacity': return 'Piece limit change for bin '+command.body.locationId
@@ -242,13 +242,21 @@ export async function readProjectUse(workspaceId: string, projectId: string, com
       materials.length !== command.inputs.length) throw new ContractFailure()
   const expected = new Set(command.inputs.map(input => input.holdId))
   if (materials.some(row => !expected.delete(row.holdId))) throw new ContractFailure()
+  const target = command.output, catalog = evidence.outputCatalog
+  if (!!target !== !!catalog || (target && catalog && (!catalog.integrationEligible ||
+      catalog.id !== target.catalogId || catalog.revision !== target.catalogRevision ||
+      (catalog.itemType === 'set') !== !!target.setContents))) throw new ContractFailure()
   if (sources || evidence.sources) verifyPostedSources(evidence)
   return evidence
 }
 
 export async function recoverProjectUse(workspaceId: string, body: ProjectUseCommand) {
   const { command, receipt } = await readProjectUse(workspaceId, body.projectId, body.commandId)
-  if (command.projectRevision !== body.projectRevision || command.confirmed !== body.confirmed ||
+  const a = command.output, b = body.output
+  if (a?.catalogId !== b?.catalogId || a?.catalogRevision !== b?.catalogRevision || a?.locationId !== b?.locationId ||
+      a?.confirmedLocationCode !== b?.confirmedLocationCode || a?.setContents?.includesBox !== b?.setContents?.includesBox ||
+      a?.setContents?.includesInstructions !== b?.setContents?.includesInstructions ||
+      command.projectRevision !== body.projectRevision || command.confirmed !== body.confirmed ||
       command.inputs.length !== body.inputs.length || command.inputs.some((input, index) => {
         const original = body.inputs[index]
         return input.holdId !== original.holdId || input.positionId !== original.positionId ||
@@ -337,7 +345,7 @@ async function request(path: string, options: RequestInit = {}) {
     signal: AbortSignal.timeout(15000),
     headers: { Accept: 'application/json', ...options.headers, 'X-BV-Bin-Locks': '1', 'X-BV-Storage-Rules': '1',
       'X-BrickVault-Price-Scale': '1', 'X-BrickVault-Receipt-Precision': '1',
-      'X-BrickVault-Set-Contents': '1',
+      'X-BrickVault-Set-Contents': '1', 'X-BrickVault-Finished-Stock': '1',
       'X-BrickVault-Invoice-Components': '1', 'X-BrickVault-Invoice-Allocation': '1',
       'X-BrickVault-Buyer-Demand': '1', 'X-BrickVault-Fulfillment-Stock': '1' }
   })
@@ -404,6 +412,12 @@ function verifyBinStock(page: BinTransferSnapshot, id: string, supported: boolea
     available += layer.freeToBackQuantity
   }
   physical += verifyOpeningRows(page.openingInventory ?? [], positions, id, page.location.code)
+  if (page.finishedInventory?.length === 0) throw new ContractFailure()
+  for (const row of page.finishedInventory ?? []) {
+    checkFinished(row, positions)
+    if (row.locationId !== id || row.binCode !== page.location.code) throw new ContractFailure()
+    physical++
+  }
   if (physical !== page.physicalOnHand || backed !== page.backedQuantity ||
       unbacked !== page.unbackedQuantity || available !== page.freeToBackQuantity) throw new ContractFailure()
 }
@@ -477,6 +491,11 @@ function verifyOpeningCounts(page: OpeningCountPage, positionId: string, { befor
         page.nextBefore !== (first > 25 ? events.at(-1)?.revision : null)) throw new ContractFailure()
   }
 }
+function checkFinished(row: Schema['FinishedPosition'], positions: Set<string>) {
+  checkPosition(positions, row.positionId)
+  if (!row.catalog.integrationEligible || row.locationId === emptyId || row.projectId === emptyId ||
+      (row.catalog.itemType === 'set') !== !!row.setContents) throw new ContractFailure()
+}
 function verifyRegister(page: StockPage, query: StockQuery) {
   const opening = page.opening?.rows ?? []
   if (page.opening && query.itemType && query.itemType !== 'part') throw new ContractFailure()
@@ -500,9 +519,18 @@ function verifyRegister(page: StockPage, query: StockQuery) {
         (!row.binQuantity && !exact && query.positionId !== id)) throw new ContractFailure()
     bins.set(row.locationId, row.binCode)
   }
-  // The two arrays are subsequences of one page, with one cursor and limit.
+  const finished = page.finished?.rows ?? []
+  for (const row of finished) {
+    checkFinished(row, positions)
+    if ((query.positionId && query.positionId !== row.positionId) ||
+        (query.locationId && query.locationId !== row.locationId) ||
+        (query.itemType && row.catalog.itemType !== query.itemType) ||
+        (bins.has(row.locationId) && bins.get(row.locationId) !== row.binCode)) throw new ContractFailure()
+    bins.set(row.locationId, row.binCode)
+  }
+  // All stock origins share one cursor and page limit.
   let last = ''
-  for (const ids of [page.rows.map(row => row.layer.placementId), opening.map(row => row.positionId)]) {
+  for (const ids of [page.rows.map(row => row.layer.placementId), opening.map(row => row.positionId), finished.map(row => row.positionId)]) {
     let prior = query.after ?? ''
     for (const id of ids) {
       if (id !== id.toLowerCase() || id <= prior) throw new ContractFailure()
@@ -521,7 +549,9 @@ function verifyRegister(page: StockPage, query: StockQuery) {
   }
   const count = page.opening?.matchingPositions ?? 0, units = page.opening?.matchingUnits ?? 0
   checkTotals(count, units, opening.length, openingUnits)
-  checkTotals(page.matchingPositions - count, page.matchingUnits - units, page.rows.length, receiptUnits)
+  const built = page.finished?.matchingPositions ?? 0
+  checkTotals(built, built, finished.length, finished.length)
+  checkTotals(page.matchingPositions - count - built, page.matchingUnits - units - built, page.rows.length, receiptUnits)
   if (!Number.isSafeInteger(page.matchingPositions) || !Number.isSafeInteger(page.matchingUnits) ||
       (page.nextAfter && page.matchingPositions <= positions.size)) throw new ContractFailure()
 }

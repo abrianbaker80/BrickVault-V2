@@ -183,6 +183,7 @@ internal sealed class ManagementExports(NpgsqlDataSource db)
         {
             await foreach (var row in OpeningValuation.Read(conn, tx, token))
                 await row.WriteBin(csv, token);
+            await BuildProjects.ExportFinishedPositions(conn, tx, csv, token);
         }
         await csv.Finish(token);
         await tx.CommitAsync(token);

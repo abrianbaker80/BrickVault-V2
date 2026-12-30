@@ -4,7 +4,7 @@ import type { components } from './schema'
 import { displayFinancialAmount } from './financialAmounts'
 
 type Position = components['schemas']['FinancialOpeningPosition']
-const props = defineProps<{ positions: Position[]; physical: number }>()
+const props = defineProps<{ positions: Position[]; physical: number; finishedUnits?: number }>()
 const units = computed(() => props.positions.reduce((total, row) => total + row.binQuantity, 0))
 </script>
 
@@ -13,7 +13,8 @@ const units = computed(() => props.positions.reduce((total, row) => total + row.
     <dl class="details">
       <dt>Total in bin</dt><dd>{{ physical }}</dd>
       <dt>Opening units</dt><dd>{{ units }}</dd>
-      <dt>Receipt units</dt><dd>{{ physical - units }}</dd>
+      <dt>Receipt units</dt><dd>{{ physical - units - (finishedUnits ?? 0) }}</dd>
+      <template v-if="finishedUnits"><dt>Finished units</dt><dd>{{ finishedUnits }}</dd></template>
     </dl>
     <header><h4>Opening stock</h4><span class="tag">Read only</span></header>
     <p class="note">Opening pieces cannot back new offers here. Pieces in totes or parcels stay reserved outside the bin.</p>

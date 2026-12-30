@@ -122,8 +122,8 @@ test('post checked-out personal materials, retain source costs, inspect an empty
   await expect(record).toContainText('3 pieces used')
   await expect(page.getByRole('button', { name: 'Archive project', exact: true })).toHaveCount(0)
   await record.getByRole('link', { name: new RegExp(f.paid.purchase) }).click()
-  await expect(page.getByText('Used in a personal build', { exact: true })).toBeVisible()
-  await expect(page.getByText('Cost consumed by part-outs, repairs or personal builds', { exact: true }).locator('+ dd')).toHaveText('USD 3.08')
+  await expect(page.getByText('Used in a build', { exact: true })).toBeVisible()
+  await expect(page.getByText('Cost consumed by part-outs, repairs or builds', { exact: true }).locator('+ dd')).toHaveText('USD 3.08')
 })
 
 test('lost personal use reply survives reload and size-limited retry until every input matches', async ({ page }) => {

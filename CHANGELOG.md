@@ -2,6 +2,8 @@
 
 ## M8.5 workflow completion
 
+- [Record a finished resale item](docs/verification/m8-5-build-projects.md#record-a-finished-item) from checked-out materials. Inspect set contents, confirm the bin and trace one unlisted unit through inventory, financial valuation and the stock export. Later supplier adjustments follow the material units used.
+
 - [Check the original purchases](docs/verification/m8-5-build-projects.md#check-the-original-purchases) on a recorded personal build. See which donor purchases contributed to repaired figures and follow later freight and discounts separately for each currency.
 
 - [Record personal use](docs/verification/m8-5-build-projects.md#record-personal-use) after checking every bin and receipt quantity. Complete the build and retire the exact stock once. Follow later invoice charges and credits back to the pieces used.

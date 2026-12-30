@@ -5,6 +5,7 @@ import type { BinTransferSnapshot, Catalog, Location, TransferControls, Transfer
 import TransferForm from './TransferForm.vue'
 import CountWorkspace from './CountWorkspace.vue'
 import OpeningBinStock from './OpeningBinStock.vue'
+import FinishedStockDetails from './FinishedStockDetails.vue'
 import { countPositionLink, holdPositionLink, draftBackingLink, quarantineLink, type CountLink } from './countLinks'
 import { itemLabel, receiptCost, recordedOfferPrice } from './receiving'
 import { time } from './presentation'
@@ -22,6 +23,8 @@ const retryShortages = ref(0)
 const retryBin = ref(0)
 const readingShortages = ref(false)
 const openingRows = computed(() => stock.value?.openingInventory)
+const finishedRows = computed(() => [...(stock.value?.finishedInventory ?? [])]
+  .sort((left, right) => left.positionId < right.positionId ? -1 : left.positionId > right.positionId ? 1 : 0))
 function sameLocation(row: Location) {
   const location = props.location
   return row.id === location.id && row.revision === location.revision && row.code === location.code && row.name === location.name
@@ -165,7 +168,8 @@ const binScope = [() => props.location.id, () => props.location.revision, () => 
 // A whole-bin count is only defined for receipt stock. Wait for this read to
 // establish the scope, including on refresh after a receipt-only snapshot.
 const receiptScope = shallowRef<BinTransferSnapshot | null>(null)
-watch([receiptScope, retryShortages], async ([snapshot], _, onCleanup) => {
+const shortagePosition = computed(() => receiptScope.value?.finishedInventory?.length ? selected.value?.layer.placementId : undefined)
+watch([receiptScope, shortagePosition, retryShortages], async ([snapshot, positionId], _, onCleanup) => {
   let current = true
   onCleanup(() => { current = false })
   readingShortages.value = Boolean(snapshot)
@@ -175,16 +179,25 @@ watch([receiptScope, retryShortages], async ([snapshot], _, onCleanup) => {
     if (!loading.value || !stock.value || openingRows.value) shortageRead.value = 'loading'
     return
   }
+  if (snapshot.finishedInventory?.length && !positionId) {
+    // In a mixed bin, openTransfer verifies the selected source with positionHolds.
+    // Once its form is open, refresh only that position's shortage evidence.
+    readingShortages.value = false
+    shortageRead.value = 'current'
+    return
+  }
   try {
-    // Open cases cover the whole bin independently of the observation history page.
-    const result = await api.binCounts(snapshot.location.id, { limit: '1' })
+    const result = await api.binCounts(snapshot.location.id, { limit: '1', ...(positionId ? { positionId } : {}) })
     if (!current) return
     if (result.location.revision < snapshot.location.revision) throw new ContractFailure()
     if (!result.complete) {
       shortageRead.value = 'partial'
       return
     }
-    fenced.value = new Set(result.shortages.map(shortage => shortage.positionId))
+    if (positionId) {
+      if (result.shortages.some(shortage => shortage.positionId === positionId)) fenced.value.add(positionId)
+      else fenced.value.delete(positionId)
+    } else fenced.value = new Set(result.shortages.map(shortage => shortage.positionId))
     shortageRead.value = 'current'
   } catch (failure) {
     if (!current) return
@@ -223,6 +236,7 @@ watch(binScope,
         fenced.value.clear()
         if (selected.value) void closeTransfer()
       } else {
+        if (result.finishedInventory?.length) fenced.value.clear()
         readingShortages.value = true
         receiptScope.value = result
       }
@@ -257,17 +271,21 @@ watch(binScope,
           <span v-else>{{ error || !connected ? 'Last received' : stock.complete ? 'Complete read' : 'Partial read' }}</span></small>
       </p>
       <p v-if="!stock.complete" class="warning" role="status">Partial bin read. Quantities cover the returned layers.</p>
-      <OpeningBinStock v-if="openingRows" :positions="openingRows" :physical="stock.physicalOnHand" />
-      <p v-else-if="!stock.positions.length && stock.complete" class="bin-read">
+      <OpeningBinStock v-if="openingRows" :positions="openingRows" :physical="stock.physicalOnHand" :finished-units="finishedRows.length" />
+      <p v-else-if="!stock.positions.length && !finishedRows.length && stock.complete" class="bin-read">
         {{ error || !connected || loading ? 'The last complete read contained no stock.' : 'No stock recorded in this bin.' }}
       </p>
+      <dl v-if="finishedRows.length && !openingRows" class="details">
+        <dt>On hand</dt><dd>{{ stock.physicalOnHand }}</dd>
+        <dt>Finished units</dt><dd>{{ finishedRows.length }}</dd>
+      </dl>
       <template v-if="stock.positions.length">
         <template v-if="openingRows">
           <h4 class="receipt-title">Receipt stock</h4>
           <p class="bin-read">Offer backing and count links cover receipt stock only. Transfers are unavailable in a bin with opening stock.</p>
         </template>
         <dl class="details">
-          <template v-if="!openingRows"><dt>On hand</dt><dd>{{ receiptUnits }}</dd></template>
+          <template v-if="!openingRows"><dt>{{ finishedRows.length ? 'Receipt units' : 'On hand' }}</dt><dd>{{ receiptUnits }}</dd></template>
           <dt>Backed by offers</dt><dd>{{ stock.backedQuantity }}</dd>
           <template v-if="stock.positions.some(p => p.layer.quarantinedQuantity)"><dt>Quarantined in bin</dt><dd>{{ stock.positions.reduce((sum,p) => sum+(p.layer.quarantinedQuantity ?? 0),0) }}</dd></template>
           <dt>Unbacked</dt><dd>{{ stock.unbackedQuantity }}</dd>
@@ -300,6 +318,12 @@ watch(binScope,
           </li>
         </ul>
       </template>
+      <section v-if="finishedRows.length" aria-label="Finished items in this bin">
+        <h4 class="receipt-title">Finished items</h4>
+        <ul class="receipt-lines" aria-label="Finished item positions in this bin">
+          <li v-for="row in finishedRows" :key="row.positionId"><FinishedStockDetails :row="row" link-to-position /></li>
+        </ul>
+      </section>
       <section v-if="stock.movements.length" aria-label="Transfer history">
         <header class="panel-head"><h3>Transfer history</h3></header>
         <ul class="receipt-lines" aria-label="Movements involving this bin">

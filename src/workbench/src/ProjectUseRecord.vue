@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { ContractFailure, explain, readProjectUse, type ProjectUseEvidence } from './api'
-import type { Project } from './buildProjects'
+import { partDescription, type Project } from './buildProjects'
 import { time } from './presentation'
+import { contentLabel } from './setContents'
 import ProjectUseCosts from './ProjectUseCosts.vue'
 import ProjectUseSources from './ProjectUseSources.vue'
 
@@ -10,6 +11,8 @@ const props = defineProps<{ project: Project; workspaceId: string; ready: boolea
 const emit = defineEmits<{ failure: [unknown] }>()
 const evidence = shallowRef<ProjectUseEvidence>()
 const loading = ref(false), error = ref(''), checkedAt = ref('')
+const finished = computed(() => props.project.workflow?.permanentUse === 'resale')
+const title = computed(() => finished.value ? 'Recorded finished item' : 'Recorded personal use')
 const total = computed(() => evidence.value?.command.inputs.reduce((sum, input) => sum + input.quantity, 0) ?? 0)
 const materials = computed(() => {
   if (!evidence.value) return []
@@ -32,6 +35,11 @@ async function refresh() {
   try {
     const result = await readProjectUse(props.workspaceId, id, useCommandId, true)
     if (request !== generation) return
+    const { output } = result.command
+    const catalog = result.outputCatalog
+    if (finished.value !== !!output || !!output !== !!catalog || (output && catalog &&
+        (output.catalogId !== catalog.id || output.catalogRevision !== catalog.revision || !catalog.integrationEligible ||
+          !!output.setContents !== (catalog.itemType === 'set')))) throw new ContractFailure()
     const expected = new Map(lines.map(line => [line.catalog.id, { revision: line.catalog.revision, remaining: line.quantity }]))
     const quantities = new Map(result.command.inputs.map(input => [input.holdId, input.quantity]))
     for (const item of result.materials) {
@@ -50,15 +58,22 @@ watch(() => props.ready, ready => { if (ready && !evidence.value) void refresh()
 </script>
 
 <template>
-  <section class="recorded" aria-label="Recorded personal use">
+  <section class="recorded" :aria-label="title">
     <header>
-      <h3>Recorded personal use</h3>
+      <h3>{{ title }}</h3>
       <button type="button" :aria-disabled="!ready || loading" @click="refresh">Refresh recorded costs</button>
     </header>
     <p v-if="loading" role="status">Checking posted materials and supplier costs…</p>
     <p v-else-if="error" role="alert" class="warning">{{ error }}</p>
     <p v-if="!ready && !loading" role="status">Connect to check recorded materials and current supplier adjustments.</p>
     <template v-if="evidence">
+      <section v-if="finished && evidence.command.output && evidence.outputCatalog" class="finished" aria-label="Finished item">
+        <h4>{{ evidence.outputCatalog.itemNumber }} · {{ evidence.outputCatalog.name }}</h4>
+        <p>{{ partDescription(evidence.outputCatalog) }} · Catalog revision {{ evidence.outputCatalog.revision }}</p>
+        <p v-if="evidence.command.output.setContents">{{ contentLabel(evidence.command.output.setContents) }}</p>
+        <p>One unlisted unit was recorded in {{ evidence.command.output.confirmedLocationCode }}.</p>
+        <a :href="'#inventory/finished/' + evidence.receipt.commandId">Inspect finished item</a>
+      </section>
       <p>{{ total }} {{ total === 1 ? 'piece' : 'pieces' }} used · Posted {{ time(evidence.recordedAt) }} · Revision {{ evidence.receipt.revision }}</p>
       <small>Supplier costs checked {{ time(checkedAt) }}. Later charges and credits appear here after refresh.</small>
       <ProjectUseCosts :rows="materials" recorded />
@@ -74,7 +89,8 @@ watch(() => props.ready, ready => { if (ready && !evidence.value) void refresh()
 <style scoped>
 .recorded { display: grid; gap: .7rem; padding: 1rem; min-width: 0; overflow-wrap: anywhere }
 header { display: flex; justify-content: space-between; gap: .65rem; flex-wrap: wrap; align-items: center }
-h3, p { margin: 0 }
+h3, h4, p { margin: 0 }
+.finished { display: grid; gap: .4rem; min-width: 0; padding: .65rem; background: var(--surface-muted, #f1f5f4); border-radius: .45rem }
 small { display: block; color: var(--muted) }
 .warning { color: #854213 }
 button[aria-disabled=true] { opacity: .65 }

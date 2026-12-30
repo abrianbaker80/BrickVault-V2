@@ -4,6 +4,8 @@ import { ContractFailure, explain, read } from './api'
 import FinancialInvoiceAllocation from './FinancialInvoiceAllocation.vue'
 import FinancialSettlement from './FinancialSettlement.vue'
 import OpeningValuation from './OpeningValuation.vue'
+import { partDescription } from './buildProjects'
+import { money as minorMoney } from './receiving'
 import { addFinancialAmounts, displayFinancialAmount as money } from './financialAmounts'
 import type { components } from './schema'
 import * as valid from './validators.cjs'
@@ -99,9 +101,9 @@ watch([() => props.workspaceId, () => props.refreshKey, range, refresh], async (
         <label>Through <input v-model="through" type="date" :min="from" required></label>
         <button type="submit" :disabled="loading">Apply dates</button>
       </form>
-      <p v-if="loading" class="finance-note" role="status">Reading financial evidence…</p>
+      <p v-if="loading" class="finance-note" role="status">Reading financial evidenceâ€¦</p>
       <p v-if="error" class="finance-note warning" role="alert">{{ error }} <button @click="++refresh">Retry</button></p>
-      <p v-if="report" class="finance-note">Inclusive UTC event dates · {{ report.from }} to {{ report.through }}. Inventory is current at {{ date(report.asOf) }}.</p>
+      <p v-if="report" class="finance-note">Inclusive UTC event dates Â· {{ report.from }} to {{ report.through }}. Inventory is current at {{ date(report.asOf) }}.</p>
     </section>
 
     <template v-if="report && !loading">
@@ -112,7 +114,7 @@ watch([() => props.workspaceId, () => props.refreshKey, range, refresh], async (
         <header class="panel-head"><h2>Realized order results</h2></header>
         <div v-if="report.totals.length" class="finance-cards">
           <div v-for="total in report.totals" :key="total.currency || 'unknown'">
-            <small>{{ total.currency || 'Currency unknown' }} · Known contribution</small>
+            <small>{{ total.currency || 'Currency unknown' }} Â· Known contribution</small>
             <strong>{{ money(total.knownContribution,total.currency) }}</strong>
             <span>{{ total.incompleteOrderCount }} order rows with missing evidence</span>
           </div>
@@ -146,8 +148,8 @@ watch([() => props.workspaceId, () => props.refreshKey, range, refresh], async (
           <h3>Unattributed amounts</h3>
           <p v-if="report.facts.some(openingLine)">Opening stock sales and costs have no linked purchase. These totals also include unmatched order charges.</p>
           <p v-for="[key,entry] in residuals" :key="key">
-            <button type="button" @click="inspectGroup(key)">{{ entry.source }} · {{ entry.currency || 'Currency unknown' }}</button>
-            Known amount {{ money(entry.amount,entry.currency) }} · {{ entry.count }} entries · {{ entry.unknown }} with unknown amounts
+            <button type="button" @click="inspectGroup(key)">{{ entry.source }} Â· {{ entry.currency || 'Currency unknown' }}</button>
+            Known amount {{ money(entry.amount,entry.currency) }} Â· {{ entry.count }} entries Â· {{ entry.unknown }} with unknown amounts
           </p>
         </div>
         <div v-if="layerRows?.length" class="finance-table">
@@ -173,14 +175,38 @@ watch([() => props.workspaceId, () => props.refreshKey, range, refresh], async (
         @saved="++refresh" @failure="emit('failure',$event)" />
 
       <OpeningValuation v-if="panel === 'valuation' && report.openingInventory.length" :positions="report.openingInventory" />
+      <section v-if="panel === 'valuation' && report.finishedInventory?.length" class="panel" aria-label="Finished resale inventory">
+        <header class="panel-head"><h2>Finished resale inventory</h2></header>
+        <div class="finance-table">
+          <table>
+            <thead><tr><th scope="col">Finished item</th><th scope="col">Build project</th>
+              <th scope="col">Bin</th><th scope="col">Material basis</th></tr></thead>
+            <tbody><tr v-for="row in report.finishedInventory" :key="row.positionId">
+              <th scope="row"><a :href="'#inventory/finished/' + row.positionId">{{ row.catalog.itemNumber }} · {{ row.catalog.name }}</a>
+                <small>{{ partDescription(row.catalog) }}</small></th>
+              <td><a :href="'#projects/' + row.projectId">{{ row.projectName }}</a></td>
+              <td>{{ row.binCode }}</td>
+              <td><div v-for="cost in row.costs" :key="cost.currency" class="finished-cost">
+                <strong v-if="cost.complete && cost.knownItemMinor !== null && cost.adjustmentMinor !== null">
+                  {{ minorMoney(addFinancialAmounts(cost.knownItemMinor, cost.adjustmentMinor), cost.currency) }}
+                </strong>
+                <strong v-else>{{ cost.currency }} · Incomplete cost</strong>
+                <small>Known item cost · {{ minorMoney(cost.knownItemMinor, cost.currency) }}</small>
+                <small>Known adjustments · {{ minorMoney(cost.adjustmentMinor, cost.currency) }}</small>
+                <small v-if="cost.complete">Complete cost coverage</small>
+              </div></td>
+            </tr></tbody>
+          </table>
+        </div>
+      </section>
       <section v-if="panel === 'valuation'" class="panel">
         <header class="panel-head"><h2>Inventory basis and asking value</h2></header>
         <p v-if="report.openingInventory.length" class="finance-note">Asking values cover backed V2 offers only. Opening stock is valued separately at its declared cost.</p>
         <div class="finance-cards" v-if="report.estimates.length">
           <div v-for="row in report.estimates" :key="row.currency">
-            <small>{{ row.currency }} · Backed asking value estimate</small>
+            <small>{{ row.currency }} Â· Backed asking value estimate</small>
             <strong>{{ money(row.askingValue,row.currency) }}</strong>
-            <span>{{ row.quantity }} backed units · {{ row.unverifiedQuantity }} with unverified price precision</span>
+            <span>{{ row.quantity }} backed units Â· {{ row.unverifiedQuantity }} with unverified price precision</span>
           </div>
         </div>
         <div v-if="report.inventory.length" class="finance-table">
@@ -190,13 +216,13 @@ watch([() => props.workspaceId, () => props.refreshKey, range, refresh], async (
             <tbody><tr v-for="row in report.inventory" :key="row.deliveryId">
               <th scope="row">{{ row.reference }}<small>{{ row.deliveryId }}</small></th>
               <td>{{ row.openQuantity }} of {{ row.originalQuantity }}</td><td>{{ money(row.originalItemCost,row.currency) }}
-                <small v-if="row.itemCostPrecision === 'precision-unknown'">{{ row.recordedItemCostMinor }} recorded units · precision unknown</small></td>
+                <small v-if="row.itemCostPrecision === 'precision-unknown'">{{ row.recordedItemCostMinor }} recorded units Â· precision unknown</small></td>
               <td>{{ money(row.remainingItemCost,row.currency) }}</td><td>{{ money(row.remainingLandedAdjustment,row.currency) }}</td>
               <td>
                 <span>{{ row.knownBasisQuantity }}/{{ row.openQuantity }} open units with item basis</span>
                 <small v-if="!row.landedCoverageComplete">Landed coverage incomplete</small>
-                <small v-if="row.knownLostAdjustment !== null">Assigned to lost units · {{ money(row.knownLostAdjustment,row.currency) }}</small>
-                <small v-if="row.unallocatedTransformAdjustment !== null">Transformation allocation pending · {{ money(row.unallocatedTransformAdjustment,row.currency) }}</small>
+                <small v-if="row.knownLostAdjustment !== null">Assigned to lost units Â· {{ money(row.knownLostAdjustment,row.currency) }}</small>
+                <small v-if="row.unallocatedTransformAdjustment !== null">Transformation allocation pending Â· {{ money(row.unallocatedTransformAdjustment,row.currency) }}</small>
                 <small v-if="row.sourceDeliveryId">Source {{ row.sourceDeliveryId }}</small>
               </td>
             </tr></tbody>
@@ -225,9 +251,9 @@ watch([() => props.workspaceId, () => props.refreshKey, range, refresh], async (
               <td>{{ date(row.occurredAt) }}<small>{{ word(row.dateBasis) }}</small></td>
               <th scope="row">{{ word(row.kind) }}<small>{{ word(row.basis) }}</small></th>
               <td>{{ money(row.amount,row.currency) }}
-                <small v-if="row.amountPrecision === 'precision-unknown'">{{ row.recordedMinor }} recorded units · precision unknown</small></td>
+                <small v-if="row.amountPrecision === 'precision-unknown'">{{ row.recordedMinor }} recorded units Â· precision unknown</small></td>
               <td><template v-if="openingLine(row)">
-                  <strong>Opening stock</strong><span v-if="row.positionId && openingBins.has(row.positionId)"> · {{ openingBins.get(row.positionId) }}</span><br>
+                  <strong>Opening stock</strong><span v-if="row.positionId && openingBins.has(row.positionId)"> Â· {{ openingBins.get(row.positionId) }}</span><br>
                 </template>
                 {{ row.evidence }}<small>{{ row.externalReference }}</small><small>{{ row.evidenceId }}</small></td>
               <td><a v-if="row.orderId" :href="'#fulfillment/' + row.orderId">Order {{ row.orderId }}</a>
@@ -267,6 +293,7 @@ watch([() => props.workspaceId, () => props.refreshKey, range, refresh], async (
 .finance-table table {width:100%;table-layout:auto;border-collapse:collapse;text-align:start;font-size:.88rem}
 .finance-table td,.finance-table th {padding:10px 12px;vertical-align:top;border-top:1px solid var(--line);text-align:start}
 .finance-table td {font-variant-numeric:tabular-nums}
+.finished-cost + .finished-cost {margin-top:.65rem}
 .finance-table small {display:block;overflow-wrap:anywhere;font-weight:400}
 .finance-note summary {cursor:pointer}
 .sr-only {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}

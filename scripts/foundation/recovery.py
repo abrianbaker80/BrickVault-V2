@@ -143,6 +143,7 @@ SCHEMA_FACTS[63] = SCHEMA_FACTS[62]  # Project revisions may record an explicit 
 SCHEMA_FACTS[64] = SCHEMA_FACTS[63]  # Build status and permanent-use choice on project revisions.
 SCHEMA_FACTS[65] = SCHEMA_FACTS[64] + ("project_custody", "project_custody_exceptions")
 SCHEMA_FACTS[66] = SCHEMA_FACTS[65] + ("project_consumptions", "project_consumption_inputs")
+SCHEMA_FACTS[67] = SCHEMA_FACTS[66] + ("project_outputs",)
 
 
 # Only the stopped-copy upgrade uses these column introductions to reconstruct

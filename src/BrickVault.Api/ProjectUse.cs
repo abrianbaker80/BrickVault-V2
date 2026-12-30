@@ -13,13 +13,20 @@ internal sealed record ProjectUseInput([property: JsonRequired] Guid HoldId, [pr
     [property: JsonRequired] Guid LocationId, [property: JsonRequired] string ConfirmedLocationCode,
     [property: JsonRequired] Guid PurchaseId, [property: JsonRequired] int ExpectedRevision, [property: JsonRequired] int Quantity);
 
+internal sealed record ProjectOutput([property: JsonRequired] Guid CatalogId, [property: JsonRequired] int CatalogRevision,
+    [property: JsonRequired] Guid LocationId, [property: JsonRequired] string ConfirmedLocationCode,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SetContents? SetContents = null);
+
 internal sealed record ProjectUseCommand([property: JsonRequired] Guid CommandId, [property: JsonRequired] Guid ProjectId,
-    [property: JsonRequired] int ProjectRevision, [property: JsonRequired] bool Confirmed, [property: JsonRequired] ProjectUseInput[] Inputs)
+    [property: JsonRequired] int ProjectRevision, [property: JsonRequired] bool Confirmed, [property: JsonRequired] ProjectUseInput[] Inputs,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ProjectOutput? Output = null)
 {
     public void Validate()
     {
         if (CommandId == Guid.Empty || ProjectId == Guid.Empty || ProjectRevision is < 1 or int.MaxValue ||
             !Confirmed || Inputs is not { Length: >= 1 and <= 2000 }) throw Fault.Invalid();
+        if (Output is { } target && (target.CatalogId == Guid.Empty || target.CatalogRevision < 1 ||
+            target.LocationId == Guid.Empty || target.ConfirmedLocationCode is not { Length: >= 1 and <= 48 })) throw Fault.Invalid();
         var previous = Guid.Empty;
         foreach (var row in Inputs)
         {
@@ -38,7 +45,8 @@ internal sealed record ProjectUsedMaterial(Guid HoldId, Guid DeliveryId, string 
 
 internal sealed record ProjectUseEvidence(ProjectUseCommand Command, Receipt Receipt, DateTime RecordedAt,
     IReadOnlyList<ProjectUsedMaterial> Materials,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<ProjectSourceGroup>? Sources = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<ProjectSourceGroup>? Sources = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CatalogRow? OutputCatalog = null);
 
 internal sealed record ProjectSourceGroup(string Currency, string Reason, IReadOnlyList<ProjectSourcePurchase> Purchases);
 internal sealed record ProjectSourcePurchase(Guid PurchaseId, string PurchaseReference, string ItemCostMinor, string AdjustmentMinor);
@@ -47,7 +55,7 @@ internal sealed partial class BuildProjects
 {
     private const string UseKind = "project-use";
     private static Fault UseConflict() => new(409, "revision_conflict",
-        "Review the current personal build, bin labels, checked-out pieces and purchase revisions before recording use.");
+        "Review the project, bin labels, catalog revisions, checked-out pieces and purchases before recording use.");
 
     public async Task<Receipt> RecordUse(ProjectUseCommand command, Guid correlation, CancellationToken token)
     {
@@ -78,7 +86,7 @@ internal sealed partial class BuildProjects
                 {
                     CommandId = Guid.NewGuid(), PurchaseId = input.PurchaseId, HoldId = input.HoldId,
                     ExpectedRevision = revisions[input.PurchaseId]++, Quantity = input.Quantity,
-                    Reason = "Permanently used in personal build"
+                    Reason = command.Output is null ? "Permanently used in personal build" : "Transferred to finished resale item"
                 };
                 release.Validate();
                 releases[i] = (await BuildHolds.Append(connection, tx, release, release.Digest(), Guid.NewGuid(), token)).EntityId;
@@ -113,10 +121,20 @@ internal sealed partial class BuildProjects
                     """, command.CommandId, i + 1, releases[i], input.PositionId, input.ConfirmedLocationCode, input.Quantity);
                 if (await consume.ExecuteNonQueryAsync(token) != 1) throw UseConflict();
             }
+            if (command.Output is { } output)
+            {
+                await using var create = Query(connection, tx, """
+                    INSERT INTO brickvault.project_outputs(command_id,catalog_id,catalog_revision,location_id,location_code,set_contents)
+                    VALUES ($1,$2,$3,$4,$5,$6)
+                    """, command.CommandId, output.CatalogId, output.CatalogRevision, output.LocationId,
+                    output.ConfirmedLocationCode, SetContents.Parameter(output.SetContents));
+                await create.ExecuteNonQueryAsync(token);
+            }
             await tx.CommitAsync(token);
             return receipt;
         }
-        catch (PostgresException ex) when (ex.ConstraintName is "project_use_invalid" or "build_project_catalog_stale"
+        catch (PostgresException ex) when (Transfers.Rejection(ex) is { } rejection) { throw rejection; }
+        catch (PostgresException ex) when (ex.ConstraintName is "project_use_invalid" or "project_output_invalid" or "build_project_catalog_stale"
             or "project_holds_outstanding" or "build_project_revision_conflict" or "commands_kind_entity_id_revision_key"
             or "build_project_revisions_pkey" || BuildHolds.Rejection(ex) is not null)
         {
@@ -129,13 +147,25 @@ internal sealed partial class BuildProjects
     {
         var plans = await Rows(connection, tx, """
             SELECT name,priority,notes,lines FROM brickvault.build_project_revisions
-            WHERE project_id=$1 AND revision=$2 AND NOT archived AND build_status='in-progress' AND permanent_use='personal'
+            WHERE project_id=$1 AND revision=$2 AND NOT archived AND build_status='in-progress' AND permanent_use=$3
                 AND revision=(SELECT max(revision) FROM brickvault.build_project_revisions WHERE project_id=$1)
             """, r => (Name: r.GetString(0), Priority: r.GetInt32(1), Notes: r.GetString(2),
                 Lines: JsonSerializer.Deserialize<SavedLine[]>(r.GetString(3), Wire.Json) ?? throw new InvalidOperationException()),
-            token, command.ProjectId, command.ProjectRevision);
+            token, command.ProjectId, command.ProjectRevision, command.Output is null ? "personal" : "resale");
         if (plans.Count != 1) throw UseConflict();
         var plan = plans.Single();
+        if (command.Output is { } output)
+        {
+            // Pin all reviewed identities in a consistent order through posting.
+            var ids = plan.Lines.Select(l => l.Catalog.Id).Append(output.CatalogId).Distinct().ToArray();
+            var versions = await Rows(connection, tx, """
+                SELECT id,revision,item_type FROM brickvault.catalog
+                WHERE id=ANY($1) AND integration_eligible ORDER BY id FOR SHARE
+                """, r => (Id: r.GetGuid(0), Revision: r.GetInt32(1), Type: r.GetString(2)), token, ids);
+            if (versions.Count != ids.Length || !versions.Any(v => v.Id == output.CatalogId &&
+                v.Revision == output.CatalogRevision && (v.Type == "set") == (output.SetContents is not null)))
+                throw UseConflict();
+        }
         var linked = await LinkedHolds(connection, tx, command.ProjectId, token);
         var required = linked.ToLookup(row => (row.Key.Catalog, row.Key.Revision));
         if (required.Count != plan.Lines.Length || plan.Lines.Any(line =>
@@ -155,7 +185,7 @@ internal sealed partial class BuildProjects
         {
             CommandId = Guid.NewGuid(), Id = command.ProjectId, ExpectedRevision = command.ProjectRevision,
             Name = plan.Name, Priority = plan.Priority, Notes = plan.Notes, Archived = false,
-            Workflow = new("completed", "personal"),
+            Workflow = new("completed", command.Output is null ? "personal" : "resale"),
             Lines = plan.Lines.Select(l => new BuildProjectLineInput(l.Catalog.Id, l.Catalog.Revision, l.Quantity)).ToArray()
         };
     }
@@ -167,13 +197,18 @@ internal sealed partial class BuildProjects
         await using var tx = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
         await Migration.CheckWithin(connection, tx, token);
         var postings = await Rows(connection, tx, """
-            SELECT u.project_revision,c.revision,c.correlation_id,a.occurred_at
+            SELECT u.project_revision,c.revision,c.correlation_id,a.occurred_at,
+                o.catalog_id,o.catalog_revision,o.location_id,o.location_code,o.set_contents,o.catalog
             FROM brickvault.project_consumptions u JOIN brickvault.commands c USING(command_id)
-            JOIN brickvault.audit a USING(command_id) WHERE project_id=$1 AND u.command_id=$2
+            JOIN brickvault.audit a USING(command_id)
+            LEFT JOIN brickvault.project_outputs o USING(command_id)
+            WHERE project_id=$1 AND u.command_id=$2
             """, r => (Revision: r.GetInt32(0), Receipt: new Receipt(commandId, projectId, r.GetInt32(1), UseKind, r.GetGuid(2)),
-                RecordedAt: r.GetDateTime(3)), token, projectId, commandId);
+                RecordedAt: r.GetDateTime(3), Output: r.IsDBNull(4) ? null : new ProjectOutput(
+                    r.GetGuid(4), r.GetInt32(5), r.GetGuid(6), r.GetString(7), SetContents.Read(r, 8)),
+                Catalog: r.IsDBNull(9) ? null : FinishedStock.Catalog(r, 9)), token, projectId, commandId);
         if (postings.Count == 0)
-            throw new Fault(404, "invalid_reference", "No personal use receipt was found for this project.");
+            throw new Fault(404, "invalid_reference", "No build receipt was found for this project.");
         var posting = postings.Single();
         var rows = await Rows(connection, tx, """
             WITH RECURSIVE selected AS MATERIALIZED (
@@ -199,7 +234,7 @@ internal sealed partial class BuildProjects
             FROM priced ORDER BY ordinal
             """, r =>
             {
-                if (r.GetInt64(17) != r.GetInt32(6)) throw new InvalidOperationException("Incomplete personal use cost slots.");
+                if (r.GetInt64(17) != r.GetInt32(6)) throw new InvalidOperationException("Incomplete project cost slots.");
                 return (Input: new ProjectUseInput(r.GetGuid(0), r.GetGuid(1), r.GetGuid(2), r.GetString(3), r.GetGuid(4),
                     r.GetInt32(5), r.GetInt32(6)),
                     Material: new ProjectUsedMaterial(r.GetGuid(0), r.GetGuid(7), r.GetString(8), r.GetString(9),
@@ -207,12 +242,12 @@ internal sealed partial class BuildProjects
                         r.GetString(11), Optional<decimal>(r, 12)?.ToString("0.###", CultureInfo.InvariantCulture),
                         r.GetDecimal(13).ToString("0", CultureInfo.InvariantCulture), r.GetBoolean(14), r.GetString(15), r.GetBoolean(16)));
             }, token, projectId, commandId, posting.Revision);
-        if (rows.Count == 0) throw new InvalidOperationException("Missing personal build materials.");
+        if (rows.Count == 0) throw new InvalidOperationException("Missing build materials.");
         var materials = rows.Select(x => x.Material).ToArray();
         var sources = includeSources ? await PostedSources(connection, tx, commandId, materials, token) : null;
         await tx.CommitAsync(token);
-        return new(new(commandId, projectId, posting.Revision, true, rows.Select(x => x.Input).ToArray()),
-            posting.Receipt, posting.RecordedAt, materials, sources);
+        return new(new(commandId, projectId, posting.Revision, true, rows.Select(x => x.Input).ToArray(), posting.Output),
+            posting.Receipt, posting.RecordedAt, materials, sources, posting.Catalog);
     }
 
     private static async Task<ProjectSourceGroup[]> PostedSources(NpgsqlConnection connection, NpgsqlTransaction tx,

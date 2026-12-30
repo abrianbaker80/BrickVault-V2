@@ -80,6 +80,9 @@ internal sealed class Recounts(NpgsqlDataSource db)
         }
         else
         {
+            if (input.Scope == "matching" && await FinishedStock.Matches(c, tx,
+                StockRegister.Filters(input.Q, input.ItemType, input.LocationId, null), ct))
+                throw new Fault(409, "finished_stock_in_scope", "Select the receipt or opening positions to recount. Finished builds require individual review.");
             if (!input.IncludeOpening && input.Scope == "matching" && input.ItemType is null or "part")
             {
                 // Freeze the matching set on one side of opening admission.

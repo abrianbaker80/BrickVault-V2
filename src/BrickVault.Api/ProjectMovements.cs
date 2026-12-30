@@ -54,7 +54,8 @@ internal sealed partial class BuildProjects
                 ORDER BY a.occurred_at DESC,e.command_id DESC LIMIT 27
             )
             SELECT p.command_id,c.correlation_id,COALESCE(original.command_id,p.command_id),c.entity_id,
-                   p.occurred_at,CASE WHEN c.kind='hold-release' THEN 'project-use' ELSE c.kind END,p.project_revision,plan.name,r.quantity,
+                   p.occurred_at,CASE WHEN c.kind='hold-release' AND plan.permanent_use='resale' THEN 'project-output'
+                       WHEN c.kind='hold-release' THEN 'project-use' ELSE c.kind END,p.project_revision,plan.name,r.quantity,
                    (SELECT value->'catalog' FROM jsonb_array_elements(plan.lines)
                     WHERE (value#>>'{catalog,id}')::uuid=pos.catalog_id AND (value#>>'{catalog,revision}')::integer=pos.catalog_revision),
                    h.id,h.position_id,h.location_id,COALESCE(t.source_location_code,p.exception_code),

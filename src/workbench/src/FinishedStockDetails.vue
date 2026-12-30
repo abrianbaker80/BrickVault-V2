@@ -1,0 +1,29 @@
+<script setup lang="ts">
+import type { StockPage } from './api'
+import { partDescription } from './buildProjects'
+import { contentLabel } from './setContents'
+
+type FinishedPosition = NonNullable<StockPage['finished']>['rows'][number]
+defineProps<{ row: FinishedPosition; linkToPosition?: boolean }>()
+</script>
+
+<template>
+  <div class="finished-stock">
+    <strong>{{ row.catalog.name }} · {{ row.catalog.itemNumber }}</strong>
+    <p>{{ partDescription(row.catalog) }} · Catalog revision {{ row.catalog.revision }}</p>
+    <p v-if="row.setContents">{{ contentLabel(row.setContents) }}</p>
+    <p>1 unlisted unit · {{ row.binCode }}</p>
+    <small v-if="!linkToPosition">Position ID {{ row.positionId }}</small>
+    <nav aria-label="Finished item records">
+      <a v-if="linkToPosition" :href="'#inventory/finished/' + row.positionId">Inspect finished item</a>
+      <a :href="'#projects/' + row.projectId">Posted costs for {{ row.projectName }}</a>
+    </nav>
+  </div>
+</template>
+
+<style scoped>
+.finished-stock { display: grid; gap: .35rem; min-width: 0; overflow-wrap: anywhere }
+p { margin: 0 }
+nav { display: flex; flex-wrap: wrap; gap: .35rem .8rem }
+a { color: #355340; text-underline-offset: 2px }
+</style>
