@@ -18,7 +18,9 @@ async function draft(page: Page, f: Awaited<ReturnType<typeof fixture>>) {
   await expect(page).toHaveURL(/#projects$/)
   await page.getByRole('button', { name: 'New project', exact: true }).click()
   await page.getByRole('textbox', { name: 'Project name' }).fill(name)
-  await page.getByRole('spinbutton', { name: 'Priority' }).fill('2')
+  const priority = page.getByRole('spinbutton', { name: 'Priority' })
+  await expect(priority).toHaveValue('5')
+  await priority.fill('2')
   await page.getByRole('textbox', { name: 'Notes' }).fill(notes)
   await page.getByRole('searchbox', { name: 'Find catalog item' }).fill(f.item)
   await page.getByRole('button', { name: new RegExp('^Add .*' + f.item) }).click()
@@ -53,6 +55,13 @@ test('a saved project reopens with exact bin availability and responds to edits 
   const before = await purchases(page, ids)
   expect(before).toHaveLength(2)
   const project = await draft(page, f)
+  const priority = page.getByRole('spinbutton', { name: 'Priority' })
+  await priority.fill('11')
+  await expect(save(page)).toBeDisabled()
+  await expect(page.getByText('Choose a priority from 1 to 10.')).toBeVisible()
+  await priority.fill('1')
+  await expect(save(page)).toBeEnabled()
+  await priority.fill('2')
   const { command, receipt } = await saveProject(page)
   expect(command).toMatchObject({ ...project, priority: 2, archived: false, expectedRevision: 0,
     lines: [{ catalogId: f.catalogId, catalogRevision: 1, quantity: 10 }] })
@@ -81,6 +90,7 @@ test('a saved project reopens with exact bin availability and responds to edits 
     lines: [{ catalogId: f.catalogId, catalogRevision: 1, quantity: 9 }] })
   expect(updated.receipt).toMatchObject({ entityId: receipt.entityId, revision: 2 })
   await expect(view).toContainText('9 required')
+  await expect(view).toContainText('8 of 9 pieces covered (88%)')
   await expect(view).toContainText('1 missing')
   expect(await purchases(page, ids)).toEqual(before)
 
@@ -176,7 +186,7 @@ test('project priorities, missing items and archive state survive reopening at p
   await expect(view).toContainText('2 missing')
   const alternate = project.name + ' north'
   const second = await page.request.post(path, { headers: f.headers, data: {
-    commandId: randomUUID(), id: randomUUID(), expectedRevision: 0, name: alternate, priority: 1, notes: '', archived: false,
+    commandId: randomUUID(), id: randomUUID(), expectedRevision: 0, name: alternate, priority: 10, notes: '', archived: false,
     lines: [{ catalogId: f.catalogId, catalogRevision: 1, quantity: 2 }]
   } })
   expect(second.status()).toBe(200)
@@ -285,16 +295,30 @@ test('active projects share demand for the exact part until a competing plan is 
   const competingName = 'Tower ' + f.a.code
   const colorName = 'Station ' + f.a.code
   for (const [name, catalogId, quantity] of [[competingName, f.catalogId, 6], [colorName, otherColor, 9]] as const) {
-    await f.write('build-projects', 0, { id: randomUUID(), name, priority: 1, notes: '', archived: false,
+    await f.write('build-projects', 0, { id: randomUUID(), name, priority: 10, notes: '', archived: false,
       lines: [{ catalogId, catalogRevision: 1, quantity }] })
   }
   await refresh(page)
   const shared = view.getByRole('region', { name: 'Shared requirements' })
-  await expect(view).toContainText('5 of 5 pieces covered')
+  await expect(view).toContainText('5 of 5 pieces covered (100%)')
+  await expect(shared.getByRole('listitem').first()).toContainText('Priority 10')
+  await expect(shared.getByRole('listitem').last()).toContainText('Priority 2')
   for (const text of ['11 required across 2 projects', '8 available', '3 short across projects']) {
     await expect(shared).toContainText(text)
   }
-  await page.getByRole('searchbox', { name: 'Find project' }).fill(first.name)
+  const queue = page.getByRole('region', { name: 'Project queue' })
+  const search = page.getByRole('searchbox', { name: 'Find project' })
+  await search.fill(f.a.code)
+  const plans = queue.getByRole('button', { name: /^Open / })
+  await expect(plans).toHaveCount(3)
+  await expect(plans.first()).toHaveAccessibleName('Open ' + colorName)
+  await expect(plans.last()).toHaveAccessibleName('Open ' + first.name)
+  await queue.getByRole('combobox', { name: 'Sort projects' }).selectOption('coverage')
+  await expect(plans.first()).toHaveAccessibleName('Open ' + competingName)
+  await expect(plans.last()).toHaveAccessibleName('Open ' + colorName)
+  await expect(plans.last()).toContainText('4 of 9 covered (44%)')
+  await expect(shared.getByRole('listitem').first()).toContainText('Priority 10')
+  await search.fill(first.name)
   await view.getByRole('checkbox', { name: 'Missing items only' }).check()
   await expect(shared).toContainText('3 short across projects')
   await expect(shared.getByRole('button', { name: 'Review ' + colorName, exact: true })).toHaveCount(0)

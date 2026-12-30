@@ -13,6 +13,7 @@ const emit = defineEmits<{ failure: [unknown]; refresh: [] }>()
 const snapshot = shallowRef<Projects>()
 const reading = ref(false), saving = ref(false), error = ref('')
 const selected = ref(''), query = ref(''), archived = ref(false), missingOnly = ref(false)
+const sort = ref<'priority' | 'coverage'>('priority')
 const editor = shallowRef<{ original?: Project }>()
 const sheet = ref<HTMLElement>(), newButton = ref<HTMLButtonElement>()
 const confirming = shallowRef<Saved>()
@@ -22,8 +23,8 @@ const shared = computed(() => shortages.value.get(selected.value) ?? [])
 const current = computed(() => projects.value.find(project => project.id === selected.value))
 const queue = computed(() => projects.value.filter(project => project.archived === archived.value &&
   project.name.toLowerCase().includes(query.value.trim().toLowerCase()))
-  .sort(byPriority)
-  .map(project => ({ project, ...totals(project) })))
+  .map(project => ({ project, ...totals(project) }))
+  .sort((a, b) => (sort.value === 'coverage' ? b.coverage - a.coverage : 0) || byPriority(a.project, b.project)))
 const busy = computed(() => saving.value || props.controls.pending || !!confirming.value)
 const enabled = computed(() => !!snapshot.value && props.ready && props.controls.enabled && !reading.value && !busy.value && !error.value)
 const editConflict = computed(() => !!editor.value?.original && editor.value.original.revision !== current.value?.revision)
@@ -108,13 +109,18 @@ async function save(body: ProjectCommand['body']) {
         <select v-model="archived" aria-label="Project status">
           <option :value="false">Active</option><option :value="true">Archived</option>
         </select>
+        <select v-model="sort" aria-label="Sort projects" class="sorting">
+          <option value="priority">Highest priority first</option>
+          <option value="coverage">Most covered first</option>
+        </select>
       </div>
       <ul v-if="queue.length">
-        <li v-for="{ project, required, missing, reviews } in queue" :key="project.id">
+        <li v-for="{ project, required, missing, reviews, score } in queue" :key="project.id">
           <button type="button" :aria-label="'Open ' + project.name" :aria-pressed="project.id === selected"
             :aria-describedby="'queue-' + project.id" :disabled="!!editor || busy" @click="select(project.id)">
             <strong>{{ project.name }}</strong>
-            <span :id="'queue-' + project.id">Priority {{ project.priority }} · {{ required - missing }} of {{ required }} covered
+            <span :id="'queue-' + project.id">Priority {{ project.priority }} · {{ required - missing }} of {{ required }} covered ({{ score }}%)
+              <small v-if="project.priority > 10">Review priority</small>
               <small v-if="reviews">Review catalog change</small>
               <small v-if="shortages.has(project.id)">Shares a shortage with another project</small>
             </span>
@@ -141,7 +147,7 @@ async function save(body: ProjectCommand['body']) {
         </header>
         <p v-if="current.notes" class="notes">{{ current.notes }}</p>
         <div class="summary">
-          <strong>{{ summary.required - summary.missing }} of {{ summary.required }} pieces covered</strong>
+          <strong>{{ summary.required - summary.missing }} of {{ summary.required }} pieces covered ({{ summary.score }}%)</strong>
           <span class="tag" :class="{ held: summary.missing }">{{ summary.missing }} missing</span>
           <label><input v-model="missingOnly" type="checkbox" />Missing items only</label>
         </div>
@@ -201,6 +207,7 @@ async function save(body: ProjectCommand['body']) {
 .plans { display: grid; grid-template-columns: minmax(17rem,.7fr) minmax(0,1.5fr); gap: 1rem; align-items: start; overflow-wrap: anywhere }
 .sheet,.filters { display: grid; gap: .75rem; min-width: 0 }
 .filters { grid-template-columns: minmax(0,1fr) auto; padding: 0 1rem 1rem }
+.sorting { grid-column: 1 / -1 }
 .filters input,.filters select { min-width: 0; width: 100% }
 ul { list-style: none; margin: 0; padding: 0 }
 .queue ul { overflow-y: auto; max-height: 64vh; border-top: 1px solid var(--line) }

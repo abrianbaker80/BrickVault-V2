@@ -10,7 +10,7 @@ const props = defineProps<{
 const emit = defineEmits<{ cancel: []; save: [body: ProjectCommand['body']] }>()
 type Line = { catalog: Catalog; quantity: number | '' }
 const id = props.original?.id ?? crypto.randomUUID()
-const name = ref(props.original?.name ?? ''), priority = ref<number | ''>(props.original?.priority ?? 1)
+const name = ref(props.original?.name ?? ''), priority = ref<number | ''>(props.original?.priority ?? 5)
 const notes = ref(props.original?.notes ?? ''), archived = ref(props.original?.archived ?? false)
 const lines = ref<Line[]>(props.original?.lines.map(line => ({ catalog: line.catalog, quantity: line.quantity })) ?? [])
 const catalog = computed(() => new Map(props.catalog.map(item => [item.id, item])))
@@ -64,7 +64,7 @@ const issue = computed(() => {
   if (props.stale) return 'Another save changed this project. Cancel to review the latest plan before editing again.'
   if (archivingOriginal.value) return ''
   if (!name.value.trim()) return 'Enter a project name.'
-  if (!whole(priority.value, 999)) return 'Choose a priority from 1 to 999.'
+  if (!whole(priority.value, 10)) return 'Choose a priority from 1 to 10.'
   if (!lines.value.length) return 'Add at least one catalog item.'
   for (const { catalog: item, quantity } of lines.value) {
     if (!whole(quantity, 1000000)) return 'Use whole quantities between 1 and 1,000,000.'
@@ -91,8 +91,8 @@ function submit() {
       <fieldset class="fields" :disabled="locked">
         <legend>Plan</legend>
         <label>Project name<input v-model="name" required maxlength="120" /></label>
-        <label>Priority<input v-model.number="priority" type="number" min="1" max="999" required aria-describedby="priority-help" /></label>
-        <small id="priority-help" class="span">Priority 1 appears first. Ordering the queue does not reserve stock.</small>
+        <label>Priority<input v-model.number="priority" type="number" min="1" :max="archivingOriginal && original ? Math.max(10, original.priority) : 10" required aria-describedby="priority-help" /></label>
+        <small id="priority-help" class="span">Use 1 to 10. Priority 10 comes first. Ordering the queue does not reserve stock.</small>
         <label class="span">Notes<input v-model="notes" maxlength="500" /></label>
         <label v-if="original" class="archive span"><input v-model="archived" type="checkbox" />Archive this plan</label>
       </fieldset>

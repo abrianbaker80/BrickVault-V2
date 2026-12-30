@@ -2,6 +2,8 @@
 
 ## M8.5 workflow completion
 
+- Sort build projects by priority or by the share of required pieces available. New projects start at 5 on the original 1 to 10 scale, with 10 first.
+
 - [Check shared requirements](docs/verification/m8-5-build-projects.md#compare-active-projects) to spot when plans that look feasible separately need more pieces than are available together.
 
 - [Build projects](docs/verification/m8-5-build-projects.md) saves named plans with exact item requirements and priority. Inspect available pieces by bin, missing quantities and changed catalog entries. Each plan checks received stock independently without claiming pieces.

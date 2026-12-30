@@ -4,12 +4,16 @@ Track W03 under [M8.5](https://github.com/abrianbaker80/BrickVault-V2/issues/99)
 
 ## Plan a build
 
-1. In **Build projects**, choose **New project**. Name the build, set its priority and add optional notes. Priority 1 appears first. Two projects at the same priority are sorted by name.
+1. In **Build projects**, choose **New project**. Name the build, set its priority and add optional notes. New projects start at 5. Priority runs from 1 to 10, with 10 first. Ties use the project name.
 2. Search by number, name, variant, condition or color ID. Check the exact identity, source and condition before adding the item. Enter the total number required. Use one line per identity. Enter in the quantity field returns to search.
 3. Save the project. Open it again after a reload. Compare the required, available and missing pieces by line. **Missing items only** filters the display. A bin link opens its recorded stock for inspection.
 4. Use **Edit project** to revise the requirements, change priority or archive a plan. Open **Archived** to review or reactivate a saved plan. Check for the new revision and keep the old receipt.
 
 A plan supports up to 500 distinct catalog entries, each requiring 1 to 1,000,000 units. Estimates use one consistent read of received stock. Each project is evaluated independently. Priority does not allocate pieces between plans. Two projects can both depend on the same unclaimed pieces.
+
+Choose **Most covered first** to compare the fraction of required pieces available to each project. The percentage rounds down to a whole number. With eight of nine covered the score is 88%. Even one missing piece keeps a project below 100%. Ties and shared requirements use priority order.
+
+Earlier draft priorities above 10 appear after the regular queue with **Review priority**. Choose a priority from 1 to 10 before editing. Exact retries and archiving an unchanged plan retain the recorded value.
 
 ## Check availability
 

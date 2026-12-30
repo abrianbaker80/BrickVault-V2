@@ -1,3 +1,6 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 using Npgsql;
 using Xunit;
 
@@ -26,6 +29,53 @@ public sealed class BuildProjectTests
             var error = Assert.Throws<Fault>(invalid.Validate);
             Assert.Equal((400, "invalid_reference"), (error.Status, error.Code));
         }
+    }
+
+    [Fact]
+    [Trait("Requires", "PostgreSQL")]
+    public async Task HighestPriorityComesFirstAndOldReceiptsRemainRecoverableWithoutNewOutOfRangeEdits()
+    {
+        var token = TestContext.Current.CancellationToken;
+        await using var db = IsolatedDatabase();
+        var item = await new References(db).Save(Catalog("Fictional bridge"), Guid.NewGuid(), token);
+        var projects = new BuildProjects(db);
+        Task<Receipt> Save(BuildProjectCommand command) => projects.Save(command, Guid.NewGuid(), token);
+        var line = new BuildProjectLineInput(item.EntityId, item.Revision, 2);
+        var low = Project(line) with { Priority = 1 };
+        var high = Project(line) with { Priority = 10 };
+        var invalid = Project(line) with { Priority = 11 };
+        var error = await Assert.ThrowsAsync<Fault>(() => Save(invalid));
+        Assert.Equal((400, "invalid_reference"), (error.Status, error.Code));
+        await Save(low);
+        await Save(high);
+
+        // Reproduce an earlier schema 60 save and lost reply using the original journal format.
+        var prior = Project(line) with { Priority = 50 };
+        var receipt = new Receipt(prior.CommandId, prior.Id, 1, "build-project", Guid.NewGuid());
+        var digest = SHA256.HashData(Encoding.UTF8.GetBytes("build-project\n" + JsonSerializer.Serialize(prior, Wire.Json)));
+        await using (var connection = await db.OpenConnectionAsync(token))
+        await using (var tx = await connection.BeginTransactionAsync(token))
+        {
+            await CommandJournal.Append(connection, tx, receipt, digest, null, token);
+            await using var insert = Database.Query(connection, tx, """
+                INSERT INTO brickvault.build_project_revisions(project_id,revision,command_id,name,priority,notes,archived,lines)
+                VALUES ($1,1,$2,$3,$4,$5,false,$6::jsonb)
+                """, prior.Id, prior.CommandId, prior.Name, prior.Priority, prior.Notes, JsonSerializer.Serialize(prior.Lines, Wire.Json));
+            await insert.ExecuteNonQueryAsync(token);
+            await tx.CommitAsync(token);
+        }
+        Assert.Equal(receipt, await Save(prior));
+        var snapshot = await projects.Snapshot(token);
+        Assert.DoesNotContain(snapshot.Projects, p => p.Id == invalid.Id);
+        Assert.Equal(new[] { high.Id, low.Id, prior.Id }, snapshot.Projects.Where(p => p.Lines[0].Catalog.Id == item.EntityId)
+            .Select(p => p.Id));
+        var retire = prior with { ExpectedRevision = 1, CommandId = Guid.NewGuid(), Archived = true };
+        Assert.Equal("invalid_reference", (await Assert.ThrowsAsync<Fault>(() =>
+            Save(retire with { Lines = [line with { Quantity = 3 }] }))).Code);
+        Assert.Equal(2, (await Save(retire)).Revision);
+        var reopen = prior with { ExpectedRevision = 2, CommandId = Guid.NewGuid() };
+        Assert.Equal("invalid_reference", (await Assert.ThrowsAsync<Fault>(() => Save(reopen))).Code);
+        Assert.Equal(3, (await Save(reopen with { Priority = 5 })).Revision);
     }
 
     [Fact]
