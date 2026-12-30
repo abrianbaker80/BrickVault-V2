@@ -104,7 +104,7 @@ export function sharedShortages(projects: Project[]) {
 }
 
 export async function getProjects(workspaceId: string) {
-  const result = await read('build-projects', valid.BuildProjectWorkspace, { headers: { 'X-BrickVault-Project-Custody': '1', 'X-Workspace-Id': workspaceId, 'X-BrickVault-Project-Holds': '1', 'X-BrickVault-Project-Putaway': '1', 'X-BrickVault-Project-Workflow': '1' } })
+  const result = await read('build-projects', valid.BuildProjectWorkspace, { headers: { 'X-BrickVault-Project-Custody': '1', 'X-Workspace-Id': workspaceId, 'X-BrickVault-Project-Holds': '1', 'X-BrickVault-Project-Putaway': '1', 'X-BrickVault-Project-Workflow': '1', 'X-BrickVault-Project-Use': '1' } })
   const projects = new Set<string>()
   const holdIds = new Set<string>()
   const revisions = new Map<string, number>()
@@ -112,6 +112,8 @@ export async function getProjects(workspaceId: string) {
   if (!result.complete || result.scope !== 'build-projects') throw new ContractFailure()
   for (const project of result.projects) {
     if (!project.workflow || projects.has(project.id) || !project.lines.length) throw new ContractFailure()
+    if (project.useCommandId && (project.workflow.status !== 'completed' || project.workflow.permanentUse !== 'personal'))
+      throw new ContractFailure()
     projects.add(project.id)
     const items = new Set<string>()
     for (const line of project.lines) {

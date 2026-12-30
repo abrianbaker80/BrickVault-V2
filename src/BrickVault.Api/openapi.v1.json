@@ -115,6 +115,36 @@
         }
       }
     },
+    "/api/v1/build-projects/use": {
+      "post": {
+        "operationId": "recordProjectUse",
+        "description": "Permanently consume all checked-out materials of an in-progress personal build. Confirm physical labels and quantities. Inputs must be in ascending hold ID order. The receipt identifies the completed project revision.",
+        "parameters": [
+          {"name":"X-Workspace-Id","in":"header","required":true,"schema":{"type":"string","format":"uuid"}},
+          {"name":"X-CSRF-Token","in":"header","required":true,"schema":{"type":"string"}},
+          {"name":"X-BV-Location-Contract","in":"header","schema":{"type":"string","enum":["2"]}}
+        ],
+        "requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ProjectUseCommand"}}}},
+        "responses": {
+          "200":{"description":"Personal use recorded","content":{"application/json":{"schema":{"$ref":"#/components/schemas/ProjectUseReceipt"}}}},
+          "default":{"description":"Application error","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}}
+        }
+      }
+    },
+    "/api/v1/build-projects/{projectId}/use/{commandId}": {
+      "get": {
+        "operationId": "readProjectUse",
+        "parameters": [
+          {"name":"X-Workspace-Id","in":"header","required":true,"schema":{"type":"string","format":"uuid"}},
+          {"name":"projectId","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},
+          {"name":"commandId","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}
+        ],
+        "responses": {
+          "200":{"description":"Original consumption receipt and material costs with current allocated charges","content":{"application/json":{"schema":{"$ref":"#/components/schemas/ProjectUseEvidence"}}}},
+          "default":{"description":"Application error","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}}
+        }
+      }
+    },
     "/api/v1/build-projects/custody": {
       "post": {
         "operationId": "recordProjectCustody",
@@ -136,6 +166,7 @@
         "operationId": "readProjectMovements",
         "description": "Return up to 25 historical checkout actions and dispositions through this plan revision. Quantities count the selected project's released units only. Use nextBefore as the exclusive cursor.",
         "parameters": [
+          {"name":"X-BrickVault-Project-Use","in":"header","schema":{"type":"string","enum":["1"]},"description":"Accept permanent use and inspected catalog rename evidence. Required for pages containing these events."},
           {"name":"X-Workspace-Id","in":"header","required":true,"schema":{"type":"string","format":"uuid"}},
           {"name":"projectId","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},
           {"name":"through","in":"query","required":true,"schema":{"type":"integer","minimum":1}},
@@ -151,6 +182,7 @@
       "get": {
         "operationId": "readProjectCustody",
         "parameters": [
+          {"name":"X-BrickVault-Project-Use","in":"header","schema":{"type":"string","enum":["1"]},"description":"Accept permanent use and inspected catalog rename evidence. Required for pages containing these events."},
           {"name":"X-Workspace-Id","in":"header","required":true,"schema":{"type":"string","format":"uuid"}},
           {"name":"projectId","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},
           {"name":"commandId","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}
@@ -220,6 +252,7 @@
           {"name":"X-Workspace-Id","in":"header","required":true,"schema":{"type":"string","format":"uuid"}},
           {"name":"X-BrickVault-Project-Holds","in":"header","schema":{"type":"string","enum":["1"]},"description":"Include receipt positions and linked holds. Earlier clients receive the prior shape or 426 when active links affect coverage."},
           {"name":"X-BrickVault-Project-Custody","in":"header","schema":{"type":"string","enum":["1"]},"description":"Include purchase revision and checkout state. Required for checked-out stock."},
+          {"name":"X-BrickVault-Project-Use","in":"header","schema":{"type":"string","enum":["1"]},"description":"Include the permanent-use command ID for a completed posting."},
           {"name":"X-BrickVault-Project-Workflow","in":"header","schema":{"type":"string","enum":["1"]},"description":"Include project status and permanent-use choice with linked holds. Required when paused or completed builds affect sourcing."},
           {"name":"X-BrickVault-Project-Putaway","in":"header","schema":{"type":"string","enum":["1"]},"description":"With project holds, show exact deliveries awaiting putaway separately from coverage."}
         ],
@@ -10444,6 +10477,7 @@
         "required":["id","commandId","revision","name","priority","notes","archived","lines"],
         "properties": {
           "id":{"type":"string","format":"uuid"},
+          "useCommandId":{"type":"string","format":"uuid"},
           "workflow":{"$ref":"#/components/schemas/ProjectWorkflow"},
           "commandId":{"type":"string","format":"uuid"},
           "revision":{"type":"integer","minimum":1,"format":"int32"},
@@ -10563,7 +10597,7 @@
           "checkoutCommandId":{"type":"string","format":"uuid"},
           "receiptId":{"type":"string","format":"uuid"},
           "recordedAt":{"type":"string","format":"date-time"},
-          "kind":{"type":"string","enum":["project-checkout","project-return","stock-loss","quarantine"]},
+          "kind":{"type":"string","enum":["project-checkout","project-return","stock-loss","quarantine","project-use"]},
           "projectRevision":{"type":"integer","format":"int32","minimum":1},
           "projectName":{"type":"string","minLength":1},
           "quantity":{"type":"integer","format":"int32","minimum":1,"maximum":1000000},
@@ -10591,6 +10625,68 @@
           "nextBefore":{"anyOf":[{"type":"string","format":"uuid"},{"type":"null"}]}
         }
       },
+      "ProjectUseInput": {
+        "type":"object","additionalProperties":false,
+        "required":["holdId","purchaseId","expectedRevision","quantity","positionId","locationId","confirmedLocationCode"],
+        "properties": {
+          "holdId":{"type":"string","format":"uuid"},
+          "purchaseId":{"type":"string","format":"uuid"},
+          "expectedRevision":{"type":"integer","minimum":1,"format":"int32"},
+          "quantity":{"type":"integer","minimum":1,"maximum":1000000},
+          "positionId":{"type":"string","format":"uuid"},
+          "locationId":{"type":"string","format":"uuid"},
+          "confirmedLocationCode":{"type":"string","minLength":1,"maxLength":48}
+        }
+      },
+      "ProjectUseCommand": {
+        "type":"object","additionalProperties":false,
+        "required":["commandId","projectId","projectRevision","confirmed","inputs"],
+        "properties": {
+          "commandId":{"type":"string","format":"uuid"},
+          "projectId":{"type":"string","format":"uuid"},
+          "projectRevision":{"type":"integer","minimum":1,"format":"int32"},
+          "confirmed":{"type":"boolean","enum":[true]},
+          "inputs":{"type":"array","minItems":1,"maxItems":2000,"items":{"$ref":"#/components/schemas/ProjectUseInput"}}
+        }
+      },
+      "ProjectUseReceipt": {
+        "type":"object","additionalProperties":false,
+        "required":["commandId","entityId","revision","kind","correlationId"],
+        "properties": {
+          "commandId":{"type":"string","format":"uuid"},
+          "entityId":{"type":"string","format":"uuid"},
+          "revision":{"type":"integer","minimum":1,"format":"int32"},
+          "kind":{"type":"string","enum":["project-use"]},
+          "correlationId":{"type":"string","format":"uuid"}
+        }
+      },
+      "ProjectUsedMaterial": {
+        "type":"object","additionalProperties":false,
+        "required":["holdId","purchaseReference","deliveryReference","catalog","deliveryId","currency","itemCostMinor","adjustmentMinor","adjustmentsComplete","untrackedMaterials","basisSlots"],
+        "properties": {
+          "holdId":{"type":"string","format":"uuid"},
+          "purchaseReference":{"type":"string","minLength":1},
+          "deliveryReference":{"type":"string","minLength":1},
+          "catalog":{"$ref":"#/components/schemas/CatalogRow"},
+          "deliveryId":{"type":"string","format":"uuid"},
+          "currency":{"type":"string","pattern":"^[A-Z]{3}$"},
+          "itemCostMinor":{"anyOf":[{"type":"string","pattern":"^[0-9]+([.][0-9]{1,3})?$"},{"type":"null"}]},
+          "adjustmentMinor":{"type":"string","pattern":"^-?[0-9]+$"},
+          "adjustmentsComplete":{"type":"boolean"},
+          "untrackedMaterials":{"type":"boolean","description":"An input contains a spare with no recorded purchase cost. The item amount covers tracked costs only."},
+          "basisSlots":{"type":"string","minLength":1}
+        }
+      },
+      "ProjectUseEvidence": {
+        "type":"object","additionalProperties":false,
+        "required":["command","receipt","recordedAt","materials"],
+        "properties": {
+          "command":{"$ref":"#/components/schemas/ProjectUseCommand"},
+          "receipt":{"$ref":"#/components/schemas/ProjectUseReceipt"},
+          "recordedAt":{"type":"string","format":"date-time"},
+          "materials":{"type":"array","minItems":1,"maxItems":2000,"items":{"$ref":"#/components/schemas/ProjectUsedMaterial"}}
+        }
+      },
       "ProjectCustodyCommand": {
         "type":"object","additionalProperties":false,
         "required":["commandId","projectId","projectRevision","holdId","purchaseId","expectedRevision","sourcePlacementId","sourceLocationId","confirmedSourceLocationCode","destinationLocationId","confirmedDestinationLocationCode","quantity","action","inspected"],
@@ -10608,6 +10704,7 @@
           "confirmedDestinationLocationCode":{"type":"string","minLength":1,"maxLength":48},
           "quantity":{"type":"integer","minimum":1,"maximum":1000000},
           "action":{"type":"string","enum":["checkout","return"]},
+          "reviewedCatalogRevision":{"type":"integer","minimum":1,"description":"Current revision explicitly inspected when only the name changed on return."},
           "inspected":{"type":"boolean","description":"True only for a return with the item, color and condition confirmed."}
         }
       },

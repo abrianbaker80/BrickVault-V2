@@ -60,7 +60,7 @@ function signed(value: number) { return value > 0 ? '+' + value : String(value) 
         @failure="emit('failure',$event)" />
       <ol v-if="page.events.length" class="events" aria-label="Stock activity, newest revision first">
         <li v-for="event in page.events" :key="event.kind + '/' + event.id">
-          <div class="event-head"><strong>{{ titles[event.kind] }}</strong><small>Revision {{ event.purchaseRevision }} · <time v-if="event.occurredAt" :datetime="event.occurredAt">{{ time(event.occurredAt) }}</time><span v-else>Time not recorded</span></small></div>
+          <div class="event-head"><strong>{{ event.kind === 'hold-release' && event.physicalDelta < 0 ? 'Used in a personal build' : titles[event.kind] }}</strong><small>Revision {{ event.purchaseRevision }} · <time v-if="event.occurredAt" :datetime="event.occurredAt">{{ time(event.occurredAt) }}</time><span v-else>Time not recorded</span></small></div>
           <p v-if="event.kind === 'count'">{{ event.quantity }} observed · {{ event.ledgerQuantityAtWitness }} in ledger at count</p>
           <p v-if="event.physicalDelta || event.reservedDelta || event.offerBackedDelta" class="changes">
             <span v-if="event.physicalDelta">{{ signed(event.physicalDelta) }} on hand</span>

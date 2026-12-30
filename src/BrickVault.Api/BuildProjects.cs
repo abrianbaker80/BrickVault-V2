@@ -89,7 +89,8 @@ internal sealed record BuildProjectLine(CatalogRow Catalog, int CurrentRevision,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<ProjectPutawayReceipt>? AwaitingPutaway);
 internal sealed record BuildProjectRow(Guid Id, Guid CommandId, int Revision, string Name, int Priority, string Notes,
     bool Archived, IReadOnlyList<BuildProjectLine> Lines,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ProjectWorkflow? Workflow);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ProjectWorkflow? Workflow,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? UseCommandId = null);
 internal sealed record BuildProjectWorkspace(string Scope, DateTime AsOf, bool Complete, IReadOnlyList<BuildProjectRow> Projects)
 {
     public BuildProjectWorkspace WithoutWorkflow()
@@ -121,7 +122,7 @@ internal sealed partial class BuildProjects(NpgsqlDataSource db)
     private const string Kind = "build-project";
     private sealed record SavedLine(CatalogRow Catalog, int Quantity);
     private sealed record SavedProject(Guid Id, Guid CommandId, int Revision, string Name, int Priority, string Notes,
-        bool Archived, SavedLine[] Lines, ProjectWorkflow Workflow);
+        bool Archived, SavedLine[] Lines, ProjectWorkflow Workflow, Guid? UseCommandId);
 
     public async Task<Receipt> Save(BuildProjectCommand command, Guid correlation, CancellationToken token)
     {
@@ -132,6 +133,8 @@ internal sealed partial class BuildProjects(NpgsqlDataSource db)
         await Migration.CheckWithin(connection, tx, token);
         if (await CommandJournal.Replay(connection, tx, command.CommandId, digest, token) is { } replay) return replay;
 
+        await LockProject(connection, tx, command.Id, token);
+
         // Keep schema 60 receipts recoverable without allowing new out-of-range priorities.
         if (command.Priority > 10 && !await RetainsOriginal(connection, tx, command, token))
             throw new Fault(400, "invalid_reference", "Choose a priority from 1 to 10. Priority 10 appears first.");
@@ -139,17 +142,7 @@ internal sealed partial class BuildProjects(NpgsqlDataSource db)
         var receipt = new Receipt(command.CommandId, command.Id, command.ExpectedRevision + 1, Kind, correlation);
         try
         {
-            // The receipt's unique project revision arbitrates concurrent writes. The insert verifies the
-            // predecessor and records the exact catalog information while holding the current catalog rows.
-            await CommandJournal.Append(connection, tx, receipt, digest, null, token);
-            await using var insert = Query(connection, tx, """
-                INSERT INTO brickvault.build_project_revisions(project_id,revision,command_id,name,priority,notes,archived,lines,color_change,build_status,permanent_use)
-                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
-                """, receipt.EntityId, receipt.Revision, receipt.CommandId, command.Name, command.Priority, command.Notes,
-                command.Archived, new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Jsonb, Value = JsonSerializer.Serialize(command.Lines, Wire.Json) },
-                Nullable(NpgsqlDbType.Jsonb, command.Substitution is null ? null : JsonSerializer.Serialize(command.Substitution, Wire.Json)),
-                Nullable(NpgsqlDbType.Text, command.Workflow?.Status), Nullable(NpgsqlDbType.Text, command.Workflow?.PermanentUse));
-            await insert.ExecuteNonQueryAsync(token);
+            await AppendRevision(connection, tx, command, receipt, digest, token);
             await tx.CommitAsync(token);
             return receipt;
         }
@@ -157,6 +150,10 @@ internal sealed partial class BuildProjects(NpgsqlDataSource db)
             "commands_kind_entity_id_revision_key" or "build_project_revisions_pkey")
         {
             throw new Fault(409, "revision_conflict", "This build project has changed. Reload the current project and review the edit.");
+        }
+        catch (PostgresException error) when (error.ConstraintName == "project_use_invalid")
+        {
+            throw new Fault(409, "revision_conflict", "A recorded personal build can only be archived. Create a separate plan to build it again.");
         }
         catch (PostgresException error) when (error.ConstraintName == "project_holds_outstanding")
         {
@@ -170,6 +167,27 @@ internal sealed partial class BuildProjects(NpgsqlDataSource db)
         {
             throw Fault.Invalid();
         }
+    }
+
+    private static async Task LockProject(NpgsqlConnection connection, NpgsqlTransaction tx, Guid id, CancellationToken token)
+    {
+        // Both plan edits and a physical posting lock before reserving the same next revision.
+        await using var project = Query(connection, tx, "SELECT pg_advisory_xact_lock(8503,hashtext($1::text))", id);
+        await project.ExecuteNonQueryAsync(token);
+    }
+
+    private static async Task AppendRevision(NpgsqlConnection connection, NpgsqlTransaction tx,
+        BuildProjectCommand command, Receipt receipt, byte[] digest, CancellationToken token)
+    {
+        await CommandJournal.Append(connection, tx, receipt, digest, null, token);
+        await using var insert = Query(connection, tx, """
+            INSERT INTO brickvault.build_project_revisions(project_id,revision,command_id,name,priority,notes,archived,lines,color_change,build_status,permanent_use)
+            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+            """, receipt.EntityId, receipt.Revision, receipt.CommandId, command.Name, command.Priority, command.Notes,
+            command.Archived, new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Jsonb, Value = JsonSerializer.Serialize(command.Lines, Wire.Json) },
+            Nullable(NpgsqlDbType.Jsonb, command.Substitution is null ? null : JsonSerializer.Serialize(command.Substitution, Wire.Json)),
+            Nullable(NpgsqlDbType.Text, command.Workflow?.Status), Nullable(NpgsqlDbType.Text, command.Workflow?.PermanentUse));
+        await insert.ExecuteNonQueryAsync(token);
     }
 
     private static async Task<bool> RetainsOriginal(NpgsqlConnection connection, NpgsqlTransaction tx,
@@ -239,12 +257,13 @@ internal sealed partial class BuildProjects(NpgsqlDataSource db)
         var asOf = await LocationRegistry.BeginRead(connection, tx, token);
         var saved = await Rows(connection, tx, """
             SELECT project_id,command_id,revision,name,priority,notes,archived,lines,
-                   COALESCE(build_status,'planned'),COALESCE(permanent_use,'undecided')
+                   COALESCE(build_status,'planned'),COALESCE(permanent_use,'undecided'),
+                   (SELECT u.command_id FROM brickvault.project_consumptions u WHERE u.project_id=latest.project_id)
             FROM (SELECT DISTINCT ON (project_id) * FROM brickvault.build_project_revisions ORDER BY project_id,revision DESC) latest
             ORDER BY (priority > 10),priority DESC,name,project_id
             """, r => new SavedProject(r.GetGuid(0), r.GetGuid(1), r.GetInt32(2), r.GetString(3), r.GetInt32(4), r.GetString(5),
                 r.GetBoolean(6), JsonSerializer.Deserialize<SavedLine[]>(r.GetString(7), Wire.Json) ?? throw new InvalidOperationException(),
-                new ProjectWorkflow(r.GetString(8), r.GetString(9))), token);
+                new ProjectWorkflow(r.GetString(8), r.GetString(9)), Optional<Guid>(r, 10)), token);
         if (saved.Count == 0) return new("build-projects", asOf, true, []);
 
         var ids = saved.SelectMany(project => project.Lines).Select(line => line.Catalog.Id).Distinct().ToArray();
@@ -269,7 +288,7 @@ internal sealed partial class BuildProjects(NpgsqlDataSource db)
         }
 
         var projects = saved.Select(project => new BuildProjectRow(project.Id, project.CommandId, project.Revision, project.Name,
-            project.Priority, project.Notes, project.Archived, project.Lines.Select(line => ProjectLine(project.Id, line)).ToArray(), project.Workflow)).ToArray();
+            project.Priority, project.Notes, project.Archived, project.Lines.Select(line => ProjectLine(project.Id, line)).ToArray(), project.Workflow, project.UseCommandId)).ToArray();
         return new("build-projects", asOf, true, projects);
     }
 

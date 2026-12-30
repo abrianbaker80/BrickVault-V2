@@ -39,6 +39,13 @@ internal sealed partial class BuildProjects
                 LEFT JOIN brickvault.stock_quarantines q ON q.id=e.quarantine_id
                 LEFT JOIN brickvault.stock_loss_postings l ON l.id=e.loss_id
                 WHERE e.project_id=$1 AND e.project_revision<=$2
+                UNION ALL
+                -- A use command can consume many checkouts. The release gives each
+                -- line its own stable cursor, even when timestamps coincide.
+                SELECT r.command_id,u.project_revision+1,i.release_id,NULL,i.location_code
+                FROM brickvault.project_consumptions u JOIN brickvault.project_consumption_inputs i USING(command_id)
+                JOIN brickvault.stock_build_hold_releases r ON r.id=i.release_id
+                WHERE u.project_id=$1 AND u.project_revision<$2
             ), page AS (
                 SELECT e.*,a.occurred_at FROM events e JOIN brickvault.audit a USING(command_id)
                 WHERE $3::uuid IS NULL OR (a.occurred_at,e.command_id)<=(
@@ -47,7 +54,7 @@ internal sealed partial class BuildProjects
                 ORDER BY a.occurred_at DESC,e.command_id DESC LIMIT 27
             )
             SELECT p.command_id,c.correlation_id,COALESCE(original.command_id,p.command_id),c.entity_id,
-                   p.occurred_at,c.kind,p.project_revision,plan.name,r.quantity,
+                   p.occurred_at,CASE WHEN c.kind='hold-release' THEN 'project-use' ELSE c.kind END,p.project_revision,plan.name,r.quantity,
                    (SELECT value->'catalog' FROM jsonb_array_elements(plan.lines)
                     WHERE (value#>>'{catalog,id}')::uuid=pos.catalog_id AND (value#>>'{catalog,revision}')::integer=pos.catalog_revision),
                    h.id,h.position_id,h.location_id,COALESCE(t.source_location_code,p.exception_code),

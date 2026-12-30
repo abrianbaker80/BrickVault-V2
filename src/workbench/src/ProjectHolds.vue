@@ -11,11 +11,27 @@ const props = defineProps<{
   line: Requirement; project: Project; catalog: Catalog[]; locations: Location[]; controls: TransferControls; asOf: string; ready: boolean
 }>()
 const emit = defineEmits<{ failure: [unknown]; refresh: [] }>()
-const moving = shallowRef<{ hold: Requirement['holds'][number]; source: Location; quarantine: boolean }>()
-function move(hold: Requirement['holds'][number], quarantine = false) {
+type Hold = Requirement['holds'][number]
+const moving = shallowRef<{ hold: Hold; source: Location; quarantine: boolean; reviewName: boolean }>()
+const currentCatalog = computed(() => props.catalog.find(item => item.id === props.line.catalog.id))
+const renamedCatalog = computed(() => {
+  const recorded = props.line.catalog, current = currentCatalog.value
+  if (!recorded.integrationEligible || !current?.integrationEligible || current.revision <= recorded.revision ||
+      current.revision !== props.line.currentRevision) return
+  const fields = new Set<keyof Catalog>([...Object.keys(recorded), ...Object.keys(current)] as (keyof Catalog)[])
+  fields.delete('name')
+  fields.delete('revision')
+  if ([...fields].every(field => recorded[field] === current[field])) return current
+})
+function canReviewName(hold: Hold) {
+  return hold.checkedOut === true && !hold.credited && !hold.shortageId && !!renamedCatalog.value
+}
+function move(hold: Hold, quarantine = false) {
   const source = props.locations.find(l => l.id === hold.locationId && l.code === hold.code)
-  if (source && (quarantine ? hold.checkedOut && !hold.shortageId : hold.credited) && props.ready && props.controls.enabled)
-    moving.value = { hold, source, quarantine }
+  const reviewName = !quarantine && canReviewName(hold)
+  if (source && (quarantine ? hold.checkedOut && !hold.shortageId : !hold.shortageId && (hold.credited || reviewName)) &&
+      props.ready && props.controls.enabled && !props.controls.pending)
+    moving.value = { hold, source, quarantine, reviewName }
 }
 const reserved = computed(() => heldFor(props.line))
 const positions = computed(() => receiptPositions(props.line))
@@ -59,7 +75,8 @@ function close() {
           {{ hold.remainingQuantity }} held · Project revision {{ hold.projectRevision }} · {{ hold.credited ? 'Counted toward coverage' : 'Review required' }}
           <span v-if="hold.checkedOut"> · Checked out</span>
           <span v-if="position.holds.length > 1"> · Hold {{ hold.holdId }}</span>
-          <button v-if="hold.credited" type="button" :disabled="!ready || !controls.enabled || !bin(position)"
+          <button v-if="!hold.shortageId && (hold.credited || canReviewName(hold))" type="button"
+            :disabled="!ready || !controls.enabled || controls.pending || !bin(position)"
             @click="move(hold)">{{ hold.checkedOut ? 'Return pieces' : 'Check out' }}</button>
           <a v-if="hold.checkedOut && hold.shortageId" :href="lossCaseLink(hold.locationId, hold.positionId, hold.shortageId)">Review shortage</a>
           <button v-else-if="hold.checkedOut" type="button" :disabled="!ready || !controls.enabled || !bin(position)"
@@ -74,8 +91,9 @@ function close() {
         @click="manage(position)">Manage holds</button>
     </div>
     <ProjectQuarantine v-if="moving?.quarantine" :hold="moving.hold" :source="moving.source" :line="line" :project="project"
-      :current="catalog.find(c => c.id === line.catalog.id)" :controls="controls" :ready="ready" @close="close" />
+      :current="currentCatalog" :controls="controls" :ready="ready" @close="close" />
     <ProjectCustody v-else-if="moving" :hold="moving.hold" :source="moving.source" :line="line" :project="project"
+      :reviewed-catalog="moving.reviewName ? renamedCatalog : undefined"
       :controls="controls" :ready="ready" @failure="emit('failure', $event)" @close="close" />
     <BuildHolds v-if="target && context" :location="target.bin" :position-id="target.position.positionId" :project="context"
       :as-of="asOf" :connected="ready" :controls="controls" @failure="emit('failure', $event)" @close="close" @recover="close" />

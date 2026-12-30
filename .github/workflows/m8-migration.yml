@@ -31,6 +31,7 @@ on:
       - 'src/BrickVault.Api/Migrations/063_project_colors.sql'
       - 'src/BrickVault.Api/Migrations/064_project_workflow.sql'
       - 'src/BrickVault.Api/Migrations/065_project_custody.sql'
+      - 'src/BrickVault.Api/Migrations/066_personal_builds.sql'
 permissions:
   contents: read
 jobs:

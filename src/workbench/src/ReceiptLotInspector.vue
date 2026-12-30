@@ -83,8 +83,8 @@ function signed(value: number) { return value > 0 ? '+' + value : String(value) 
       </header>
       <dl class="details">
         <dt>{{ page.partOut?.parentTransformationId ? 'Originally produced' : 'Originally received' }}</dt><dd>{{ page.receivedQuantity }}</dd>
-        <template v-if="page.partOut?.consumedQuantity"><dt>Consumed by part-outs or repairs</dt><dd>{{ page.partOut.consumedQuantity }}</dd>
-          <dt>Cost consumed by part-outs or repairs</dt><dd>{{ receiptCost(page.partOut.consumedItemCostMinor,page.currency,page.itemCostPrecision) }}</dd></template>
+        <template v-if="page.partOut?.consumedQuantity"><dt>Consumed by part-outs, repairs or personal builds</dt><dd>{{ page.partOut.consumedQuantity }}</dd>
+          <dt>Cost consumed by part-outs, repairs or personal builds</dt><dd>{{ receiptCost(page.partOut.consumedItemCostMinor,page.currency,page.itemCostPrecision) }}</dd></template>
         <dt>{{ page.partOut?.parentTransformationId ? 'Produced but unplaced' : 'Received but unplaced' }}</dt><dd>{{ page.unplacedQuantity }}</dd>
         <dt>In positions</dt><dd>{{ page.positionedQuantity }}</dd>
         <template v-if="page.fulfillment">
@@ -145,7 +145,7 @@ function signed(value: number) { return value > 0 ? '+' + value : String(value) 
         <p v-if="!page.events.length">No activity on this page.</p>
         <ol class="entries">
           <li v-for="{positionId, transferBackedQuantity, event} in page.events" :key="event.kind + '/' + event.id + '/' + positionId">
-            <strong>{{ titles[event.kind] }}</strong>
+            <strong>{{ event.kind === 'hold-release' && event.physicalDelta < 0 ? 'Used in a personal build' : titles[event.kind] }}</strong>
             <p>Revision {{ event.purchaseRevision }} · {{ event.occurredAt ? time(event.occurredAt) : 'Time not recorded' }}</p>
             <template v-if="event.kind === 'transfer-out'">
               <p>{{ event.quantity }} moved from {{ event.locationCodeAtEvent }} to {{ event.relatedLocationCode }} · {{ transferBackedQuantity }} backed</p>

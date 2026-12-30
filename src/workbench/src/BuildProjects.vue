@@ -14,8 +14,10 @@ import ProjectHistory from './ProjectHistory.vue'
 import ProjectMaterialCosts from './ProjectMaterialCosts.vue'
 import ProjectSubstitution from './ProjectSubstitution.vue'
 import ProjectColorHistory from './ProjectColorHistory.vue'
+import ProjectUse from './ProjectUse.vue'
+import ProjectUseRecord from './ProjectUseRecord.vue'
 
-type Saved = { id: string; commandId: string; revision: number }
+type Saved = { id: string; commandId: string; revision: number; use?: true }
 const props = defineProps<{
   workspace: Workspace; ready: boolean; controls: ProjectControls; saved?: Saved; initialId?: string
 }>()
@@ -53,7 +55,8 @@ function reviewRequirement(catalogId: string) {
 const lines = computed(() => current.value?.lines.filter(line => !missingOnly.value || line.missingQuantity) ?? [])
 let generation = 0
 function focusSheet() {
-  void nextTick(() => sheet.value?.querySelector<HTMLElement>(editor.value && !editor.value.substitute ? 'input' : 'h2')?.focus())
+  void nextTick(() => sheet.value?.querySelector<HTMLElement>(editor.value && !editor.value.substitute &&
+    !editor.value.original?.useCommandId ? 'input' : 'h2')?.focus())
 }
 function select(id: string) {
   wanted.value = undefined
@@ -73,7 +76,7 @@ function showList(scope?: 'all' | 'selected') {
   else focusSheet()
 }
 function edit(original?: Project, substitute?: Project['lines'][number]) {
-  if (!enabled.value) return
+  if (!enabled.value || (original?.useCommandId && (original.archived || substitute))) return
   wanted.value = undefined
   editor.value = { original, substitute }
   focusSheet()
@@ -100,8 +103,8 @@ async function refresh() {
     const receipt = confirming.value
     if (!receipt) return result
     const saved = result.projects.find(project => project.id === receipt.id)
-    if (!saved || saved.revision < receipt.revision ||
-        (saved.revision === receipt.revision && saved.commandId !== receipt.commandId)) {
+    if (!saved || saved.revision < receipt.revision || (receipt.use ? saved.useCommandId !== receipt.commandId :
+        saved.revision === receipt.revision && saved.commandId !== receipt.commandId)) {
       error.value = 'Save recorded. Refresh to verify the project before editing again.'
       return
     }
@@ -125,6 +128,13 @@ async function save(body: ProjectCommand['body']) {
   try {
     await props.controls.dispatch({ workspaceId: props.controls.workspaceId, kind: 'build-project', body })
   } finally { saving.value = false }
+}
+async function archiveRecorded() {
+  const project = editor.value?.original
+  if (!project?.useCommandId || project.archived || !project.workflow) return
+  await save({ commandId: crypto.randomUUID(), id: project.id, expectedRevision: project.revision,
+    name: project.name, priority: project.priority, notes: project.notes, archived: true, workflow: project.workflow,
+    lines: project.lines.map(line => ({ catalogId: line.catalog.id, catalogRevision: line.catalog.revision, quantity: line.quantity })) })
 }
 </script>
 
@@ -153,13 +163,15 @@ async function save(body: ProjectCommand['body']) {
           <button type="button" :aria-label="'Open ' + project.name" :aria-pressed="project.id === selected"
             :aria-describedby="'queue-' + project.id" :disabled="!!editor || busy" @click="select(project.id)">
             <strong>{{ project.name }}</strong>
-            <span :id="'queue-' + project.id">Priority {{ project.priority }} · {{ required - missing }} of {{ required }} covered ({{ score }}%)
+            <span :id="'queue-' + project.id">Priority {{ project.priority }} ·
+              <template v-if="project.useCommandId">{{ required }} pieces used</template>
+              <template v-else>{{ required - missing }} of {{ required }} covered ({{ score }}%)</template>
               <small v-if="project.workflow && project.workflow.status !== 'planned'">{{ statusLabels[project.workflow.status] }}</small>
               <small v-if="project.priority > 10">Review priority</small>
-              <small v-if="reviews">Review catalog or holds</small>
+              <small v-if="reviews && !project.useCommandId">Review catalog or holds</small>
               <small v-if="shortages.has(project.id)">Shares a shortage with another project</small>
             </span>
-            <progress :value="required - missing" :max="required" :aria-label="'Pieces available for ' + project.name"></progress>
+            <progress v-if="!project.useCommandId" :value="required - missing" :max="required" :aria-label="'Pieces available for ' + project.name"></progress>
           </button>
         </li>
       </ul>
@@ -174,6 +186,17 @@ async function save(body: ProjectCommand['body']) {
       <ProjectSubstitution v-if="editor?.substitute && current && editor.original" :project="current"
         :revision="editor.original.revision" :original="editor.substitute" :catalog="workspace.catalog"
         :enabled="enabled" :locked="busy" @cancel="cancel" @save="save" />
+      <section v-else-if="editor?.original?.useCommandId" class="panel" aria-label="Archive recorded build">
+        <header class="panel-head"><h2 tabindex="-1">Archive project</h2></header>
+        <form class="form-body" @submit.prevent="archiveRecorded">
+          <p>Archive {{ editor.original.name }} with its completed status and personal use receipt.</p>
+          <p v-if="editConflict" role="alert">The project changed. Close this review before continuing.</p>
+          <footer class="actions">
+            <button type="button" :disabled="busy" @click="cancel">Cancel</button>
+            <button type="submit" class="primary" :disabled="!enabled || editConflict">Confirm archive</button>
+          </footer>
+        </form>
+      </section>
       <BuildProjectEditor v-else-if="editor" :original="editor.original" :catalog="workspace.catalog" :enabled="enabled"
         :stale="editConflict" :locked="busy" @cancel="cancel" @save="save" />
       <ProjectWantedList v-else-if="wanted" :key="wanted" :projects="projects" :enabled="enabled"
@@ -184,23 +207,30 @@ async function save(body: ProjectCommand['body']) {
             <h2 tabindex="-1">{{ current.name }}</h2>
             <small>{{ current.archived ? 'Archived' : current.workflow?.status === 'completed' ? 'Completed' : 'Active' }} · Priority {{ current.priority }} · Revision {{ current.revision }}</small>
           </div>
-          <button type="button" :disabled="!enabled" @click="edit(current)">Edit project</button>
+          <button v-if="!current.useCommandId || !current.archived" type="button" :disabled="!enabled" @click="edit(current)">
+            {{ current.useCommandId ? 'Archive project' : 'Edit project' }}
+          </button>
         </header>
         <p v-if="current.workflow" class="notes">
           <strong>{{ statusLabels[current.workflow.status] }}</strong> · {{ useLabels[current.workflow.permanentUse] }}
           <span v-if="current.workflow.status === 'paused'"> · Existing holds stay reserved. This project is off the combined list.</span>
-          <span v-if="current.workflow.status === 'completed'"> · Planning closed. The quantities below show current availability only.</span>
+          <span v-if="current.useCommandId"> · Materials used</span>
+          <span v-else-if="current.workflow.status === 'completed'"> · Planning closed. The quantities below show current availability only.</span>
         </p>
         <p v-if="current.notes" class="notes">{{ current.notes }}</p>
-        <div class="summary">
+        <ProjectUseRecord v-if="current.useCommandId" :key="controls.workspaceId + ':' + current.useCommandId"
+          :project="current" :workspace-id="controls.workspaceId" :ready="ready" @failure="emit('failure', $event)" />
+        <div v-else class="summary">
           <strong>{{ summary.required - summary.missing }} of {{ summary.required }} pieces covered ({{ summary.score }}%)</strong>
           <span class="tag" :class="{ held: summary.missing }">{{ summary.missing }} missing</span>
           <button v-if="openPlan(current)" type="button" :disabled="!enabled" @click="showList('selected')">Review wanted list</button>
           <button v-if="openPlan(current)" type="button" :aria-pressed="picking"
             @click="pickList = !pickList">{{ picking ? 'Show requirements' : 'Pick by bin' }}</button>
+          <ProjectUse :key="current.id" :project="current" :locations="workspace.locations" :controls="controls"
+            :enabled="enabled" @failure="emit('failure', $event)" />
           <label v-if="!picking"><input v-model="missingOnly" type="checkbox" />Missing items only</label>
         </div>
-        <ProjectMaterialCosts :project="current" :workspace-id="controls.workspaceId" :enabled="enabled"
+        <ProjectMaterialCosts v-if="!current.useCommandId" :project="current" :workspace-id="controls.workspaceId" :enabled="enabled"
           @failure="emit('failure', $event)" @refresh="refresh" />
         <ProjectPickList v-if="picking" :key="current.id" :project="current" :locations="workspace.locations"
           :controls="controls" :ready="ready && !reading && !error" @review="reviewRequirement"
@@ -226,7 +256,7 @@ async function save(body: ProjectCommand['body']) {
             </ul>
           </article>
         </section>
-        <article v-for="line in picking ? [] : lines" :key="line.catalog.id" class="line">
+        <article v-for="line in picking || current.useCommandId ? [] : lines" :key="line.catalog.id" class="line">
           <h3 :id="'requirement-' + line.catalog.id" tabindex="-1">{{ line.catalog.itemNumber }} · {{ line.catalog.name }}</h3>
           <small>{{ partDescription(line.catalog) }}</small>
           <p v-if="line.catalog.revision !== line.currentRevision" class="changed">
@@ -250,7 +280,7 @@ async function save(body: ProjectCommand['body']) {
             :controls="controls" :as-of="snapshot.asOf" :ready="ready && !reading && !error"
             @failure="emit('failure', $event)" @refresh="refresh" />
         </article>
-        <p v-if="!picking && !lines.length" class="notes">All requirements are covered for this project on its own.</p>
+        <p v-if="!picking && !current.useCommandId && !lines.length" class="notes">All requirements are covered for this project on its own.</p>
         <ProjectMovements :key="'movements-' + current.id + ':' + current.revision" :ready="ready"
           :workspace-id="controls.workspaceId" :project="current" @failure="emit('failure', $event)" />
         <ProjectHistory :key="'history-' + current.id + ':' + current.revision"

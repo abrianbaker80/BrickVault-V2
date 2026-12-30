@@ -12,7 +12,7 @@ const emit = defineEmits<{ failure: [unknown] }>()
 type Page = components['schemas']['ProjectMovementPage']
 type Movement = Page['entries'][number]
 const labels = {
-  'project-checkout': 'Checked out', 'project-return': 'Inspected return',
+  'project-checkout': 'Checked out', 'project-return': 'Inspected return', 'project-use': 'Personal use',
   'quarantine': 'Quarantined', 'stock-loss': 'Witnessed loss'
 }
 const opened = ref(false), reading = ref(false), error = ref('')
@@ -33,7 +33,7 @@ async function load(earlier = false) {
     const query = new URLSearchParams({ through: String(revision) })
     if (earlier && next.value) query.set('before', next.value)
     const page = await read('build-projects/' + encodeURIComponent(id) + '/custody?' + query,
-      valid.ProjectMovementPage, { headers: { 'X-Workspace-Id': props.workspaceId } })
+      valid.ProjectMovementPage, { headers: { 'X-Workspace-Id': props.workspaceId, 'X-BrickVault-Project-Use': '1' } })
     if (request !== generation) return
     const prior = earlier ? rows.value : []
     const seen = new Set(prior.map(row => row.commandId))
@@ -79,7 +79,7 @@ watch(opened, visible => {
             · {{ row.projectName }} · Revision {{ row.projectRevision }}</p>
           <p v-if="!row.destinationCode">{{ row.reason }}</p>
           <a :href="'#inventory/lot/' + row.deliveryId">{{ row.purchaseReference }} · {{ row.deliveryReference }}</a>
-          <a :href="link(row)">{{ row.destinationCode ? 'Inspect destination' : 'View receipt' }}</a>
+          <a v-if="row.kind !== 'project-use'" :href="link(row)">{{ row.destinationCode ? 'Inspect destination' : 'View receipt' }}</a>
           <small>{{ time(row.recordedAt) }} · Checkout {{ row.checkoutCommandId }}</small>
           <small v-if="row.commandId !== row.checkoutCommandId">Command ID {{ row.commandId }}</small>
           <small>Correlation ID {{ row.correlationId }}</small>

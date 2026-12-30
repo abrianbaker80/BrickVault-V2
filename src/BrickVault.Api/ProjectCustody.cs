@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Npgsql;
 using NpgsqlTypes;
 using static BrickVault.Api.Database;
@@ -23,6 +24,8 @@ internal sealed record ProjectCustodyCommand
     public required int Quantity { get; init; }
     public required string Action { get; init; }
     public required bool Inspected { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? ReviewedCatalogRevision { get; init; }
 }
 
 internal sealed record ProjectCustodyEvidence(ProjectCustodyCommand Command, Receipt Receipt,
@@ -37,6 +40,7 @@ internal sealed class ProjectCustody(NpgsqlDataSource db)
     {
         if (command.CommandId == Guid.Empty || command.ProjectId == Guid.Empty || command.ProjectRevision < 1 ||
             command.HoldId == Guid.Empty || command.ExpectedRevision is < 1 or > int.MaxValue - 3 ||
+            (command.ReviewedCatalogRevision.HasValue && (!command.Inspected || command.ReviewedCatalogRevision < 1)) ||
             command.Action is not ("checkout" or "return") || command.Inspected != (command.Action == "return"))
             throw new Fault(400, "invalid_hold", "Select a project hold. Inspect the item, color and condition before returning pieces.");
 
@@ -70,7 +74,8 @@ internal sealed class ProjectCustody(NpgsqlDataSource db)
             JOIN brickvault.stock_build_holds h ON h.project_id=plan.project_id
             JOIN brickvault.current_build_holds balance ON balance.id=h.id
             JOIN brickvault.placement_positions p ON p.id=h.position_id
-            JOIN brickvault.catalog c ON c.id=p.catalog_id AND c.revision=p.catalog_revision AND c.integration_eligible
+            JOIN brickvault.catalog c ON c.id=p.catalog_id AND c.integration_eligible
+                AND c.revision=COALESCE($9::integer,p.catalog_revision)
             WHERE plan.project_id=$1 AND plan.revision=$2 AND NOT plan.archived
               AND plan.revision=(SELECT max(revision) FROM brickvault.build_project_revisions WHERE project_id=$1)
               AND h.id=$3 AND h.purchase_id=$4 AND h.position_id=$5 AND h.location_id=$6 AND balance.remaining_quantity>=$7
@@ -79,7 +84,8 @@ internal sealed class ProjectCustody(NpgsqlDataSource db)
               AND NOT EXISTS (SELECT FROM brickvault.customer_priority_positions WHERE position_id=p.id)
             FOR SHARE OF c
             """, command.ProjectId, command.ProjectRevision, command.HoldId, command.PurchaseId, command.SourcePlacementId,
-            command.SourceLocationId, command.Quantity, command.Inspected);
+            command.SourceLocationId, command.Quantity, command.Inspected,
+            Nullable(NpgsqlDbType.Integer, command.ReviewedCatalogRevision));
         if (await selection.ExecuteScalarAsync(token) is not string name) throw Stale();
 
         try
@@ -108,14 +114,16 @@ internal sealed class ProjectCustody(NpgsqlDataSource db)
             var receipt = new Receipt(command.CommandId, moved.EntityId, replacement?.Revision ?? moved.Revision, kind, correlationId);
             await CommandJournal.Append(connection, tx, receipt, digest, null, token);
             await using var evidence = Query(connection, tx, """
-                INSERT INTO brickvault.project_custody(command_id,project_id,project_revision,release_id,transfer_id,replacement_hold_id,inspected)
-                VALUES ($1,$2,$3,$4,$5,$6,$7)
+                INSERT INTO brickvault.project_custody(command_id,project_id,project_revision,release_id,transfer_id,replacement_hold_id,inspected,reviewed_catalog_revision)
+                VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
                 """, command.CommandId, command.ProjectId, command.ProjectRevision, released.EntityId, moved.EntityId,
-                Nullable(NpgsqlDbType.Uuid, replacement?.EntityId), command.Inspected);
+                Nullable(NpgsqlDbType.Uuid, replacement?.EntityId), command.Inspected,
+                Nullable(NpgsqlDbType.Integer, command.ReviewedCatalogRevision));
             await evidence.ExecuteNonQueryAsync(token);
             await tx.CommitAsync(token);
             return receipt;
         }
+        catch (PostgresException ex) when (ex.ConstraintName == "project_return_identity") { throw Stale(); }
         catch (PostgresException ex) when ((BuildHolds.Rejection(ex) ?? Transfers.Rejection(ex)) is { } fault) { throw fault; }
     }
 
@@ -127,7 +135,7 @@ internal sealed class ProjectCustody(NpgsqlDataSource db)
         var evidence = await Rows(connection, tx, """
             SELECT x.project_revision,r.hold_id,r.purchase_id,r.expected_purchase_revision,t.source_position_id,
                    t.source_location_id,t.source_location_code,t.destination_location_id,t.destination_location_code,
-                   t.quantity,x.inspected,t.id,c.revision,c.kind,c.correlation_id,r.id,x.replacement_hold_id,a.occurred_at
+                   t.quantity,x.inspected,t.id,c.revision,c.kind,c.correlation_id,r.id,x.replacement_hold_id,a.occurred_at,x.reviewed_catalog_revision
             FROM brickvault.project_custody x JOIN brickvault.stock_build_hold_releases r ON r.id=x.release_id
             JOIN brickvault.placement_transfers t ON t.id=x.transfer_id
             JOIN brickvault.commands c ON c.command_id=x.command_id JOIN brickvault.audit a ON a.command_id=x.command_id
@@ -138,7 +146,8 @@ internal sealed class ProjectCustody(NpgsqlDataSource db)
                 PurchaseId = r.GetGuid(2), ExpectedRevision = r.GetInt32(3), SourcePlacementId = r.GetGuid(4),
                 SourceLocationId = r.GetGuid(5), ConfirmedSourceLocationCode = r.GetString(6),
                 DestinationLocationId = r.GetGuid(7), ConfirmedDestinationLocationCode = r.GetString(8),
-                Quantity = r.GetInt32(9), Action = r.GetBoolean(10) ? "return" : "checkout", Inspected = r.GetBoolean(10)
+                Quantity = r.GetInt32(9), Action = r.GetBoolean(10) ? "return" : "checkout", Inspected = r.GetBoolean(10),
+                ReviewedCatalogRevision = Optional<int>(r, 18)
             }, new Receipt(commandId, r.GetGuid(11), r.GetInt32(12), r.GetString(13), r.GetGuid(14)),
                 r.GetGuid(15), Optional<Guid>(r, 16), r.GetDateTime(17)), token, projectId, commandId);
         return evidence.SingleOrDefault() ?? throw new Fault(404, "unknown_hold_command", "No matching project movement was found.");

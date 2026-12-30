@@ -80,9 +80,10 @@ internal sealed class StockPositionTimelines(NpgsqlDataSource db)
             FROM brickvault.stock_build_holds h JOIN scope_positions s ON s.id=h.position_id
 
             UNION ALL
-            SELECT h.position_id,'hold-release',r.id,r.command_id,NULL,r.quantity,0,-r.quantity,0,
-                h.location_id,NULL,r.reason,NULL,NULL,NULL,r.expected_observation_id,r.shortage_id,NULL,h.id,h.purpose,NULL,NULL
+            SELECT h.position_id,'hold-release',r.id,r.command_id,NULL,r.quantity,-COALESCE(used.quantity,0),-r.quantity,0,
+                h.location_id,used.location_code,r.reason,NULL,NULL,NULL,r.expected_observation_id,r.shortage_id,NULL,h.id,h.purpose,NULL,NULL
             FROM brickvault.stock_build_holds h JOIN brickvault.stock_build_hold_releases r ON r.hold_id=h.id
+            LEFT JOIN brickvault.project_consumption_inputs used ON used.release_id=r.id
             JOIN scope_positions s ON s.id=h.position_id
 
             UNION ALL
