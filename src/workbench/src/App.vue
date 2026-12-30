@@ -267,6 +267,7 @@ function openBenchCatalog(seed: import('./addPart').CatalogSeed) {
             <a v-if="notice.putawayPosition" :href="'#inventory/' + notice.putawayPosition">Inspect putaway position</a>
             <a v-if="notice.inspectedPosition" :href="'#inventory/finished/' + notice.inspectedPosition">Review finished item count</a>
             <a v-if="notice.finishedPosition" :href="'#inventory/finished/' + notice.finishedPosition">Inspect transferred item</a>
+            <a v-if="notice.disposedPosition" :href="'#inventory/finished/' + notice.disposedPosition">Review finished item history</a>
             <a v-if="notice.transferDestination" :href="'#inventory/' + notice.transferDestination">Inspect transfer destination</a>
             <a v-if="notice.buildProject?.use" :href="'#projects/' + notice.buildProject.id">{{ notice.buildProject.finished ? 'Review recorded finished item' : 'Review recorded personal use' }}</a>
             <a v-if="notice.quarantineReceipt" :href="notice.quarantineReceipt">View quarantine receipt</a>

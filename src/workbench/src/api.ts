@@ -1,6 +1,7 @@
 import type { components, operations } from './schema'
 import * as valid from './validators.cjs'
 import { sameLabel, validLabel } from './binLabels'
+import { contentKey } from './setContents'
 import { validOfferSources } from './pooledOffers'
 import { componentNames, validInvoice } from './purchaseInvoice'
 import { scaledMinor, sumMinor } from './minorAmounts'
@@ -119,6 +120,7 @@ export type ReceivingCommand = { workspaceId: string } & (
   | { kind: 'set-inspection'; body: Schema['SetInspectionCommand'] }
   | { kind: 'project-custody'; body: Schema['ProjectCustodyCommand'] }
   | { kind: 'project-use'; body: ProjectUseCommand }
+  | { kind: 'finished-disposition'; body: FinishedDispositionCommand }
   | { kind: 'finished-inspection'; body: FinishedInspectionCommand }
   | { kind: 'finished-transfer'; body: FinishedTransferCommand }
   | { kind: 'transfer'; body: TransferCommand }
@@ -136,6 +138,8 @@ export type OwnershipCommand = { workspaceId: string } & (
   | { kind: 'sim-order-lot-resolve'; body: Schema['ResolveSimOrderLotCommand'] })
 export type DemandCommand = { workspaceId: string; kind: 'customer-demand-hold-release'; body: Schema['ReleaseCustomerDemandHoldCommand'] }
 export type ProjectCommand = { workspaceId: string; kind: 'build-project'; body: Schema['BuildProjectCommand'] }
+export type FinishedDispositionCommand = Schema['FinishedDispositionCommand']
+export type FinishedDispositionStatus = Schema['FinishedDispositionStatus']
 export type FinishedInspectionCommand = Schema['FinishedInspectionCommand']
 export type FinishedTransferCommand = Schema['FinishedTransferCommand']
 export type ProjectUseCommand = Schema['ProjectUseCommand']
@@ -147,7 +151,7 @@ export function isOwnershipCommand(command: Command): command is OwnershipComman
   return command.kind === 'sim-lot-bind' || command.kind === 'sim-lot-retire' || command.kind === 'sim-order-lot-resolve'
 }
 export type Held = { workspaceId: string | null; commandId: string }
-export type Dispatch = (command: ReceivingCommand) => Promise<Schema['FinishedInspectionReceipt'] | Schema['FinishedTransferReceipt'] | Schema['ProjectUseReceipt'] | Schema['ProjectCustodyReceipt'] | Schema['BuildProjectReceipt'] | Schema['SetInspectionReceipt'] | Schema['Receipt'] | Schema['ReceivingReceipt'] | Schema['TransferReceipt'] | Schema['StockCountReceipt'] | Schema['OpeningCountReceipt'] | Schema['StockHoldReceipt'] | Schema['StockLossReceipt'] | Schema['RecountReceipt'] | Schema['StockQuarantineReceipt'] | Schema['DraftBackingWithdrawalReceipt'] | Schema['StockShortageClosureReceipt'] | Schema['StockLossRecoveryReceipt'] | Schema['StockPartOutReceipt'] | Schema['LocationLabelReceipt'] | Schema['LocationArchiveReceipt'] | Schema['LocationCapacityReceipt'] | Schema['LotOwnershipReceipt'] | AddPartSaved | FigureSaved | undefined>
+export type Dispatch = (command: ReceivingCommand) => Promise<Schema['FinishedDispositionReceipt'] | Schema['FinishedInspectionReceipt'] | Schema['FinishedTransferReceipt'] | Schema['ProjectUseReceipt'] | Schema['ProjectCustodyReceipt'] | Schema['BuildProjectReceipt'] | Schema['SetInspectionReceipt'] | Schema['Receipt'] | Schema['ReceivingReceipt'] | Schema['TransferReceipt'] | Schema['StockCountReceipt'] | Schema['OpeningCountReceipt'] | Schema['StockHoldReceipt'] | Schema['StockLossReceipt'] | Schema['RecountReceipt'] | Schema['StockQuarantineReceipt'] | Schema['DraftBackingWithdrawalReceipt'] | Schema['StockShortageClosureReceipt'] | Schema['StockLossRecoveryReceipt'] | Schema['StockPartOutReceipt'] | Schema['LocationLabelReceipt'] | Schema['LocationArchiveReceipt'] | Schema['LocationCapacityReceipt'] | Schema['LotOwnershipReceipt'] | AddPartSaved | FigureSaved | undefined>
 
 export function commandLabel(command: Command) {
   switch (command.kind) {
@@ -187,6 +191,8 @@ export function commandLabel(command: Command) {
     case 'count': return 'Stock count of ' + command.body.countedQuantity + ' in ' + command.body.confirmedLocationCode
     case 'opening-count': return (command.body.action === 'close' ? 'Opening shortage closure' :
       'Opening stock count of ' + command.body.countedQuantity) + ' in ' + command.body.confirmedLocationCode
+    case 'finished-disposition': return ({ loss: 'finished item loss', recover: 'finished item recovery',
+      release: 'finished item quarantine release' })[command.body.action]
     case 'finished-inspection': return 'finished item count of ' + command.body.countedQuantity + ' in ' +
       command.body.confirmedLocationCode + (command.body.closeReview ? ' and review closure' : '')
     case 'finished-transfer': return 'one finished item from ' + command.body.confirmedSourceLocationCode + ' to ' + command.body.confirmedDestinationLocationCode
@@ -200,11 +206,19 @@ function verifyCustodyReceipt(body: Schema['ProjectCustodyCommand'], receipt: Sc
       receipt.revision !== body.expectedRevision + (body.inspected ? 2 : 3)) throw new ContractFailure()
 }
 
+function checkDisposition(status?: FinishedDispositionStatus, revision?: number) {
+  if (status && (status.commandId === emptyId || status.lossId === emptyId ||
+      status.revision < 2 || (revision !== undefined && status.revision > revision) ||
+      ((status.state === 'lost') !== (status.commandId === status.lossId)))) throw new ContractFailure()
+}
+
 export async function readFinishedInspections(workspaceId: string, positionId: string, before?: number) {
   const page = await read('finished-inspections/' + encodeURIComponent(positionId) + (before ? '?before=' + before : ''),
     valid.FinishedInspectionHistory, { headers: { 'X-Workspace-Id': workspaceId } })
   const newest = Math.min(page.inspectionVersion, (before ?? Infinity) - 1)
+  checkDisposition(page.disposition, page.revision)
   if (page.positionId !== positionId || page.locationId === emptyId || (!page.inspectionVersion && page.reviewRequired) ||
+      (page.disposition?.state === 'lost' && page.reviewRequired) ||
       page.rows.length !== Math.min(25, newest) ||
       page.nextBefore !== (newest > 25 ? newest - 24 : undefined)) throw new ContractFailure()
   const seen = new Set<string>()
@@ -215,7 +229,8 @@ export async function readFinishedInspections(workspaceId: string, positionId: s
         (row.stockRevision === page.revision && row.locationId !== page.locationId) ||
         (previous && (row.stockRevision > previous.stockRevision ||
           (previous.stockRevision === row.stockRevision && previous.locationId !== row.locationId))) ||
-        (row.version === page.inspectionVersion && page.reviewRequired !== row.reviewRequired) ||
+        (row.version === page.inspectionVersion && page.reviewRequired !== row.reviewRequired &&
+          (!page.disposition || row.stockRevision >= page.disposition.revision)) ||
         ((row.countedQuantity === 0) !== (row.assessment === 'missing')) ||
         ((row.countedQuantity > 1) !== (row.assessment === 'extra')) ||
         (row.assessment !== 'match' && (!row.reviewRequired || row.observedContents)) ||
@@ -244,14 +259,32 @@ export async function readFinishedTransfers(workspaceId: string, positionId: str
   const page = await read('finished-transfers/' + encodeURIComponent(positionId) + (before ? '?before=' + before : ''),
     valid.FinishedTransferHistory, { headers: { 'X-Workspace-Id': workspaceId } })
   const newest = Math.min(page.revision, (before ?? Infinity) - 1)
+  checkDisposition(page.disposition, page.revision)
   if (page.positionId !== positionId || page.locationId === emptyId ||
       page.rows.length !== Math.min(25, newest - 1) ||
       page.nextBefore !== (newest > 26 ? newest - 24 : undefined)) throw new ContractFailure()
   const seen = new Set<string>()
+  const newestDisposition = page.rows.find(row => row.disposition)
+  if (page.disposition && page.disposition.revision <= newest && page.disposition.revision >= (page.rows.at(-1)?.revision ?? 2) &&
+      (newestDisposition?.revision !== page.disposition.revision || newestDisposition.commandId !== page.disposition.commandId ||
+        newestDisposition.disposition?.state !== page.disposition.state || newestDisposition.disposition?.lossId !== page.disposition.lossId))
+    throw new ContractFailure()
   for (const [i, row] of page.rows.entries()) {
+    const event = row.disposition
+    if (event) {
+      if (!page.disposition || row.revision > page.disposition.revision || event.referenceId === emptyId || event.lossId === emptyId ||
+          (event.assessment !== 'match' && event.observedContents) ||
+          (event.action !== 'recover' && (row.sourceLocationId !== row.destinationLocationId ||
+            row.sourceLocationCode !== row.destinationLocationCode)) ||
+          (event.action === 'loss' && (event.assessment !== 'missing' || event.state !== 'lost' || event.lossId !== row.commandId)) ||
+          (event.action === 'recover' && (event.lossId !== event.referenceId || event.state === 'lost' ||
+            event.assessment === 'missing' || (event.assessment !== 'match' && event.state !== 'quarantined'))) ||
+          (event.action === 'release' && (event.assessment !== 'match' || event.state !== 'available')))
+        throw new ContractFailure()
+    }
     if (row.revision !== newest - i || row.commandId === emptyId || seen.has(row.commandId) ||
         row.correlationId === emptyId || row.sourceLocationId === emptyId || row.destinationLocationId === emptyId ||
-        row.sourceLocationId === row.destinationLocationId ||
+        (!event && row.sourceLocationId === row.destinationLocationId) ||
         (i > 0 && row.destinationLocationId !== page.rows[i - 1].sourceLocationId) ||
         (row.revision === page.revision && row.destinationLocationId !== page.locationId)) throw new ContractFailure()
     seen.add(row.commandId)
@@ -264,11 +297,26 @@ export async function recoverFinishedTransfer(workspaceId: string, body: Finishe
   const page = await readFinishedTransfers(workspaceId, body.positionId, revision < 2147483647 ? revision + 1 : undefined)
   const row = page.rows[0]
   if (!row || row.revision !== revision) return undefined
-  if (row.commandId !== body.commandId || row.sourceLocationId !== body.sourceLocationId ||
+  if (row.disposition || row.commandId !== body.commandId || row.sourceLocationId !== body.sourceLocationId ||
       row.destinationLocationId !== body.destinationLocationId || row.reason !== body.reason ||
       (row.inspectionVersion ?? 0) !== (body.expectedInspectionVersion ?? 0) ||
       row.sourceLocationCode !== body.confirmedSourceLocationCode ||
       row.destinationLocationCode !== body.confirmedDestinationLocationCode) throw new ContractFailure()
+  return row
+}
+
+export async function recoverFinishedDisposition(workspaceId: string, body: FinishedDispositionCommand) {
+  const revision = body.expectedRevision + 1
+  const page = await readFinishedTransfers(workspaceId, body.positionId, revision < 2147483647 ? revision + 1 : undefined)
+  const row = page.rows[0]
+  if (!row || row.revision !== revision) return undefined
+  const event = row.disposition
+  if (!event || row.commandId !== body.commandId || row.sourceLocationId !== body.sourceLocationId ||
+      row.destinationLocationId !== body.destinationLocationId || row.reason !== body.reason ||
+      (row.inspectionVersion ?? 0) !== body.expectedInspectionVersion ||
+      row.sourceLocationCode !== body.confirmedSourceLocationCode || row.destinationLocationCode !== body.confirmedDestinationLocationCode ||
+      event.action !== body.action || event.referenceId !== body.referenceId || event.assessment !== body.assessment ||
+      contentKey(event.observedContents) !== contentKey(body.observedContents)) throw new ContractFailure()
   return row
 }
 
@@ -386,6 +434,7 @@ const commands = {
   'opening-count': { path: 'inventory/opening-counts', valid: validOpeningCount },
   hold: { path: 'receiving/holds', valid: valid.StockHoldCommand },
   'hold-release': { path: 'receiving/holds/release', valid: valid.StockHoldReleaseCommand },
+  'finished-disposition': { path: 'finished-dispositions', valid: valid.FinishedDispositionCommand },
   'finished-inspection': { path: 'finished-inspections', valid: valid.FinishedInspectionCommand },
   'finished-transfer': { path: 'finished-transfers', valid: valid.FinishedTransferCommand },
   transfer: { path: 'receiving/transfers', valid: valid.TransferCommand }
@@ -427,6 +476,7 @@ async function request(path: string, options: RequestInit = {}) {
     headers: { Accept: 'application/json', ...options.headers, 'X-BV-Bin-Locks': '1', 'X-BV-Storage-Rules': '1',
       'X-BrickVault-Price-Scale': '1', 'X-BrickVault-Receipt-Precision': '1',
       'X-BrickVault-Set-Contents': '1', 'X-BrickVault-Finished-Stock': '1', 'X-BrickVault-Finished-Inspections': '1',
+      'X-BrickVault-Finished-Dispositions': '1',
       'X-BrickVault-Invoice-Components': '1', 'X-BrickVault-Invoice-Allocation': '1',
       'X-BrickVault-Buyer-Demand': '1', 'X-BrickVault-Fulfillment-Stock': '1' }
   })
@@ -574,7 +624,9 @@ function verifyOpeningCounts(page: OpeningCountPage, positionId: string, { befor
 }
 function checkFinished(row: Schema['FinishedPosition'], positions: Set<string>) {
   checkPosition(positions, row.positionId)
+  checkDisposition(row.disposition)
   if (!row.catalog.integrationEligible || row.locationId === emptyId || row.projectId === emptyId ||
+      (row.disposition?.state === 'lost' && row.inspection?.current) ||
       (row.catalog.itemType === 'set') !== !!row.setContents) throw new ContractFailure()
 }
 function verifyRegister(page: StockPage, query: StockQuery) {
@@ -603,7 +655,14 @@ function verifyRegister(page: StockPage, query: StockQuery) {
   const finished = page.finished?.rows ?? []
   // An older server can ignore the new filter and return a perfectly valid stock page.
   // Only display a review count when the response confirms the narrower scope.
-  if (!!query.finishedReview !== !!page.finishedReview) throw new ContractFailure()
+  if (!!query.finishedReview !== !!page.finishedReview || !!query.finishedExceptions !== !!page.finishedExceptions)
+    throw new ContractFailure()
+  const lost = page.finished?.matchingLost ?? 0
+  const shownLost = finished.filter(row => row.disposition?.state === 'lost').length
+  if ((!query.finishedExceptions && !query.positionId && (shownLost || lost)) ||
+      (query.finishedExceptions && (page.opening || page.rows.length ||
+        page.matchingPositions !== (page.finished?.matchingPositions ?? 0) || page.matchingUnits !== page.matchingPositions - lost ||
+        finished.some(row => row.disposition?.state !== 'lost' && row.disposition?.state !== 'quarantined')))) throw new ContractFailure()
   if (query.finishedReview && (page.opening || page.rows.length ||
       page.matchingPositions !== (page.finished?.matchingPositions ?? 0) || page.matchingUnits !== page.matchingPositions ||
       finished.some(row => !row.inspection?.current || !row.inspection.reviewRequired))) throw new ContractFailure()
@@ -637,8 +696,9 @@ function verifyRegister(page: StockPage, query: StockQuery) {
   const count = page.opening?.matchingPositions ?? 0, units = page.opening?.matchingUnits ?? 0
   checkTotals(count, units, opening.length, openingUnits)
   const built = page.finished?.matchingPositions ?? 0
-  checkTotals(built, built, finished.length, finished.length)
-  checkTotals(page.matchingPositions - count - built, page.matchingUnits - units - built, page.rows.length, receiptUnits)
+  if (!Number.isSafeInteger(lost) || lost < shownLost || lost > built) throw new ContractFailure()
+  checkTotals(built, built - lost, finished.length, finished.length - shownLost)
+  checkTotals(page.matchingPositions - count - built, page.matchingUnits - units - (built - lost), page.rows.length, receiptUnits)
   if (!Number.isSafeInteger(page.matchingPositions) || !Number.isSafeInteger(page.matchingUnits) ||
       (page.nextAfter && page.matchingPositions <= positions.size)) throw new ContractFailure()
 }
@@ -1104,7 +1164,7 @@ export const api = {
     return workspace
   },
   async positions(query: StockQuery, workspaceId?: string) {
-    if (query.finishedReview && !workspaceId) throw new ContractFailure()
+    if ((query.finishedReview || query.finishedExceptions) && !workspaceId) throw new ContractFailure()
     const params = new URLSearchParams({ quarantine: 'true' })
     for (const [key, value] of Object.entries(query))
       if (value !== undefined && value !== '') params.set(key, String(value))
@@ -1115,7 +1175,7 @@ export const api = {
     const supported = capability(response, 'X-BrickVault-Set-Contents')
     for (const {layer} of page.rows) verifyPositionContents(layer, supported)
     if (workspaceId !== undefined) verifyRegister(page, query)
-    else if (page.opening || page.finishedReview) throw new ContractFailure()
+    else if (page.opening || page.finishedReview || page.finishedExceptions) throw new ContractFailure()
     return page
   },
   positionMovements(id: string, after: string) {
@@ -1511,7 +1571,7 @@ export const api = {
   },
   async save(command: Command, csrf: string) {
     const headers:Record<string,string>={'Content-Type':'application/json','X-CSRF-Token':csrf,'X-Workspace-Id':command.workspaceId}
-    if(command.kind==='location' || command.kind==='putaway' || command.kind==='transfer' || command.kind==='finished-inspection' || command.kind==='finished-transfer' || command.kind==='project-custody' || command.kind==='project-use' || command.kind==='part-out' || command.kind==='add-part' || command.kind==='figure-repair')headers['X-BV-Location-Contract']='2'
+    if(command.kind==='location' || command.kind==='putaway' || command.kind==='transfer' || command.kind==='finished-disposition' || command.kind==='finished-inspection' || command.kind==='finished-transfer' || command.kind==='project-custody' || command.kind==='project-use' || command.kind==='part-out' || command.kind==='add-part' || command.kind==='figure-repair')headers['X-BV-Location-Contract']='2'
     const options = {
       method: 'POST', headers,
       body: JSON.stringify(command.body)
@@ -1541,8 +1601,9 @@ export const api = {
         throw new ContractFailure()
       return receipt
     }
-    if (command.kind === 'finished-transfer') {
-      const receipt = await read(path, valid.FinishedTransferReceipt, options)
+    if (command.kind === 'finished-transfer' || command.kind === 'finished-disposition') {
+      const receipt = command.kind === 'finished-disposition' ? await read(path, valid.FinishedDispositionReceipt, options) :
+        await read(path, valid.FinishedTransferReceipt, options)
       if (receipt.commandId !== command.body.commandId || receipt.entityId !== command.body.positionId ||
           receipt.revision !== command.body.expectedRevision + 1 || receipt.correlationId === emptyId) throw new ContractFailure()
       return receipt
