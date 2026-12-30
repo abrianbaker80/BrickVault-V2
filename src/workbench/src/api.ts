@@ -48,7 +48,7 @@ export type RegistryRow = Schema['LocationRegistryRow']
 export type RegistrySnapshot = Schema['LocationRegistrySnapshot']
 export type RegistryEvidence = Schema['LocationRegistryEvidence']
 export type Diagnostic = Schema['Diagnostic']
-export type CatalogInput = Omit<Schema['CatalogCommand'], 'commandId' | 'id' | 'expectedRevision'>
+export type CatalogInput = Omit<Schema['CatalogCommand'], 'commandId' | 'id' | 'expectedRevision' | 'variantOf'>
 export type LocationInput = Pick<Schema['LocationCommand'], 'code' | 'name'>
 export type RecountPreviewRequest = Schema['RecountPreviewRequest']
 export type RecountSelection = ReadonlyMap<string, Schema['FinancialOpeningPosition'] | null>
@@ -1338,6 +1338,8 @@ export const api = {
       : command.kind === 'transfer' ? await read(path, valid.TransferReceipt, options) : await read(path, valid.ReceivingReceipt, options)
     const expectedKind = command.kind === 'pooled-offer' ? 'offer' : command.kind === 'customer-demand-hold-release' ? 'hold-release' : command.kind
     if (receipt.commandId !== command.body.commandId || receipt.kind !== expectedKind ||
+        (command.kind === 'catalog' && (receipt.entityId === emptyId || receipt.revision !== command.body.expectedRevision + 1 ||
+          (!!command.body.id && receipt.entityId !== command.body.id))) ||
         ((command.kind === 'pooled-offer' || command.kind === 'invoice-component') && receipt.revision !== command.body.expectedRevision + 1) ||
         (command.kind === 'putaway' && (receipt.revision !== command.body.expectedRevision + 1 || receipt.entityId === emptyId)) ||
         (command.kind === 'transfer' && (receipt.revision !== command.body.expectedRevision + 1 ||

@@ -29,7 +29,7 @@ Check the minifigure and set paths independently. Reopen a minifigure label from
 Select a confirmed part in **Add Part** or inspect an eligible part with a known color in **Catalog**. Choose **Add another color or condition**. Pick a named color from the same catalog source or enter its ID, including zero. Check the condition against the physical piece.
 
 - If the exact entry exists, **Use existing variant** selects it without writing anything. The source, type, number, variant and completeness must all match. An entry with a blocked mapping or license cannot be duplicated.
-- For a new entry, verify source rights and mapping for this specific color and condition before **Save and select variant**. Check that the original remains unchanged. Catalog registration records no receipt or placement.
+- For a new entry, verify source rights and mapping for this specific color and condition before **Save and select variant**. The server checks the original ID and revision in the same transaction. A concurrent edit requires a fresh review. Catalog registration records no receipt or placement.
 - In Add Part, verify that **Cancel** keeps the count and bin. After switching, check that the purchase and station remain selected. Enter the new count, review cost and offer details and confirm the destination before saving stock.
 - If a reply is lost, close the dialog and resolve the original request under **Pending confirmations**. Confirm that only one catalog record exists and explicitly select it before changing the intake draft.
 

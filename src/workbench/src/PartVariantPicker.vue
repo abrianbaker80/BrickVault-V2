@@ -81,7 +81,9 @@ async function select() {
   busy.value = true
   message.value = ''
   try {
-    const receipt = await dispatch({ kind: 'catalog', workspaceId, body: { ...fields, commandId: crypto.randomUUID(), expectedRevision: 0 } })
+    const receipt = await dispatch({ kind: 'catalog', workspaceId, body: {
+      ...fields, commandId: crypto.randomUUID(), expectedRevision: 0, variantOf: { catalogId: base.id, revision: base.revision }
+    } })
     await nextTick()
     if (!original.value || props.controls.workspaceId !== workspaceId) return
     if (!receipt) {

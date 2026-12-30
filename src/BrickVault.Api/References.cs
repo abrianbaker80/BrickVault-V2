@@ -19,6 +19,21 @@ internal sealed class References(NpgsqlDataSource db)
         if (await CommandJournal.Replay(connection, tx, request.CommandId, digest, token) is { } replay)
             return replay;
 
+        if (request is CatalogCommand { VariantOf: { } origin } sibling)
+        {
+            // Check after replay and hold the source revision stable until the insert commits.
+            await using var check = Query(connection, tx, """
+                SELECT 1 FROM brickvault.catalog
+                WHERE id=$1 AND revision=$2 AND integration_eligible AND item_type='part' AND color_state='known'
+                    AND source=$3 AND item_number=$4 AND variant IS NOT DISTINCT FROM $5
+                    AND name=$6 AND completeness=$7 AND (color_id<>$8 OR condition<>$9)
+                FOR SHARE
+                """, origin.CatalogId, origin.Revision, sibling.Source, sibling.ItemNumber,
+                Nullable(NpgsqlDbType.Text, sibling.Variant), sibling.Name, sibling.Completeness,
+                sibling.ColorId!.Value, sibling.Condition);
+            if (await check.ExecuteScalarAsync(token) is null) throw Fault.Conflict();
+        }
+
         var id = request.Id ?? Guid.NewGuid();
         int revision;
         try

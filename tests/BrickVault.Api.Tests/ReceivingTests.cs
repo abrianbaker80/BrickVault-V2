@@ -299,6 +299,60 @@ public sealed class ReceivingTests
         Assert.Equal(item.Revision + 1, Assert.Single(Assert.Single(placed.Deliveries).Placements).CatalogRevision);
     }
 
+    [Fact]
+    [Trait("Requires", "PostgreSQL")]
+    public async Task PartVariantsCheckTheOriginalOnFirstSaveAndPreserveExactReplay()
+    {
+        await using var db = NpgsqlDataSource.Create(IsolatedDatabase());
+        var references = new References(db);
+        var token = TestContext.Current.CancellationToken;
+        Task<Receipt> Save(CatalogCommand c) => references.Save(c, Guid.NewGuid(), token);
+        var part = new CatalogCommand
+        {
+            CommandId = Guid.NewGuid(), ExpectedRevision = 0, ItemType = "part",
+            ItemNumber = Guid.NewGuid().ToString("N"), Variant = null, Name = "Practice plate",
+            ColorId = 7, ColorState = "known", Condition = "new", Completeness = "complete",
+            Source = "Training", License = "permitted", Mapping = "confirmed"
+        };
+        Assert.DoesNotContain("variantOf", System.Text.Json.JsonSerializer.Serialize(part, Wire.Json));
+        var original = await Save(part);
+        var origin = new PartVariantOrigin(original.EntityId, original.Revision);
+        var sibling = part with { CommandId = Guid.NewGuid(), VariantOf = origin, ColorId = 0 };
+        foreach (var invalid in new[]
+        {
+            sibling with { VariantOf = origin with { Revision = 0 } },
+            sibling with { VariantOf = origin with { CatalogId = Guid.Empty } },
+            sibling with { Id = original.EntityId, ExpectedRevision = 1 },
+            sibling with { License = "restricted" }, sibling with { Mapping = "unmapped" }
+        })
+            Assert.Equal("invalid_reference", (await Assert.ThrowsAsync<Fault>(() => Save(invalid))).Code);
+
+        foreach (var changed in new[]
+        {
+            sibling with { Source = "Different" }, sibling with { Name = "Different" },
+            sibling with { ItemNumber = "Other" }, sibling with { Variant = "b" },
+            sibling with { Completeness = "incomplete" }, sibling with { ColorId = part.ColorId },
+            sibling with { VariantOf = origin with { CatalogId = Guid.NewGuid() } }
+        })
+            Assert.Equal("revision_conflict", (await Assert.ThrowsAsync<Fault>(() => Save(changed))).Code);
+
+        var created = await Save(sibling);
+        Assert.NotEqual(original.EntityId, created.EntityId);
+        var used = await Save(sibling with { CommandId = Guid.NewGuid(), ColorId = 7, Condition = "used" });
+        Assert.NotEqual(created.EntityId, used.EntityId);
+        var revised = await Save(part with
+        {
+            CommandId = Guid.NewGuid(), Id = original.EntityId, ExpectedRevision = original.Revision, License = "restricted"
+        });
+        Assert.Equal(created, await Save(sibling));
+        var updatedOrigin = origin with { Revision = revised.Revision };
+        Assert.Equal("command_mismatch", (await Assert.ThrowsAsync<Fault>(() =>
+            Save(sibling with { VariantOf = updatedOrigin }))).Code);
+        foreach (var source in new[] { origin, updatedOrigin })
+            Assert.Equal("revision_conflict", (await Assert.ThrowsAsync<Fault>(() =>
+                Save(sibling with { CommandId = Guid.NewGuid(), VariantOf = source, ColorId = 12 }))).Code);
+    }
+
     private static string IsolatedDatabase()
     {
         var cs = Environment.GetEnvironmentVariable("BV_TEST_DB");
