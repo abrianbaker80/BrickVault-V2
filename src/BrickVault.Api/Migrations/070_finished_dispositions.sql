@@ -162,18 +162,18 @@ BEGIN
         WHERE id IN (NEW.source_location_id,NEW.destination_location_id) ORDER BY id FOR SHARE;
     PERFORM brickvault.confirm_location_label(NEW.source_location_id,NEW.source_location_code,false,'finished_disposition_label');
     PERFORM brickvault.confirm_location_label(NEW.destination_location_id,NEW.destination_location_code,
-        NEW.action<>'loss','finished_disposition_label');
+        NEW.action='recover','finished_disposition_label');
     PERFORM brickvault.lock_location_capacity_fences(ARRAY[NEW.source_location_id,NEW.destination_location_id]);
-    IF NEW.action<>'loss' THEN
+    -- Only recovery brings a unit into a bin. An in-place inspection
+    -- must still allow a unit to leave a retired or newly locked shelf.
+    IF NEW.action='recover' THEN
         PERFORM 1 FROM brickvault.bin_lock_policy_fence WHERE singleton FOR SHARE;
         IF NOT FOUND THEN RAISE check_violation USING CONSTRAINT='bin_lock_policy_stale'; END IF;
         IF NOT brickvault.bin_allows_part(NEW.destination_location_id,item.catalog_id,item.catalog_revision) THEN
             RAISE check_violation USING CONSTRAINT='bin_lock_conflict';
         END IF;
-        IF NEW.action='recover' THEN
-            PERFORM brickvault.check_location_capacity(NEW.destination_location_id,1,0);
-            PERFORM brickvault.check_finished_transfer_storage(NEW.destination_location_id,item.catalog_id,item.catalog_revision,1);
-        END IF;
+        PERFORM brickvault.check_location_capacity(NEW.destination_location_id,1,0);
+        PERFORM brickvault.check_finished_transfer_storage(NEW.destination_location_id,item.catalog_id,item.catalog_revision,1);
     END IF;
     NEW.recorded_at:=clock_timestamp();
     RETURN NEW;
@@ -182,7 +182,7 @@ END $$;
 CREATE TRIGGER guard_finished_disposition BEFORE INSERT ON brickvault.project_output_dispositions
     FOR EACH ROW EXECUTE FUNCTION brickvault.guard_finished_disposition();
 CREATE CONSTRAINT TRIGGER check_finished_disposition_contents AFTER INSERT ON brickvault.project_output_dispositions
-    DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.action<>'loss')
+    DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.action='recover')
     EXECUTE FUNCTION brickvault.check_finished_transfer_contents();
 
 CREATE FUNCTION brickvault.require_finished_disposition() RETURNS trigger

@@ -2,6 +2,8 @@
 
 ## M8.5 workflow completion
 
+- [Post a confirmed loss and recover a finished build](docs/verification/m8-5-build-projects.md#post-a-loss-and-recover-a-finished-item). Find lost and quarantined items in Inventory, inspect a recovery and trace the original material costs and adjustments in Financials.
+
 - [Find finished items awaiting review](docs/verification/m8-5-build-projects.md#find-unfinished-inspections) across all inventory pages. Narrow the list by bin, type or project and keep any separate recount selections.
 
 - [Count and inspect finished builds](docs/verification/m8-5-build-projects.md#count-and-inspect-a-finished-item). Hold transfers for missing, extra, damaged, uncertain or mismatched items. Compare observed stock with recorded units and close a review only after confirming the exact item.

@@ -265,6 +265,8 @@ watch([() => props.workspaceId, () => props.refreshKey, range, refresh], async (
                 <small v-if="row.orderRevision">Revision {{ row.orderRevision }}</small>
                 <small v-if="row.purchaseId">Purchase {{ row.purchaseId }}</small>
                 <small v-if="row.deliveryId">Batch {{ row.deliveryId }}</small>
+                <a v-if="row.positionId && ['finished-loss', 'finished-recovery', 'finished-loss-adjustment'].includes(row.kind)"
+                  :href="'#inventory/finished/' + row.positionId">View finished item</a>
                 <small v-if="row.parcelId">Parcel {{ row.parcelId }}</small>
                 <small v-if="row.inventoryId">Lot {{ row.inventoryId }}</small>
                 <small v-if="row.quantity !== null">{{ row.quantity }} units</small><small v-if="row.slots">Slots {{ row.slots }}</small></td>

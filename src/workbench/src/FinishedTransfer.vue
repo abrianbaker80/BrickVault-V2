@@ -261,7 +261,9 @@ function movementLabel(event: NonNullable<HistoryPage['rows'][number]['dispositi
           <strong v-else>{{ entry.sourceLocationCode }} → {{ entry.destinationLocationCode }}</strong>
           <span v-if="entry.disposition">
             {{ entry.sourceLocationCode }}<template v-if="entry.sourceLocationId !== entry.destinationLocationId"> → {{ entry.destinationLocationCode }}</template>
-            · {{ entry.disposition.assessment }}
+            · {{ entry.disposition.assessment === 'match'
+              ? entry.disposition.state === 'quarantined' ? 'Box or instructions differ' : 'Inspection passed'
+              : entry.disposition.assessment }}
           </span>
           <span>Revision {{ entry.revision }} · <time :datetime="entry.recordedAt">{{ time(entry.recordedAt) }}</time></span>
           <span v-if="entry.inspectionVersion">Latest inspection on record at {{ entry.disposition ? 'stock action' : 'transfer' }} · Version {{ entry.inspectionVersion }}</span>

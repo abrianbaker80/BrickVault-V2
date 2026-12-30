@@ -92,11 +92,11 @@ async function finishedSet(page: Page) {
   async function recoveryForm(box: 'yes' | 'no') {
     const form = await open('recover')
     await form.getByLabel('Confirm source bin label').fill(f.b.code)
-    await form.getByLabel('Destination bin', { exact: true }).selectOption(f.empty.id)
+    await form.getByRole('combobox', { name: 'Destination bin', exact: true }).selectOption(f.empty.id)
     await form.getByLabel('Confirm destination bin label').fill(f.empty.code)
-    await form.getByLabel('Recovery assessment').selectOption('match')
-    await form.getByLabel('Original box', { exact: true }).selectOption(box)
-    await form.getByLabel('Printed instructions', { exact: true }).selectOption('no')
+    await form.getByRole('combobox', { name: 'Recovery assessment', exact: true }).selectOption('match')
+    await form.getByRole('combobox', { name: 'Original box', exact: true }).selectOption(box)
+    await form.getByRole('combobox', { name: 'Printed instructions', exact: true }).selectOption('no')
     await form.getByLabel('Reason', { exact: true }).fill('Recovered from the returns shelf')
     await form.getByRole('checkbox', { name: /I inspected the recovered item/ }).check()
     return form
@@ -104,10 +104,22 @@ async function finishedSet(page: Page) {
   return { f, headers, positionId, name, link, register, exact, movement, inspector, moves, transfer, open, submit, postLoss, recoveryForm }
 }
 
-test('a verified loss leaves stock, a different-bin recovery stays quarantined, and exact inspection releases it', async ({ page }) => {
+test('a verified loss leaves stock, a different-bin recovery stays quarantined, and exact inspection releases it', async ({ page }, info) => {
   const { f, headers, positionId, name, link, register, exact, movement, inspector, moves, transfer, open, submit, postLoss, recoveryForm } = await finishedSet(page)
   const purchased = await purchases(page, [f.paid.purchaseId])
   const lossId = await postLoss(true)
+  const positionsCsv = async () => {
+    const response = await page.request.get('/api/v1/financial-exports/positions?workspaceId=' + headers['X-Workspace-Id'], { headers })
+    expect(response.status()).toBe(200)
+    const [head, ...lines] = (await response.text()).replaceAll('"', '').split(/\r?\n/)
+    const fields = head.split(',')
+    return lines.filter(line => line.includes(positionId)).map(line => {
+      const values = line.split(',')
+      expect(values).toHaveLength(fields.length)
+      return Object.fromEntries(fields.map((key, index) => [key, values[index]]))
+    })
+  }
+  expect(await positionsCsv()).toEqual([])
   const lost = await page.request.get(exact, { headers })
   expect(lost.status(), await lost.text()).toBe(200)
   expect(await lost.json()).toMatchObject({ matchingPositions: 1, matchingUnits: 0,
@@ -123,12 +135,19 @@ test('a verified loss leaves stock, a different-bin recovery stays quarantined, 
   await expect(page.getByRole('link', { name: new RegExp('Inspect finished item ' + name) })).toBeVisible()
   await page.goto(link)
 
-  const recovered = await submit(await recoveryForm('no'), 'Confirm recovery')
+  await page.setViewportSize({ width: 1440, height: 1320 })
+  const recovery = await recoveryForm('no')
+  await expect(recovery).toContainText('Box or instructions differ.')
+  await expect(recovery).toContainText('The recovered item will be held in quarantine.')
+  await recovery.screenshot({ path: info.outputPath('recovery.png') })
+  const recovered = await submit(recovery, 'Confirm recovery')
   expect(recovered).toMatchObject({ entityId: positionId, revision: 3, body: {
     referenceId: lossId, action: 'recover', destinationLocationId: f.empty.id,
     observedContents: { includesBox: false, includesInstructions: false }
   } })
   await expect(inspector).toContainText('Quarantined · 1 unlisted unit in ' + f.empty.code)
+  expect(await positionsCsv()).toMatchObject([{ finished_state: 'quarantined', bin_units: '1', quarantined_units: '1',
+    finished_disposition_id: recovered.commandId, finished_loss_id: lossId }])
   await expect(moves).toContainText('Recovered into quarantine')
   await expect(transfer).toBeDisabled()
   const quarantined = await page.request.get(register + '&finishedExceptions=true&q=' + encodeURIComponent(name), { headers })
@@ -137,18 +156,22 @@ test('a verified loss leaves stock, a different-bin recovery stays quarantined, 
     finished: { rows: [{ positionId, locationId: f.empty.id, disposition: { state: 'quarantined', lossId } }] } })
   const release = await open('release')
   await release.getByLabel('Confirm source bin label').fill(f.empty.code)
-  await release.getByLabel('Original box', { exact: true }).selectOption('no')
-  await release.getByLabel('Printed instructions', { exact: true }).selectOption('no')
+  await release.getByRole('combobox', { name: 'Original box', exact: true }).selectOption('no')
+  await release.getByRole('combobox', { name: 'Printed instructions', exact: true }).selectOption('no')
   await release.getByLabel('Reason', { exact: true }).fill('Verified complete after matching the box')
   const confirmed = release.getByRole('checkbox', { name: /I inspected the exact item/ })
   await confirmed.check()
   await expect(release.getByRole('button', { name: 'Confirm release', exact: true })).toBeDisabled()
-  await release.getByLabel('Original box', { exact: true }).selectOption('yes')
+  await release.getByRole('combobox', { name: 'Original box', exact: true }).selectOption('yes')
   await expect(confirmed).not.toBeChecked()
   await confirmed.check()
   expect(await submit(release, 'Confirm release')).toMatchObject({ revision: 4, body: { action: 'release', referenceId: recovered.commandId } })
   await expect(transfer).toBeEnabled()
   await expect(moves).toContainText('Released from quarantine')
+  await expect(moves).toContainText('Box or instructions differ')
+  await moves.screenshot({ path: info.outputPath('history.png') })
+  expect(await positionsCsv()).toMatchObject([{ finished_state: 'available', bin_units: '1', quarantined_units: '0',
+    finished_loss_id: lossId }])
   const cleared = await page.request.get(register + '&finishedExceptions=true&q=' + encodeURIComponent(name), { headers })
   expect(await cleared.json()).toMatchObject({ finishedExceptions: true, matchingPositions: 0, matchingUnits: 0 })
   const proof = await page.request.get(movement, { headers })
@@ -157,6 +180,14 @@ test('a verified loss leaves stock, a different-bin recovery stays quarantined, 
     { revision: 2, disposition: { action: 'loss' } }
   ] })
   expect(await purchases(page, [f.paid.purchaseId])).toEqual(purchased)
+  await page.goto('/#financials')
+  await page.getByRole('button', { name: 'Evidence', exact: true }).click()
+  const entries = page.getByRole('row').filter({ hasText: lossId })
+  await expect(entries).toHaveCount(2)
+  const detail = entries.first().getByRole('link', { name: 'View finished item' })
+  await expect(detail).toHaveAttribute('href', '#inventory/finished/' + positionId)
+  await detail.click()
+  await expect(moves).toContainText('Released from quarantine')
 })
 
 test('lost recovery response requires exact evidence after a 413 retry', async ({ page }) => {

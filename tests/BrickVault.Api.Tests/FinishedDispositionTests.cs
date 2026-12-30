@@ -67,6 +67,18 @@ public sealed partial class ProjectHoldTests
         await counts.Save(damaged, Guid.NewGuid(), token);
         await AssertInspectionFault("revision_conflict", () => Post(release with { ExpectedInspectionVersion = 2 }));
         await counts.Save(ObserveFinished(id, 3, 2, shelf, 1, "match", output.SetContents) with { CloseReview = true }, Guid.NewGuid(), token);
+        // New arrivals are prohibited after a lock and archive. The existing
+        // unit can still clear quarantine in place and leave the retired bin.
+        await new BinLocks(db).Save(new BinLockCommand
+        {
+            CommandId = Guid.NewGuid(), LocationId = shelf.Id, ExpectedVersion = 0,
+            CatalogId = build.Part.EntityId, CatalogRevision = build.Part.Revision
+        }, Guid.NewGuid(), token);
+        await new LocationRegistry(db).Archive(new LocationArchiveCommand
+        {
+            CommandId = Guid.NewGuid(), LocationId = shelf.Id, ExpectedRevision = 1, ConfirmedLabel = shelf.Code,
+            ExpectedPhysicalQuantity = 1, ExpectedPositionCount = 1, Reason = "Retired quarantine shelf"
+        }, Guid.NewGuid(), token);
         var released = await Post(release with { ExpectedInspectionVersion = 3 });
         Assert.Equal(4, released.Revision);
         Assert.Equal(0L, (await Exceptions()).MatchingPositions);

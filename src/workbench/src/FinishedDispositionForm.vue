@@ -87,7 +87,7 @@ async function submit() {
         <p>{{ action === 'recover' ? 'Last recorded bin' : 'Recorded bin' }} <b>{{ position.binCode }}</b> · Position revision {{ revision }}</p>
       </div>
       <p v-if="action === 'loss'">This posts the verified loss of one unit from stock.</p>
-      <p v-else-if="action === 'recover'">Confirm the last recorded bin and the bin where you will store the recovered item. A damaged, uncertain or different-contents recovery stays in quarantine.</p>
+      <p v-else-if="action === 'recover'">Confirm the last recorded bin and the bin where you will store the recovered item. Check the item, color, condition and completeness. Damage, uncertainty or a difference in the recorded contents places the item in quarantine.</p>
       <p v-else>Release one unit after inspection confirms the recorded item. The unit stays in this bin.</p>
       <p v-if="rejected" class="warning" role="alert">
         {{ controls.feedback || 'The action could not be confirmed.' }} Close this form and review the current records.
@@ -117,14 +117,14 @@ async function submit() {
         <label v-if="action === 'recover'">Recovery assessment
           <select v-model="assessment" required>
             <option value="">Choose after inspection</option>
-            <option value="match">Matches exact item, color, condition and completeness. No damage found.</option>
+            <option value="match">Exact match, no damage</option>
             <option value="damaged">Damaged</option><option value="uncertain">Uncertain</option>
           </select>
         </label>
         <fieldset v-if="needsContents" class="contents"><legend>Observed set contents</legend>
           <SetContentsFields v-model:box="box" v-model:instructions="instructions" />
         </fieldset>
-        <p v-if="quarantine" class="warning" role="status">The recovered item will be held in quarantine.</p>
+        <p v-if="quarantine" class="warning" role="status"><span v-if="differentContents">Box or instructions differ. </span>The recovered item will be held in quarantine.</p>
         <p v-if="action === 'release' && differentContents" class="warning" role="status">The observed contents differ from the record. The item must stay in quarantine.</p>
         <label>Reason<input v-model="reason" required maxlength="240" /></label>
         <label class="confirm"><input v-model="confirmed" type="checkbox" required /> {{ confirmationText[action] }}</label>
