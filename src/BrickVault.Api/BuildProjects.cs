@@ -65,6 +65,10 @@ internal sealed class BuildProjects(NpgsqlDataSource db)
         await Migration.CheckWithin(connection, tx, token);
         if (await CommandJournal.Replay(connection, tx, command.CommandId, digest, token) is { } replay) return replay;
 
+        // Keep schema 60 receipts recoverable without allowing new out-of-range priorities.
+        if (command.Priority > 10 && !await RetiresOriginal(connection, tx, command, token))
+            throw new Fault(400, "invalid_reference", "Choose a priority from 1 to 10. Priority 10 appears first.");
+
         var receipt = new Receipt(command.CommandId, command.Id, command.ExpectedRevision + 1, Kind, correlation);
         try
         {
@@ -95,6 +99,20 @@ internal sealed class BuildProjects(NpgsqlDataSource db)
         }
     }
 
+    private static async Task<bool> RetiresOriginal(NpgsqlConnection connection, NpgsqlTransaction tx,
+        BuildProjectCommand command, CancellationToken token)
+    {
+        if (!command.Archived || command.ExpectedRevision == 0) return false;
+        await using var query = Query(connection, tx, """
+            SELECT lines FROM brickvault.build_project_revisions
+            WHERE project_id=$1 AND revision=$2 AND name=$3 AND priority=$4 AND notes=$5 AND NOT archived
+            """, command.Id, command.ExpectedRevision, command.Name, command.Priority, command.Notes);
+        if (await query.ExecuteScalarAsync(token) is not string prior) return false;
+        var lines = JsonSerializer.Deserialize<SavedLine[]>(prior, Wire.Json) ?? throw new InvalidOperationException();
+        return lines.Select(line => new BuildProjectLineInput(line.Catalog.Id, line.Catalog.Revision, line.Quantity))
+            .SequenceEqual(command.Lines);
+    }
+
     public async Task<BuildProjectWorkspace> Snapshot(CancellationToken token)
     {
         await using var connection = await db.OpenConnectionAsync(token);
@@ -103,7 +121,7 @@ internal sealed class BuildProjects(NpgsqlDataSource db)
         var saved = await Rows(connection, tx, """
             SELECT project_id,command_id,revision,name,priority,notes,archived,lines
             FROM (SELECT DISTINCT ON (project_id) * FROM brickvault.build_project_revisions ORDER BY project_id,revision DESC) latest
-            ORDER BY priority,name,project_id
+            ORDER BY (priority > 10),priority DESC,name,project_id
             """, r => new SavedProject(r.GetGuid(0), r.GetGuid(1), r.GetInt32(2), r.GetString(3), r.GetInt32(4), r.GetString(5),
                 r.GetBoolean(6), JsonSerializer.Deserialize<SavedLine[]>(r.GetString(7), Wire.Json) ?? throw new InvalidOperationException()), token);
         if (saved.Count == 0) return new("build-projects", asOf, true, []);

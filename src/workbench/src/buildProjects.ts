@@ -24,11 +24,13 @@ export function totals(project: Project) {
     missing += line.missingQuantity
     if (line.currentRevision !== line.catalog.revision) reviews++
   }
-  return { required, missing, reviews }
+  const coverage = (required - missing) / required
+  return { required, missing, reviews, coverage, score: Math.floor((required - missing) * 100 / required) }
 }
 
 export function byPriority(a: Project, b: Project) {
-  return a.priority - b.priority || a.name.localeCompare(b.name) || a.id.localeCompare(b.id)
+  return Number(a.priority > 10) - Number(b.priority > 10) ||
+    b.priority - a.priority || a.name.localeCompare(b.name) || a.id.localeCompare(b.id)
 }
 
 type Shared = {
