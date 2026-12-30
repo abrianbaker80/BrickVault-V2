@@ -18,6 +18,7 @@ ORDER = 71049
 BIN = "DEMAND-49"
 PAGE = f"marketplace/orders/{ORDER}/customer-demand"
 RELEASE = "marketplace/customer-demand/release-hold"
+PROJECTS = {"X-BrickVault-Project-Holds": "1"}
 DEMAND_FACTS = ("sim_customer_demand_frontiers", "sim_customer_demand_events", "sim_customer_demand_allocations")
 
 
@@ -45,18 +46,32 @@ def seed_source(instance, client):
     offer = write(client, "receiving/offers", 3, purchaseId=purchase, catalogId=catalog, currency="USD",
                   unitPriceMinor=1950, setContents=FULL_SET, backing=[{"placementId": position, "quantity": 2}])["entityId"]
     ctx = dict(purchaseId=purchase, positionId=position, locationId=location, confirmedLocationCode=BIN)
-    bridge = write(client, "receiving/holds", 4, **ctx, quantity=3, purpose="Bridge model", reason="Named build")
+    plan = dict(id=str(uuid4()), name="Bridge model", priority=5, notes="", archived=False,
+                lines=[dict(catalogId=catalog, catalogRevision=1, quantity=3)])
+    saved = write(client, "build-projects", 0, **plan)
+    bridge = write(client, "receiving/holds", 4, **ctx, quantity=3, purpose=plan["name"], reason="Named build",
+                   project={"id": saved["entityId"], "revision": saved["revision"]})
     tower = write(client, "receiving/holds", bridge["revision"], **ctx, quantity=1, purpose="Tower model", reason="Named build")
     with running_simulator(SimulatedStore(demand_lot=True)) as port:
         assert observe(instance, port, str(uuid4()))["status"] == "complete"
     compared = selection(client, str(DEMAND_LOT), offer)
     binding = client.call(LOTS + "/bind", "POST", command(compared, offer, FULL_SET), expected=(200, 201))
     return ctx, {"offer": offer, "delivery": delivery, "binding": binding["entityId"], "bridge": bridge["entityId"],
-                 "tower": tower["entityId"], "revision": tower["revision"]}
+                 "tower": tower["entityId"], "revision": tower["revision"], "plan": plan}
+
+
+def verify_project(client, ids, remaining, *, credited=False):
+    workspace = client.call("build-projects", headers=PROJECTS)
+    plan, = [p for p in workspace["projects"] if p["id"] == ids["plan"]["id"]]
+    line, = plan["lines"]
+    hold, = line["holds"]
+    assert (hold["holdId"], hold["remainingQuantity"], hold["projectRevision"], hold["credited"]) == (
+        ids["bridge"], remaining, 1, credited)
+    assert line["availableQuantity"] == 0 and line["missingQuantity"] == (3 - remaining if credited else 3)
 
 
 def demand(client):
-    page = client.call(PAGE)
+    page = client.call(PAGE, headers=PROJECTS)
     assert page["orderId"] == str(ORDER) and page["providerStatus"] == "PAID" and page["revision"] == 1
     line, = page["lines"]
     assert line["inventoryId"] == str(DEMAND_LOT) and line["quantity"] == 3
@@ -99,6 +114,7 @@ def check_stock(client, ctx, ids, *, buyer, builds, priority):
 
 def exercise(instance, client, run_tests):
     ctx, ids = seed_source(instance, client)
+    verify_project(client, ids, 3, credited=True)
     stable = ("deliveries", "placements", "current_placement_stock", "stock_quarantines", "stock_loss_postings")
     before = row_signatures(instance, instance.database, stable)
     store = SimulatedOrders()
@@ -110,7 +126,14 @@ def exercise(instance, client, run_tests):
         result = collect(instance, port, key, order_id=ORDER)
         assert result["status"] == "accepted"
         check_line(demand(client), ctx, ids, 2, 3, None)
+        legacy, = client.call(PAGE)["lines"]
+        choices = {h["id"]: h["minimumReleaseQuantity"] for h in legacy["positions"][0]["projectHolds"]}
+        assert legacy["selectionToken"] and choices == {ids["bridge"]: None, ids["tower"]: 1}
+        wrong = dict(commandId=str(uuid4()), orderId=str(ORDER), revision=1, inventoryId=str(DEMAND_LOT),
+                     selectionToken=legacy["selectionToken"], holdId=ids["bridge"], quantity=1, reason="Unreviewed plan")
+        assert client.call(RELEASE, "POST", wrong, expected=409)["code"] == "customer_demand_stale"
         check_stock(client, ctx, ids, buyer=2, builds=4, priority=True)
+        verify_project(client, ids, 3)
         snapshot = row_signatures(instance, instance.database, DEMAND_FACTS)
         calls = len(store.requests)
         assert collect(instance, port, key, order_id=ORDER) == result and len(store.requests) == calls
@@ -123,19 +146,40 @@ def exercise(instance, client, run_tests):
     rejected = client.call("receiving/holds", "POST", proposed, headers=CAPABILITIES, expected=409)
     assert rejected["code"] in ("customer_demand_priority", "buyer_reserved_stock_unavailable"), rejected
     count = write(client, "receiving/counts", revision, **ctx, countedQuantity=5, reason="Five trains witnessed")
+    original = demand(client)
+    assert original["selectionToken"]
+    legacy, = client.call(PAGE)["lines"]
+    assert legacy["selectionToken"] is None
+    assert all("project" not in h for h in legacy["positions"][0]["projectHolds"])
+    # A project edit invalidates the earlier release choice. The hold retains its original name.
+    write(client, "build-projects", 1, **{**ids["plan"], "name": "River crossing"})
+    stale = dict(commandId=str(uuid4()), orderId=str(ORDER), revision=1, inventoryId=str(DEMAND_LOT),
+                 reviewedProject=dict(id=ids["plan"]["id"], revision=1),
+                 selectionToken=original["selectionToken"], holdId=ids["bridge"], quantity=2, reason="Outdated selection")
+    assert client.call(RELEASE, "POST", stale, expected=409)["code"] == "customer_demand_stale"
     previous = demand(client)
+    assert previous["selectionToken"] != original["selectionToken"]
+    wrong_plan = {**stale, "selectionToken": previous["selectionToken"], "commandId": str(uuid4())}
+    assert client.call(RELEASE, "POST", wrong_plan, expected=409)["code"] == "customer_demand_stale"
+    verify_project(client, ids, 3)
     pos = check_line(previous, ctx, ids, 2, 3, 5)
     assert pos["observationId"] == count["entityId"] and pos["shortageId"]
     assert previous["selectionToken"]
+    saved = dict(id=ids["plan"]["id"], revision=1, currentRevision=2, originalName="Bridge model", currentName="River crossing")
+    assert {h["id"]: h.get("project") for h in pos["projectHolds"]} == {ids["bridge"]: saved, ids["tower"]: None}
     type(client)(instance).call(PAGE, expected=401)
     run_tests(instance, "customer-demand")
     after = demand(client)
     current = check_line(after, ctx, ids, 3, 1, 5)
     assert current["shortageId"] == pos["shortageId"] and current["observationId"] == count["entityId"]
     release = after["lastHoldRelease"]
+    assert release["project"] == saved
+    assert "project" not in client.call(PAGE)["lines"][0]["lastHoldRelease"]
+    verify_project(client, ids, 1)
     assert (release["holdId"], release["quantity"], release["allocatedQuantity"], release["positionId"]) == (
         ids["bridge"], 2, 1, ctx["positionId"])
     replay = dict(commandId=release["commandId"], orderId=str(ORDER), revision=1, inventoryId=str(DEMAND_LOT),
+                  reviewedProject=dict(id=ids["plan"]["id"], revision=2),
                   selectionToken=previous["selectionToken"], holdId=ids["bridge"], quantity=2,
                   reason="Release two bridge pieces against the latest witnessed count.")
     receipt = client.call(RELEASE, "POST", replay)
@@ -144,6 +188,7 @@ def exercise(instance, client, run_tests):
 
     def readback(reader):
         assert demand(reader) == after
+        verify_project(reader, ids, 1)
         check_stock(reader, ctx, ids, buyer=3, builds=2, priority=False)
         assert reader.call(RELEASE, "POST", replay) == receipt
         with running_simulator(store) as port:

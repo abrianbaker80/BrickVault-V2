@@ -8,7 +8,9 @@ When a pre-pick cancellation or a confirmed decrease frees a receipt position, B
 
 ## A buyer and two existing builds
 
-The fictional order **71049** requests three of lot **41491**. Bin **DEMAND-49** contains six trains from one receipt. The sale offer originally used two units. **Bridge model** holds three and **Tower model** holds one.
+The fictional order **71049** requests three of lot **41491**. Bin **DEMAND-49** contains six trains from one receipt. The sale offer originally used two units. The saved project **Bridge model** holds three. The standalone hold **Tower model** protects one.
+
+Rename the saved plan to **River crossing** before confirming a release. The earlier selection must fail without moving pieces. Reopen customer demand, check both names and revisions and follow **Open project**. All three pieces remain held. Their coverage is suspended pending review. Return to the order to release pieces explicitly. The collector reads aggregate commitments without access to project history.
 
 | At this point | Physical ledger | Witnessed count | Buyer reserved | Buyer still needs | Bridge | Tower |
 |---|---:|---:|---:|---:|---:|---:|

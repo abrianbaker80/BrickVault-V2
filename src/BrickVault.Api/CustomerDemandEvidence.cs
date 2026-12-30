@@ -46,10 +46,12 @@ internal sealed partial class CustomerDemand
         await backing.ExecuteNonQueryAsync(token);
     }
 
-    private static async Task<List<Supply>> Supplies(NpgsqlConnection connection, NpgsqlTransaction tx, long orderId, long inventoryId,
-        Guid bindingId, CancellationToken token)
-    {
-        var basic = await Rows(connection, tx, """
+    private static DemandProject? ProjectForHold(NpgsqlDataReader row, int index) => row.IsDBNull(index) ? null :
+        new(row.GetGuid(index), row.GetInt32(index + 1), row.GetString(index + 2), row.GetInt32(index + 3), row.GetString(index + 4));
+
+    // The order collector needs only aggregate commitments. Project history is private to the operator API.
+    private static Task<List<Supply>> SupplyBalances(NpgsqlConnection connection, NpgsqlTransaction tx, long orderId, long inventoryId,
+        Guid bindingId, CancellationToken token) => Rows(connection, tx, """
             WITH binding AS (SELECT offer_id,offer_evidence FROM brickvault.sim_lot_bindings WHERE id=$3), candidates AS (
                 SELECT (entry->>'positionId')::uuid id FROM binding
                     CROSS JOIN LATERAL jsonb_array_elements(offer_evidence->'backing') AS entries(entry)
@@ -82,11 +84,20 @@ internal sealed partial class CustomerDemand
                 Optional<int>(row, 6), row.GetInt32(7), row.GetInt32(8), row.GetInt32(9), Optional<Guid>(row, 10), Optional<Guid>(row, 11), []),
                 row.GetInt32(12), CapacityRoom(row.GetInt32(5), Optional<int>(row, 6), row.GetInt32(9), row.GetInt32(13),
                     row.GetInt32(14), row.GetInt32(15)), row.GetBoolean(16)), token, orderId, inventoryId, bindingId);
+
+    private static async Task<List<Supply>> Supplies(NpgsqlConnection connection, NpgsqlTransaction tx, long orderId, long inventoryId,
+        Guid bindingId, CancellationToken token)
+    {
+        var basic = await SupplyBalances(connection, tx, orderId, inventoryId, bindingId, token);
         if (basic.Count == 0) return basic;
         var holds = (await Rows(connection, tx, """
-            SELECT position_id,id,purpose,remaining_quantity FROM brickvault.current_build_holds
-            WHERE position_id=ANY($1::uuid[]) AND remaining_quantity>0 ORDER BY position_id,expected_purchase_revision,id
-            """, row => (Position: row.GetGuid(0), Hold: new CustomerDemandHold(row.GetGuid(1), row.GetString(2), row.GetInt32(3))),
+            SELECT h.position_id,h.id,h.purpose,h.remaining_quantity,link.project_id,link.project_revision,h.purpose,plan.revision,plan.name
+            FROM brickvault.current_build_holds h JOIN brickvault.stock_build_holds link ON link.id=h.id
+            LEFT JOIN LATERAL (SELECT revision,name FROM brickvault.build_project_revisions
+                WHERE project_id=link.project_id ORDER BY revision DESC LIMIT 1) plan ON true
+            WHERE h.position_id=ANY($1::uuid[]) AND h.remaining_quantity>0 ORDER BY h.position_id,h.expected_purchase_revision,h.id
+            """, row => (Position: row.GetGuid(0), Hold: new CustomerDemandHold(row.GetGuid(1), row.GetString(2), row.GetInt32(3),
+                Project: ProjectForHold(row, 4))),
             token, basic.Select(supply => supply.Position.PositionId).ToArray())).ToLookup(row => row.Position, row => row.Hold);
         return basic.Select(supply => supply with
         {
@@ -95,7 +106,7 @@ internal sealed partial class CustomerDemand
     }
 
     private static async Task<CustomerDemandLine> ReadLine(NpgsqlConnection connection, NpgsqlTransaction tx, long orderId,
-        OrderRevision order, Demand demand, int? sourceLineRevision, bool trusted, CancellationToken token)
+        OrderRevision order, Demand demand, int? sourceLineRevision, bool trusted, CancellationToken token, bool projectHolds = true)
     {
         var allocations = await Allocations(connection, tx, demand.Id, token);
         var coverage = await FulfillmentCoverage(connection, tx, orderId, demand.InventoryId, token);
@@ -111,7 +122,12 @@ internal sealed partial class CustomerDemand
         var id = DecimalId(demand.InventoryId);
         var canRelease = trusted && demand.State == "active" && demand.Revision == order.Revision && shortfall > 0;
         var positions = supplies.Select(supply => supply.Position with { ProjectHolds = supply.Position.ProjectHolds.Select(hold =>
-            hold with { MinimumReleaseQuantity = canRelease && supply.Verified ? MinimumRelease(supply.Room, hold.RemainingQuantity) : null }).ToArray() }).ToArray();
+            hold with
+            {
+                Project = projectHolds ? hold.Project : null,
+                MinimumReleaseQuantity = canRelease && supply.Verified && (projectHolds || hold.Project is null)
+                    ? MinimumRelease(supply.Room, hold.RemainingQuantity) : null
+            }).ToArray() }).ToArray();
         var selection = positions.Any(position => position.ProjectHolds.Any(hold => hold.MinimumReleaseQuantity is not null))
             ? Convert.ToHexString(LotOwnershipRules.Digest(ReleaseScope, new { demand, order.RequestId, supplies })) : null;
         await using var intake = Query(connection, tx, """
@@ -120,22 +136,25 @@ internal sealed partial class CustomerDemand
             """, orderId, demand.InventoryId);
         var intakeId = await intake.ExecuteScalarAsync(token) as Guid?;
         return new(id, sourceLineRevision, demand.Quantity, demand.State, demand.Reason, demand.BindingId, offerId, demand.ProtectedQuantity, backed, shortfall,
-            positions, selection, await LastHoldRelease(connection, tx, orderId, demand.InventoryId, token),
+            positions, selection, await LastHoldRelease(connection, tx, orderId, demand.InventoryId, token, projectHolds),
             demand.Id, intakeId, coverage.Shipped == 0 ? null : coverage.Shipped);
     }
 
     private static async Task<CustomerDemandHoldRelease?> LastHoldRelease(NpgsqlConnection connection, NpgsqlTransaction tx,
-        long orderId, long inventoryId, CancellationToken token) => (await Rows(connection, tx, """
-        SELECT event.command_id,r.hold_id,r.id,event.id,r.quantity,COALESCE(current_a.quantity,0)-COALESCE(prior_a.quantity,0),h.position_id,event.recorded_at
+        long orderId, long inventoryId, CancellationToken token, bool projectHolds) => (await Rows(connection, tx, """
+        SELECT event.command_id,r.hold_id,r.id,event.id,r.quantity,COALESCE(current_a.quantity,0)-COALESCE(prior_a.quantity,0),h.position_id,event.recorded_at,
+            h.project_id,h.project_revision,h.purpose,plan.revision,plan.name
         FROM brickvault.sim_customer_demand_events event JOIN brickvault.stock_build_hold_releases r ON r.id=event.hold_release_id
         JOIN brickvault.stock_build_holds h ON h.id=r.hold_id
+        LEFT JOIN LATERAL (SELECT revision,name FROM brickvault.build_project_revisions
+            WHERE project_id=h.project_id ORDER BY revision DESC LIMIT 1) plan ON true
         LEFT JOIN brickvault.sim_customer_demand_allocations current_a ON current_a.event_id=event.id AND current_a.position_id=h.position_id
         LEFT JOIN LATERAL (SELECT old.id FROM brickvault.sim_customer_demand_events old WHERE old.order_id=event.order_id
             AND old.inventory_id=event.inventory_id AND old.sequence_no<event.sequence_no ORDER BY old.sequence_no DESC LIMIT 1) prior ON true
         LEFT JOIN brickvault.sim_customer_demand_allocations prior_a ON prior_a.event_id=prior.id AND prior_a.position_id=h.position_id
         WHERE event.order_id=$1 AND event.inventory_id=$2 ORDER BY event.sequence_no DESC LIMIT 1
         """, row => new CustomerDemandHoldRelease(row.GetGuid(0), row.GetGuid(1), row.GetGuid(2), row.GetGuid(3),
-            row.GetInt32(4), row.GetInt32(5), row.GetGuid(6), row.GetDateTime(7)),
+            row.GetInt32(4), row.GetInt32(5), row.GetGuid(6), row.GetDateTime(7), projectHolds ? ProjectForHold(row, 8) : null),
         token, orderId, inventoryId)).SingleOrDefault();
 
     internal static async Task<bool> Trusted(NpgsqlConnection connection, NpgsqlTransaction tx, long orderId, CancellationToken token)

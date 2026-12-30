@@ -9,12 +9,12 @@ import ProjectHolds from './ProjectHolds.vue'
 
 type Saved = { id: string; commandId: string; revision: number }
 const props = defineProps<{
-  workspace: Workspace; ready: boolean; controls: ProjectControls; saved?: Saved
+  workspace: Workspace; ready: boolean; controls: ProjectControls; saved?: Saved; initialId?: string
 }>()
 const emit = defineEmits<{ failure: [unknown]; refresh: [] }>()
 const snapshot = shallowRef<Projects>()
 const reading = ref(false), saving = ref(false), error = ref('')
-const selected = ref(''), query = ref(''), archived = ref(false), missingOnly = ref(false)
+const selected = ref(props.initialId ?? ''), query = ref(''), archived = ref(false), missingOnly = ref(false)
 const sort = ref<'priority' | 'coverage'>('priority')
 const wanted = ref<'all' | 'selected'>()
 const editor = shallowRef<{ original?: Project }>()
@@ -40,6 +40,7 @@ function focusSheet() {
 function select(id: string) {
   wanted.value = undefined
   selected.value = id
+  if (props.initialId) history.replaceState(history.state, '', '#projects/' + id)
   missingOnly.value = false
   focusSheet()
 }
@@ -66,7 +67,7 @@ function cancel() {
 }
 watch(() => props.saved, receipt => {
   if (receipt) confirming.value = receipt
-}, { immediate: true })
+}, { immediate: !props.initialId })
 async function refresh() {
   const request = ++generation
   if (!props.ready) { reading.value = false; return }
@@ -75,6 +76,8 @@ async function refresh() {
   try {
     const result = await getProjects(props.controls.workspaceId)
     if (request !== generation) return
+    if (!snapshot.value && props.initialId)
+      archived.value = result.projects.find(plan => plan.id === props.initialId)?.archived ?? false
     snapshot.value = result
     const receipt = confirming.value
     if (!receipt) return result
@@ -210,7 +213,8 @@ async function save(body: ProjectCommand['body']) {
         <p v-if="!lines.length" class="notes">All requirements are covered for this project on its own.</p>
       </section>
       <section v-else-if="snapshot && !error" class="panel empty">
-        <h2>Plan a build</h2>
+        <h2 v-if="selected">The linked project is unavailable in this workspace.</h2>
+        <h2 v-else>Plan a build</h2>
         <p>Choose a project or start a new one. Add the exact items and quantities to see which bins have pieces available.</p>
       </section>
       <aside class="scope" aria-label="Availability scope">

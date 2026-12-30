@@ -32,6 +32,7 @@ const ownershipLink = computed(() => '#order-discovery/' + props.orderId + '/rev
   '/lots/' + props.line.inventoryId)
 const releaseHoldName = computed(() => {
   const release = props.line.lastHoldRelease
+  if (release?.project) return release.project.originalName
   return release && props.line.positions.find(position => position.positionId === release.positionId)
     ?.projectHolds.find(hold => hold.id === release.holdId)?.purpose
 })
@@ -58,6 +59,7 @@ function submit() {
   if (!valid.value || !choice) return
   emit('reassign', { workspaceId: props.workspaceId, kind: 'customer-demand-hold-release', body: {
     commandId: crypto.randomUUID(), orderId: props.orderId, revision: choice.revision, inventoryId: props.line.inventoryId,
+    ...(choice.hold.project ? { reviewedProject: { id: choice.hold.project.id, revision: choice.hold.project.currentRevision } } : {}),
     selectionToken: choice.token, holdId: choice.hold.id, quantity: Number(quantity.value), reason: reason.value.trim()
   } })
   selected.value = undefined
@@ -106,7 +108,15 @@ function submit() {
       <h4>Project holds</h4>
       <ul v-if="position.projectHolds.length" class="holds">
         <li v-for="hold in position.projectHolds" :key="hold.id">
-          <div><strong>{{ hold.purpose }}</strong><p>{{ hold.remainingQuantity }} held</p><small>Hold ID {{ hold.id }}</small></div>
+          <div>
+            <strong>{{ hold.purpose }}</strong>
+            <template v-if="hold.project">
+              <a :href="'#projects/' + hold.project.id">Open project · {{ hold.project.currentName }}</a>
+              <small>Held at revision {{ hold.project.revision }} · Current revision {{ hold.project.currentRevision }}</small>
+            </template>
+            <small v-else>Standalone hold</small>
+            <p>{{ hold.remainingQuantity }} held</p><small>Hold ID {{ hold.id }}</small>
+          </div>
           <button v-if="line.selectionToken && line.shortfallQuantity > 0 && hold.minimumReleaseQuantity !== null"
             :disabled="!enabled || !!selected" :data-reassign="hold.id"
             :aria-label="'Release pieces from ' + hold.purpose + ' for buyer demand · Hold ID ' + hold.id"
@@ -122,6 +132,10 @@ function submit() {
         <div><dt>Released from project</dt><dd>{{ line.lastHoldRelease.quantity }}</dd></div>
         <div><dt>Allocated to buyer</dt><dd>{{ line.lastHoldRelease.allocatedQuantity }}</dd></div>
         <div v-if="releaseHoldName"><dt>Project</dt><dd>{{ releaseHoldName }}</dd></div>
+        <div v-if="line.lastHoldRelease.project"><dt>Saved project</dt><dd>
+          <a :href="'#projects/' + line.lastHoldRelease.project.id">{{ line.lastHoldRelease.project.currentName }}</a>
+          · Held at revision {{ line.lastHoldRelease.project.revision }}
+        </dd></div>
         <div><dt>Hold ID</dt><dd>{{ line.lastHoldRelease.holdId }}</dd></div>
         <div><dt>Released from position</dt><dd><a :href="'#inventory/' + line.lastHoldRelease.positionId">{{ line.lastHoldRelease.positionId }}</a></dd></div>
         <div><dt>Hold release receipt ID</dt><dd>{{ line.lastHoldRelease.releaseId }}</dd></div>
@@ -132,11 +146,13 @@ function submit() {
     </section>
     <form v-if="selected" class="reassign" @submit.prevent="submit">
       <h3 ref="formHeading" tabindex="-1">Release pieces from {{ selected.hold.purpose }}</h3>
+      <p v-if="selected.hold.project">Current project · <strong>{{ selected.hold.project.currentName }}</strong>
+        · Revision {{ selected.hold.project.currentRevision }}<br />Project ID {{ selected.hold.project.id }}</p>
       <p>Order {{ orderId }}, lot {{ line.inventoryId }} needs {{ line.shortfallQuantity }} more.
         With the current stock evidence, releasing {{ selected.minimum }} or more from this hold in {{ selected.position.locationCode }} can contribute to the order.
         The hold has {{ selected.hold.remainingQuantity }} units.</p>
       <small>Hold ID {{ selected.hold.id }} · Receipt position {{ selected.position.positionId }}</small>
-      <p v-if="stale" class="warning" role="alert">The order or stock changed. Cancel and review the current quantities.</p>
+      <p v-if="stale" class="warning" role="alert">The order, stock or project changed. Cancel and review the current hold.</p>
       <fieldset :disabled="!enabled || stale">
         <label>Quantity to release<input v-model="quantity" type="number" required :min="selected.minimum" step="1" :max="selected.hold.remainingQuantity" /></label>
         <label>Reason for release<input v-model="reason" type="text" required maxlength="200" /></label>
