@@ -1,0 +1,201 @@
+<script setup lang="ts">
+import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { explain, type ProjectCommand, type Workspace } from './api'
+import { getProjects, partDescription, totals, type Project, type Projects, type ProjectControls } from './buildProjects'
+import { time } from './presentation'
+import BuildProjectEditor from './BuildProjectEditor.vue'
+
+type Saved = { id: string; commandId: string; revision: number }
+const props = defineProps<{
+  workspace: Workspace; ready: boolean; controls: ProjectControls; saved?: Saved
+}>()
+const emit = defineEmits<{ failure: [unknown]; refresh: [] }>()
+const snapshot = shallowRef<Projects>()
+const reading = ref(false), saving = ref(false), error = ref('')
+const selected = ref(''), query = ref(''), archived = ref(false), missingOnly = ref(false)
+const editor = shallowRef<{ original?: Project }>()
+const sheet = ref<HTMLElement>(), newButton = ref<HTMLButtonElement>()
+const confirming = shallowRef<Saved>()
+const projects = computed(() => snapshot.value?.projects ?? [])
+const current = computed(() => projects.value.find(project => project.id === selected.value))
+const queue = computed(() => projects.value.filter(project => project.archived === archived.value &&
+  project.name.toLowerCase().includes(query.value.trim().toLowerCase()))
+  .sort((a, b) => a.priority - b.priority || a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
+  .map(project => ({ project, ...totals(project) })))
+const busy = computed(() => saving.value || props.controls.pending || !!confirming.value)
+const enabled = computed(() => !!snapshot.value && props.ready && props.controls.enabled && !reading.value && !busy.value && !error.value)
+const editConflict = computed(() => !!editor.value?.original && editor.value.original.revision !== current.value?.revision)
+const summary = computed(() => current.value && totals(current.value))
+const lines = computed(() => current.value?.lines.filter(line => !missingOnly.value || line.missingQuantity) ?? [])
+let generation = 0
+function focusSheet() {
+  void nextTick(() => sheet.value?.querySelector<HTMLElement>(editor.value ? 'input' : 'h2')?.focus())
+}
+function select(id: string) {
+  selected.value = id
+  missingOnly.value = false
+  focusSheet()
+}
+function edit(original?: Project) {
+  if (!enabled.value) return
+  editor.value = { original }
+  focusSheet()
+}
+function cancel() {
+  editor.value = undefined
+  if (current.value) focusSheet()
+  else void nextTick(() => newButton.value?.focus())
+}
+watch(() => props.saved, receipt => {
+  if (receipt) confirming.value = receipt
+}, { immediate: true })
+async function refresh() {
+  const request = ++generation
+  if (!props.ready) { reading.value = false; return }
+  reading.value = true
+  error.value = ''
+  try {
+    const result = await getProjects(props.controls.workspaceId)
+    if (request !== generation) return
+    snapshot.value = result
+    const receipt = confirming.value
+    if (!receipt) return
+    const saved = result.projects.find(project => project.id === receipt.id)
+    if (!saved || saved.revision < receipt.revision ||
+        (saved.revision === receipt.revision && saved.commandId !== receipt.commandId)) {
+      error.value = 'Save recorded. Refresh to verify the project before editing again.'
+      return
+    }
+    confirming.value = undefined
+    editor.value = undefined
+    archived.value = saved.archived
+    query.value = ''
+    select(saved.id)
+  } catch (reason) {
+    if (request === generation) {
+      error.value = explain(reason)
+      emit('failure', reason)
+    }
+  } finally { if (request === generation) reading.value = false }
+}
+watch([() => props.workspace.asOf, () => props.ready], refresh, { immediate: true })
+onBeforeUnmount(() => ++generation)
+async function save(body: ProjectCommand['body']) {
+  if (!enabled.value || !editor.value || editConflict.value) return
+  saving.value = true
+  try {
+    await props.controls.dispatch({ workspaceId: props.controls.workspaceId, kind: 'build-project', body })
+  } finally { saving.value = false }
+}
+</script>
+
+<template>
+  <div class="plans">
+    <section class="panel queue" aria-label="Project queue">
+      <header class="panel-head">
+        <h2>Project queue</h2>
+        <button ref="newButton" type="button" class="primary" :disabled="!enabled || !!editor" @click="edit()">New project</button>
+      </header>
+      <div class="filters">
+        <input v-model="query" type="search" aria-label="Find project" placeholder="Find a project" />
+        <select v-model="archived" aria-label="Project status">
+          <option :value="false">Active</option><option :value="true">Archived</option>
+        </select>
+      </div>
+      <ul v-if="queue.length">
+        <li v-for="{ project, required, missing, reviews } in queue" :key="project.id">
+          <button type="button" :aria-label="'Open ' + project.name" :aria-pressed="project.id === selected"
+            :aria-describedby="'queue-' + project.id" :disabled="!!editor || busy" @click="select(project.id)">
+            <strong>{{ project.name }}</strong>
+            <span :id="'queue-' + project.id">Priority {{ project.priority }} · {{ required - missing }} of {{ required }} covered
+              <small v-if="reviews">Review catalog change</small>
+            </span>
+            <progress :value="required - missing" :max="required" :aria-label="'Pieces available for ' + project.name"></progress>
+          </button>
+        </li>
+      </ul>
+      <p v-else-if="snapshot && !error">{{ query ? 'No matching projects.' : archived ? 'No archived plans.' : 'No active plans.' }}</p>
+    </section>
+    <div ref="sheet" class="sheet">
+      <p v-if="error" role="alert" class="warning">{{ error }} <button type="button" @click="emit('refresh')">Retry project read</button></p>
+      <p v-if="reading && !snapshot" role="status">Checking projects and bins…</p>
+      <p v-if="confirming && !error" role="status">Verifying the saved project…</p>
+      <p v-if="controls.pending && editor && !saving" role="status">Resolve Pending confirmations before changing this plan.</p>
+      <BuildProjectEditor v-if="editor" :original="editor.original" :catalog="workspace.catalog" :enabled="enabled"
+        :stale="editConflict" :locked="busy" @cancel="cancel" @save="save" />
+      <section v-else-if="current && summary" class="panel" aria-label="Project details">
+        <header class="panel-head">
+          <div>
+            <h2 tabindex="-1">{{ current.name }}</h2>
+            <small>{{ current.archived ? 'Archived' : 'Active' }} · Priority {{ current.priority }} · Revision {{ current.revision }}</small>
+          </div>
+          <button type="button" :disabled="!enabled" @click="edit(current)">Edit project</button>
+        </header>
+        <p v-if="current.notes" class="notes">{{ current.notes }}</p>
+        <div class="summary">
+          <strong>{{ summary.required - summary.missing }} of {{ summary.required }} pieces covered</strong>
+          <span class="tag" :class="{ held: summary.missing }">{{ summary.missing }} missing</span>
+          <label><input v-model="missingOnly" type="checkbox" />Missing items only</label>
+        </div>
+        <article v-for="line in lines" :key="line.catalog.id" class="line">
+          <h3>{{ line.catalog.itemNumber }} · {{ line.catalog.name }}</h3>
+          <small>{{ partDescription(line.catalog) }}</small>
+          <p v-if="line.catalog.revision !== line.currentRevision" class="changed">
+            Review catalog change · Saved revision {{ line.catalog.revision }}, now {{ line.currentRevision }}. Edit the plan to review.
+          </p>
+          <div class="counts">
+            <span>{{ line.quantity }} required</span>
+            <span>{{ line.availableQuantity }} available</span>
+            <strong v-if="line.missingQuantity">{{ line.missingQuantity }} missing</strong>
+          </div>
+          <ul v-if="line.bins.length" class="bins" aria-label="Available by bin">
+            <li v-for="bin in line.bins" :key="bin.locationId"><a :href="'#locations/' + bin.locationId">{{ bin.code }}</a>
+              <b>{{ bin.availableQuantity }}</b></li>
+          </ul>
+        </article>
+        <p v-if="!lines.length" class="notes">All requirements are covered in this snapshot.</p>
+      </section>
+      <section v-else-if="snapshot && !error" class="panel empty">
+        <h2>Plan a build</h2>
+        <p>Choose a project or start a new one. Add the exact items and quantities to see which bins have pieces available.</p>
+      </section>
+      <aside class="scope" aria-label="Availability scope">
+        <strong v-if="snapshot">{{ error || !ready ? 'Last confirmed' : 'Checked' }} {{ time(snapshot.asOf) }} · Received stock only</strong>
+        <p>Each project is checked separately. The same pieces can appear in multiple plans. Saving a plan does not hold stock.</p>
+        <p>Opening inventory is excluded. Pieces already promised to orders, offers or builds, quarantined stock and positions with unresolved shortages are excluded too.</p>
+      </aside>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.plans { display: grid; grid-template-columns: minmax(17rem,.7fr) minmax(0,1.5fr); gap: 1rem; align-items: start; overflow-wrap: anywhere }
+.sheet,.filters { display: grid; gap: .75rem; min-width: 0 }
+.filters { grid-template-columns: minmax(0,1fr) auto; padding: 0 1rem 1rem }
+.filters input,.filters select { min-width: 0; width: 100% }
+ul { list-style: none; margin: 0; padding: 0 }
+.queue ul { overflow-y: auto; max-height: 64vh; border-top: 1px solid var(--line) }
+.queue li button { width: 100%; display: grid; text-align: left; gap: .35rem; padding: .85rem 1rem; border: 0; border-radius: 0; border-bottom: 1px solid var(--line); white-space: normal; overflow-wrap: anywhere }
+.queue li button:focus-visible { outline-offset: -3px }
+.queue li button[aria-pressed=true] { background: var(--soft); box-shadow: inset 4px 0 #296144 }
+.queue li span,small,.scope { font-size: .87rem; color: var(--muted) }
+.queue small { display: block; color: #714711 }
+progress { width: 100%; height: .5rem; accent-color: #296144 }
+.notes,.queue p { margin: 0; padding: 0 1rem 1rem }
+.line,.summary { padding: 1rem; border-top: 1px solid var(--line) }
+.summary,.summary label,.counts,.bins,.bins li { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem .85rem }
+.summary { background: var(--soft) }
+.summary label { margin-left: auto; gap: .4rem; font-size: .9rem }
+.summary input { min-height: 0; width: auto }
+.line h3 { margin: 0; font-size: 1rem }
+.changed,.counts strong { color: #834719 }
+.counts { margin-top: .6rem; font-variant-numeric: tabular-nums }
+.bins { margin-top: .7rem }
+.bins li { padding: .3rem .65rem; background: var(--soft); border-radius: .35rem; min-width: 0 }
+.bins a { color: #195636; text-underline-offset: 2px }
+.scope p { margin: .4rem 0 }
+@media(max-width: 930px) {
+  .plans { grid-template-columns: minmax(0,1fr) }
+  .queue ul { max-height: 35vh }
+}
+</style>

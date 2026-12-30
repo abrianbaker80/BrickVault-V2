@@ -131,17 +131,19 @@ export type OwnershipCommand = { workspaceId: string } & (
   | { kind: 'sim-lot-retire'; body: Schema['RetireSimLotCommand'] }
   | { kind: 'sim-order-lot-resolve'; body: Schema['ResolveSimOrderLotCommand'] })
 export type DemandCommand = { workspaceId: string; kind: 'customer-demand-hold-release'; body: Schema['ReleaseCustomerDemandHoldCommand'] }
-export type Command = ReceivingCommand | OwnershipCommand | DemandCommand | { workspaceId: string } & (
+export type ProjectCommand = { workspaceId: string; kind: 'build-project'; body: Schema['BuildProjectCommand'] }
+export type Command = ProjectCommand | ReceivingCommand | OwnershipCommand | DemandCommand | { workspaceId: string } & (
   | { kind: 'catalog'; body: Schema['CatalogCommand'] }
   | { kind: 'location'; body: Schema['LocationCommand'] })
 export function isOwnershipCommand(command: Command): command is OwnershipCommand {
   return command.kind === 'sim-lot-bind' || command.kind === 'sim-lot-retire' || command.kind === 'sim-order-lot-resolve'
 }
 export type Held = { workspaceId: string | null; commandId: string }
-export type Dispatch = (command: ReceivingCommand) => Promise<Schema['SetInspectionReceipt'] | Schema['Receipt'] | Schema['ReceivingReceipt'] | Schema['TransferReceipt'] | Schema['StockCountReceipt'] | Schema['OpeningCountReceipt'] | Schema['StockHoldReceipt'] | Schema['StockLossReceipt'] | Schema['RecountReceipt'] | Schema['StockQuarantineReceipt'] | Schema['DraftBackingWithdrawalReceipt'] | Schema['StockShortageClosureReceipt'] | Schema['StockLossRecoveryReceipt'] | Schema['StockPartOutReceipt'] | Schema['LocationLabelReceipt'] | Schema['LocationArchiveReceipt'] | Schema['LocationCapacityReceipt'] | Schema['LotOwnershipReceipt'] | AddPartSaved | FigureSaved | undefined>
+export type Dispatch = (command: ReceivingCommand) => Promise<Schema['BuildProjectReceipt'] | Schema['SetInspectionReceipt'] | Schema['Receipt'] | Schema['ReceivingReceipt'] | Schema['TransferReceipt'] | Schema['StockCountReceipt'] | Schema['OpeningCountReceipt'] | Schema['StockHoldReceipt'] | Schema['StockLossReceipt'] | Schema['RecountReceipt'] | Schema['StockQuarantineReceipt'] | Schema['DraftBackingWithdrawalReceipt'] | Schema['StockShortageClosureReceipt'] | Schema['StockLossRecoveryReceipt'] | Schema['StockPartOutReceipt'] | Schema['LocationLabelReceipt'] | Schema['LocationArchiveReceipt'] | Schema['LocationCapacityReceipt'] | Schema['LotOwnershipReceipt'] | AddPartSaved | FigureSaved | undefined>
 
 export function commandLabel(command: Command) {
   switch (command.kind) {
+    case 'build-project': return 'Build project ' + command.body.name
     case 'catalog': case 'location': return command.body.name
     case 'location-capacity': return 'Piece limit change for bin '+command.body.locationId
     case 'location-label': return 'Alternate label '+command.body.label
@@ -180,6 +182,7 @@ export function commandLabel(command: Command) {
 
 export const addPartPath = 'receiving/intake/add-part'
 const commands = {
+  'build-project': { path: 'build-projects', valid: valid.BuildProjectCommand },
   'location-capacity': {path:'locations/capacities',valid:valid.LocationCapacityCommand},
   'location-label': {path:'locations/labels',valid:valid.LocationLabelCommand},
   'location-archive': {path:'locations/archives',valid:valid.LocationArchiveCommand},
@@ -1316,6 +1319,12 @@ export const api = {
       const receipt = await read(path, valid.OpeningCountReceipt, options)
       const expectedKind = command.body.action === 'observe' ? 'opening-count' : 'opening-count-close'
       if (receipt.kind !== expectedKind || receipt.commandId !== command.body.commandId || receipt.entityId === emptyId ||
+          receipt.revision !== command.body.expectedRevision + 1) throw new ContractFailure()
+      return receipt
+    }
+    if (command.kind === 'build-project') {
+      const receipt = await read(path, valid.BuildProjectReceipt, options)
+      if (receipt.commandId !== command.body.commandId || receipt.kind !== command.kind || receipt.entityId !== command.body.id ||
           receipt.revision !== command.body.expectedRevision + 1) throw new ContractFailure()
       return receipt
     }

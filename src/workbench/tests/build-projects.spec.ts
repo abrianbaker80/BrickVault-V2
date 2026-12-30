@@ -1,5 +1,6 @@
 import { expect, type Page } from '@playwright/test'
-import { fixture, purchases } from './bin-fixture'
+import { randomUUID } from 'node:crypto'
+import { audit, fixture, purchases } from './bin-fixture'
 import { test } from './trusted'
 
 const path = '/api/v1/build-projects'
@@ -36,8 +37,8 @@ async function saveProject(page: Page) {
   return { receipt, command }
 }
 
-async function projectRecord(page: Page, id: string) {
-  const response = await page.request.get(path)
+async function projectRecord(page: Page, f: Awaited<ReturnType<typeof fixture>>, id: string) {
+  const response = await page.request.get(path, { headers: { 'X-Workspace-Id': f.headers['X-Workspace-Id'] } })
   expect(response.status()).toBe(200)
   const snapshot = await response.json()
   expect(snapshot).toMatchObject({ scope: 'build-projects', complete: true, asOf: expect.any(String) })
@@ -60,7 +61,7 @@ test('a saved project reopens with exact bin availability and responds to edits 
   for (const text of ['10 required', '8 available', '2 missing', f.a.code, f.b.code]) {
     await expect(view).toContainText(text)
   }
-  const record = await projectRecord(page, receipt.entityId)
+  const record = await projectRecord(page, f, receipt.entityId)
   expect(record).toMatchObject({ ...project, revision: 1, priority: 2, commandId: command.commandId,
     lines: [{ catalog: { id: f.catalogId, revision: 1 }, currentRevision: 1, quantity: 10,
       availableQuantity: 8, missingQuantity: 2 }] })
@@ -120,7 +121,7 @@ test('a committed project survives a lost reply and replays the same command aft
   expect(replay.request().postDataJSON()).toEqual(original)
   expect(await replay.json()).toMatchObject({ commandId: original.commandId, entityId: originalId, revision: 1 })
   await expect(pending).toHaveCount(0)
-  expect(await projectRecord(page, originalId)).toMatchObject({ name: project.name, revision: 1, commandId: original.commandId })
+  expect(await projectRecord(page, f, originalId)).toMatchObject({ name: project.name, revision: 1, commandId: original.commandId })
   await expect(page.getByRole('button', { name: 'Open ' + project.name, exact: true })).toHaveCount(1)
 })
 
@@ -134,6 +135,71 @@ test('refresh flags the recorded catalog revision and excludes its stock after r
   for (const text of ['Review catalog change', '10 required', '0 available', '10 missing']) {
     await expect(details(page)).toContainText(text)
   }
-  expect(await projectRecord(page, receipt.entityId)).toMatchObject({ revision: 1,
+  expect(await projectRecord(page, f, receipt.entityId)).toMatchObject({ revision: 1,
     lines: [{ catalog: { id: f.catalogId, revision: 1 }, currentRevision: 2, availableQuantity: 0, missingQuantity: 10 }] })
+})
+
+test('project priorities, missing items and archive state survive reopening at phone width', async ({ page }, info) => {
+  const f = await fixture(page)
+  const project = await draft(page, f)
+  const { receipt } = await saveProject(page)
+  const view = details(page)
+  await expect(view).toContainText('2 missing')
+  const alternate = project.name + ' north'
+  const second = await page.request.post(path, { headers: f.headers, data: {
+    commandId: randomUUID(), id: randomUUID(), expectedRevision: 0, name: alternate, priority: 1, notes: '', archived: false,
+    lines: [{ catalogId: f.catalogId, catalogRevision: 1, quantity: 2 }]
+  } })
+  expect(second.status()).toBe(200)
+  await refresh(page)
+  await page.getByRole('searchbox', { name: 'Find project' }).fill(project.name)
+  const queue = page.getByRole('region', { name: 'Project queue' })
+  const open = queue.getByRole('button', { name: 'Open ' + project.name })
+  await expect(open).toHaveCount(2)
+  await expect(open.first()).toHaveAccessibleName('Open ' + alternate)
+  await open.first().click()
+  await expect(view).toContainText('8 available')
+  await view.getByRole('checkbox', { name: 'Missing items only' }).check()
+  await expect(view).toContainText('All requirements are covered')
+  await open.last().click()
+  await expect(view).toContainText('2 missing')
+  await expect(view).toContainText('8 available')
+  await audit(page)
+  await page.screenshot({ path: info.outputPath('projects.png'), fullPage: true })
+  await page.setViewportSize({ width: 320, height: 700 })
+  await view.getByRole('button', { name: 'Edit project' }).click()
+  await page.getByRole('checkbox', { name: 'Archive this plan' }).check()
+  await expect(required(page)).toHaveValue('10')
+  await audit(page)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  await page.screenshot({ path: info.outputPath('project-editor.png'), fullPage: true })
+  const archived = await saveProject(page)
+  expect(archived.command).toMatchObject({ id: receipt.entityId, archived: true, expectedRevision: 1 })
+  await expect(view).toContainText('Archived')
+  await page.reload()
+  await page.getByRole('combobox', { name: 'Project status' }).selectOption({ label: 'Archived' })
+  await queue.getByRole('button', { name: 'Open ' + project.name, exact: true }).click()
+  await expect(view).toContainText('Archived')
+})
+
+test('a later project edit cannot be silently overwritten by an old draft', async ({ page }) => {
+  const f = await fixture(page)
+  await draft(page, f)
+  const { command } = await saveProject(page)
+  const view = details(page)
+  await view.getByRole('button', { name: 'Edit project' }).click()
+  await required(page).fill('11')
+  const newer = await page.request.post(path, { headers: f.headers, data: {
+    ...command, expectedRevision: 1, commandId: randomUUID(), notes: 'Inspect the deck'
+  } })
+  expect(newer.status()).toBe(200)
+  const response = posted(page)
+  await save(page).click()
+  expect((await response).status()).toBe(409)
+  await expect(page.getByText(/Another save changed this project/)).toBeVisible()
+  await expect(save(page)).toBeDisabled()
+  await expect(required(page)).toHaveValue('11')
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(view).toContainText('Inspect the deck')
+  await expect(view).toContainText('10 required')
 })

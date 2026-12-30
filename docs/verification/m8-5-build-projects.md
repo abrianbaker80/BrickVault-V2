@@ -1,0 +1,31 @@
+# Build projects
+
+Track W03 under [M8.5](https://github.com/abrianbaker80/BrickVault-V2/issues/99). This checkpoint covers saved plans and independent feasibility against received stock.
+
+## Plan a build
+
+1. In **Build projects**, choose **New project**. Name the build, set its priority and add optional notes. Priority 1 appears first. Two projects at the same priority are sorted by name.
+2. Search by number, name, variant, condition or color ID. Check the exact identity, source and condition before adding the item. Enter the total number required. Use one line per identity. Enter in the quantity field returns to search.
+3. Save the project. Open it again after a reload. Compare the required, available and missing pieces by line. **Missing items only** filters the display. A bin link opens its recorded stock for inspection.
+4. Use **Edit project** to revise the requirements, change priority or archive a plan. Open **Archived** to review or reactivate a saved plan. Check for the new revision and keep the old receipt.
+
+A plan supports up to 500 distinct catalog entries, each requiring 1 to 1,000,000 units. Estimates use one consistent read of received stock. Each project is evaluated independently. Priority does not allocate pieces between plans. Two projects can both depend on the same unclaimed pieces.
+
+## Check availability
+
+Use fictional receipts for a part with a known color. Place six pieces in one bin and two in another. Put three more pieces from a second delivery in the first bin. Back an offer with three pieces in the first bin. For a project needing ten, expect six available in the first bin, two in the second and two missing. Place another two behind an offer. Refresh and check that six are now available across both bins.
+
+Check a named build hold separately. An existing hold remains protected, even if its purpose matches the project name. Availability follows the receipt position's eligibility for a new hold. Exclude backing, holds, quarantine and customer reservations. Exclude positions with an unresolved shortage, customer priority, ineligible catalog record or an older catalog revision. Opening inventory is tracked separately and is outside this estimate.
+
+Planning does not modify receipts, costs, reservations, offers or holds. Inspect a changed catalog record before using its new revision. If its physical identity changes, remove the requirement and choose the correct entry again. Earlier stock retains its recorded identity.
+
+## Verify recovery and conflicts
+
+- Save from two browser sessions. A stale edit must fail without replacing the newer plan. Review the current revision before changing it.
+- Lose a committed response, reload and retry under **Pending confirmations**. The original command returns the same project ID and revision. A new revision requires a distinct command.
+- Check the migration from schema 59 in a disposable instance and retain the source as a rollback candidate. Schema 60 adds the append-only project history. Any changed revision, including an archive, requires preservation during migration.
+- Exercise the browser scenarios in `build-projects.spec.ts` and the PostgreSQL cases in `BuildProjectTests.cs`. Check both desktop and narrow layouts.
+
+## Remaining W03 work
+
+Link authorized holds to specific projects and receipt positions. Reconcile competing requirements and substitutions, verify wanted-list import and export, account for opening inventory and prove physical custody through return or consumption. Keep customer priority and explicit choices about existing holds throughout.
