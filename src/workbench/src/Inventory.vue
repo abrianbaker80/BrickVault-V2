@@ -366,7 +366,7 @@ onBeforeUnmount(() => {
       <p v-if="finishedReview && containsFinished" class="inventory-note">Open an item to review its count and record a physical recheck.</p>
       <p v-else-if="containsFinished" class="inventory-note">Recounts include selected receipt and opening positions. Finished items require separate review.</p>
       <div v-if="result && rows.length" class="table-wrap">
-        <table class="position-table"><caption class="sr">Stock positions</caption>
+        <table class="position-table" :class="{ 'review-list': finishedReview }"><caption class="sr">Stock positions</caption>
           <thead><tr><th scope="col">Catalog item</th><th scope="col" class="bin-col">Bin</th><th scope="col" class="receipt-col">{{ result.opening || containsFinished ? 'Source' : 'Receipt' }}</th><th scope="col">Stock</th></tr></thead>
           <tbody><template v-for="{ id, layer, location, opening, finished } in rows" :key="id">
           <OpeningRegisterRow v-if="opening" :row="opening" :count-disabled="!canCount" @count="countOpening(id)"
@@ -383,9 +383,10 @@ onBeforeUnmount(() => {
             </td>
             <td class="bin-col">{{ finished.binCode }}</td>
             <td class="receipt-col"><a :href="'#projects/' + finished.projectId">Posted costs for {{ finished.projectName }}</a></td>
-            <td><strong>{{ finished.inspection?.reviewRequired ? '1 recorded' : '1 on hand' }}</strong>
-              <small>Unlisted finished item</small>
+            <td>
+              <strong v-if="!finished.inspection?.reviewRequired">1 on hand</strong>
               <FinishedInspectionSummary v-if="finished.inspection" :inspection="finished.inspection" />
+              <small>Unlisted finished item</small>
             </td>
           </tr>
           <tr v-else-if="layer && location" :class="{ inspecting: layer.placementId === selected }">
@@ -477,6 +478,7 @@ onBeforeUnmount(() => {
 .position-table td small { display: block; color: var(--muted); font-size: 12px }
 .position-table .receipt-short, .position-table .bin-short { display: none }
 .position-table .identity-note { color: #805417 }
+.position-table a[href^="#projects/"] { color: #355340 }
 .inspecting { background: var(--soft); box-shadow: inset 3px 0 #c99e21 }
 @container (max-width: 600px) {
   .receipt-col { display: none }
@@ -491,5 +493,6 @@ onBeforeUnmount(() => {
   .position-table .bin-col { display: none }
   .position-table .bin-short { display: block }
   .position-table th:first-child { width: 70% }
+  .position-table.review-list th:first-child { width: 58% }
 }
 </style>
