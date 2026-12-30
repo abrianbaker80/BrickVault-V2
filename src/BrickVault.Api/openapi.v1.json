@@ -550,6 +550,24 @@
         }
       }
     },
+    "/api/v1/build-projects/{projectId}/opening-stock": {
+      "get": {
+        "operationId": "readProjectOpeningStock",
+        "description": "Inspect physically present opening positions for the exact current saved project requirement. These observations do not reserve stock or change project coverage or wanted lists.",
+        "parameters": [
+          {"name":"projectId","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},
+          {"name":"projectRevision","in":"query","required":true,"schema":{"type":"integer","minimum":1}},
+          {"name":"catalogId","in":"query","required":true,"schema":{"type":"string","format":"uuid"}},
+          {"name":"catalogRevision","in":"query","required":true,"schema":{"type":"integer","minimum":1}},
+          {"name":"after","in":"query","description":"Return up to 25 exact matching positions strictly after this UUID.","schema":{"type":"string","format":"uuid"}},
+          {"name":"X-Workspace-Id","in":"header","required":true,"schema":{"type":"string","format":"uuid"}}
+        ],
+        "responses": {
+          "200":{"description":"Reconciled opening positions and listing-level demand warnings.","content":{"application/json":{"schema":{"$ref":"#/components/schemas/ProjectOpeningStock"}}}},
+          "default":{"description":"Application error","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}}
+        }
+      }
+    },
     "/api/v1/build-projects/{projectId}/material-costs": {
       "get": {
         "operationId": "readProjectMaterialCosts",
@@ -10760,6 +10778,24 @@
         "properties": {
           "part": {"$ref":"#/components/schemas/BinLockPart"},
           "quantity": {"type":"integer","minimum":1,"maximum":9007199254740991}
+        }
+      },
+      "ProjectOpeningStock": {
+        "type":"object","additionalProperties":false,
+        "required":["projectId","projectRevision","catalogId","catalogRevision","asOf","complete","matchingPositions","rows","nextAfter"],
+        "properties":{
+          "projectId":{"type":"string","format":"uuid"},"projectRevision":{"type":"integer","minimum":1},
+          "catalogId":{"type":"string","format":"uuid"},"catalogRevision":{"type":"integer","minimum":1},
+          "asOf":{"type":"string","format":"date-time"},"complete":{"type":"boolean","const":true},
+          "matchingPositions":{"type":"integer","minimum":0},"rows":{"type":"array","maxItems":25,"items":{"$ref":"#/components/schemas/ProjectOpeningStockRow"}},
+          "nextAfter":{"type":["string","null"],"format":"uuid"}
+        }
+      },
+      "ProjectOpeningStockRow": {
+        "type":"object","additionalProperties":false,"required":["position","archived","demandReview"],
+        "properties":{
+          "position":{"$ref":"#/components/schemas/FinancialOpeningPosition"},"archived":{"type":"boolean"},
+          "demandReview":{"type":"boolean","description":"A recorded customer demand for this listing still requires review against its opening claims."}
         }
       },
       "ProjectMaterialCosts": {

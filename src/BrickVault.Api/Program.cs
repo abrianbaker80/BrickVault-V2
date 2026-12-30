@@ -394,6 +394,12 @@ try
         if (c.Request.Headers["X-BrickVault-Project-Holds"] == "1") return Results.Ok(snapshot);
         return Results.Ok(snapshot.WithoutProjectHolds());
     });
+    api.MapGet("/build-projects/{projectId:guid}/opening-stock", (Guid projectId, int projectRevision,
+        Guid catalogId, int catalogRevision, Guid? after, HttpContext c, CancellationToken ct) =>
+    {
+        ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
+        return buildProjects.OpeningStock(projectId, projectRevision, catalogId, catalogRevision, after, ct);
+    });
     api.MapGet("/build-projects/{projectId:guid}/material-costs", async (Guid projectId, int revision,
         int? saleMinor, string? saleCurrency, HttpContext c, CancellationToken ct) =>
     {
