@@ -171,6 +171,7 @@ try
     var transfers = new Transfers(db);
     var finishedTransfers = new FinishedTransfers(db);
     var finishedInspections = new FinishedInspections(db);
+    var finishedDispositions = new FinishedDispositions(db);
     var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions
     {
         Args = [], EnvironmentName = "Development", ContentRootPath = AppContext.BaseDirectory
@@ -319,20 +320,31 @@ try
     api.MapGet("/workspace", (HttpContext c, CancellationToken ct) =>
         references.Workspace(ct, c.Request.Query["audit"] == "all", SetContentsContract.Negotiate(c), PurchaseInvoices.Negotiate(c)));
     api.MapPost("/catalog", (HttpContext c, CancellationToken ct) => Save<CatalogCommand>(c, references.Save, ct));
-    api.MapPost("/finished-inspections", (HttpContext c, CancellationToken ct) =>
-        Save<FinishedInspectionCommand>(c, finishedInspections.Save, ct));
-    api.MapGet("/finished-inspections/{positionId:guid}", (Guid positionId, int? before, HttpContext c, CancellationToken ct) =>
+    api.MapPost("/finished-dispositions", (HttpContext c, CancellationToken ct) =>
     {
         ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
-        return finishedInspections.History(positionId, before, ct);
+        FinishedStock.Require(c);
+        FinishedInspectionStatus.Require(c);
+        FinishedDispositions.Require(c);
+        return Save<FinishedDispositionCommand>(c, finishedDispositions.Save, ct);
+    });
+    api.MapPost("/finished-inspections", (HttpContext c, CancellationToken ct) =>
+        Save<FinishedInspectionCommand>(c, (cmd, correlation, token) => finishedInspections.Save(cmd, correlation, token, FinishedDispositions.Supported(c)), ct));
+    api.MapGet("/finished-inspections/{positionId:guid}", async (Guid positionId, int? before, HttpContext c, CancellationToken ct) =>
+    {
+        ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
+        var history = await finishedInspections.History(positionId, before, ct);
+        if (history.Disposition is not null) FinishedDispositions.Require(c);
+        return history;
     });
     api.MapPost("/finished-transfers", (HttpContext c, CancellationToken ct) =>
-        Save<FinishedTransferCommand>(c, finishedTransfers.Save, ct));
+        Save<FinishedTransferCommand>(c, (cmd, correlation, token) => finishedTransfers.Save(cmd, correlation, token, FinishedDispositions.Supported(c)), ct));
     api.MapGet("/finished-transfers/{positionId:guid}", async (Guid positionId, int? before, HttpContext c, CancellationToken ct) =>
     {
         ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
         var history = await finishedTransfers.History(positionId, before, ct);
         if (history.InspectionVersion > 0) FinishedInspectionStatus.Require(c);
+        if (history.Disposition is not null) FinishedDispositions.Require(c);
         return history;
     });
     api.MapPost("/build-projects/use", (HttpContext c, CancellationToken ct) =>
@@ -664,17 +676,20 @@ try
     api.MapPost("/inventory/opening-counts", (HttpContext c, CancellationToken ct) =>
         Save<OpeningCountCommand>(c, openingCounts.Save, ct));
     api.MapGet("/inventory/positions", async (string? q, string? itemType, Guid? locationId, Guid? positionId, Guid? after, int? limit,
-        bool? quarantine, bool? opening, bool? finishedReview, HttpContext c, CancellationToken ct) =>
+        bool? quarantine, bool? opening, bool? finishedReview, bool? finishedExceptions, HttpContext c, CancellationToken ct) =>
     {
-        if (opening == true || finishedReview == true) ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
-        if (finishedReview == true)
+        if (opening == true || finishedReview == true || finishedExceptions == true) ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
+        if (finishedReview == true && finishedExceptions == true) throw new Fault(400, "invalid_stock_search", "Choose one finished-item search scope.");
+        if (finishedExceptions == true) FinishedDispositions.Require(c);
+        if (finishedReview == true || finishedExceptions == true)
         {
             FinishedStock.Require(c);
             FinishedInspectionStatus.Require(c);
         }
         var page = await inventory.Search(q, itemType, locationId, positionId, after, limit ?? 25, ct,
-            quarantine == true, opening == true, finishedReview == true);
-        if (!page.FinishedReview && page.Finished is not null) FinishedStock.Require(c, page.Finished.Rows);
+            quarantine == true, opening == true, finishedReview == true, finishedExceptions == true);
+        if (page.Finished is not null) FinishedStock.Require(c, page.Finished.Rows);
+        if (page.Finished?.MatchingLost > 0) FinishedDispositions.Require(c);
         return page;
     }).WithSetDetails();
     api.MapGet("/inventory/positions/{positionId:guid}/movements", (Guid positionId, Guid? after, int? limit, CancellationToken ct) =>
