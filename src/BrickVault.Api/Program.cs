@@ -322,7 +322,7 @@ try
     api.MapGet("/build-projects/{projectId:guid}/use/{commandId:guid}", (Guid projectId, Guid commandId, HttpContext c, CancellationToken ct) =>
     {
         ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
-        return buildProjects.UseEvidence(projectId, commandId, ct);
+        return buildProjects.UseEvidence(projectId, commandId, ct, c.Request.Headers["X-BrickVault-Project-Sources"] == "1");
     });
     var projectCustody = new ProjectCustody(db);
     api.MapPost("/build-projects/custody", (HttpContext c, CancellationToken ct) =>

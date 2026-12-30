@@ -2,6 +2,8 @@
 
 ## M8.5 workflow completion
 
+- [Check the original purchases](docs/verification/m8-5-build-projects.md#check-the-original-purchases) on a recorded personal build. See which donor purchases contributed to repaired figures and follow later freight and discounts separately for each currency.
+
 - [Record personal use](docs/verification/m8-5-build-projects.md#record-personal-use) after checking every bin and receipt quantity. Complete the build and retire the exact stock once. Follow later invoice charges and credits back to the pieces used.
 
 - [Pick by bin](docs/verification/m8-5-build-projects.md#pick-by-bin) in Build projects. Separate pieces still to reserve or review from those ready to pick or already checked out.

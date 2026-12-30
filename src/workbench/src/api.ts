@@ -211,15 +211,38 @@ function verifyProjectUseReceipt(body: ProjectUseCommand, receipt: Schema['Proje
       receipt.kind !== 'project-use' || receipt.revision !== body.projectRevision + 1) throw new ContractFailure()
 }
 
-export async function readProjectUse(workspaceId: string, projectId: string, commandId: string) {
+function verifyPostedSources({ materials, sources }: ProjectUseEvidence) {
+  const currencies = new Set(materials.map(row => row.currency))
+  const seen = new Set<string>()
+  if (!sources || sources.length !== currencies.size) throw new ContractFailure()
+  for (const { currency, purchases, reason } of sources) {
+    if (!currencies.delete(currency)) throw new ContractFailure()
+    if (reason !== 'verified') {
+      if (purchases.length) throw new ContractFailure()
+      continue
+    }
+    const rows = materials.filter(row => row.currency === currency)
+    if (!purchases.length || rows.some(row => row.itemCostMinor === null || row.untrackedMaterials || !row.adjustmentsComplete) ||
+        sumMinor(purchases.map(p => p.itemCostMinor)) !== sumMinor(rows.map(row => row.itemCostMinor!)) ||
+        sumMinor(purchases.map(p => p.adjustmentMinor)) !== sumMinor(rows.map(row => row.adjustmentMinor))) throw new ContractFailure()
+    for (const purchase of purchases) {
+      if (seen.has(purchase.purchaseId)) throw new ContractFailure()
+      seen.add(purchase.purchaseId)
+    }
+  }
+}
+
+export async function readProjectUse(workspaceId: string, projectId: string, commandId: string, sources = false) {
   const evidence = await read('build-projects/' + encodeURIComponent(projectId) + '/use/' + encodeURIComponent(commandId),
-    valid.ProjectUseEvidence, { headers: { 'X-Workspace-Id': workspaceId } })
+    valid.ProjectUseEvidence, { headers: { 'X-Workspace-Id': workspaceId,
+      ...(sources ? { 'X-BrickVault-Project-Sources': '1' } : {}) } })
   const { command, receipt, materials } = evidence
   verifyProjectUseReceipt(command, receipt)
   if (command.commandId !== commandId || command.projectId !== projectId || !orderedUseInputs(command.inputs) ||
       materials.length !== command.inputs.length) throw new ContractFailure()
   const expected = new Set(command.inputs.map(input => input.holdId))
   if (materials.some(row => !expected.delete(row.holdId))) throw new ContractFailure()
+  if (sources || evidence.sources) verifyPostedSources(evidence)
   return evidence
 }
 

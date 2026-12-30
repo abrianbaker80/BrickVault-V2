@@ -3,7 +3,7 @@ import { expect, type Page } from '@playwright/test'
 import { fixture, purchases } from './bin-fixture'
 import { test } from './trusted'
 
-async function prepare(page: Page, replacement: 'tracked' | 'untracked' | 'found') {
+async function prepare(page: Page, replacement: 'tracked' | 'untracked' | 'found', permanentUse: 'resale' | 'personal' = 'resale') {
   const tracked = replacement === 'tracked'
   const f = await fixture(page)
   const purchase = (reference: string, orderedQuantity: number) => f.write('receiving/purchases', 0, {
@@ -49,10 +49,10 @@ async function prepare(page: Page, replacement: 'tracked' | 'untracked' | 'found
     { id: donorDeliveryId, placements: [{ id: donorPositionId, quantity: 2 }] }
   ] })
 
-  const name = 'Fictional resale project ' + f.a.code
+  const name = 'Fictional ' + permanentUse + ' project ' + f.a.code
   const projectId = randomUUID()
   expect(await f.write('build-projects', 0, { id: projectId, name, priority: 5, notes: '', archived: false,
-    workflow: { status: 'in-progress', permanentUse: 'resale' }, lines: [{ catalogId: figureId, catalogRevision: 1, quantity: 1 }]
+    workflow: { status: 'in-progress', permanentUse }, lines: [{ catalogId: figureId, catalogRevision: 1, quantity: 1 }]
   })).toBe(projectId)
   const holdId = await f.write('receiving/holds', bagPurchase.revision, { purchaseId: bagPurchaseId, positionId: repaired.placementId,
     quantity: 1, locationId: f.empty.id, confirmedLocationCode: f.empty.code, purpose: name,
@@ -158,3 +158,84 @@ test('untracked repair parts still prevent attribution after the output is parte
   expect(await response.json()).toMatchObject({ receipts: [{ deliveryId: child.id, untrackedMaterials: true }],
     resale: { unallocatedMinor: 10000, reason: 'unverified-source', purchases: [] } })
 })
+
+for (const kind of ['tracked', 'untracked', 'found'] as const) {
+  test('recorded material sources after a figure repair · ' + kind, async ({ page }, info) => {
+    const { f, stock, bagPurchaseId, donorPurchase, donorPurchaseId, projectId, repaired, holdId } = await prepare(page, kind, 'personal')
+    const bag = (await stock()).find(p => p.id === bagPurchaseId)!
+    const code = 'BUILD-' + f.a.code
+    const destinationLocationId = await f.write('locations', 0, { code, name: 'Project ' + code })
+    await f.write('build-projects/custody', bag.revision, {
+      projectId, projectRevision: 1, purchaseId: bagPurchaseId, holdId, sourcePlacementId: repaired.placementId,
+      sourceLocationId: f.empty.id, confirmedSourceLocationCode: f.empty.code, destinationLocationId,
+      confirmedDestinationLocationCode: code, quantity: 1, action: 'checkout', inspected: false })
+    await page.goto('/#projects/' + projectId)
+    await page.reload()
+    await page.getByRole('button', { name: 'Review personal use', exact: true }).press('Enter')
+    const dialog = page.getByRole('dialog', { name: 'Record personal use' })
+    await dialog.getByLabel('Confirm bin label for ' + code, { exact: true }).fill(code)
+    await dialog.getByRole('spinbutton').fill('1')
+    await dialog.getByRole('checkbox', { name: /I confirm these pieces/ }).check()
+    await dialog.getByRole('button', { name: 'Confirm personal use' }).click()
+    const record = page.getByRole('region', { name: 'Recorded personal use' })
+    await expect(record).toContainText('1 piece used')
+    const initial = kind === 'tracked' ? /Recorded material cost · USD\s*20\.00/ :
+      kind === 'found' ? /Recorded material cost · USD\s*15\.00/ : /Incomplete cost/
+    await expect(record).toContainText(initial)
+    await record.getByText('Cost by original purchase', { exact: true }).press('Enter')
+    const group = record.getByRole('region', { name: 'Original purchase costs in USD' })
+    const donor = group.getByRole('group', { name: 'DONOR-' + f.a.code })
+    const original = group.getByRole('group', { name: 'BAG-' + f.a.code })
+    if (kind === 'tracked') await expect(donor).toContainText(/Adjusted costUSD\s*5\.00/)
+    await f.write('receiving/invoice-components', donorPurchase.revision, { purchaseId: donorPurchaseId,
+      componentKind: 'freight', amountMinor: 1500, amountScaleVersion: 1, currency: 'USD', source: 'Fictional late freight' })
+    const afterFreight = await stock()
+    const refresh = record.getByRole('button', { name: 'Refresh recorded costs' })
+    const checked = page.waitForResponse(r => r.url().includes('/' + projectId + '/use/'))
+    await refresh.click()
+    expect((await checked).status()).toBe(200)
+    await expect(record).toContainText(kind === 'tracked' ? /Recorded material cost · USD\s*25\.00/ : initial)
+    await expect(group.getByRole('group')).toHaveCount(kind === 'tracked' ? 2 : kind === 'found' ? 1 : 0)
+    if (kind === 'untracked') {
+      await expect(group).toContainText('Breakdown unavailable.')
+      await expect(record).toContainText('Some repair parts have no recorded purchase cost.')
+    } else {
+      await expect(original).toContainText(/Adjusted costUSD\s*15\.00/)
+      await expect(original).not.toContainText('Supplier adjustment')
+    }
+    expect(await stock()).toEqual(afterFreight)
+    expect(afterFreight.find(row => row.id === donorPurchaseId)?.balances.physicalOnHand).toBe(kind === 'tracked' ? 2 : 3)
+    expect(afterFreight.find(row => row.id === bagPurchaseId)?.balances.physicalOnHand).toBe(0)
+    expect(afterFreight.find(row => row.id === bagPurchaseId)?.offers).toEqual(bag.offers)
+    if (kind === 'tracked') {
+      await expect(donor).toContainText(/Supplier adjustment\+USD\s*5\.00/)
+      await expect(donor).toContainText(/Adjusted costUSD\s*10\.00/)
+      await record.screenshot({ path: info.outputPath('cost-by-purchase.png') })
+      await f.write('receiving/invoice-components', donorPurchase.revision + 1, { purchaseId: donorPurchaseId,
+        componentKind: 'discount', amountMinor: 1800, amountScaleVersion: 1, currency: 'USD', source: 'Fictional supplier credit' })
+      await refresh.click()
+      await expect(donor).toContainText(/Supplier adjustment-USD\s*1\.00/)
+      await expect(donor).toContainText(/Adjusted costUSD\s*4\.00/)
+      await expect(record).toContainText(/Recorded material cost · USD\s*19\.00/)
+      await f.write('receiving/invoice-components', donorPurchase.revision + 2, { purchaseId: donorPurchaseId,
+        componentKind: 'fee', amountMinor: null, currency: 'USD', source: 'Amount awaiting confirmation' })
+      await refresh.click()
+      await expect(group).toContainText('Some supplier charges in this currency are awaiting allocation.')
+      await expect(group.getByRole('group')).toHaveCount(0)
+      await expect(record).toContainText('Incomplete cost')
+    } else if (kind === 'found') {
+      // A changed item amount offset by a credit still adds to the correct
+      // adjusted total. Neither of the individual amounts can be trusted.
+      await page.route(url => url.pathname.includes('/' + projectId + '/use/'), async route => {
+        const response = await route.fetch()
+        const body = await response.json()
+        Object.assign(body.sources[0].purchases[0], { itemCostMinor: '1600', adjustmentMinor: '-100' })
+        await route.fulfill({ response, json: body })
+        await response.dispose()
+      }, { times: 1 })
+      await refresh.click()
+      await expect(record.getByRole('alert')).toContainText('could not verify the server response')
+      await expect(group).not.toContainText(/USD\s*16\.00/)
+    }
+  })
+}

@@ -89,6 +89,14 @@ The endpoint accepts 1–2,000 exact checkouts in ascending hold ID order, with 
 
 **Verification.** Use two bins from one receipt of three units costing USD 0.011 in total. Use two units in a personal project. The first two units cost USD 0.007 together and the remaining stock costs USD 0.004. Add USD 0.05 freight. The posted materials receive USD 0.03 and remaining stock USD 0.02. Check separate unknown-cost and mixed-currency receipts, a duplicate confirmation and the original evidence after archiving. On a lost response, reopen **Pending confirmations** and retry the saved command. If a retry is too large, clear it only after checking every input against the original receipt. A mismatch must leave the original command pending.
 
+### Check the original purchases
+
+Expand **Cost by original purchase** on the recorded build. Compare each original purchase’s item cost, signed supplier adjustment and adjusted cost to the recorded total for its currency. Multiple bins from one delivery count once for the exact quantity used. The receipt read accepts `X-BrickVault-Project-Sources: 1` to include this breakdown. Reads for older clients and command recovery keep their existing shape.
+
+- Use a fictional USD 15 figure and one of three donor parts from a USD 15 purchase. Record the personal build and check the USD 20 cost. Apply USD 15 freight to the donor purchase. Refresh and confirm USD 15 from the original bag and USD 10 from the donor purchase, including USD 5 in freight. A subsequent USD 18 donor discount gives USD 4 from that purchase and USD 19 total. Neither read changes the two remaining donor pieces.
+- Repeat with a missing piece recovered from the original bag. Only the bag purchase contributes. An untracked spare, an unknown item cost, pending charges or purchase origins that cannot be reconciled prevent a breakdown for that currency. Check that verified amounts in other currencies remain separate and visible.
+- Check two bins from a single receipt and compare original item and adjustment sums individually. Reject a response that increases an item cost and offsets it with an equal credit. Earlier verified amounts keep their last check time.
+
 ## Estimate a sale by purchase
 
 In **Build projects**, choose an open build marked **Finished item for resale**. Open **Review material costs → Sale by purchase**. Confirm the three-letter sale currency independently of the receipts. Enter the expected merchandise amount for the finished item, excluding shipping and order-level charges. Select **Calculate shares**. The estimate is read-only. It never creates stock, a listing or a sale. Personal builds and plans with no permanent-use decision have no resale calculator.

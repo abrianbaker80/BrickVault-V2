@@ -4,6 +4,7 @@ import { ContractFailure, explain, readProjectUse, type ProjectUseEvidence } fro
 import type { Project } from './buildProjects'
 import { time } from './presentation'
 import ProjectUseCosts from './ProjectUseCosts.vue'
+import ProjectUseSources from './ProjectUseSources.vue'
 
 const props = defineProps<{ project: Project; workspaceId: string; ready: boolean }>()
 const emit = defineEmits<{ failure: [unknown] }>()
@@ -29,7 +30,7 @@ async function refresh() {
   loading.value = true
   error.value = ''
   try {
-    const result = await readProjectUse(props.workspaceId, id, useCommandId)
+    const result = await readProjectUse(props.workspaceId, id, useCommandId, true)
     if (request !== generation) return
     const expected = new Map(lines.map(line => [line.catalog.id, { revision: line.catalog.revision, remaining: line.quantity }]))
     const quantities = new Map(result.command.inputs.map(input => [input.holdId, input.quantity]))
@@ -61,6 +62,7 @@ watch(() => props.ready, ready => { if (ready && !evidence.value) void refresh()
       <p>{{ total }} {{ total === 1 ? 'piece' : 'pieces' }} used · Posted {{ time(evidence.recordedAt) }} · Revision {{ evidence.receipt.revision }}</p>
       <small>Supplier costs checked {{ time(checkedAt) }}. Later charges and credits appear here after refresh.</small>
       <ProjectUseCosts :rows="materials" recorded />
+      <ProjectUseSources v-if="evidence.sources?.length" :sources="evidence.sources" />
       <details><summary>Use receipt references</summary>
         <small>Command ID {{ evidence.receipt.commandId }}</small>
         <small>Correlation ID {{ evidence.receipt.correlationId }}</small>
