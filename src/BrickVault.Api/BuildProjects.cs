@@ -43,8 +43,13 @@ internal sealed record BuildProjectCommand
 }
 
 internal sealed record BuildProjectBin(Guid LocationId, string Code, long AvailableQuantity);
+internal sealed record BuildProjectPosition(Guid PositionId, Guid LocationId, string Code, Guid PurchaseId,
+    string PurchaseReference, string DeliveryReference, long AvailableQuantity);
+internal sealed record BuildProjectHold(Guid HoldId, Guid PositionId, Guid LocationId, string Code, Guid PurchaseId,
+    string PurchaseReference, string DeliveryReference, int ProjectRevision, int RemainingQuantity, bool Credited);
 internal sealed record BuildProjectLine(CatalogRow Catalog, int CurrentRevision, long AvailableQuantity, int MissingQuantity,
-    int Quantity, IReadOnlyList<BuildProjectBin> Bins);
+    int Quantity, IReadOnlyList<BuildProjectBin> Bins, IReadOnlyList<BuildProjectPosition> Positions,
+    IReadOnlyList<BuildProjectHold> Holds);
 internal sealed record BuildProjectRow(Guid Id, Guid CommandId, int Revision, string Name, int Priority, string Notes,
     bool Archived, IReadOnlyList<BuildProjectLine> Lines);
 internal sealed record BuildProjectWorkspace(string Scope, DateTime AsOf, bool Complete, IReadOnlyList<BuildProjectRow> Projects);
@@ -89,6 +94,10 @@ internal sealed class BuildProjects(NpgsqlDataSource db)
         {
             throw new Fault(409, "revision_conflict", "This build project has changed. Reload the current project and review the edit.");
         }
+        catch (PostgresException error) when (error.ConstraintName == "project_holds_outstanding")
+        {
+            throw new Fault(409, "revision_conflict", "Review the active project holds before reducing requirements, changing items or archiving.");
+        }
         catch (PostgresException error) when (error.ConstraintName == "build_project_catalog_stale")
         {
             throw new Fault(409, "revision_conflict", "A selected catalog identity has changed or is unavailable. Review the current item.");
@@ -130,28 +139,47 @@ internal sealed class BuildProjects(NpgsqlDataSource db)
         var current = (await Rows(connection, tx, """
             SELECT id,revision FROM brickvault.catalog WHERE id=ANY($1)
             """, r => (Id: r.GetGuid(0), Revision: r.GetInt32(1)), token, ids)).ToDictionary(row => row.Id, row => row.Revision);
-        var stock = await AvailableBins(connection, tx, ids, token);
+        var stock = await AvailablePositions(connection, tx, ids, token);
+        var holds = (await Rows(connection, tx, """
+            SELECT link.project_id,p.catalog_id,p.catalog_revision,h.id,h.position_id,l.id,l.code,
+                   h.purchase_id,b.reference,d.reference,link.project_revision,h.remaining_quantity,
+                   c.revision=p.catalog_revision AND c.integration_eligible
+                   AND NOT EXISTS (SELECT FROM brickvault.stock_shortage_cases s WHERE s.position_id=p.id AND s.resolved_by_command_id IS NULL)
+                   AND NOT EXISTS (SELECT FROM brickvault.customer_priority_positions q WHERE q.position_id=p.id)
+            FROM brickvault.stock_build_holds link JOIN brickvault.current_build_holds h ON h.id=link.id
+            JOIN brickvault.current_placement_stock p ON p.id=h.position_id
+            JOIN brickvault.locations l ON l.id=p.location_id JOIN brickvault.catalog c ON c.id=p.catalog_id
+            JOIN brickvault.purchases b ON b.id=h.purchase_id JOIN brickvault.deliveries d ON d.id=p.delivery_id
+            WHERE link.project_id IS NOT NULL AND h.remaining_quantity>0
+            ORDER BY l.code,b.reference,d.reference,h.id
+            """, r => (Key: (r.GetGuid(0),r.GetGuid(1),r.GetInt32(2)),
+                Hold: new BuildProjectHold(r.GetGuid(3),r.GetGuid(4),r.GetGuid(5),r.GetString(6),r.GetGuid(7),r.GetString(8),
+                    r.GetString(9),r.GetInt32(10),r.GetInt32(11),r.GetBoolean(12))), token)).ToLookup(row => row.Key, row => row.Hold);
 
-        BuildProjectLine ProjectLine(SavedLine line)
+        BuildProjectLine ProjectLine(Guid projectId, SavedLine line)
         {
-            var bins = stock[(line.Catalog.Id, line.Catalog.Revision)].Select(entry => entry.Bin).ToArray();
+            var positions = stock[(line.Catalog.Id, line.Catalog.Revision)].ToArray();
+            var linked = holds[(projectId, line.Catalog.Id, line.Catalog.Revision)].ToArray();
+            var covered = linked.Where(h => h.Credited).Sum(h => h.RemainingQuantity);
+            var bins = positions.GroupBy(p => (p.LocationId, p.Code))
+                .Select(g => new BuildProjectBin(g.Key.LocationId, g.Key.Code, g.Sum(p => p.AvailableQuantity))).ToArray();
             var available = bins.Sum(bin => bin.AvailableQuantity);
             return new(line.Catalog, current.GetValueOrDefault(line.Catalog.Id), available,
-                (int)Math.Max(0, line.Quantity - available), line.Quantity, bins);
+                (int)Math.Max(0, line.Quantity - available - covered), line.Quantity, bins, positions, linked);
         }
 
         var projects = saved.Select(project => new BuildProjectRow(project.Id, project.CommandId, project.Revision, project.Name,
-            project.Priority, project.Notes, project.Archived, project.Lines.Select(ProjectLine).ToArray())).ToArray();
+            project.Priority, project.Notes, project.Archived, project.Lines.Select(line => ProjectLine(project.Id, line)).ToArray())).ToArray();
         return new("build-projects", asOf, true, projects);
     }
 
-    private static async Task<ILookup<(Guid CatalogId, int Revision), (Guid CatalogId, int Revision, BuildProjectBin Bin)>> AvailableBins(
+    private static async Task<ILookup<(Guid CatalogId, int Revision), BuildProjectPosition>> AvailablePositions(
         NpgsqlConnection connection, NpgsqlTransaction tx, Guid[] catalogIds, CancellationToken token)
     {
         // Use the same receipt position balances and exclusions as BuildHolds.Snapshot.
-        var bins = await Rows(connection, tx, """
+        var positions = await Rows(connection, tx, """
             WITH available AS (
-                SELECT p.catalog_id,p.catalog_revision,p.location_id,p.quantity::bigint
+                SELECT p.catalog_id,p.catalog_revision,p.location_id,p.id,p.purchase_id,p.delivery_id,p.quantity::bigint
                     - COALESCE((SELECT sum(b.quantity) FROM brickvault.current_offer_backing b WHERE b.placement_id=p.id),0)
                     - COALESCE((SELECT sum(h.remaining_quantity) FROM brickvault.current_build_holds h WHERE h.position_id=p.id),0)
                     - COALESCE((SELECT q.quantity FROM brickvault.current_position_quarantine q WHERE q.position_id=p.id),0)
@@ -161,11 +189,12 @@ internal sealed class BuildProjects(NpgsqlDataSource db)
                   AND NOT EXISTS (SELECT FROM brickvault.stock_shortage_cases s WHERE s.position_id=p.id AND s.resolved_by_command_id IS NULL)
                   AND NOT EXISTS (SELECT FROM brickvault.customer_priority_positions b WHERE b.position_id=p.id)
             )
-            SELECT a.catalog_id,a.catalog_revision,l.id,l.code,sum(a.units)::bigint
+            SELECT a.catalog_id,a.catalog_revision,a.id,l.id,l.code,b.id,b.reference,d.reference,a.units
             FROM available a JOIN brickvault.locations l ON l.id=a.location_id
-            WHERE a.units>0 GROUP BY a.catalog_id,a.catalog_revision,l.id,l.code ORDER BY l.code,l.id
-            """, r => (CatalogId: r.GetGuid(0), Revision: r.GetInt32(1), Bin: new BuildProjectBin(r.GetGuid(2), r.GetString(3), r.GetInt64(4))),
-            token, catalogIds);
-        return bins.ToLookup(row => (row.CatalogId, row.Revision));
+            JOIN brickvault.purchases b ON b.id=a.purchase_id JOIN brickvault.deliveries d ON d.id=a.delivery_id
+            WHERE a.units>0 ORDER BY l.code,l.id,b.reference,d.reference,a.id
+            """, r => (Key: (r.GetGuid(0), r.GetInt32(1)), Position: new BuildProjectPosition(r.GetGuid(2), r.GetGuid(3),
+                r.GetString(4), r.GetGuid(5), r.GetString(6), r.GetString(7), r.GetInt64(8))), token, catalogIds);
+        return positions.ToLookup(row => row.Key, row => row.Position);
     }
 }

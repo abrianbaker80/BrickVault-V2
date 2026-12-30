@@ -138,8 +138,9 @@ public sealed class ProjectHoldTests
         var otherLine = Line(other, 1);
         var plan = Plan(required, otherLine);
         var project = await fixture.Save(plan);
-        var linked = await fixture.Save(Hold(position, plan.Name, 3, position.Placement.Revision,
-            new BuildProjectLink(project.EntityId, project.Revision)));
+        var command = Hold(position, plan.Name, 3, position.Placement.Revision,
+            new BuildProjectLink(project.EntityId, project.Revision));
+        var linked = await fixture.Save(command);
 
         async Task VerifyProtected(BuildProjectCommand edit)
         {
@@ -179,6 +180,60 @@ public sealed class ProjectHoldTests
         var archived = await fixture.Save(Edit(removed, removal.Revision) with { Archived = true });
         Assert.True((await fixture.ReadProject(project.EntityId)).Archived);
         Assert.Equal(5, archived.Revision);
+        Assert.Equal(linked, await fixture.Save(command));
+        Assert.Empty((await fixture.ReadLine(project.EntityId, other.EntityId)).Holds);
+    }
+
+    [Fact]
+    [Trait("Requires", "PostgreSQL")]
+    public async Task AShortageSuspendsCoverageWithoutReleasingTheChosenHold()
+    {
+        await using var fixture = Fixture.Create();
+        var item = await fixture.Catalog("Fictional tile");
+        var source = await fixture.Receive(item, 5);
+        var plan = Plan(Line(item, 4));
+        var project = await fixture.Save(plan);
+        var linked = Hold(source, plan.Name, 4, source.Placement.Revision, new(project.EntityId, project.Revision));
+        var saved = await fixture.Save(linked);
+        await fixture.Count(source, saved.Revision, 2);
+        var line = await fixture.ReadLine(plan.Id, item.EntityId);
+        var hold = Assert.Single(line.Holds);
+        Assert.Equal((saved.EntityId, 4, false), (hold.HoldId, hold.RemainingQuantity, hold.Credited));
+        Assert.Equal((0L, 4), (line.AvailableQuantity, line.MissingQuantity));
+        var actual = await fixture.PositionHolds(source);
+        Assert.NotNull(actual.ShortageId);
+        Assert.Equal((5, 4), (actual.LedgerQuantity, actual.ReservedQuantity));
+        await Conflict(() => fixture.Save(Release(source, saved, actual.PurchaseRevision, 1)));
+        Assert.Equal(saved, await fixture.Save(linked));
+    }
+
+    [Fact]
+    [Trait("Requires", "PostgreSQL")]
+    public async Task AProjectArchiveAndTheFirstHoldCannotBothCommit()
+    {
+        await using var fixture = Fixture.Create();
+        var item = await fixture.Catalog("Fictional canopy");
+        var source = await fixture.Receive(item, 2);
+        var plan = Plan(Line(item, 2));
+        var project = await fixture.Save(plan);
+        var link = new BuildProjectLink(project.EntityId, project.Revision);
+        var reserve = Hold(source, plan.Name, 1, source.Placement.Revision, link);
+        var archive = Edit(plan, project.Revision) with { Archived = true };
+        var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        async Task<bool> Attempt(Func<Task<Receipt>> action)
+        {
+            await start.Task;
+            try { await action(); return true; }
+            catch (Fault error) when (error.Status == 409) { return false; }
+        }
+        var outcomes = Task.WhenAll(Attempt(() => fixture.Save(archive)), Attempt(() => fixture.Save(reserve)));
+        start.SetResult();
+        var result = await outcomes;
+        Assert.NotEqual(result[0], result[1]);
+        var current = await fixture.ReadProject(project.EntityId);
+        Assert.Equal(result[0], current.Archived);
+        Assert.Equal(result[1] ? 1 : 0, Assert.Single(current.Lines).Holds.Count);
+        Assert.Equal(result[1] ? 1 : 0, (await fixture.PositionHolds(source)).ReservedQuantity);
     }
 
     private static BuildProjectLineInput Line(Receipt item, int quantity) => new(item.EntityId, item.Revision, quantity);
@@ -258,6 +313,13 @@ public sealed class ProjectHoldTests
             }, Guid.NewGuid(), token);
             return new(purchase.EntityId, bin.EntityId, code, placement);
         }
+
+        public Task<Receipt> Count(Position source, int revision, int quantity) => new StockCounts(db).Save(new StockCountCommand
+        {
+            CommandId = Guid.NewGuid(), PurchaseId = source.PurchaseId, ExpectedRevision = revision,
+            PositionId = source.Placement.EntityId, LocationId = source.LocationId, ConfirmedLocationCode = source.Code,
+            CountedQuantity = quantity, Reason = "Fictional shortage in a bin with held stock"
+        }, Guid.NewGuid(), token);
 
         public Task<Receipt> Save(BuildProjectCommand command) => projects.Save(command, Guid.NewGuid(), token);
         public Task<Receipt> Save(BuildHoldCommand command) => holds.Save(command, Guid.NewGuid(), token);

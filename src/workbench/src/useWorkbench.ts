@@ -309,6 +309,7 @@ export function useWorkbench(page: Ref<string>) {
               const hold = data.holds[0]
               if (!data.complete || data.purchaseId !== command.body.purchaseId || hold.purpose !== command.body.purpose ||
                   hold.reason !== command.body.reason || hold.quantity !== command.body.quantity ||
+                  hold.project?.id !== command.body.project?.id || hold.project?.revision !== command.body.project?.revision ||
                   hold.expectedPurchaseRevision !== command.body.expectedRevision || !sameLabel(hold.confirmedLocationCode,command.body.confirmedLocationCode)) throw new Error('Hold receipt mismatch')
               committed = hold
             } else {
@@ -543,8 +544,8 @@ export function useWorkbench(page: Ref<string>) {
         loadPending()
         await refresh()
         error.value = explain(reason) + ' Review current lot ownership before confirming again.'
-      } else if (command.kind === 'build-project' && reason instanceof ApiFailure && reason.detail?.code === 'command_mismatch') {
-        error.value = 'Confirmation is still pending. The recorded command differs from this project save. Review the original command. Reference ' +
+      } else if ((command.kind === 'build-project' || (command.kind === 'hold' && command.body.project)) && reason instanceof ApiFailure && reason.detail?.code === 'command_mismatch') {
+        error.value = 'Confirmation is still pending. The recorded command differs from this project save or hold. Review the original command. Reference ' +
           reason.detail.correlationId + '.'
         readState.value = 'disconnected'
       } else if (command.kind === 'opening-count' && reason instanceof ApiFailure && reason.detail?.code === 'command_mismatch') {

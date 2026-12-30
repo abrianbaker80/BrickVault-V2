@@ -1,6 +1,6 @@
 # Build projects
 
-Track W03 under [M8.5](https://github.com/abrianbaker80/BrickVault-V2/issues/99). This checkpoint covers saved plans, feasibility against received stock and local wanted-list XML.
+Track W03 under [M8.5](https://github.com/abrianbaker80/BrickVault-V2/issues/99). This checkpoint covers saved plans, receipt-level project holds, feasibility against received stock and local wanted-list XML.
 
 ## Plan a build
 
@@ -9,7 +9,7 @@ Track W03 under [M8.5](https://github.com/abrianbaker80/BrickVault-V2/issues/99)
 3. Save the project. Open it again after a reload. Compare the required, available and missing pieces by line. **Missing items only** filters the display. A bin link opens its recorded stock for inspection.
 4. Use **Edit project** to revise the requirements, change priority or archive a plan. Open **Archived** to review or reactivate a saved plan. Check for the new revision and keep the old receipt.
 
-A plan supports up to 500 distinct catalog entries, each requiring 1 to 1,000,000 units. Estimates use one consistent read of received stock. Each project is evaluated independently. Priority does not allocate pieces between plans. Two projects can both depend on the same unclaimed pieces.
+A plan supports up to 500 distinct catalog entries, each requiring 1 to 1,000,000 units. Estimates use one consistent read of received stock. Each project is evaluated independently. Priority does not allocate pieces between plans. Only an explicit hold reserves pieces. Two projects can both depend on the same unclaimed pieces.
 
 Choose **Most covered first** to compare the fraction of required pieces available to each project. The percentage rounds down to a whole number. With eight of nine covered the score is 88%. Even one missing piece keeps a project below 100%. Ties and shared requirements use priority order.
 
@@ -21,7 +21,20 @@ Use fictional receipts for a part with a known color. Place six pieces in one bi
 
 Check a named build hold separately. An existing hold remains protected, even if its purpose matches the project name. Availability follows the receipt position's eligibility for a new hold. Exclude backing, holds, quarantine and customer reservations. Exclude positions with an unresolved shortage, customer priority, ineligible catalog record or an older catalog revision. Opening inventory is tracked separately and is outside this estimate.
 
-Planning does not modify receipts, costs, reservations, offers or holds. Inspect a changed catalog record before using its new revision. If its physical identity changes, remove the requirement and choose the correct entry again. Earlier stock retains its recorded identity. An unchanged plan can be archived with obsolete entries intact. Reactivation requires current, eligible entries.
+Saving a plan does not modify receipts, costs, reservations, offers or holds. Inspect a changed catalog record before using its new revision. If its physical identity changes, remove the requirement and choose the correct entry again. Earlier stock retains its recorded identity. An unchanged plan can be archived with obsolete entries intact. Reactivation requires current, eligible entries.
+
+## Reserve pieces for a saved project
+
+1. In **Build projects**, open an active plan. Find the exact item, condition and color, then choose **Manage holds** beside the correct bin, purchase and delivery. Check the receipt position in the dialog.
+2. Choose **Create build hold**. Confirm the physical bin code, quantity and reason. The selected project supplies the name and revision. The maximum is the smaller of the free pieces at that receipt and the requirement remaining after all of this project's active holds.
+3. Confirm the hold. Check the resulting hold ID. Close the dialog to review coverage. The pieces remain physically in the same bin with their original receipt cost. The reservation reduces free stock available to other builds. Only the linked project counts the protected pieces toward coverage.
+4. To release stock that is still in its recorded bin, return to **Manage holds**. Check the hold ID. Choose **Release pieces**, enter the quantity and reason and review the updated balance. A release changes availability without recording a physical return or consumption.
+
+If a count reveals a shortage, keep the hold protected and exclude it from coverage until reviewed. If a customer order has priority at the position, use the order to choose the hold to release. Neither case automatically releases pieces. A disputed hold blocks wanted-list download for the affected plan.
+
+A plan with outstanding holds can change name or priority. The hold retains its original project revision. Release the affected holds before archiving, removing the item, changing its recorded catalog revision or reducing the required quantity below the number held. The service rechecks these rules even if a second session has changed the plan.
+
+**Verification.** Start with ten required and eight free. Reserve two and check six free, two held and two missing. Release one and check seven free, one held and two missing. A same-name hold created separately in Locations never counts toward the project's coverage. Try two different purchases competing for the final project unit, and a plan archive racing its first reservation. In each case only one operation may commit. Retry a lost receipt and verify one hold and one purchase revision change.
 
 ## Compare active projects
 
@@ -33,7 +46,7 @@ Change one requirement to another color, archive a plan or make the total exactl
 
 Open a project and choose **Review wanted list** for that plan alone. Use **All active projects · Wanted list** in the queue for a combined list. The combined list includes active plans hidden by search filters and excludes archived plans. Both views use the received-stock scope described above. Confirm opening inventory separately before using an estimate for sourcing.
 
-For each exact catalog identity, add the requirements, subtract available pieces once and keep only positive shortages. Two projects needing five and six with eight available each have no individual shortage. Together they need three more. Check the source, variant, item number, color and condition against BrickLink before confirming each match. The XML has no source or separate variant field. If the item number and color do not represent that exact part on BrickLink, leave the row unconfirmed.
+For each exact catalog identity, count confirmed holds toward their own requirements first, subtract the shared pool of free pieces once and keep only positive shortages. Two projects needing five and six with eight available each have no individual shortage. Together they need three more. Check the source, variant, item number, color and condition against BrickLink before confirming each match. The XML has no source or separate variant field. If the item number and color do not represent that exact part on BrickLink, leave the row unconfirmed.
 
 **Download wanted list** rechecks the projects and availability. Change backing between review and download to check that the quantities update and confirmations clear. Stale identities, unsupported shortages or two different records that would have the same XML identity block the entire file. No partial download, order, reservation, provider request or inventory edit occurs.
 
@@ -51,8 +64,9 @@ The supported format is the V1 parts wanted list in UTF-8 XML, up to 512 KiB and
 - Save from two browser sessions. A stale edit must fail without replacing the newer plan. Review the current revision before changing it.
 - Lose a committed response, reload and retry under **Pending confirmations**. The original command returns the same project ID and revision. A new revision requires a distinct command.
 - Check the migration from schema 59 in a disposable instance and retain the source as a rollback candidate. Schema 60 adds the append-only project history. Any changed revision, including an archive, requires preservation during migration.
-- Exercise the browser scenarios in `build-projects.spec.ts` and `wanted-list.spec.ts` and the PostgreSQL cases in `BuildProjectTests.cs`. Check both desktop and narrow layouts.
+- Upgrade a stopped fictional schema 60 copy with both a plan and a same-name standalone hold that has been partly released. Schema 61 must preserve both, leave both link fields empty and retain the original as a verified rollback source.
+- Exercise the browser scenarios in `build-projects.spec.ts`, `project-holds.spec.ts` and `wanted-list.spec.ts` and the PostgreSQL cases in `BuildProjectTests.cs` and `ProjectHoldTests.cs`. Check both desktop and narrow layouts.
 
 ## Remaining W03 work
 
-Link authorized holds to specific projects and receipt positions. Resolve competing allocations and substitutions, account for opening inventory and prove physical custody through return or consumption. Repeat the wanted-list checks with linked holds and opening inventory in the integrated workflow. Keep customer priority and explicit choices about existing holds throughout.
+Verify the integrated competing-order workflow and substitutions, account for opening inventory, and prove physical custody through return or consumption. Repeat the wanted-list checks with opening inventory in the integrated workflow. Keep customer priority and explicit choices about existing holds throughout.

@@ -253,7 +253,7 @@ test('a missing catalog record keeps its project visible without contributing st
     try {
       const snapshot = await response.json()
       const plan = snapshot.projects.find((row: { id: string }) => row.id === receipt.entityId)
-      Object.assign(plan.lines[0], { currentRevision: 0, availableQuantity: 0, missingQuantity: 10, bins: [] })
+      Object.assign(plan.lines[0], { currentRevision: 0, availableQuantity: 0, missingQuantity: 10, bins: [], positions: [] })
       await route.fulfill({ response, json: snapshot })
     } finally { await response.dispose() }
   })

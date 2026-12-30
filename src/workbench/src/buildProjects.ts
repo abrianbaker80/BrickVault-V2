@@ -1,4 +1,4 @@
-import { ContractFailure, read, type Catalog, type ProjectCommand } from './api'
+import { ContractFailure, read, type Catalog, type ProjectCommand, type TransferControls } from './api'
 import type { components } from './schema'
 import * as valid from './validators.cjs'
 import { sameIdentity } from './catalogEntry'
@@ -7,9 +7,27 @@ import { sourceLabel } from './catalogVisuals'
 type Schema = components['schemas']
 export type Project = Schema['BuildProjectRow']
 export type Projects = Schema['BuildProjectWorkspace']
-export type ProjectControls = {
-  enabled: boolean; pending: boolean; feedback: string; workspaceId: string
+export type ProjectControls = TransferControls & {
   dispatch: (command: ProjectCommand) => Promise<{ entityId: string; revision: number } | undefined>
+}
+
+export type Requirement = Project['lines'][number]
+export type ProjectTarget = {
+  id: string; revision: number; name: string; catalogId: string; catalogRevision: number
+  purchaseId: string; remaining: number; stale: boolean
+}
+
+export const heldFor = (line: Requirement) => line.holds.reduce((n, hold) => n + hold.remainingQuantity, 0)
+export const credited = (line: Requirement) => line.holds.reduce((n, hold) => n + (hold.credited ? hold.remainingQuantity : 0), 0)
+
+export function receiptPositions(line: Requirement) {
+  const entries = new Map(line.positions.map(position => [position.positionId, position]))
+  for (const hold of line.holds) {
+    if (!entries.has(hold.positionId)) entries.set(hold.positionId, { ...hold, availableQuantity: 0 })
+  }
+  return [...entries.values()].map(position => ({
+    ...position, holds: line.holds.filter(hold => hold.positionId === position.positionId)
+  }))
 }
 
 export function partDescription(item: Catalog) {
@@ -22,7 +40,7 @@ export function totals(project: Project) {
   for (const line of project.lines) {
     required += line.quantity
     missing += line.missingQuantity
-    if (line.currentRevision !== line.catalog.revision) reviews++
+    if (line.currentRevision !== line.catalog.revision || heldFor(line) !== credited(line)) reviews++
   }
   const coverage = (required - missing) / required
   return { required, missing, reviews, coverage, score: Math.floor((required - missing) * 100 / required) }
@@ -34,7 +52,7 @@ export function byPriority(a: Project, b: Project) {
 }
 
 type Shared = {
-  catalog: Catalog; required: number; available: number
+  catalog: Catalog; required: number; available: number; held: number
   plans: { id: string; name: string; priority: number; quantity: number }[]
 }
 
@@ -44,11 +62,15 @@ export function activeDemand(projects: Project[]) {
   for (const plan of projects.filter(row => !row.archived).sort(byPriority)) {
     for (const line of plan.lines) {
       if (line.catalog.revision !== line.currentRevision) continue
+      const reserved = credited(line)
+      if (reserved === line.quantity) continue
       const { id, name, priority } = plan
       const group: Shared = demand.get(line.catalog.id) ?? {
-        catalog: line.catalog, required: 0, available: line.availableQuantity, plans: []
+        catalog: line.catalog, required: 0, available: line.availableQuantity, held: 0, plans: []
       }
       group.required += line.quantity
+      group.held += reserved
+      group.available += reserved
       group.plans.push({ id, name, priority, quantity: line.quantity })
       demand.set(line.catalog.id, group)
     }
@@ -72,6 +94,7 @@ export function sharedShortages(projects: Project[]) {
 export async function getProjects(workspaceId: string) {
   const result = await read('build-projects', valid.BuildProjectWorkspace, { headers: { 'X-Workspace-Id': workspaceId } })
   const projects = new Set<string>()
+  const holdIds = new Set<string>()
   const revisions = new Map<string, number>()
   const current = new Map<string, Project['lines'][number]>()
   if (!result.complete || result.scope !== 'build-projects') throw new ContractFailure()
@@ -81,10 +104,24 @@ export async function getProjects(workspaceId: string) {
     const items = new Set<string>()
     for (const line of project.lines) {
       const { catalog, currentRevision, bins, availableQuantity, missingQuantity, quantity } = line
+      const byBin = new Map<string, number>()
+      const positionIds = new Set<string>()
+      for (const position of line.positions) {
+        if (positionIds.has(position.positionId) || !Number.isSafeInteger(position.availableQuantity) ||
+            !bins.some(bin => bin.locationId === position.locationId && bin.code === position.code)) throw new ContractFailure()
+        positionIds.add(position.positionId)
+        byBin.set(position.locationId, (byBin.get(position.locationId) ?? 0) + position.availableQuantity)
+      }
+      for (const hold of line.holds) {
+        if (project.archived || holdIds.has(hold.holdId) || hold.projectRevision > project.revision ||
+            (hold.credited && currentRevision !== catalog.revision)) throw new ContractFailure()
+        holdIds.add(hold.holdId)
+      }
       if (items.has(catalog.id) || !catalog.integrationEligible || (currentRevision !== 0 && currentRevision < catalog.revision) ||
           (currentRevision !== catalog.revision && availableQuantity !== 0) ||
           !Number.isSafeInteger(availableQuantity) || availableQuantity < 0 ||
-          missingQuantity !== Math.max(0, quantity - availableQuantity) ||
+          heldFor(line) > quantity || missingQuantity !== Math.max(0, quantity - availableQuantity - credited(line)) ||
+          bins.some(bin => byBin.get(bin.locationId) !== bin.availableQuantity) ||
           new Set(bins.map(bin => bin.locationId)).size !== bins.length ||
           bins.some(bin => !Number.isSafeInteger(bin.availableQuantity) || bin.availableQuantity <= 0) ||
           bins.reduce((count, bin) => count + bin.availableQuantity, 0) !== availableQuantity) throw new ContractFailure()
@@ -93,7 +130,7 @@ export async function getProjects(workspaceId: string) {
       if (currentRevision === catalog.revision) {
         const prior = current.get(catalog.id)
         if (prior && (!sameIdentity(prior.catalog, catalog) || prior.availableQuantity !== availableQuantity ||
-            prior.bins.length !== bins.length || bins.some((bin, index) => {
+            JSON.stringify(prior.positions) !== JSON.stringify(line.positions) || prior.bins.length !== bins.length || bins.some((bin, index) => {
               const other = prior.bins[index]
               return other.locationId !== bin.locationId || other.code !== bin.code || other.availableQuantity !== bin.availableQuantity
             }))) throw new ContractFailure()

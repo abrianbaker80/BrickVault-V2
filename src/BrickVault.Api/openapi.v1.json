@@ -10256,14 +10256,56 @@
       "BuildProjectLine": {
         "type":"object",
         "additionalProperties":false,
-        "required":["catalog","currentRevision","availableQuantity","missingQuantity","quantity","bins"],
+        "required":["catalog","currentRevision","availableQuantity","missingQuantity","quantity","bins","positions","holds"],
         "properties": {
           "catalog":{"$ref":"#/components/schemas/CatalogRow","description":"Exact identity recorded when the project revision was saved."},
           "currentRevision":{"type":"integer","minimum":0,"format":"int32","description":"Zero indicates an unavailable current catalog record."},
           "availableQuantity":{"type":"integer","minimum":0,"format":"int64"},
           "missingQuantity":{"type":"integer","minimum":0,"maximum":1000000},
           "quantity":{"type":"integer","minimum":1,"maximum":1000000},
-          "bins":{"type":"array","items":{"$ref":"#/components/schemas/BuildProjectBin"}}
+          "bins":{"type":"array","items":{"$ref":"#/components/schemas/BuildProjectBin"}},
+          "positions":{"type":"array","items":{"$ref":"#/components/schemas/BuildProjectPosition"}},
+          "holds":{"type":"array","items":{"$ref":"#/components/schemas/BuildProjectHold"}}
+        }
+      },
+      "BuildProjectLink": {
+        "type":"object",
+        "additionalProperties":false,
+        "required":["id","revision"],
+        "properties": {
+          "id":{"type":"string","format":"uuid"},
+          "revision":{"type":"integer","minimum":1,"format":"int32"}
+        }
+      },
+      "BuildProjectPosition": {
+        "type":"object",
+        "additionalProperties":false,
+        "required":["positionId","locationId","code","purchaseId","purchaseReference","deliveryReference","availableQuantity"],
+        "properties": {
+          "positionId":{"type":"string","format":"uuid"},
+          "locationId":{"type":"string","format":"uuid"},
+          "code":{"type":"string","minLength":1},
+          "purchaseId":{"type":"string","format":"uuid"},
+          "purchaseReference":{"type":"string","minLength":1},
+          "deliveryReference":{"type":"string","minLength":1},
+          "availableQuantity":{"type":"integer","minimum":1,"format":"int64"}
+        }
+      },
+      "BuildProjectHold": {
+        "type":"object",
+        "additionalProperties":false,
+        "required":["holdId","positionId","locationId","code","purchaseId","purchaseReference","deliveryReference","projectRevision","remainingQuantity","credited"],
+        "properties": {
+          "holdId":{"type":"string","format":"uuid"},
+          "positionId":{"type":"string","format":"uuid"},
+          "locationId":{"type":"string","format":"uuid"},
+          "code":{"type":"string","minLength":1},
+          "purchaseId":{"type":"string","format":"uuid"},
+          "purchaseReference":{"type":"string","minLength":1},
+          "deliveryReference":{"type":"string","minLength":1},
+          "projectRevision":{"type":"integer","minimum":1,"format":"int32"},
+          "remainingQuantity":{"type":"integer","minimum":1,"format":"int32"},
+          "credited":{"type":"boolean"}
         }
       },
       "BuildProjectBin": {
@@ -17372,6 +17414,7 @@
       "StockHoldCommand": {
         "type": "object",
         "properties": {
+          "project": {"$ref":"#/components/schemas/BuildProjectLink"},
           "commandId": {
             "type": "string",
             "format": "uuid"
@@ -17572,6 +17615,7 @@
       "StockHoldRow": {
         "type": "object",
         "properties": {
+          "project": {"$ref":"#/components/schemas/BuildProjectLink"},
           "id": {
             "type": "string",
             "format": "uuid"

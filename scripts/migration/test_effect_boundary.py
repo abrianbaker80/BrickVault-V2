@@ -8,7 +8,7 @@ from snapshot import encode
 
 
 def sample(timestamp):
-    counts = {"schema_version": 60, "fulfillment_bin_revisions": 0, "purchases": 2,
+    counts = {"schema_version": 61, "fulfillment_bin_revisions": 0, "purchases": 2,
               "opening_stock_admissions": 0, "opening_pick_events": 0, "opening_handoffs": 0,
               "opening_count_events": 0, "opening_recount_targets": 0, "opening_recount_resolutions": 0,
               "opening_reservations": 0}
@@ -47,7 +47,8 @@ class EffectBoundaryTests(TestCase):
         self.assertEqual(self.check_preserved(before, after)["changed"], sorted(changed))
 
     def test_storage_rules_historical_identities_and_build_plans_are_business_records(self):
-        for table in ("storage_policies", "storage_bins", "storage_items", "storage_catalog_history", "build_project_revisions"):
+        for table in ("storage_policies", "storage_bins", "storage_items", "storage_catalog_history", "build_project_revisions",
+                      "stock_build_holds", "stock_build_hold_releases"):
             with self.subTest(table=table):
                 before, after = sample(1), sample(2)
                 after["facts"][table][1] = "c" * 64
@@ -196,7 +197,7 @@ class EffectBoundaryTests(TestCase):
         lab.sql.assert_called_once()
         self.assertEqual(lab.sql.call_args.kwargs, {"role": "bv_migrator"})
         self.assertIn("REPEATABLE READ READ ONLY", lab.sql.call_args.args[0])
-        self.assertIn("generate_series(1,60)", lab.sql.call_args.args[0])
+        self.assertIn("generate_series(1,61)", lab.sql.call_args.args[0])
         self.assertIn("FROM brickvault.opening_cost_declarations t", lab.sql.call_args.args[0])
         self.assertNotIn("opening_cost_layers", TABLES)
         self.assertNotIn("opening_cost_balances", TABLES)

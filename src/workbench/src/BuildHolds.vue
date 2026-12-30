@@ -7,8 +7,9 @@ import type { CountObservation, Location, TransferControls } from './api'
 import { label, time } from './presentation'
 import { itemLabel } from './receiving'
 import HoldReleases from './HoldReleases.vue'
+import type { ProjectTarget } from './buildProjects'
 
-const props = defineProps<{ location: Location; positionId: string; asOf: string; connected: boolean; controls: TransferControls }>()
+const props = defineProps<{ location: Location; positionId: string; asOf: string; connected: boolean; controls: TransferControls; project?: ProjectTarget }>()
 const emit = defineEmits<{ close: []; failure: [reason: unknown]; recover: [] }>()
 type Snapshot = Awaited<ReturnType<typeof api.positionHolds>>
 type Hold = Snapshot['holds'][number]
@@ -38,9 +39,14 @@ const stale = computed(() => draft.value && snapshot.value && (snapshot.value.cu
   draft.value.catalogRevision !== snapshot.value.currentCatalog.revision || draft.value.workspace !== props.controls.workspaceId || draft.value.locationCode !== props.location.code || draft.value.caseId !== snapshot.value.shortageId ||
   draft.value.observation !== snapshot.value.latestObservationId || (draft.value.selected &&
   snapshot.value.holds.find(h => h.id === draft.value?.selected?.id)?.remainingQuantity !== draft.value.selected.remainingQuantity)))
-const ready = computed(() => props.connected && props.controls.enabled && !reading.value && !readError.value &&
+const wrongProject = computed(() => props.project && snapshot.value && (props.project.stale ||
+  snapshot.value.purchaseId !== props.project.purchaseId || snapshot.value.currentCatalog.id !== props.project.catalogId ||
+  snapshot.value.catalogRevision !== props.project.catalogRevision || snapshot.value.location.code !== props.location.code))
+const visibleHolds = computed(() => snapshot.value?.holds.filter(hold => !props.project || hold.project?.id === props.project.id) ?? [])
+const ready = computed(() => !wrongProject.value && props.connected && props.controls.enabled && !reading.value && !readError.value &&
   snapshot.value?.complete && !partial.value && !sending.value)
-const maximum = computed(() => draft.value?.selected?.remainingQuantity ?? snapshot.value?.availableToHoldQuantity ?? 0)
+const capacity = computed(() => Math.min(snapshot.value?.availableToHoldQuantity ?? 0, props.project?.remaining ?? 1000000))
+const maximum = computed(() => draft.value?.selected?.remainingQuantity ?? capacity.value)
 const canSave = computed(() => ready.value && !stale.value && draft.value && Number.isInteger(amount.value) &&
   Number(amount.value) > 0 && Number(amount.value) <= maximum.value && reason.value.trim().length > 0 &&
   (draft.value.selected || (purpose.value.trim().length > 0 && bins.matches(props.location,binCode.value))))
@@ -87,7 +93,7 @@ async function edit(selected?: Hold) {
   if (!ready.value || !data || data.customerDemandPriority) return
   draft.value = { selected, locationCode: data.location.code, revision: data.purchaseRevision, catalogRevision: data.currentCatalog.revision, workspace: props.controls.workspaceId,
     caseId: data.shortageId, observation: data.latestObservationId }
-  amount.value = ''; binCode.value = ''; purpose.value = ''; reason.value = ''; result.value = ''; message.value = ''
+  amount.value = ''; binCode.value = ''; purpose.value = props.project?.name ?? ''; reason.value = ''; result.value = ''; message.value = ''
   await nextTick()
   formHeading.value?.focus()
 }
@@ -116,7 +122,8 @@ async function save() {
       ? await props.controls.dispatch({ kind: 'hold-release', workspaceId: workspace, locationId: props.location.id, positionId: props.positionId,
           body: { ...body, holdId: selected.id, ...(caseId && observation ? { shortageId: caseId, expectedObservationId: observation } : {}) } })
       : await props.controls.dispatch({ kind: 'hold', workspaceId: workspace,
-          body: { ...body, positionId: props.positionId, locationId: props.location.id, confirmedLocationCode: binCode.value, purpose: purpose.value.trim() } })
+          body: { ...body, positionId: props.positionId, locationId: props.location.id, confirmedLocationCode: binCode.value, purpose: purpose.value.trim(),
+            ...(props.project ? { project: { id: props.project.id, revision: props.project.revision } } : {}) } })
     if (receipt) {
       result.value = selected ? 'Released ' + body.quantity + ' from ' + selected.purpose + '. Hold ID ' + selected.id :
         'Reserved ' + body.quantity + ' for ' + purpose.value.trim() + '. Hold ID ' + receipt.entityId
@@ -134,6 +141,8 @@ async function save() {
       <button aria-label="Close build holds" class="close" :disabled="sending" @click="emit('close')">×</button></header>
     <div class="hold-body">
       <p>{{ location.code }} · {{ location.name }}</p>
+      <p v-if="project"><strong>{{ project.name }}</strong> · Project revision {{ project.revision }} · {{ project.remaining }} still to reserve</p>
+      <p v-if="wrongProject" role="alert" class="warning">The project or receipt changed. Close and review the current plan.</p>
       <p v-if="readError || !connected" class="warning" role="alert">{{ readError || 'The workspace is offline.' }}
         {{ snapshot ? 'Showing the last confirmed read.' : 'Build hold details are unavailable.' }}</p>
       <p v-else-if="reading" role="status">Reading build holds…</p>
@@ -165,10 +174,12 @@ async function save() {
         <p v-if="snapshot.customerDemandPriority" class="warning">A buyer has an outstanding obligation at this position.
           Open the buyer’s <a href="#order-discovery">order</a> to review the demand and choose a project hold to release.</p>
         <template v-if="!draft">
-          <button ref="createButton" class="primary" :disabled="!ready || !snapshot.availableToHoldQuantity" @click="edit()">Create build hold</button>
-          <ul v-if="snapshot.holds.length" class="receipt-lines" aria-label="Project holds">
-            <li v-for="hold in snapshot.holds" :key="hold.id">
-              <strong>{{ hold.purpose }}</strong><small>Hold ID {{ hold.id }}</small><p>{{ hold.remainingQuantity }} held · {{ hold.releasedQuantity }} released of {{ hold.quantity }}</p>
+          <button ref="createButton" class="primary" :disabled="!ready || !capacity" @click="edit()">Create build hold</button>
+          <ul v-if="visibleHolds.length" class="receipt-lines" aria-label="Project holds">
+            <li v-for="hold in visibleHolds" :key="hold.id">
+              <strong>{{ hold.purpose }}</strong>
+              <small v-if="hold.project">Project {{ hold.project.id }} · Revision {{ hold.project.revision }}</small>
+              <small>Hold ID {{ hold.id }}</small><p>{{ hold.remainingQuantity }} held · {{ hold.releasedQuantity }} released of {{ hold.quantity }}</p>
               <small>{{ hold.reason }} · {{ time(hold.createdAt) }}</small>
               <button v-if="hold.releasedQuantity" :aria-label="'Release history for ' + hold.purpose + ' · Hold ID ' + hold.id" :aria-expanded="historyId === hold.id"
                 @click="historyId = historyId === hold.id ? '' : hold.id">Release history</button>
@@ -177,7 +188,7 @@ async function save() {
               <button v-if="hold.remainingQuantity" :data-release="hold.id" :aria-label="'Release pieces from ' + hold.purpose + ' · Hold ID ' + hold.id" :disabled="!ready || snapshot.customerDemandPriority" @click="edit(hold)">Release pieces</button>
             </li>
           </ul>
-          <p v-else-if="ready">No build holds recorded for this position.</p>
+          <p v-else-if="ready">{{ project ? 'No holds for this project on this page.' : 'No build holds recorded for this position.' }}</p>
           <nav v-if="displayed.length > 1 || snapshot.nextAfter" aria-label="Hold pages">
             <button :disabled="!ready || displayed.length < 2" @click="page()">Newer holds</button>
             <button :disabled="!ready || !snapshot.nextAfter" @click="page(snapshot.nextAfter)">Older holds</button></nav>
@@ -186,7 +197,7 @@ async function save() {
           <h3 ref="formHeading" tabindex="-1">{{ draft.selected ? 'Release from ' + draft.selected.purpose : 'Create build hold' }}</h3>
           <p v-if="stale" role="alert" class="warning">Stock or count evidence changed. Cancel and review the current quantities before making a decision.</p>
           <fieldset :disabled="!ready || Boolean(stale)">
-            <label v-if="!draft.selected">Build or project<input v-model="purpose" required maxlength="120" /></label>
+            <label v-if="!draft.selected && !project">Build or project<input v-model="purpose" required maxlength="120" /></label>
             <label v-if="!draft.selected">Confirm physical bin code<input v-model="binCode" required maxlength="48" autocomplete="off" /></label>
             <label>{{ draft.selected ? 'Quantity to release' : 'Quantity to reserve' }}<input v-model="amount" type="number" min="1" :max="maximum" required /></label>
             <label>Reason<input v-model="reason" maxlength="200" required /></label>

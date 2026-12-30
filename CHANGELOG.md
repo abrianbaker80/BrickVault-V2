@@ -2,6 +2,8 @@
 
 ## M8.5 workflow completion
 
+- [Reserve pieces for a saved project](docs/verification/m8-5-build-projects.md#reserve-pieces-for-a-saved-project) against the exact purchase, delivery and bin. Release all or part of the hold and check the remaining shortage. Existing standalone holds retain their original identity.
+
 - [Review missing pieces](docs/verification/m8-5-build-projects.md#review-a-wanted-list) for one build or all active projects. Verify the BrickLink matches, download a local parts wanted list and import reviewed XML into a separate draft.
 
 - Sort build projects by priority or by the share of required pieces available. New projects start at 5 on the original 1 to 10 scale, with 10 first.

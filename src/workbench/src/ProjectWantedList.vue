@@ -65,6 +65,7 @@ async function download() {
       <small>{{ partDescription(group.catalog) }}</small>
       <small>{{ group.plans.map(plan => plan.name + ' × ' + plan.quantity).join(' · ') }}</small>
       <p>{{ group.required }} required · {{ group.available }} available · <b>{{ row.quantity }} missing</b></p>
+      <small v-if="group.held">{{ group.held }} held for these plans included in availability.</small>
       <label><input v-model="confirmed" type="checkbox" :value="group.catalog.id"
         :disabled="checking || !enabled || !!preview.issues.length" />
         Confirm BrickLink match for {{ row.number }} · Color {{ row.color }} · {{ row.condition }}</label>

@@ -23,10 +23,11 @@ internal sealed class BuildHolds(NpgsqlDataSource db)
             {
                 StockHoldCommand hold => Query(connection, tx, """
                     INSERT INTO brickvault.stock_build_holds(id,command_id,purchase_id,expected_purchase_revision,
-                        quantity,reason,position_id,location_id,location_code,purpose)
-                    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+                        quantity,reason,position_id,location_id,location_code,purpose,project_id,project_revision)
+                    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
                     """, id, hold.CommandId, hold.PurchaseId, hold.ExpectedRevision, hold.Quantity, hold.Reason,
-                    hold.PositionId, hold.LocationId, hold.ConfirmedLocationCode, hold.Purpose),
+                    hold.PositionId, hold.LocationId, hold.ConfirmedLocationCode, hold.Purpose,
+                    Nullable(NpgsqlDbType.Uuid, hold.Project?.Id), Nullable(NpgsqlDbType.Integer, hold.Project?.Revision)),
                 StockHoldReleaseCommand release => Query(connection, tx, """
                     INSERT INTO brickvault.stock_build_hold_releases(id,command_id,purchase_id,expected_purchase_revision,
                         quantity,reason,hold_id,shortage_id,expected_observation_id)
@@ -41,6 +42,12 @@ internal sealed class BuildHolds(NpgsqlDataSource db)
             await CommandJournal.Append(connection, tx, receipt, digest, "record-receiving", token);
             await tx.CommitAsync(token);
             return receipt;
+        }
+        catch (PostgresException ex) when (ex.ConstraintName is "project_hold_stale" or "project_hold_mismatch" or "project_hold_limit")
+        {
+            throw new Fault(409, "revision_conflict", ex.ConstraintName == "project_hold_limit"
+                ? "That quantity exceeds the remaining project requirement. Review its current holds."
+                : "Review the current project, item and bin before reserving pieces.");
         }
         catch (PostgresException ex) when (ex.ConstraintName is "hold_revision" or "hold_position" or "hold_bin" or
             "hold_catalog" or "hold_quantity" or "hold_shortage_frontier" or "stock_shortage_open" or "quarantine_capacity_unavailable")
@@ -103,14 +110,16 @@ internal sealed class BuildHolds(NpgsqlDataSource db)
             """, after, positionId, token);
         var holds = await Rows(connection, tx, """
             SELECT h.id,h.command_id,c.correlation_id,h.purpose,h.reason,h.quantity,h.released_quantity,h.remaining_quantity,
-                a.occurred_at,h.expected_purchase_revision,h.location_code
+                a.occurred_at,h.expected_purchase_revision,h.location_code,link.project_id,link.project_revision
             FROM brickvault.current_build_holds h JOIN brickvault.commands c ON c.command_id=h.command_id
+            JOIN brickvault.stock_build_holds link ON link.id=h.id
             JOIN brickvault.audit a ON a.command_id=h.command_id
             WHERE h.position_id=$1 AND ($2::integer IS NULL OR h.expected_purchase_revision<$2)
               AND ($4::uuid IS NULL OR h.command_id=$4)
             ORDER BY h.expected_purchase_revision DESC LIMIT $3
             """, r => new StockHoldRow(r.GetGuid(0), r.GetGuid(1), r.GetGuid(2), r.GetString(3), r.GetString(4),
-                r.GetInt32(5), r.GetInt32(6), r.GetInt32(7), r.GetDateTime(8), r.GetInt32(9), r.GetString(10)),
+                r.GetInt32(5), r.GetInt32(6), r.GetInt32(7), r.GetDateTime(8), r.GetInt32(9), r.GetString(10),
+                r.IsDBNull(11) ? null : new BuildProjectLink(r.GetGuid(11), r.GetInt32(12))),
             token, positionId, Nullable(NpgsqlDbType.Integer, cursor), limit + 1, Nullable(NpgsqlDbType.Uuid, commandId));
         RequireMatch(holds.Count, commandId);
         if (!quarantine && position.Quarantined > 0) throw StockQuarantines.Upgrade();

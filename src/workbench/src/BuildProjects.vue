@@ -5,6 +5,7 @@ import { byPriority, getProjects, partDescription, sharedShortages, totals, type
 import { time } from './presentation'
 import BuildProjectEditor from './BuildProjectEditor.vue'
 import ProjectWantedList from './ProjectWantedList.vue'
+import ProjectHolds from './ProjectHolds.vue'
 
 type Saved = { id: string; commandId: string; revision: number }
 const props = defineProps<{
@@ -132,7 +133,7 @@ async function save(body: ProjectCommand['body']) {
             <strong>{{ project.name }}</strong>
             <span :id="'queue-' + project.id">Priority {{ project.priority }} · {{ required - missing }} of {{ required }} covered ({{ score }}%)
               <small v-if="project.priority > 10">Review priority</small>
-              <small v-if="reviews">Review catalog change</small>
+              <small v-if="reviews">Review catalog or holds</small>
               <small v-if="shortages.has(project.id)">Shares a shortage with another project</small>
             </span>
             <progress :value="required - missing" :max="required" :aria-label="'Pieces available for ' + project.name"></progress>
@@ -174,6 +175,7 @@ async function save(body: ProjectCommand['body']) {
             <div class="counts">
               <span>{{ group.required }} required across {{ group.plans.length }} projects</span>
               <span>{{ group.available }} available</span>
+              <span v-if="group.held">Includes {{ group.held }} held for these projects</span>
               <strong>{{ group.required - group.available }} short across projects</strong>
             </div>
             <ul>
@@ -201,6 +203,9 @@ async function save(body: ProjectCommand['body']) {
             <li v-for="bin in line.bins" :key="bin.locationId"><a :href="'#locations/' + bin.locationId">{{ bin.code }}</a>
               <b>{{ bin.availableQuantity }}</b></li>
           </ul>
+          <ProjectHolds v-if="!current.archived && snapshot" :line="line" :project="current" :locations="workspace.locations"
+            :controls="controls" :as-of="snapshot.asOf" :ready="ready && !reading && !error"
+            @failure="emit('failure', $event)" @refresh="refresh" />
         </article>
         <p v-if="!lines.length" class="notes">All requirements are covered for this project on its own.</p>
       </section>
@@ -211,7 +216,7 @@ async function save(body: ProjectCommand['body']) {
       <aside class="scope" aria-label="Availability scope">
         <strong v-if="snapshot">{{ error || !ready ? 'Last confirmed' : 'Checked' }} {{ time(snapshot.asOf) }} · Received stock only</strong>
         <p>Coverage is shown for each plan on its own. Shared shortages compare all active plans with current catalog entries. Saving a plan does not hold stock.</p>
-        <p>Opening inventory is excluded. Pieces already promised to orders, offers or builds, quarantined stock and positions with unresolved shortages are excluded too.</p>
+        <p>Opening inventory is excluded. Available counts exclude all holds, orders, offers, quarantine and unresolved shortages. Coverage adds this project’s confirmed holds once.</p>
       </aside>
     </div>
   </div>

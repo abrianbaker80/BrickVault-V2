@@ -137,11 +137,13 @@ SCHEMA_FACTS[57] = SCHEMA_FACTS[56] + ("opening_reservations",)
 SCHEMA_FACTS[58] = SCHEMA_FACTS[57] + ("storage_policies", "storage_bins", "storage_items", "storage_catalog_history")
 SCHEMA_FACTS[59] = SCHEMA_FACTS[58]  # Expands allowed storage values and checks their membership.
 SCHEMA_FACTS[60] = SCHEMA_FACTS[59] + ("build_project_revisions",)
+SCHEMA_FACTS[61] = SCHEMA_FACTS[60]  # New holds can reference a specific build project revision.
 
 
 # Only the stopped-copy upgrade uses these column introductions to reconstruct
 # the historical row shape. Backups and restores sign every current column.
 ADDED_COLUMNS = {
+    61: {"stock_build_holds": ("project_id", "project_revision")},
     57: {"opening_stock_admissions": ("reservation_after",)},
     50: {"fulfillment_handoff_shipping": ("opening_handoff_id", "receipt_handoff_id", "receipt_parcel_id")},
     48: {
