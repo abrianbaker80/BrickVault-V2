@@ -6,8 +6,7 @@ import { test } from './trusted'
 test('pick by bin follows natural labels and preserves the selected receipts through checkout and return', async ({ page }) => {
   page.setDefaultTimeout(12_000)
   const f = await fixture(page)
-  const headers = { ...f.headers, 'X-BV-Location-Contract': '2', 'X-BrickVault-Project-Custody': '1',
-    'X-BrickVault-Project-Holds': '1', 'X-BrickVault-Project-Workflow': '1', 'X-BrickVault-Project-Putaway': '1' }
+  const headers = { ...f.projectHeaders, 'X-BV-Location-Contract': '2' }
   async function createBin(number: number) {
     const code = 'PICK-' + f.a.code + '-' + number
     const name = 'Fictional shelf ' + number

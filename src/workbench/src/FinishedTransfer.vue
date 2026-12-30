@@ -196,7 +196,7 @@ function pageInspections(direction: 'newer' | 'older') {
         <li v-for="entry in history.rows" :key="entry.commandId">
           <strong>{{ entry.sourceLocationCode }} → {{ entry.destinationLocationCode }}</strong>
           <span>Revision {{ entry.revision }} · <time :datetime="entry.recordedAt">{{ time(entry.recordedAt) }}</time></span>
-          <span v-if="entry.inspectionVersion">Verified after inspection version {{ entry.inspectionVersion }}</span>
+          <span v-if="entry.inspectionVersion">Latest inspection on record at transfer · Version {{ entry.inspectionVersion }}</span>
           <p>{{ entry.reason }}</p>
           <details><summary>Transfer receipt</summary>
             <span>Command ID {{ entry.commandId }}</span>

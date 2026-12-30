@@ -150,6 +150,7 @@ test('a missing finished set stays recorded and immovable until the operator clo
   expect(response.status(), await response.text()).toBe(200)
   expect(response.request().postDataJSON().expectedInspectionVersion).toBe(4)
   await expect(inspector).toContainText('Moved since last inspection')
+  await expect(inspector).toContainText('Latest inspection on record at transfer · Version 4')
   expect(await purchases(page, [f.paid.purchaseId])).toEqual(original)
 })
 

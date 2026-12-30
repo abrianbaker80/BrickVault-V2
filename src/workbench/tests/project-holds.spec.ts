@@ -49,7 +49,7 @@ function expectProjectHold(f: HoldFixture, request: Request) {
 }
 
 async function readProject(page: Page, f: HoldFixture) {
-  const response = await page.request.get(projectsPath, { headers: { ...f.headers, 'X-BrickVault-Project-Holds': '1', 'X-BrickVault-Project-Workflow': '1' } })
+  const response = await page.request.get(projectsPath, { headers: f.projectHeaders })
   expect(response.status()).toBe(200)
   const workspace = await response.json()
   expect(workspace.complete).toBe(true)
