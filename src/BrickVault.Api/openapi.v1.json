@@ -2810,10 +2810,10 @@
     "/api/v1/inventory/positions": {
       "get": {
         "operationId": "searchStockPositions",
-        "description": "Search receipt positions and optionally admitted opening parts. A single UUID cursor and page limit cover both arrays together. Opening quantities count physical bin units. Count an opening position separately from receipt stock.",
+        "description": "Search receipt and finished positions and optionally admitted opening parts. One UUID cursor pages all matching positions. Select finishedReview to search only finished items with an open inspection review.",
         "parameters": [
-          {"name":"X-BrickVault-Finished-Inspections","in":"header","description":"Recognize counts and open reviews on finished stock. Required when returning inspection evidence.","schema":{"type":"string","enum":["1"]}},
-          {"name":"X-BrickVault-Finished-Stock","in":"header","description":"Accept one unlisted position per finished resale build.","schema":{"type":"string","enum":["1"]}},
+          {"name":"X-BrickVault-Finished-Inspections","in":"header","description":"Required for finishedReview, including empty results, or when returning inspection evidence.","schema":{"type":"string","enum":["1"]}},
+          {"name":"X-BrickVault-Finished-Stock","in":"header","description":"Required for finishedReview, including empty results, or when returning finished stock.","schema":{"type":"string","enum":["1"]}},
           {
             "name": "q",
             "in": "query",
@@ -2895,6 +2895,12 @@
             "in": "query",
             "schema": {"type": "boolean", "default": false},
             "description": "Include the read-only opening scope when admitted positions pass the item type, location and position filters, including when no text matches remain. Defaults to receipt-only search."
+          },
+          {
+            "name": "finishedReview",
+            "in": "query",
+            "schema": {"type": "boolean", "default": false},
+            "description": "Return only open finished-item inspection reviews. The workspace and both finished capabilities are required even for empty results."
           },
           {
             "$ref": "#/components/parameters/BinWorkspace"
@@ -17717,6 +17723,7 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
+          "finishedReview": {"type": "boolean", "const": true, "description": "The result covers only open finished-item inspection reviews."},
           "finished":{"$ref":"#/components/schemas/FinishedRegisterPage"},
           "scope": {
             "const": "inventory-positions",
@@ -17732,15 +17739,15 @@
           "matchingPositions": {
             "type": "integer",
             "minimum": 0,
-            "description": "All matching receipt and included opening positions before pagination."
+            "description": "All matching positions in the requested scope before pagination."
           },
           "matchingUnits": {
             "type": "integer",
             "minimum": 0,
-            "description": "Matching receipt quantities plus included opening bin quantities before pagination."
+            "description": "Physical units across all matching positions in the requested scope before pagination."
           },
           "nextAfter": {
-            "description": "Last returned UUID across both arrays when more positions remain.",
+            "description": "Last returned position UUID when more matches remain.",
             "type": [
               "string",
               "null"

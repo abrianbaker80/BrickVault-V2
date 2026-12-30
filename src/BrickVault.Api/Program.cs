@@ -664,11 +664,17 @@ try
     api.MapPost("/inventory/opening-counts", (HttpContext c, CancellationToken ct) =>
         Save<OpeningCountCommand>(c, openingCounts.Save, ct));
     api.MapGet("/inventory/positions", async (string? q, string? itemType, Guid? locationId, Guid? positionId, Guid? after, int? limit,
-        bool? quarantine, bool? opening, HttpContext c, CancellationToken ct) =>
+        bool? quarantine, bool? opening, bool? finishedReview, HttpContext c, CancellationToken ct) =>
     {
-        if (opening == true) ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
-        var page = await inventory.Search(q, itemType, locationId, positionId, after, limit ?? 25, ct, quarantine == true, opening == true);
-        if (page.Finished is not null) FinishedStock.Require(c, page.Finished.Rows);
+        if (opening == true || finishedReview == true) ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
+        if (finishedReview == true)
+        {
+            FinishedStock.Require(c);
+            FinishedInspectionStatus.Require(c);
+        }
+        var page = await inventory.Search(q, itemType, locationId, positionId, after, limit ?? 25, ct,
+            quarantine == true, opening == true, finishedReview == true);
+        if (!page.FinishedReview && page.Finished is not null) FinishedStock.Require(c, page.Finished.Rows);
         return page;
     }).WithSetDetails();
     api.MapGet("/inventory/positions/{positionId:guid}/movements", (Guid positionId, Guid? after, int? limit, CancellationToken ct) =>

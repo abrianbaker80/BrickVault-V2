@@ -88,13 +88,14 @@ internal static class FinishedStock
     }
 
     internal static async Task<FinishedRegisterPage?> Read(NpgsqlConnection connection, NpgsqlTransaction tx,
-        Func<object[]> filters, Guid? after, int limit, CancellationToken token)
+        Func<object[]> filters, Guid? after, int limit, CancellationToken token, bool reviewOnly = false)
     {
+        var where = reviewOnly ? Filtered + " AND o.review_required" : Filtered;
         long count;
-        await using (var tally = Query(connection, tx, "SELECT count(*)" + Filtered, filters()))
+        await using (var tally = Query(connection, tx, "SELECT count(*)" + where, filters()))
             count = (long)(await tally.ExecuteScalarAsync(token))!;
         if (count == 0) return null;
-        var rows = await Rows(connection, tx, Columns + Filtered +
+        var rows = await Rows(connection, tx, Columns + where +
             " AND ($6::uuid IS NULL OR o.command_id>$6) ORDER BY o.command_id LIMIT $7",
             Position, token, [.. filters(), Nullable(NpgsqlDbType.Uuid, after), limit + 1]);
         return new(count, rows);

@@ -10,7 +10,8 @@ internal sealed record StockRegisterRow(BinStockLayer Layer, Guid OriginPlacemen
 internal sealed record StockRegisterPage(string Scope, DateTime AsOf, bool Complete, long MatchingPositions,
     long MatchingUnits, Guid? NextAfter, IReadOnlyList<StockRegisterRow> Rows,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] OpeningRegisterPage? Opening = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] FinishedRegisterPage? Finished = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] FinishedRegisterPage? Finished = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool FinishedReview = false);
 
 internal sealed record PositionMovement(Guid Id, Guid SourcePlacementId, Guid DestinationPlacementId,
     string SourceLocationCode, string DestinationLocationCode, int Quantity, string Reason, DateTime OccurredAt);
@@ -68,12 +69,19 @@ internal sealed class StockRegister(NpgsqlDataSource db)
     }
 
     public async Task<StockRegisterPage> Search(string? query, string? itemType, Guid? locationId,
-        Guid? positionId, Guid? after, int limit, CancellationToken ct, bool quarantine = false, bool opening = false)
+        Guid? positionId, Guid? after, int limit, CancellationToken ct, bool quarantine = false, bool opening = false,
+        bool finishedReview = false)
     {
         if (limit is < 1 or > 100) throw new Fault(400, "invalid_stock_search", "Choose a page size from 1 to 100.");
         object[] Parameters() => Filters(query, itemType, locationId, positionId);
         await using var connection = await db.OpenConnectionAsync(ct);
         await using var tx = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, ct);
+        if (finishedReview)
+        {
+            var asOf = await LocationRegistry.BeginRead(connection, tx, ct);
+            var reviewed = await FinishedStock.Read(connection, tx, Parameters, after, limit, ct, reviewOnly: true);
+            return OpeningRegisterPage.Merge(asOf, 0, 0, [], limit, null, reviewed) with { FinishedReview = true };
+        }
         await using (var mode = Query(connection, tx, "SET TRANSACTION READ ONLY"))
             await mode.ExecuteNonQueryAsync(ct);
         await Migration.CheckWithin(connection, tx, ct);
