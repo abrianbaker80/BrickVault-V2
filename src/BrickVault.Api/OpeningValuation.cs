@@ -12,7 +12,7 @@ internal sealed record OpeningValuation(FinancialOpeningPosition Position, Guid 
 {
     internal static async IAsyncEnumerable<OpeningValuation> Read(NpgsqlConnection connection, NpgsqlTransaction tx,
         [EnumeratorCancellation] CancellationToken token, Guid? locationId = null, Guid? positionId = null,
-        string? registerSearch = null)
+        string? registerSearch = null, Guid? catalogId = null, int? catalogRevision = null)
     {
         object[] Scope() => [Nullable(NpgsqlDbType.Uuid, locationId), Nullable(NpgsqlDbType.Uuid, positionId)];
         if (registerSearch is null)
@@ -50,7 +50,7 @@ internal sealed record OpeningValuation(FinancialOpeningPosition Position, Guid 
                    count(*) OVER (PARTITION BY s.position_id)=1 AND
                    (a.location_id,a.catalog_id,a.catalog_revision,a.listing,a.quantity,a.item_number,a.color_id,a.condition_code,l.code)=
                        (s.location_id,s.catalog_id,s.catalog_revision,s.listing,s.quantity,s.item_number,s.color_id,s.condition_code,v.code) AND
-                   ($3::text IS NULL OR NOT EXISTS (SELECT FROM brickvault.placement_positions p WHERE p.id=s.position_id)) AND
+                   (($3::text IS NULL AND $5::uuid IS NULL) OR NOT EXISTS (SELECT FROM brickvault.placement_positions p WHERE p.id=s.position_id)) AND
                    (s.currency,s.unit_cost,s.recorded_cost,s.build_units,s.unclaimed_units,s.shipped)=
                        (v.currency,v.unit_cost,v.recorded_cost,v.build_units,v.unclaimed_units,v.shipped) AND
                    s.shipped_minor=v.shipped_cost*100 AND s.customer_units-s.shipped=v.customer_units AND
@@ -74,8 +74,16 @@ internal sealed record OpeningValuation(FinancialOpeningPosition Position, Guid 
             LEFT JOIN brickvault.locations l ON l.id=a.location_id
             LEFT JOIN brickvault.catalog c ON c.id=s.catalog_id AND c.revision=s.catalog_revision
                 AND c.license IN ('operator-owned','permitted')
-            ORDER BY CASE WHEN $3 IS NOT NULL THEN v.position_id END,v.code,v.item_number,v.listing,v.position_id
-            """, [.. Scope(), Nullable(NpgsqlDbType.Text, registerSearch), Nullable(NpgsqlDbType.Uuid, exact)]);
+            -- Keep every projection of a selected position. A conflicting valuation
+            -- can lose all catalog columns in the full join and must still fail.
+            WHERE $5::uuid IS NULL OR coalesce(a.position_id,s.position_id,b.position_id,v.position_id) IN (
+                SELECT position_id FROM roster WHERE (catalog_id,catalog_revision)=($5,$6::integer)
+                UNION ALL SELECT position_id FROM scope WHERE (catalog_id,catalog_revision)=($5,$6)
+                UNION ALL SELECT position_id FROM bins WHERE (catalog_id,catalog_revision)=($5,$6)
+            )
+            ORDER BY CASE WHEN $3 IS NOT NULL OR $5 IS NOT NULL THEN v.position_id END,v.code,v.item_number,v.listing,v.position_id
+            """, [.. Scope(), Nullable(NpgsqlDbType.Text, registerSearch), Nullable(NpgsqlDbType.Uuid, exact),
+                Nullable(NpgsqlDbType.Uuid, catalogId), Nullable(NpgsqlDbType.Integer, catalogRevision)]);
         await using var r = await command.ExecuteReaderAsync(token);
         while (await r.ReadAsync(token))
         {

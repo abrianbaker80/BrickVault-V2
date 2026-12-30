@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ProjectOpeningStock from './ProjectOpeningStock.vue'
 import ProjectPutaway from './ProjectPutaway.vue'
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { explain, type ProjectCommand, type Workspace } from './api'
@@ -269,6 +270,11 @@ async function archiveRecorded() {
             <strong v-if="line.missingQuantity">{{ line.missingQuantity }} missing</strong>
           </div>
           <ProjectPutaway v-if="openPlan(current) && line.missingQuantity" :receipts="line.awaitingPutaway" />
+          <ProjectOpeningStock v-if="openPlan(current) && snapshot && line.missingQuantity && line.catalog.itemType === 'part' &&
+            line.catalog.colorState === 'known' && line.catalog.revision === line.currentRevision"
+            :key="[controls.workspaceId, current.id, current.revision, line.catalog.id, line.catalog.revision].join(':')"
+            :project="current" :line="line" :workspace-id="controls.workspaceId" :as-of="snapshot.asOf"
+            :ready="ready && !reading && !error && !busy" @failure="emit('failure', $event)" />
           <ul v-if="line.bins.length" class="bins" aria-label="Available by bin">
             <li v-for="bin in line.bins" :key="bin.locationId"><a :href="'#locations/' + bin.locationId">{{ bin.code }}</a>
               <b>{{ bin.availableQuantity }}</b></li>
@@ -296,7 +302,7 @@ async function archiveRecorded() {
       <aside class="scope" aria-label="Availability scope">
         <strong v-if="snapshot">{{ error || !ready ? 'Last confirmed' : 'Checked' }} {{ time(snapshot.asOf) }} · Received stock only</strong>
         <p>Coverage is shown for each plan on its own. Shared shortages compare all active plans with current catalog entries. Saving a plan does not hold stock.</p>
-        <p>Opening inventory is excluded. Available counts exclude all holds, orders, offers, quarantine and unresolved shortages. Coverage adds this project’s confirmed holds once.</p>
+        <p>Check opening stock separately on missing parts. It does not count toward coverage. Available counts exclude all holds, orders, offers, quarantine and unresolved shortages. Coverage adds this project’s confirmed holds once.</p>
       </aside>
     </div>
   </div>

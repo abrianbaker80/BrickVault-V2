@@ -470,9 +470,10 @@ export class InvalidCommand extends Error {}
 
 async function request(path: string, options: RequestInit = {}) {
   if (window.location.protocol !== 'https:') throw new Error('Open the private HTTPS address to connect.')
+  const timeout = AbortSignal.timeout(15000)
   const response = await fetch('/api/v1/' + path, {
     ...options, cache: 'no-store', mode: 'same-origin', credentials: 'same-origin', redirect: 'error',
-    signal: AbortSignal.timeout(15000),
+    signal: options.signal ? AbortSignal.any([options.signal, timeout]) : timeout,
     headers: { Accept: 'application/json', ...options.headers, 'X-BV-Bin-Locks': '1', 'X-BV-Storage-Rules': '1',
       'X-BrickVault-Price-Scale': '1', 'X-BrickVault-Receipt-Precision': '1',
       'X-BrickVault-Set-Contents': '1', 'X-BrickVault-Finished-Stock': '1', 'X-BrickVault-Finished-Inspections': '1',
@@ -552,7 +553,7 @@ function verifyBinStock(page: BinTransferSnapshot, id: string, supported: boolea
   if (physical !== page.physicalOnHand || backed !== page.backedQuantity ||
       unbacked !== page.unbackedQuantity || available !== page.freeToBackQuantity) throw new ContractFailure()
 }
-function verifyOpeningRows(opening: Schema['FinancialOpeningPosition'][], positions: Set<string>,
+export function verifyOpeningRows(opening: Schema['FinancialOpeningPosition'][], positions: Set<string>,
                            locationId?: string, binCode?: string) {
   // One admitted snapshot has a single declared rate. Picked and packed
   // pieces remain reserved but do not count toward bin occupancy.

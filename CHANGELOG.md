@@ -2,6 +2,8 @@
 
 ## M8.5 workflow completion
 
+- [Check opening stock for a missing project part](docs/verification/m8-5-build-projects.md#check-opening-stock). See the matching bins, listing numbers, customer reservations, build holds and unresolved demand before buying more pieces.
+
 - [Post a confirmed loss and recover a finished build](docs/verification/m8-5-build-projects.md#post-a-loss-and-recover-a-finished-item). Find lost and quarantined items in Inventory, inspect a recovery and trace the original material costs and adjustments in Financials.
 
 - [Find finished items awaiting review](docs/verification/m8-5-build-projects.md#find-unfinished-inspections) across all inventory pages. Narrow the list by bin, type or project and keep any separate recount selections.

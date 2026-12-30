@@ -11,7 +11,7 @@ import verify_opening_freeze as freeze
 from instance import EXT, NO_WINDOW, PG_BIN
 from opening_stock import admit
 from verify_opening_counts import closure, history, observation, post
-from verify_opening_stock import rejects
+from verify_opening_stock import project_route, rejects, settle_setup
 from values import require
 
 RESERVE = "fulfillment/opening-reservations"
@@ -49,7 +49,7 @@ def paused_admission(lab, run, digest):
 
 
 def prepare(lab):
-    owner, _, _, _, pick = freeze.setup(lab, admit_stock=paused_admission)
+    owner, _, _, part, pick = freeze.setup(lab, admit_stock=paused_admission)
     orders = freeze.SimulatedOrders()
     orders.filed.clear()
     freeze.record(orders, 501, 1, 3, filed=False)
@@ -59,7 +59,7 @@ def prepare(lab):
     lot["item"]["type"] = "PART"
     lot.update(provider_scope="Y", color_id=2, completeness=None)
     market.lots = {999: lot}
-    return owner, pick, orders, market
+    return owner, pick, orders, market, part
 
 
 def passes(lab, owner, orders, market, *, first=False):
@@ -145,7 +145,12 @@ def verify_saved(lab, client, pick, key):
 
 
 def verify(lab, workbench):
-    owner, pick, orders, market = prepare(lab)
+    owner, pick, orders, market, part = prepare(lab)
+    if not workbench:
+        project = project_route(owner, part)
+        settle_setup(owner)
+        # The opening claim has no current provider observation yet.
+        require(all(r["demandReview"] for r in owner.call(project)["rows"]))
     choice = passes(lab, owner, orders, market, first=True)
     freeze.stock(owner, pick)
     if workbench:
@@ -155,16 +160,21 @@ def verify(lab, workbench):
         verify_saved(lab, owner, pick, key)
         return
 
+    rows = owner.call(project)["rows"]
+    require(len(rows) == 2 and all(r["demandReview"] for r in rows))
     for change in (dict(orderId="501"), dict(quantity=2), dict(inventoryId="998"), dict(positionId=pick["positionId"]),
                    dict(reviewToken="A" * 64)):
         stale(owner, dict(choice, **change))
     route = history(choice)
     post(owner, observation(owner.call(route), 0))
+    counted, = [r["position"] for r in owner.call(project)["rows"] if r["position"].get("countShortageOpen")]
+    require(counted["positionId"] == choice["positionId"])
     require(not owner.call(ORDER)["reservationChoices"])
     stale(owner, choice)
     post(owner, observation(owner.call(route), 1))
     require(not owner.call(ORDER)["reservationChoices"])
     post(owner, closure(owner.call(route)))
+    require(not any(r["position"].get("countShortageOpen") for r in owner.call(project)["rows"]))
     stale(owner, choice)
     current, = owner.call(ORDER)["reservationChoices"]
     require(competing_hint(lab, owner, current, True)["code"] == "opening_reservation_stale")
@@ -199,6 +209,9 @@ def verify(lab, workbench):
     require(send(owner, dict(body, quantity=2), 409)["code"] == "command_mismatch")
     stale(owner, latest)
     verify_saved(lab, owner, pick, key)
+    rows = owner.call(project)["rows"]
+    require(len(rows) == 2 and not any(r["demandReview"] for r in rows))
+    require(sum(r["position"]["customerQuantity"] for r in rows) == 4)
     after = freeze.capture(lab)
     change = freeze.assess(before, after)
     require(change["branch"] == "preserve" and "opening_reservations" in change["changed"])
@@ -222,6 +235,17 @@ def verify(lab, workbench):
     require(send(owner, body) == saved)
     verify_saved(lab, owner, pick, key)
 
+    # A new hint invalidates the evidence for suppressing the warning, even
+    # when the immutable reservation and the last accepted revision still agree.
+    lab.sql(f"INSERT INTO brickvault.sim_order_collection_hints(id,order_id) VALUES ('{uuid4()}',502)",
+            lab.database, "bv_worker")
+    flagged = owner.call(project)["rows"]
+    require(len(flagged) == 2 and all(r["demandReview"] for r in flagged))
+    require(sum(r["position"]["customerQuantity"] for r in flagged) == 4)
+    with freeze.running_simulator(orders) as port:
+        require(freeze.collect(lab, port, order_id=502)["status"] == "unchanged")
+    require(not any(r["demandReview"] for r in owner.call(project)["rows"]))
+
     # Removing the opening line must not expose an ordinary fulfillment path.
     for version, status in ((2, "PAID"), (3, "CANCELLED")):
         header, items = freeze.order_documents(502)
@@ -236,6 +260,7 @@ def verify(lab, workbench):
         require((result["status"], result["revision"]) == ("accepted", version))
         verify_saved(lab, owner, pick, key)
         require(owner.call(ORDER)["lines"][0]["reserved"] == 0)
+        require(all(r["demandReview"] for r in owner.call(project)["rows"]))
     require(all(row[0] == "GET" for row in orders.requests + market.requests))
 
 
