@@ -174,7 +174,9 @@ def exercise(instance, client, run_tests):
     assert current["shortageId"] == pos["shortageId"] and current["observationId"] == count["entityId"]
     release = after["lastHoldRelease"]
     assert release["project"] == saved
-    assert "project" not in client.call(PAGE)["lines"][0]["lastHoldRelease"]
+    review = dict(name="River crossing", revision=2)
+    assert release["reviewedProject"] == review
+    assert not {"project", "reviewedProject"}.intersection(client.call(PAGE)["lines"][0]["lastHoldRelease"])
     verify_project(client, ids, 1)
     assert (release["holdId"], release["quantity"], release["allocatedQuantity"], release["positionId"]) == (
         ids["bridge"], 2, 1, ctx["positionId"])
@@ -184,6 +186,10 @@ def exercise(instance, client, run_tests):
                   reason="Release two bridge pieces against the latest witnessed count.")
     receipt = client.call(RELEASE, "POST", replay)
     assert receipt["entityId"] == release["releaseId"] and receipt["commandId"] == release["commandId"]
+    # Subsequent edits update the link, never the decision the operator actually confirmed.
+    write(client, "build-projects", 2, **{**ids["plan"], "name": "Canal crossing"})
+    after = demand(client)
+    assert after["lastHoldRelease"] == {**release, "project": {**saved, "currentRevision": 3, "currentName": "Canal crossing"}}
     assert row_signatures(instance, instance.database, stable) == before
 
     def readback(reader):

@@ -151,6 +151,7 @@ test('reserves current buyer demand and releases only the chosen project hold', 
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320)
   await audit(page)
   await page.screenshot({ path: testInfo.outputPath('customer-demand-mobile.png'), fullPage: true })
+  await expect(field(release, 'Reviewed for release')).toHaveText('River crossing · Revision 2')
   const updated = field(release, 'Saved project').getByRole('link', { name: 'River crossing' })
   await expect(updated).toHaveAttribute('href', target!)
   await updated.click()

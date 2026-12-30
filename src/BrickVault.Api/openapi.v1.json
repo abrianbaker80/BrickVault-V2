@@ -26195,6 +26195,11 @@
       "CustomerDemandHoldRelease": {
         "type": "object",
         "properties": {
+          "reviewedProject": {
+            "type":"object","additionalProperties":false,"required":["revision","name"],
+            "description":"Immutable name and revision confirmed for this release. Absent if no review was recorded.",
+            "properties":{"revision":{"type":"integer","minimum":1},"name":{"type":"string","minLength":1,"maxLength":120}}
+          },
           "project": {"$ref":"#/components/schemas/DemandProject"},
           "commandId": {
             "type": "string",

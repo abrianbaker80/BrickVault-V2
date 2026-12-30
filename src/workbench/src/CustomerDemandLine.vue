@@ -132,9 +132,12 @@ function submit() {
         <div><dt>Released from project</dt><dd>{{ line.lastHoldRelease.quantity }}</dd></div>
         <div><dt>Allocated to buyer</dt><dd>{{ line.lastHoldRelease.allocatedQuantity }}</dd></div>
         <div v-if="releaseHoldName"><dt>Project</dt><dd>{{ releaseHoldName }}</dd></div>
+        <div v-if="line.lastHoldRelease.reviewedProject"><dt>Reviewed for release</dt><dd>
+          {{ line.lastHoldRelease.reviewedProject.name }} · Revision {{ line.lastHoldRelease.reviewedProject.revision }}
+        </dd></div>
         <div v-if="line.lastHoldRelease.project"><dt>Saved project</dt><dd>
           <a :href="'#projects/' + line.lastHoldRelease.project.id">{{ line.lastHoldRelease.project.currentName }}</a>
-          · Held at revision {{ line.lastHoldRelease.project.revision }}
+          · Current revision {{ line.lastHoldRelease.project.currentRevision }} · Held at revision {{ line.lastHoldRelease.project.revision }}
         </dd></div>
         <div><dt>Hold ID</dt><dd>{{ line.lastHoldRelease.holdId }}</dd></div>
         <div><dt>Released from position</dt><dd><a :href="'#inventory/' + line.lastHoldRelease.positionId">{{ line.lastHoldRelease.positionId }}</a></dd></div>

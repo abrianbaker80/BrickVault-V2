@@ -143,9 +143,11 @@ internal sealed partial class CustomerDemand
     private static async Task<CustomerDemandHoldRelease?> LastHoldRelease(NpgsqlConnection connection, NpgsqlTransaction tx,
         long orderId, long inventoryId, CancellationToken token, bool projectHolds) => (await Rows(connection, tx, """
         SELECT event.command_id,r.hold_id,r.id,event.id,r.quantity,COALESCE(current_a.quantity,0)-COALESCE(prior_a.quantity,0),h.position_id,event.recorded_at,
-            h.project_id,h.project_revision,h.purpose,plan.revision,plan.name
+            h.project_id,h.project_revision,h.purpose,plan.revision,plan.name,event.reviewed_project_revision,reviewed.name
         FROM brickvault.sim_customer_demand_events event JOIN brickvault.stock_build_hold_releases r ON r.id=event.hold_release_id
         JOIN brickvault.stock_build_holds h ON h.id=r.hold_id
+        LEFT JOIN brickvault.build_project_revisions reviewed
+            ON reviewed.project_id=h.project_id AND reviewed.revision=event.reviewed_project_revision
         LEFT JOIN LATERAL (SELECT revision,name FROM brickvault.build_project_revisions
             WHERE project_id=h.project_id ORDER BY revision DESC LIMIT 1) plan ON true
         LEFT JOIN brickvault.sim_customer_demand_allocations current_a ON current_a.event_id=event.id AND current_a.position_id=h.position_id
@@ -154,7 +156,8 @@ internal sealed partial class CustomerDemand
         LEFT JOIN brickvault.sim_customer_demand_allocations prior_a ON prior_a.event_id=prior.id AND prior_a.position_id=h.position_id
         WHERE event.order_id=$1 AND event.inventory_id=$2 ORDER BY event.sequence_no DESC LIMIT 1
         """, row => new CustomerDemandHoldRelease(row.GetGuid(0), row.GetGuid(1), row.GetGuid(2), row.GetGuid(3),
-            row.GetInt32(4), row.GetInt32(5), row.GetGuid(6), row.GetDateTime(7), projectHolds ? ProjectForHold(row, 8) : null),
+            row.GetInt32(4), row.GetInt32(5), row.GetGuid(6), row.GetDateTime(7), projectHolds ? ProjectForHold(row, 8) : null,
+            projectHolds && !row.IsDBNull(13) ? new DemandProjectReview(row.GetInt32(13), row.GetString(14)) : null),
         token, orderId, inventoryId)).SingleOrDefault();
 
     internal static async Task<bool> Trusted(NpgsqlConnection connection, NpgsqlTransaction tx, long orderId, CancellationToken token)

@@ -22,9 +22,11 @@ internal sealed record CustomerDemandHold(Guid Id, string Purpose, int Remaining
 internal sealed record CustomerDemandPosition(Guid PositionId, Guid PurchaseId, Guid DeliveryId, Guid LocationId, string LocationCode,
     int PhysicalQuantity, int? ObservedQuantity, int OfferBackedQuantity, int BuyerReservedQuantity, int TotalBuyerReservedQuantity,
     Guid? ShortageId, Guid? ObservationId, IReadOnlyList<CustomerDemandHold> ProjectHolds);
+internal sealed record DemandProjectReview(int Revision, string Name);
 internal sealed record CustomerDemandHoldRelease(Guid CommandId, Guid HoldId, Guid ReleaseId, Guid EventId, int Quantity, int AllocatedQuantity, Guid PositionId,
     DateTime RecordedAt,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DemandProject? Project = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DemandProject? Project = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DemandProjectReview? ReviewedProject = null);
 internal sealed record CustomerDemandLine(string InventoryId, int? SourceLineRevision, int Quantity, string Status, string? Reason, Guid? BindingId, Guid? OfferId,
     int ProtectedQuantity, int BackedQuantity, int ShortfallQuantity, IReadOnlyList<CustomerDemandPosition> Positions, string? SelectionToken,
     CustomerDemandHoldRelease? LastHoldRelease, Guid? EventId, Guid? IntakeEventId,

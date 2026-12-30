@@ -588,6 +588,9 @@ export const api = {
               (hold.minimumReleaseQuantity < 1 || hold.minimumReleaseQuantity > hold.remainingQuantity)) ||
             new Set(position.projectHolds.map(hold => hold.id)).size !== position.projectHolds.length) ||
           (line.lastHoldRelease?.project && line.lastHoldRelease.project.revision > line.lastHoldRelease.project.currentRevision) ||
+          (line.lastHoldRelease?.reviewedProject && (!line.lastHoldRelease.project ||
+            line.lastHoldRelease.reviewedProject.revision < line.lastHoldRelease.project.revision ||
+            line.lastHoldRelease.reviewedProject.revision > line.lastHoldRelease.project.currentRevision)) ||
           (line.lastHoldRelease && line.lastHoldRelease.allocatedQuantity > line.lastHoldRelease.quantity)) throw new ContractFailure()
     }
     return page
