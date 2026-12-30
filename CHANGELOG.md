@@ -2,6 +2,8 @@
 
 ## M8.5 workflow completion
 
+- [Review material costs](docs/verification/m8-5-build-projects.md#review-material-costs) for a personal or resale build before using held pieces. Check exact receipt costs, invoice adjustments and excluded pieces separately for each currency.
+
 - [Pause, resume or complete a build](docs/verification/m8-5-build-projects.md#set-build-status-and-permanent-use). Keep paused holds and individual wanted lists while excluding paused demand from combined sourcing. Record the intended use for each build and review the history of changes.
 
 - [Check deliveries before ordering missing project pieces](docs/verification/m8-5-build-projects.md#receive-missing-pieces). Follow a matching receipt from a plan or wanted list to putaway. Count each piece toward coverage after confirming its bin.

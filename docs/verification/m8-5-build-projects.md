@@ -25,6 +25,18 @@ Under **Permanent use**, choose **Personal use** to retain consumed cost on this
 
 **Verification.** Create two projects needing ten and seven of one item with eight pieces free. Reserve two for the first plan. The combined list needs nine. Pause the first plan. Its own list still needs two, and the combined list now needs one because the second plan can use only six. Resume to restore the combined shortage of nine. Verify the original hold and purchase balances before and after. Confirm the individual XML contains two missing units. Pause from a second session during the download check and confirm the earlier approval is cleared. Race completion with a reservation and check that only one operation commits. Verify the history across edits, exact retries, pagination and a schema 63 to 64 stopped-copy upgrade.
 
+## Review material costs
+
+Open a build with held pieces and choose **Review material costs**. Check the intended use, the estimate for each currency and the purchase and delivery behind each amount. For a mixed receipt, match each bin and quantity to its own item, color and condition. **Refresh costs** checks the latest receipt and invoice data. If a reservation or its eligibility changed, use **Refresh projects** and reopen the preview. A routine refresh keeps the timestamped estimate open while the plan and holds match. An earlier estimate cannot confirm a later use.
+
+A hold reserves a quantity at a bin. Its final cost depends on which receipt units are still on hand when consumed. The estimate uses the earliest open units of each delivery, once across all bins for the selected project. A shipment, a confirmed loss or a recovered piece can change that order. Separate previews can use the same cost units. Never add previews across builds.
+
+- Compare the recorded item cost with allocated invoice charges and discounts. An explicit zero is a known cost. Missing or unverified prices stay unknown. An unresolved charge or an unknown item cost hides that currency's total while preserving known amounts.
+- Check excluded quantities separately. A stale catalog identity, open shortage or customer priority review keeps the hold protected and excludes its pieces from the estimate.
+- The read leaves stock, reservations, cost records and offers unchanged. It cannot complete a project, consume pieces or create sellable inventory.
+
+**Verification.** Hold three pieces at USD 0.001 each on a paused resale build. Confirm USD 0.003 then add USD 0.10 freight and check USD 0.103. Add an unresolved fee and verify the incomplete warning. Also check split bins, a prior loss and recovery, a partial release, a changed catalog revision, independent currencies, a known zero and an unknown cost. Check that two different items from one mixed receipt retain their identities and that an unchanged background read preserves keyboard focus. Compare the protected pieces and purchase revisions before and after each preview.
+
 ## Check availability
 
 Use fictional receipts for a part with a known color. Place six pieces in one bin and two in another. Put three more pieces from a second delivery in the first bin. Back an offer with three pieces in the first bin. For a project needing ten, expect six available in the first bin, two in the second and two missing. Place another two behind an offer. Refresh and check that six are now available across both bins.
@@ -106,7 +118,7 @@ The supported format is the V1 parts wanted list in UTF-8 XML, up to 512 KiB and
 - Lose a committed response, reload and retry under **Pending confirmations**. The original command returns the same project ID and revision. A new revision requires a distinct command.
 - Check the migration from schema 59 in a disposable instance and retain the source as a rollback candidate. Schema 60 adds the append-only project history. Any changed revision, including an archive, requires preservation during migration.
 - Upgrade a stopped fictional schema 60 copy with both a plan and a same-name standalone hold that has been partly released. Schema 61 must preserve both, leave both link fields empty and retain the original as a verified rollback source.
-- Exercise the browser scenarios in `build-projects.spec.ts`, `project-holds.spec.ts`, `project-colors.spec.ts`, `project-status.spec.ts`, `project-replenishment.spec.ts` and `wanted-list.spec.ts` and the PostgreSQL cases in `BuildProjectTests.cs`, `ProjectHoldTests.cs`, `ProjectWorkflowTests.cs` and `ProjectColorTests.cs`. Check both desktop and narrow layouts.
+- Exercise the browser scenarios in `build-projects.spec.ts`, `project-holds.spec.ts`, `project-colors.spec.ts`, `project-status.spec.ts`, `project-material-costs.spec.ts`, `project-replenishment.spec.ts` and `wanted-list.spec.ts` and the PostgreSQL cases in `BuildProjectTests.cs`, `ProjectHoldTests.cs`, `ProjectWorkflowTests.cs`, `ProjectMaterialCostTests.cs` and `ProjectColorTests.cs`. Check both desktop and narrow layouts.
 
 ## Remaining W03 work
 
