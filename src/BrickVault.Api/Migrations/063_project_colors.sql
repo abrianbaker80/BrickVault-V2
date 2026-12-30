@@ -50,12 +50,16 @@ BEGIN
     -- Exactly two quantities change. No extra edit or catalog rebind can
     -- travel with the decision, including a refresh of an existing target.
     IF EXISTS (
-        WITH old_lines AS (SELECT (value#>>'{catalog,id}')::uuid id,value FROM jsonb_array_elements(prior.lines)),
-             new_lines AS (SELECT (value#>>'{catalog,id}')::uuid id,value FROM jsonb_array_elements(NEW.lines))
+        WITH old_lines AS (SELECT (value#>>'{catalog,id}')::uuid id,value,ordinality FROM jsonb_array_elements(prior.lines) WITH ORDINALITY),
+             new_lines AS (SELECT (value#>>'{catalog,id}')::uuid id,value,ordinality FROM jsonb_array_elements(NEW.lines) WITH ORDINALITY)
         SELECT FROM old_lines o FULL JOIN new_lines n USING (id)
         WHERE (o.value IS NOT NULL AND n.value IS NOT NULL AND o.value->'catalog'<>n.value->'catalog')
            OR COALESCE((n.value->>'quantity')::integer,0)-COALESCE((o.value->>'quantity')::integer,0)
               <> CASE id WHEN src THEN -amount WHEN dst THEN amount ELSE 0 END
+        UNION ALL
+        -- The order of all surviving requirements is part of the saved plan.
+        SELECT FROM old_lines o JOIN new_lines n USING (id)
+        HAVING array_agg(id ORDER BY o.ordinality)<>array_agg(id ORDER BY n.ordinality)
     ) THEN RAISE check_violation USING CONSTRAINT='project_color_invalid'; END IF;
     NEW.color_change:=jsonb_build_object('original',origin,'replacement',replacement,'quantity',amount,'reason',explanation);
     RETURN NEW;

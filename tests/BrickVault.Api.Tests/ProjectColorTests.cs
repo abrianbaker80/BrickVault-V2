@@ -213,6 +213,26 @@ public sealed partial class ProjectHoldTests
 
     [Fact]
     [Trait("Requires", "PostgreSQL")]
+    public async Task SubstitutionPreservesTheOrderOfOtherRequirements()
+    {
+        await using var fixture = Fixture.Create();
+        var item = Fixture.NewCatalog("Fictional tile") with { ColorId = 7 };
+        var original = await fixture.Save(item);
+        var target = await fixture.Save(item with { CommandId = Guid.NewGuid(), ColorId = 5 });
+        var first = Line(await fixture.Catalog("Fictional first axle"), 1);
+        var second = Line(await fixture.Catalog("Fictional second axle"), 1);
+        var plan = Plan(Line(original, 1), first, second);
+        var project = await fixture.Save(plan);
+        var reordered = Substitute(plan, project.Revision, original, target, 1, second, first, Line(target, 1));
+        Assert.Equal(400, (await Assert.ThrowsAsync<Fault>(() => fixture.Save(reordered))).Status);
+        Assert.Equal(project.Revision, (await fixture.ReadProject(plan.Id)).Revision);
+        Assert.Empty((await fixture.ReadColors(plan.Id, project.Revision)).Changes);
+        var valid = Substitute(plan, project.Revision, original, target, 1, first, second, Line(target, 1));
+        Assert.Equal(2, (await fixture.Save(valid)).Revision);
+    }
+
+    [Fact]
+    [Trait("Requires", "PostgreSQL")]
     public async Task ColorHistoryPagesStayOnTheDisplayedRevisionDuringFurtherEdits()
     {
         await using var fixture = Fixture.Create();
