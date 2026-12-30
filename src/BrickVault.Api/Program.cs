@@ -320,8 +320,15 @@ try
     {
         ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
         var snapshot = await buildProjects.Snapshot(ct, c.Request.Headers["X-BrickVault-Project-Putaway"] == "1");
+        if (c.Request.Headers["X-BrickVault-Project-Workflow"] != "1" || c.Request.Headers["X-BrickVault-Project-Holds"] != "1")
+            snapshot = snapshot.WithoutWorkflow();
         if (c.Request.Headers["X-BrickVault-Project-Holds"] == "1") return Results.Ok(snapshot);
         return Results.Ok(snapshot.WithoutProjectHolds());
+    });
+    api.MapGet("/build-projects/{projectId:guid}/history", (Guid projectId, int through, int? before, HttpContext c, CancellationToken ct) =>
+    {
+        ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
+        return buildProjects.History(projectId, through, before, ct);
     });
     api.MapGet("/build-projects/{projectId:guid}/color-changes", (Guid projectId, int through, int? before, HttpContext c, CancellationToken ct) =>
     {

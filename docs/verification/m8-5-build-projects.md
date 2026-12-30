@@ -15,6 +15,16 @@ Choose **Most covered first** to compare the fraction of required pieces availab
 
 Earlier draft priorities above 10 appear after the regular queue with **Review priority**. Choose a priority from 1 to 10 before editing. Exact retries and archiving an unchanged plan retain the recorded value.
 
+## Set build status and permanent use
+
+Choose **New project** or **Edit project**. Set **Build status** to Planned, In progress, Paused or Completed. Open a saved project to see **Build history**. Check the name, status, intended use, revision, timestamp and command ID. Each save records another revision. Earlier revisions remain unchanged. Before schema 64, projects had no recorded workflow. Show these as planned with the choice still open in the current queue and keep the original history unclassified.
+
+**Paused** keeps each existing hold and the project's own wanted list. Its requirements leave the combined list and shared shortage comparison until resumed. Held pieces are still unavailable to every other plan. The Active queue includes paused projects for review. Use the Paused filter to find them directly. A completed project leaves sourcing. Release or reconcile its holds before marking it complete. You can find it under Completed, edit it again or archive it.
+
+Under **Permanent use**, choose **Personal use** to retain consumed cost on this project, or **Finished item for resale** to assign it to one finished item. You can choose **Decide later** during planning. These are instructions for permanent use. Saving a choice, completing or resuming a plan never moves pieces, posts cost, creates inventory or publishes a listing.
+
+**Verification.** Create two projects needing ten and seven of one item with eight pieces free. Reserve two for the first plan. The combined list needs nine. Pause the first plan. Its own list still needs two, and the combined list now needs one because the second plan can use only six. Resume to restore the combined shortage of nine. Verify the original hold and purchase balances before and after. Confirm the individual XML contains two missing units. Pause from a second session during the download check and confirm the earlier approval is cleared. Race completion with a reservation and check that only one operation commits. Verify the history across edits, exact retries, pagination and a schema 63 to 64 stopped-copy upgrade.
+
 ## Check availability
 
 Use fictional receipts for a part with a known color. Place six pieces in one bin and two in another. Put three more pieces from a second delivery in the first bin. Back an offer with three pieces in the first bin. For a project needing ten, expect six available in the first bin, two in the second and two missing. Place another two behind an offer. Refresh and check that six are now available across both bins.
@@ -75,7 +85,7 @@ Change one requirement to another color, archive a plan or make the total exactl
 
 ## Review a wanted list
 
-Open a project and choose **Review wanted list** for that plan alone. Use **All active projects · Wanted list** in the queue for a combined list. The combined list includes active plans hidden by search filters and excludes archived plans. Both views use the received-stock scope described above. Confirm opening inventory separately before using an estimate for sourcing.
+Open a project and choose **Review wanted list** for that plan alone. Use **All active projects · Wanted list** in the queue for a combined list. The combined list includes eligible plans hidden by search filters and excludes paused, completed and archived plans. Both views use the received-stock scope described above. Confirm opening inventory separately before using an estimate for sourcing.
 
 For each exact catalog identity, count confirmed holds toward their own requirements first, subtract the shared pool of free pieces once and keep only positive shortages. Two projects needing five and six with eight available each have no individual shortage. Together they need three more. Check the source, variant, item number, color and condition against BrickLink before confirming each match. The XML has no source or separate variant field. If the item number and color do not represent that exact part on BrickLink, leave the row unconfirmed.
 
@@ -96,8 +106,8 @@ The supported format is the V1 parts wanted list in UTF-8 XML, up to 512 KiB and
 - Lose a committed response, reload and retry under **Pending confirmations**. The original command returns the same project ID and revision. A new revision requires a distinct command.
 - Check the migration from schema 59 in a disposable instance and retain the source as a rollback candidate. Schema 60 adds the append-only project history. Any changed revision, including an archive, requires preservation during migration.
 - Upgrade a stopped fictional schema 60 copy with both a plan and a same-name standalone hold that has been partly released. Schema 61 must preserve both, leave both link fields empty and retain the original as a verified rollback source.
-- Exercise the browser scenarios in `build-projects.spec.ts`, `project-holds.spec.ts`, `project-colors.spec.ts` and `wanted-list.spec.ts` and the PostgreSQL cases in `BuildProjectTests.cs`, `ProjectHoldTests.cs` and `ProjectColorTests.cs`. Check both desktop and narrow layouts.
+- Exercise the browser scenarios in `build-projects.spec.ts`, `project-holds.spec.ts`, `project-colors.spec.ts`, `project-status.spec.ts`, `project-replenishment.spec.ts` and `wanted-list.spec.ts` and the PostgreSQL cases in `BuildProjectTests.cs`, `ProjectHoldTests.cs`, `ProjectWorkflowTests.cs` and `ProjectColorTests.cs`. Check both desktop and narrow layouts.
 
 ## Remaining W03 work
 
-Record project status history, account for opening inventory and prove physical custody through return or consumption. Supplier orders and unplaced receipts stay out of coverage. Pick a Brick sourcing remains a separate X10 decision. Repeat the wanted-list checks with opening inventory in the integrated workflow. Keep customer priority and explicit choices about existing holds throughout.
+Account for opening inventory and prove physical custody through return or consumption. Implement and verify the permanent-use posting against the saved decision, including personal project costs, one resale output, subsequent cost adjustments and known and unknown receipt layers. Supplier orders and unplaced receipts stay out of coverage. Pick a Brick sourcing remains a separate X10 decision. Repeat the wanted-list checks with opening inventory in the integrated workflow. Keep customer priority and explicit choices about existing holds throughout.

@@ -6,6 +6,16 @@ import { sourceLabel } from './catalogVisuals'
 
 type Schema = components['schemas']
 export type Project = Schema['BuildProjectRow']
+export type Workflow = Schema['ProjectWorkflow']
+export const statusLabels: Record<Workflow['status'], string> = {
+  planned: 'Planned', 'in-progress': 'In progress', paused: 'Paused', completed: 'Completed'
+}
+export const useLabels: Record<Workflow['permanentUse'], string> = {
+  undecided: 'Decide later', personal: 'Personal use', resale: 'Finished item for resale'
+}
+export const openPlan = (plan: Project) => !plan.archived && plan.workflow?.status !== 'completed'
+export const combinedPlan = (plan: Project) => openPlan(plan) && plan.workflow?.status !== 'paused'
+export const listPlan = (plan: Project, id?: string) => id ? openPlan(plan) && plan.id === id : combinedPlan(plan)
 export type Projects = Schema['BuildProjectWorkspace']
 export type ProjectControls = TransferControls & {
   dispatch: (command: ProjectCommand) => Promise<{ entityId: string; revision: number } | undefined>
@@ -58,9 +68,9 @@ type Shared = {
 }
 
 // Each matching line sees the same stock. Sum the requirements and count that stock once.
-export function activeDemand(projects: Project[]) {
+export function activeDemand(projects: Project[], projectId?: string) {
   const demand = new Map<string, Shared>()
-  for (const plan of projects.filter(row => !row.archived).sort(byPriority)) {
+  for (const plan of projects.filter(row => listPlan(row, projectId)).sort(byPriority)) {
     for (const line of plan.lines) {
       if (line.catalog.revision !== line.currentRevision) continue
       const reserved = credited(line)
@@ -94,14 +104,14 @@ export function sharedShortages(projects: Project[]) {
 }
 
 export async function getProjects(workspaceId: string) {
-  const result = await read('build-projects', valid.BuildProjectWorkspace, { headers: { 'X-Workspace-Id': workspaceId, 'X-BrickVault-Project-Holds': '1', 'X-BrickVault-Project-Putaway': '1' } })
+  const result = await read('build-projects', valid.BuildProjectWorkspace, { headers: { 'X-Workspace-Id': workspaceId, 'X-BrickVault-Project-Holds': '1', 'X-BrickVault-Project-Putaway': '1', 'X-BrickVault-Project-Workflow': '1' } })
   const projects = new Set<string>()
   const holdIds = new Set<string>()
   const revisions = new Map<string, number>()
   const current = new Map<string, Project['lines'][number]>()
   if (!result.complete || result.scope !== 'build-projects') throw new ContractFailure()
   for (const project of result.projects) {
-    if (projects.has(project.id) || !project.lines.length) throw new ContractFailure()
+    if (!project.workflow || projects.has(project.id) || !project.lines.length) throw new ContractFailure()
     projects.add(project.id)
     const items = new Set<string>()
     for (const line of project.lines) {
@@ -119,7 +129,7 @@ export async function getProjects(workspaceId: string) {
         byBin.set(position.locationId, (byBin.get(position.locationId) ?? 0) + position.availableQuantity)
       }
       for (const hold of line.holds) {
-        if (project.archived || holdIds.has(hold.holdId) || hold.projectRevision > project.revision ||
+        if (!openPlan(project) || holdIds.has(hold.holdId) || hold.projectRevision > project.revision ||
             (hold.credited && currentRevision !== catalog.revision)) throw new ContractFailure()
         holdIds.add(hold.holdId)
       }

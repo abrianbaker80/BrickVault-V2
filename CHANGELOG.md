@@ -2,6 +2,8 @@
 
 ## M8.5 workflow completion
 
+- [Pause, resume or complete a build](docs/verification/m8-5-build-projects.md#set-build-status-and-permanent-use). Keep paused holds and individual wanted lists while excluding paused demand from combined sourcing. Record the intended use for each build and review the history of changes.
+
 - [Check deliveries before ordering missing project pieces](docs/verification/m8-5-build-projects.md#receive-missing-pieces). Follow a matching receipt from a plan or wanted list to putaway. Count each piece toward coverage after confirming its bin.
 
 - [Substitute another color](docs/verification/m8-5-build-projects.md#substitute-a-color-on-one-plan) for a chosen quantity on one build. Keep the original holds, check the updated shortage and see the exact catalog entries and reason in project history.

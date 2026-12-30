@@ -98,7 +98,7 @@ test('exports verified missing pieces and imports them as an explicitly matched 
   expect(command).toMatchObject({ name: importedName, expectedRevision: 0,
     lines: [{ catalogId: alternate, catalogRevision: 1, quantity: 2 }] })
   expect(receipt.entityId).not.toBe(sourceProject)
-  const readback = await page.request.get(projectsPath, { headers: { ...f.headers, 'X-BrickVault-Project-Holds': '1' } })
+  const readback = await page.request.get(projectsPath, { headers: { ...f.headers, 'X-BrickVault-Project-Holds': '1', 'X-BrickVault-Project-Workflow': '1' } })
   expect(readback.status()).toBe(200)
   const { projects } = await readback.json()
   expect(projects.find((row: { id: string }) => row.id === receipt.entityId)).toMatchObject({

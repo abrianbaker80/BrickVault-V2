@@ -3,7 +3,7 @@ import { computed, nextTick, ref } from 'vue'
 import type { Catalog, ProjectCommand } from './api'
 import { sameIdentity } from './catalogEntry'
 import WantedListImport from './WantedListImport.vue'
-import { heldFor, partDescription, type Project } from './buildProjects'
+import { heldFor, partDescription, statusLabels, useLabels, type Project, type Workflow } from './buildProjects'
 
 const props = defineProps<{
   original?: Project; catalog: Catalog[]; stale: boolean; enabled: boolean; locked: boolean
@@ -11,6 +11,8 @@ const props = defineProps<{
 const emit = defineEmits<{ cancel: []; save: [body: ProjectCommand['body']] }>()
 type Line = { catalog: Catalog; quantity: number | '' }
 const id = props.original?.id ?? crypto.randomUUID()
+const status = ref<Workflow['status']>(props.original?.workflow?.status ?? 'planned')
+const use = ref<'personal' | 'resale' | ''>(props.original?.workflow?.permanentUse === 'undecided' ? '' : props.original?.workflow?.permanentUse ?? '')
 const name = ref(props.original?.name ?? ''), priority = ref<number | ''>(props.original?.priority ?? 5)
 const notes = ref(props.original?.notes ?? ''), archived = ref(props.original?.archived ?? false)
 const lines = ref<Line[]>(props.original?.lines.map(line => ({ catalog: line.catalog, quantity: line.quantity })) ?? [])
@@ -68,6 +70,7 @@ const issue = computed(() => {
   for (const original of props.original?.lines ?? []) {
     const reserved = heldFor(original)
     if (!reserved) continue
+    if (status.value === 'completed') return 'Resolve the outstanding holds before completing this build.'
     const line = lines.value.find(entry => entry.catalog.id === original.catalog.id)
     if (archived.value || !line || line.catalog.revision !== original.catalog.revision || Number(line.quantity) < reserved)
       return 'Release or review the ' + reserved + ' held for ' + original.catalog.itemNumber + ' before making this change.'
@@ -87,6 +90,7 @@ function submit() {
   if (!props.enabled || props.locked || issue.value) return
   emit('save', { commandId: crypto.randomUUID(), id, expectedRevision: props.original?.revision ?? 0,
     name: name.value.trim(), priority: Number(priority.value), notes: notes.value.trim(), archived: archived.value,
+    workflow: { status: status.value, permanentUse: use.value || 'undecided' },
     lines: lines.value.map(line => ({ catalogId: line.catalog.id, catalogRevision: line.catalog.revision, quantity: Number(line.quantity) })) })
 }
 </script>
@@ -103,6 +107,18 @@ function submit() {
         <label>Project name<input v-model="name" required maxlength="120" /></label>
         <label>Priority<input v-model.number="priority" type="number" min="1" :max="archivingOriginal && original ? Math.max(10, original.priority) : 10" required aria-describedby="priority-help" /></label>
         <small id="priority-help" class="span">Use 1 to 10. Priority 10 comes first. Ordering the queue does not reserve stock.</small>
+        <label>Build status<select v-model="status">
+          <option v-for="(text, value) in statusLabels" :key="value" :value="value">{{ text }}</option>
+        </select></label>
+        <label>Permanent use<select v-model="use">
+          <option value="">Decide later</option>
+          <option value="personal">{{ useLabels.personal }}</option>
+          <option value="resale">{{ useLabels.resale }}</option>
+        </select></label>
+        <small v-if="status === 'paused'" class="span">Existing holds stay reserved. Leave its missing pieces off combined wanted lists until you resume.</small>
+        <small v-if="status === 'completed'" class="span">Completion removes this plan from sourcing. It does not consume any pieces.</small>
+        <small class="span" v-if="use">{{ use === 'personal' ? 'Keep the cost of used pieces on this project.' : 'Assign the cost to one finished inventory item for resale.' }}
+          Saving a plan records your choice. Stock, costs and listings stay unchanged.</small>
         <label class="span">Notes<input v-model="notes" maxlength="500" /></label>
         <label v-if="original" class="archive span"><input v-model="archived" type="checkbox" />Archive this plan</label>
       </fieldset>

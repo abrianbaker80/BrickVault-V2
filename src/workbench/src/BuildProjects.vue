@@ -2,11 +2,13 @@
 import ProjectPutaway from './ProjectPutaway.vue'
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { explain, type ProjectCommand, type Workspace } from './api'
-import { byPriority, getProjects, partDescription, sharedShortages, totals, type Project, type Projects, type ProjectControls } from './buildProjects'
+import { byPriority, combinedPlan, getProjects, openPlan, partDescription, sharedShortages, statusLabels, totals,
+  useLabels, type Project, type Projects, type ProjectControls } from './buildProjects'
 import { time } from './presentation'
 import BuildProjectEditor from './BuildProjectEditor.vue'
 import ProjectWantedList from './ProjectWantedList.vue'
 import ProjectHolds from './ProjectHolds.vue'
+import ProjectHistory from './ProjectHistory.vue'
 import ProjectSubstitution from './ProjectSubstitution.vue'
 import ProjectColorHistory from './ProjectColorHistory.vue'
 
@@ -17,7 +19,7 @@ const props = defineProps<{
 const emit = defineEmits<{ failure: [unknown]; refresh: [] }>()
 const snapshot = shallowRef<Projects>()
 const reading = ref(false), saving = ref(false), error = ref('')
-const selected = ref(props.initialId ?? ''), query = ref(''), archived = ref(false), missingOnly = ref(false)
+const selected = ref(props.initialId ?? ''), query = ref(''), filter = ref<'false' | 'paused' | 'completed' | 'true'>('false'), missingOnly = ref(false)
 const sort = ref<'priority' | 'coverage'>('priority')
 const wanted = ref<'all' | 'selected'>()
 const editor = shallowRef<{ original?: Project; substitute?: Project['lines'][number] }>()
@@ -27,7 +29,11 @@ const projects = computed(() => snapshot.value?.projects ?? [])
 const shortages = computed(() => sharedShortages(projects.value))
 const shared = computed(() => shortages.value.get(selected.value) ?? [])
 const current = computed(() => projects.value.find(project => project.id === selected.value))
-const queue = computed(() => projects.value.filter(project => project.archived === archived.value &&
+function category(project?: Project) {
+  return project?.archived ? 'true' : project?.workflow?.status === 'completed' ? 'completed' : 'false'
+}
+const queue = computed(() => projects.value.filter(project =>
+  (filter.value === 'paused' ? !project.archived && project.workflow?.status === 'paused' : category(project) === filter.value) &&
   project.name.toLowerCase().includes(query.value.trim().toLowerCase()))
   .map(project => ({ project, ...totals(project) }))
   .sort((a, b) => (sort.value === 'coverage' ? b.coverage - a.coverage : 0) || byPriority(a.project, b.project)))
@@ -48,7 +54,7 @@ function select(id: string) {
   focusSheet()
 }
 function reviewOther(id: string) {
-  archived.value = false
+  filter.value = 'false'
   query.value = ''
   select(id)
 }
@@ -80,7 +86,7 @@ async function refresh() {
     const result = await getProjects(props.controls.workspaceId)
     if (request !== generation) return
     if (!snapshot.value && props.initialId)
-      archived.value = result.projects.find(plan => plan.id === props.initialId)?.archived ?? false
+      filter.value = category(result.projects.find(plan => plan.id === props.initialId))
     snapshot.value = result
     const receipt = confirming.value
     if (!receipt) return result
@@ -92,7 +98,7 @@ async function refresh() {
     }
     confirming.value = undefined
     editor.value = undefined
-    archived.value = saved.archived
+    filter.value = category(saved)
     query.value = ''
     select(saved.id)
   } catch (reason) {
@@ -122,14 +128,15 @@ async function save(body: ProjectCommand['body']) {
       </header>
       <div class="filters">
         <input v-model="query" type="search" aria-label="Find project" placeholder="Find a project" />
-        <select v-model="archived" aria-label="Project status">
-          <option :value="false">Active</option><option :value="true">Archived</option>
+        <select v-model="filter" aria-label="Project status">
+          <option value="false">Active</option><option value="paused">Paused</option>
+          <option value="completed">Completed</option><option value="true">Archived</option>
         </select>
         <select v-model="sort" aria-label="Sort projects" class="sorting">
           <option value="priority">Highest priority first</option>
           <option value="coverage">Most covered first</option>
         </select>
-        <button type="button" class="sorting" :disabled="!enabled || !!editor || !projects.some(row => !row.archived)"
+        <button type="button" class="sorting" :disabled="!enabled || !!editor || !projects.some(combinedPlan)"
           @click="showList('all')">All active projects · Wanted list</button>
       </div>
       <ul v-if="queue.length" aria-label="Saved projects" tabindex="0">
@@ -138,6 +145,7 @@ async function save(body: ProjectCommand['body']) {
             :aria-describedby="'queue-' + project.id" :disabled="!!editor || busy" @click="select(project.id)">
             <strong>{{ project.name }}</strong>
             <span :id="'queue-' + project.id">Priority {{ project.priority }} · {{ required - missing }} of {{ required }} covered ({{ score }}%)
+              <small v-if="project.workflow && project.workflow.status !== 'planned'">{{ statusLabels[project.workflow.status] }}</small>
               <small v-if="project.priority > 10">Review priority</small>
               <small v-if="reviews">Review catalog or holds</small>
               <small v-if="shortages.has(project.id)">Shares a shortage with another project</small>
@@ -146,7 +154,8 @@ async function save(body: ProjectCommand['body']) {
           </button>
         </li>
       </ul>
-      <p v-else-if="snapshot && !error">{{ query ? 'No matching projects.' : archived ? 'No archived plans.' : 'No active plans.' }}</p>
+      <p v-else-if="snapshot && !error">{{ query ? 'No matching projects.' : filter === 'true' ? 'No archived plans.' :
+        filter === 'completed' ? 'No completed builds.' : filter === 'paused' ? 'No paused builds.' : 'No active plans.' }}</p>
     </section>
     <div ref="sheet" class="sheet">
       <p v-if="error" role="alert" class="warning">{{ error }} <button type="button" @click="emit('refresh')">Retry project read</button></p>
@@ -164,15 +173,20 @@ async function save(body: ProjectCommand['body']) {
         <header class="panel-head">
           <div>
             <h2 tabindex="-1">{{ current.name }}</h2>
-            <small>{{ current.archived ? 'Archived' : 'Active' }} · Priority {{ current.priority }} · Revision {{ current.revision }}</small>
+            <small>{{ current.archived ? 'Archived' : current.workflow?.status === 'completed' ? 'Completed' : 'Active' }} · Priority {{ current.priority }} · Revision {{ current.revision }}</small>
           </div>
           <button type="button" :disabled="!enabled" @click="edit(current)">Edit project</button>
         </header>
+        <p v-if="current.workflow" class="notes">
+          <strong>{{ statusLabels[current.workflow.status] }}</strong> · {{ useLabels[current.workflow.permanentUse] }}
+          <span v-if="current.workflow.status === 'paused'"> · Existing holds stay reserved. This project is off the combined list.</span>
+          <span v-if="current.workflow.status === 'completed'"> · Planning closed. The quantities below show current availability only.</span>
+        </p>
         <p v-if="current.notes" class="notes">{{ current.notes }}</p>
         <div class="summary">
           <strong>{{ summary.required - summary.missing }} of {{ summary.required }} pieces covered ({{ summary.score }}%)</strong>
           <span class="tag" :class="{ held: summary.missing }">{{ summary.missing }} missing</span>
-          <button v-if="!current.archived" type="button" :disabled="!enabled" @click="showList('selected')">Review wanted list</button>
+          <button v-if="openPlan(current)" type="button" :disabled="!enabled" @click="showList('selected')">Review wanted list</button>
           <label><input v-model="missingOnly" type="checkbox" />Missing items only</label>
         </div>
         <section v-if="shared.length" class="shared" aria-label="Shared requirements">
@@ -208,19 +222,21 @@ async function save(body: ProjectCommand['body']) {
             <span>{{ line.availableQuantity }} available</span>
             <strong v-if="line.missingQuantity">{{ line.missingQuantity }} missing</strong>
           </div>
-          <ProjectPutaway v-if="!current.archived && line.missingQuantity" :receipts="line.awaitingPutaway" />
+          <ProjectPutaway v-if="openPlan(current) && line.missingQuantity" :receipts="line.awaitingPutaway" />
           <ul v-if="line.bins.length" class="bins" aria-label="Available by bin">
             <li v-for="bin in line.bins" :key="bin.locationId"><a :href="'#locations/' + bin.locationId">{{ bin.code }}</a>
               <b>{{ bin.availableQuantity }}</b></li>
           </ul>
-          <button v-if="!current.archived && line.catalog.itemType === 'part' && line.catalog.colorState === 'known'"
+          <button v-if="openPlan(current) && line.catalog.itemType === 'part' && line.catalog.colorState === 'known'"
             type="button" :disabled="!enabled || current.priority > 10 || line.catalog.revision !== line.currentRevision"
             @click="edit(current, line)">Substitute color</button>
-          <ProjectHolds v-if="!current.archived && snapshot" :line="line" :project="current" :locations="workspace.locations"
+          <ProjectHolds v-if="openPlan(current) && snapshot" :line="line" :project="current" :locations="workspace.locations"
             :controls="controls" :as-of="snapshot.asOf" :ready="ready && !reading && !error"
             @failure="emit('failure', $event)" @refresh="refresh" />
         </article>
         <p v-if="!lines.length" class="notes">All requirements are covered for this project on its own.</p>
+        <ProjectHistory :key="'history-' + current.id + ':' + current.revision"
+          :workspace-id="controls.workspaceId" :project="current" @failure="emit('failure', $event)" />
         <ProjectColorHistory v-if="current.revision > 1" :key="current.id + ':' + current.revision"
           :workspace-id="controls.workspaceId" :id="current.id" :revision="current.revision" @failure="emit('failure', $event)" />
       </section>

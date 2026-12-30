@@ -1,5 +1,5 @@
 import type { Catalog } from './api'
-import { activeDemand, type Project } from './buildProjects'
+import { activeDemand, listPlan, type Project } from './buildProjects'
 
 export type WantedItem = { number: string; color: number; condition: 'new' | 'used'; quantity: number }
 const limit = 500, maxQuantity = 1_000_000
@@ -21,10 +21,10 @@ export function matches(item: Catalog, row: WantedItem) {
   return representable(item) && item.itemNumber === row.number && item.colorId === row.color && item.condition === row.condition
 }
 
-export function wantedList(projects: Project[]) {
+export function wantedList(projects: Project[], projectId?: string) {
   const issues = new Set<string>()
   const identities = new Set<string>()
-  const active = projects.filter(project => !project.archived)
+  const active = projects.filter(project => listPlan(project, projectId))
   for (const plan of active) {
     for (const line of plan.lines) {
       if (line.holds.some(hold => !hold.credited))
@@ -33,7 +33,7 @@ export function wantedList(projects: Project[]) {
         issues.add(plan.name + ' · Review catalog change for ' + line.catalog.itemNumber + ' before exporting.')
     }
   }
-  const rows = activeDemand(active).flatMap(group => {
+  const rows = activeDemand(active, projectId).flatMap(group => {
     const quantity = group.required - group.available
     if (quantity <= 0) return []
     const item = group.catalog
