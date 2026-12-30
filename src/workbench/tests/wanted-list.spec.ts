@@ -32,7 +32,7 @@ async function newDraft(page: Page, name: string) {
   return field
 }
 
-test('exports verified missing pieces and imports them as an explicitly matched project requirement', async ({ page }) => {
+test('exports verified missing pieces and imports them as an explicitly matched project requirement', async ({ page }, info) => {
   const f = await fixture(page)
   const before = await purchases(page, [f.paid.purchaseId, f.unknown.purchaseId])
   const itemNumber = 'BIN-' + f.a.code.slice(2)
@@ -74,6 +74,9 @@ test('exports verified missing pieces and imports them as an explicitly matched 
   await expect(choice).toHaveCount(1)
   await expect(importer(page).getByRole('button', { name: 'Add to draft', exact: true })).toBeDisabled()
   await matched.selectOption((await choice.getAttribute('value'))!)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  await audit(page)
+  await page.screenshot({ path: info.outputPath('wanted-import.png'), fullPage: true })
   await importer(page).getByRole('button', { name: 'Add to draft', exact: true }).click()
   await expect(page.getByRole('spinbutton', { name: 'Required quantity', exact: true })).toHaveValue('2')
   const submitted = page.waitForResponse(response => response.request().method() === 'POST' &&
@@ -140,4 +143,58 @@ test('a fresh wanted-list read clears verification when offer backing increases 
   await expect(confirmation(page)).not.toBeChecked()
   await expect(download(page)).toBeDisabled()
   expect(files).toEqual([])
+})
+
+test('a combined list counts shared stock once even with a hidden plan and excludes archived demand', async ({ page }, info) => {
+  const f = await fixture(page)
+  const id = await plan(page, f)
+  const scope = page.getByRole('button', { name: 'All active projects · Wanted list' })
+  await f.write('build-projects', 1, { id, name: 'Bridge ' + f.a.code, priority: 2, notes: '', archived: false,
+    lines: [{ catalogId: f.catalogId, catalogRevision: 1, quantity: 5 }] })
+  for (const archived of [false, true]) {
+    await f.write('build-projects', 0, { id: randomUUID(), name: 'Deck ' + f.a.code, priority: 10, notes: '', archived,
+      lines: [{ catalogId: f.catalogId, catalogRevision: 1, quantity: archived ? 12 : 6 }] })
+  }
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click()
+  await expect(list(page)).toContainText('No pieces missing.')
+  await page.getByRole('searchbox', { name: 'Find project' }).fill('Bridge ' + f.a.code)
+  await scope.click()
+  const row = list(page).getByRole('article').filter({ hasText: f.item })
+  await expect(row).toHaveCount(1)
+  await expect(row).toContainText('11 required · 8 available · 3 missing')
+  await expect(row).toContainText('Deck ' + f.a.code + ' × 6')
+  await expect(row).toContainText('Bridge ' + f.a.code + ' × 5')
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  await page.screenshot({ path: info.outputPath('wanted-queue.png') })
+  await f.revise()
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click()
+  await expect(list(page)).toContainText('Review catalog change for BIN-' + f.a.code.slice(2))
+  await expect(download(page)).toBeDisabled()
+})
+
+test('export preserves the exact used part number and refuses indistinguishable local variants', async ({ page }) => {
+  const f = await fixture(page)
+  const name = 'Used build ' + f.a.code
+  const number = '00&' + f.a.code
+  const item = { itemType: 'part', itemNumber: number, name: 'Fictional clip', colorState: 'known', colorId: 8,
+    condition: 'used', completeness: 'complete', source: 'Fictional catalog', license: 'operator-owned', mapping: 'confirmed' }
+  const first = await f.write('catalog', 0, { ...item, variant: 'a' })
+  const second = await f.write('catalog', 0, { ...item, variant: 'b' })
+  const body = { id: randomUUID(), name, priority: 1, notes: '', archived: false }
+  const line = { catalogId: first, catalogRevision: 1, quantity: 4 }
+  await f.write('build-projects', 0, { ...body, lines: [line] })
+  await page.getByRole('link', { name: 'Build projects', exact: true }).click()
+  await page.getByRole('button', { name: 'Open ' + name, exact: true }).click()
+  await details(page).getByRole('button', { name: 'Review wanted list' }).click()
+  await confirmation(page).check()
+  const start = page.waitForEvent('download')
+  await download(page).click()
+  const file = await start
+  const xml = await readFile(await file.path(), 'utf8')
+  expect(xml).toContain('<ITEMID>00&amp;' + f.a.code + '</ITEMID>')
+  expect(xml).toContain('<CONDITION>U</CONDITION>')
+  await f.write('build-projects', 1, { ...body, lines: [line, { ...line, catalogId: second }] })
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click()
+  await expect(list(page)).toContainText('Different catalog records would become the same XML item')
+  await expect(download(page)).toBeDisabled()
 })
