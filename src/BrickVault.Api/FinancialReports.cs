@@ -39,12 +39,16 @@ internal sealed partial class FinancialReports(NpgsqlDataSource db)
         facts.AddRange(await PurchaseFacts(connection, tx, start, end, token));
         var inventory = await Inventory(connection, tx, token);
         var finished = await BuildProjects.FinishedValues(connection, tx, token);
+        // The sole output can be lost outside the requested period. Its absence
+        // from both stock and dated facts cannot establish client compatibility.
+        await using var custody = Query(connection, tx, "SELECT EXISTS (SELECT FROM brickvault.project_output_dispositions)");
+        var hasDispositions = (bool)(await custody.ExecuteScalarAsync(token))!;
         var estimates = await Estimates(connection, tx, token);
         var contexts = await Contexts(connection, tx, orderIds, token);
         var invoices = await InvoiceCandidates(connection,tx,token);
         await tx.CommitAsync(token);
         return new(from, through, asOf, facts.OrderBy(f => f.OccurredAt).ThenBy(f => f.EvidenceId).ThenBy(f => f.Kind).ToArray(),
-            orders, purchases, batches, totals, inventory, opening, estimates, contexts,invoices, finished.Count == 0 ? null : finished);
+            orders, purchases, batches, totals, inventory, opening, estimates, contexts,invoices, finished.Count == 0 ? null : finished, hasDispositions);
     }
 
     internal async Task<(DateTime AsOf,IReadOnlyList<FinancialOrderTotal> OrderTotals)> ReadOrderTotals(

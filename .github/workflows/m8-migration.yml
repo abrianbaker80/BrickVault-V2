@@ -35,6 +35,7 @@ on:
       - 'src/BrickVault.Api/Migrations/067_finished_builds.sql'
       - 'src/BrickVault.Api/Migrations/068_finished_transfers.sql'
       - 'src/BrickVault.Api/Migrations/069_finished_inspections.sql'
+      - 'src/BrickVault.Api/Migrations/070_finished_dispositions.sql'
 permissions:
   contents: read
 jobs:
