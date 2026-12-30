@@ -190,6 +190,9 @@ for (const releasing of [false, true]) {
     const pending = page.getByRole('region', { name: 'Pending confirmations' })
     const retry = pending.getByRole('button', { name: 'Retry command' })
     await expect(pending).toContainText(original.commandId)
+    await expect(retry).toBeDisabled()
+    await page.getByRole('button', { name: 'Refresh', exact: true }).click()
+    await expect(retry).toBeEnabled()
     await page.route('**' + path, route => route.fulfill({ status: 413, json: {
       code: 'request_too_large', message: 'Retry rejected', correlationId: randomUUID()
     } }), { times: 1 })
