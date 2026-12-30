@@ -115,12 +115,43 @@
         }
       }
     },
+    "/api/v1/build-projects/custody": {
+      "post": {
+        "operationId": "recordProjectCustody",
+        "description": "Move an exact project hold to a registered project bin or return inspected pieces to available stock. The receipt identifies the new position and final purchase revision.",
+        "parameters": [
+          {"name":"X-Workspace-Id","in":"header","required":true,"schema":{"type":"string","format":"uuid"}},
+          {"name":"X-CSRF-Token","in":"header","required":true,"schema":{"type":"string"}},
+          {"name":"X-BV-Location-Contract","in":"header","schema":{"type":"string","enum":["2"]}}
+        ],
+        "requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ProjectCustodyCommand"}}}},
+        "responses": {
+          "200":{"description":"Movement recorded","content":{"application/json":{"schema":{"$ref":"#/components/schemas/ProjectCustodyReceipt"}}}},
+          "default":{"description":"Application error","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}}
+        }
+      }
+    },
+    "/api/v1/build-projects/{projectId}/custody/{commandId}": {
+      "get": {
+        "operationId": "readProjectCustody",
+        "parameters": [
+          {"name":"X-Workspace-Id","in":"header","required":true,"schema":{"type":"string","format":"uuid"}},
+          {"name":"projectId","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},
+          {"name":"commandId","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}
+        ],
+        "responses": {
+          "200":{"description":"Immutable movement evidence","content":{"application/json":{"schema":{"$ref":"#/components/schemas/ProjectCustodyEvidence"}}}},
+          "default":{"description":"Application error","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}}
+        }
+      }
+    },
     "/api/v1/build-projects/{projectId}/material-costs": {
       "get": {
         "operationId": "readProjectMaterialCosts",
         "description": "Estimate held material cost for the current project revision if consumed next. For an open resale plan, supply saleMinor and saleCurrency together to calculate purchase shares. No stock, sale or cost is posted.",
         "parameters": [
           {"name":"X-Workspace-Id","in":"header","required":true,"schema":{"type":"string","format":"uuid"}},
+          {"name":"X-BrickVault-Project-Custody","in":"header","schema":{"type":"string","enum":["1"]},"description":"Include purchase revision and checkout state. Required for checked-out stock."},
           {"name":"X-BrickVault-Project-Sources","in":"header","description":"Accept tracked-only costs when a source has untracked materials. Sale estimates include this coverage automatically.","schema":{"type":"string","enum":["1"]}},
           {"name":"projectId","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},
           {"name":"revision","in":"query","required":true,"schema":{"type":"integer","minimum":1}},
@@ -172,6 +203,7 @@
         "parameters": [
           {"name":"X-Workspace-Id","in":"header","required":true,"schema":{"type":"string","format":"uuid"}},
           {"name":"X-BrickVault-Project-Holds","in":"header","schema":{"type":"string","enum":["1"]},"description":"Include receipt positions and linked holds. Earlier clients receive the prior shape or 426 when active links affect coverage."},
+          {"name":"X-BrickVault-Project-Custody","in":"header","schema":{"type":"string","enum":["1"]},"description":"Include purchase revision and checkout state. Required for checked-out stock."},
           {"name":"X-BrickVault-Project-Workflow","in":"header","schema":{"type":"string","enum":["1"]},"description":"Include project status and permanent-use choice with linked holds. Required when paused or completed builds affect sourcing."},
           {"name":"X-BrickVault-Project-Putaway","in":"header","schema":{"type":"string","enum":["1"]},"description":"With project holds, show exact deliveries awaiting putaway separately from coverage."}
         ],
@@ -3021,6 +3053,12 @@
               "type": "boolean"
             },
             "description": "Include quarantine quantities or recorded quarantine events for this scope."
+          },
+          {
+            "name": "projectCustody",
+            "in": "query",
+            "schema": {"type":"boolean"},
+            "description": "Include checkout state with linked project holds."
           },
           {
             "name": "projectHolds",
@@ -10481,6 +10519,59 @@
           "availableQuantity":{"type":"integer","minimum":1,"format":"int64"}
         }
       },
+      "ProjectRelease": {
+        "description":"Explicitly attribute checked-out units to this same-position quarantine or witnessed loss. The expected purchase revision precedes both writes. The final receipt advances it by two.",
+        "type":"object","additionalProperties":false,
+        "required":["holdId","projectId","projectRevision","quantity"],
+        "properties": {
+          "holdId":{"type":"string","format":"uuid"},
+          "projectId":{"type":"string","format":"uuid"},
+          "projectRevision":{"type":"integer","format":"int32","minimum":1},
+          "quantity":{"type":"integer","format":"int32","minimum":1,"maximum":1000000}
+        }
+      },
+      "ProjectCustodyCommand": {
+        "type":"object","additionalProperties":false,
+        "required":["commandId","projectId","projectRevision","holdId","purchaseId","expectedRevision","sourcePlacementId","sourceLocationId","confirmedSourceLocationCode","destinationLocationId","confirmedDestinationLocationCode","quantity","action","inspected"],
+        "properties": {
+          "commandId":{"type":"string","format":"uuid"},
+          "projectId":{"type":"string","format":"uuid"},
+          "projectRevision":{"type":"integer","minimum":1,"format":"int32"},
+          "holdId":{"type":"string","format":"uuid"},
+          "purchaseId":{"type":"string","format":"uuid"},
+          "expectedRevision":{"type":"integer","minimum":1,"format":"int32"},
+          "sourcePlacementId":{"type":"string","format":"uuid"},
+          "sourceLocationId":{"type":"string","format":"uuid"},
+          "confirmedSourceLocationCode":{"type":"string","minLength":1,"maxLength":48},
+          "destinationLocationId":{"type":"string","format":"uuid"},
+          "confirmedDestinationLocationCode":{"type":"string","minLength":1,"maxLength":48},
+          "quantity":{"type":"integer","minimum":1,"maximum":1000000},
+          "action":{"type":"string","enum":["checkout","return"]},
+          "inspected":{"type":"boolean","description":"True only for a return with the item, color and condition confirmed."}
+        }
+      },
+      "ProjectCustodyReceipt": {
+        "type":"object","additionalProperties":false,
+        "required":["commandId","entityId","revision","kind","correlationId"],
+        "properties": {
+          "commandId":{"type":"string","format":"uuid"},
+          "entityId":{"type":"string","format":"uuid"},
+          "revision":{"type":"integer","minimum":1,"format":"int32"},
+          "kind":{"type":"string","enum":["project-checkout","project-return"]},
+          "correlationId":{"type":"string","format":"uuid"}
+        }
+      },
+      "ProjectCustodyEvidence": {
+        "type":"object","additionalProperties":false,
+        "required":["command","receipt","releaseId","replacementHoldId","occurredAt"],
+        "properties": {
+          "command":{"$ref":"#/components/schemas/ProjectCustodyCommand"},
+          "receipt":{"$ref":"#/components/schemas/ProjectCustodyReceipt"},
+          "releaseId":{"type":"string","format":"uuid"},
+          "replacementHoldId":{"anyOf":[{"type":"string","format":"uuid"},{"type":"null"}]},
+          "occurredAt":{"type":"string","format":"date-time"}
+        }
+      },
       "BuildProjectHold": {
         "type":"object",
         "additionalProperties":false,
@@ -10495,7 +10586,10 @@
           "deliveryReference":{"type":"string","minLength":1},
           "projectRevision":{"type":"integer","minimum":1,"format":"int32"},
           "remainingQuantity":{"type":"integer","minimum":1,"format":"int32"},
-          "credited":{"type":"boolean"}
+          "credited":{"type":"boolean"},
+          "purchaseRevision":{"type":"integer","minimum":1,"format":"int32"},
+          "shortageId":{"type":"string","format":"uuid"},
+          "checkedOut":{"type":"boolean"}
         }
       },
       "BuildProjectBin": {
@@ -17843,6 +17937,7 @@
       "StockHoldRow": {
         "type": "object",
         "properties": {
+          "checkedOut": {"type":"boolean"},
           "project": {"$ref":"#/components/schemas/BuildProjectLink"},
           "id": {
             "type": "string",
@@ -18538,6 +18633,7 @@
       "StockLossCommand": {
         "type": "object",
         "properties": {
+          "projectRelease":{"$ref":"#/components/schemas/ProjectRelease"},
           "commandId": {
             "type": "string",
             "format": "uuid"
@@ -20398,6 +20494,7 @@
       "StockQuarantineCommand": {
         "type": "object",
         "properties": {
+          "projectRelease":{"$ref":"#/components/schemas/ProjectRelease"},
           "commandId": {
             "type": "string",
             "format": "uuid"

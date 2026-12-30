@@ -36,7 +36,9 @@ internal sealed partial class BuildProjects
                    h.purchase_id,b.reference,d.reference,link.project_revision,h.remaining_quantity,
                    c.revision=p.catalog_revision AND c.integration_eligible
                    AND NOT EXISTS (SELECT FROM brickvault.stock_shortage_cases s WHERE s.position_id=p.id AND s.resolved_by_command_id IS NULL)
-                   AND NOT EXISTS (SELECT FROM brickvault.customer_priority_positions q WHERE q.position_id=p.id),p.delivery_id
+                   AND NOT EXISTS (SELECT FROM brickvault.customer_priority_positions q WHERE q.position_id=p.id),p.delivery_id,
+                   b.revision,EXISTS (SELECT FROM brickvault.project_custody x WHERE x.replacement_hold_id=h.id),
+                   (SELECT s.id FROM brickvault.stock_shortage_cases s WHERE s.position_id=p.id AND s.resolved_by_command_id IS NULL)
             FROM brickvault.stock_build_holds link JOIN brickvault.current_build_holds h ON h.id=link.id
             JOIN brickvault.current_placement_stock p ON p.id=h.position_id
             JOIN brickvault.locations l ON l.id=p.location_id JOIN brickvault.catalog c ON c.id=p.catalog_id
@@ -45,7 +47,7 @@ internal sealed partial class BuildProjects
             ORDER BY l.code,b.reference,d.reference,h.id
             """, r => new LinkedHold((r.GetGuid(0),r.GetGuid(1),r.GetInt32(2)),
                 new BuildProjectHold(r.GetGuid(3),r.GetGuid(4),r.GetGuid(5),r.GetString(6),r.GetGuid(7),r.GetString(8),
-                    r.GetString(9),r.GetInt32(10),r.GetInt32(11),r.GetBoolean(12)),r.GetGuid(13)), token, Nullable(NpgsqlDbType.Uuid, projectId));
+                    r.GetString(9),r.GetInt32(10),r.GetInt32(11),r.GetBoolean(12),r.GetInt32(14),r.GetBoolean(15),Optional<Guid>(r,16)),r.GetGuid(13)), token, Nullable(NpgsqlDbType.Uuid, projectId));
 
     public async Task<ProjectMaterialCosts> MaterialCosts(Guid id, int revision, CancellationToken token,
         int? saleMinor = null, string? saleCurrency = null)

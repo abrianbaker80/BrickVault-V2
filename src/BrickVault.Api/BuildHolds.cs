@@ -16,61 +16,67 @@ internal sealed class BuildHolds(NpgsqlDataSource db)
         await Migration.CheckWithin(connection, tx, token);
         if (await CommandJournal.Replay(connection, tx, command.CommandId, digest, token) is { } replay) return replay;
 
-        var id = Guid.NewGuid();
         try
         {
-            await using var insert = command switch
-            {
-                StockHoldCommand hold => Query(connection, tx, """
-                    INSERT INTO brickvault.stock_build_holds(id,command_id,purchase_id,expected_purchase_revision,
-                        quantity,reason,position_id,location_id,location_code,purpose,project_id,project_revision)
-                    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
-                    """, id, hold.CommandId, hold.PurchaseId, hold.ExpectedRevision, hold.Quantity, hold.Reason,
-                    hold.PositionId, hold.LocationId, hold.ConfirmedLocationCode, hold.Purpose,
-                    Nullable(NpgsqlDbType.Uuid, hold.Project?.Id), Nullable(NpgsqlDbType.Integer, hold.Project?.Revision)),
-                StockHoldReleaseCommand release => Query(connection, tx, """
-                    INSERT INTO brickvault.stock_build_hold_releases(id,command_id,purchase_id,expected_purchase_revision,
-                        quantity,reason,hold_id,shortage_id,expected_observation_id)
-                    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
-                    """, id, release.CommandId, release.PurchaseId, release.ExpectedRevision, release.Quantity, release.Reason,
-                    release.HoldId, Nullable(NpgsqlDbType.Uuid, release.ShortageId),
-                    Nullable(NpgsqlDbType.Uuid, release.ExpectedObservationId)),
-                _ => throw new InvalidOperationException()
-            };
-            await insert.ExecuteNonQueryAsync(token);
-            var receipt = new Receipt(command.CommandId, id, checked(command.ExpectedRevision + 1), command.Kind, correlationId);
-            await CommandJournal.Append(connection, tx, receipt, digest, "record-receiving", token);
+            var receipt = await Append(connection, tx, command, digest, correlationId, token);
             await tx.CommitAsync(token);
             return receipt;
         }
-        catch (PostgresException ex) when (ex.ConstraintName is "project_hold_stale" or "project_hold_mismatch" or "project_hold_limit")
-        {
-            throw new Fault(409, "revision_conflict", ex.ConstraintName == "project_hold_limit"
-                ? "That quantity exceeds the remaining project requirement. Review its current holds."
-                : "Review the current project, item and bin before reserving pieces.");
-        }
-        catch (PostgresException ex) when (ex.ConstraintName is "hold_revision" or "hold_position" or "hold_bin" or
-            "hold_catalog" or "hold_quantity" or "hold_shortage_frontier" or "stock_shortage_open" or "quarantine_capacity_unavailable")
-        {
-            throw ex.ConstraintName switch
-            {
-                "hold_revision" => StalePurchase(),
-                "quarantine_capacity_unavailable" => StockQuarantines.ProtectedCapacity(),
-                "hold_position" => new Fault(409, "hold_position_mismatch", "Select a hold or identified receipt position from this purchase and bin."),
-                "hold_bin" => new Fault(409, "hold_bin_confirmation_mismatch", "Confirm the current code of the selected registered bin."),
-                "hold_catalog" => new Fault(409, "hold_catalog_ineligible", "Select a position with current, eligible identification."),
-                "hold_quantity" => new Fault(409, "hold_quantity_unavailable", "Choose a quantity within the available units or the named hold's remaining units."),
-                "hold_shortage_frontier" => new Fault(409, "hold_shortage_frontier_conflict", "Reload the shortage and confirm its latest observation."),
-                _ => Fault.StockShortageOpen()
-            };
-        }
+        catch (PostgresException ex) when (Rejection(ex) is { } fault) { throw fault; }
     }
+
+    internal static async Task<Receipt> Append(NpgsqlConnection connection, NpgsqlTransaction tx,
+        BuildHoldCommand command, byte[] digest, Guid correlationId, CancellationToken token)
+    {
+        var id = Guid.NewGuid();
+        await using var insert = command switch
+        {
+            StockHoldCommand hold => Query(connection, tx, """
+                INSERT INTO brickvault.stock_build_holds(id,command_id,purchase_id,expected_purchase_revision,
+                    quantity,reason,position_id,location_id,location_code,purpose,project_id,project_revision)
+                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+                """, id, hold.CommandId, hold.PurchaseId, hold.ExpectedRevision, hold.Quantity, hold.Reason,
+                hold.PositionId, hold.LocationId, hold.ConfirmedLocationCode, hold.Purpose,
+                Nullable(NpgsqlDbType.Uuid, hold.Project?.Id), Nullable(NpgsqlDbType.Integer, hold.Project?.Revision)),
+            StockHoldReleaseCommand release => Query(connection, tx, """
+                INSERT INTO brickvault.stock_build_hold_releases(id,command_id,purchase_id,expected_purchase_revision,
+                    quantity,reason,hold_id,shortage_id,expected_observation_id)
+                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+                """, id, release.CommandId, release.PurchaseId, release.ExpectedRevision, release.Quantity, release.Reason,
+                release.HoldId, Nullable(NpgsqlDbType.Uuid, release.ShortageId),
+                Nullable(NpgsqlDbType.Uuid, release.ExpectedObservationId)),
+            _ => throw new InvalidOperationException()
+        };
+        await insert.ExecuteNonQueryAsync(token);
+        var receipt = new Receipt(command.CommandId, id, checked(command.ExpectedRevision + 1), command.Kind, correlationId);
+        await CommandJournal.Append(connection, tx, receipt, digest, "record-receiving", token);
+        return receipt;
+    }
+
+    internal static Fault? Rejection(PostgresException ex) => ex.ConstraintName switch
+    {
+        "project_inspection_required" => new Fault(409, "revision_conflict",
+            "These pieces are checked out. Inspect and return them in Build projects first."),
+        "project_hold_stale" or "project_hold_mismatch" or "project_hold_limit" =>
+            new Fault(409, "revision_conflict", ex.ConstraintName == "project_hold_limit"
+                ? "That quantity exceeds the remaining project requirement. Review its current holds."
+                : "Review the current project, item and bin before reserving pieces."),
+        "hold_revision" => StalePurchase(),
+        "quarantine_capacity_unavailable" => StockQuarantines.ProtectedCapacity(),
+        "hold_position" => new Fault(409, "hold_position_mismatch", "Select a hold or identified receipt position from this purchase and bin."),
+        "hold_bin" => new Fault(409, "hold_bin_confirmation_mismatch", "Confirm the current code of the selected registered bin."),
+        "hold_catalog" => new Fault(409, "hold_catalog_ineligible", "Select a position with current, eligible identification."),
+        "hold_quantity" => new Fault(409, "hold_quantity_unavailable", "Choose a quantity within the available units or the named hold's remaining units."),
+        "hold_shortage_frontier" => new Fault(409, "hold_shortage_frontier_conflict", "Reload the shortage and confirm its latest observation."),
+        "stock_shortage_open" => Fault.StockShortageOpen(),
+        _ => null
+    };
 
     private static Fault StalePurchase() =>
         new(409, "revision_conflict", "This purchase has changed. Reload the selected position and confirm the hold action.");
 
     public async Task<StockHoldPositionSnapshot> Snapshot(Guid locationId, Guid positionId, Guid? after, int limit,
-        CancellationToken token, Guid? commandId = null, bool quarantine = false, bool buyerDemand = false, bool projectHolds = true)
+        CancellationToken token, Guid? commandId = null, bool quarantine = false, bool buyerDemand = false, bool projectHolds = true, bool custody = false)
     {
         RequirePage(limit, after, commandId);
         await using var connection = await db.OpenConnectionAsync(token);
@@ -110,7 +116,8 @@ internal sealed class BuildHolds(NpgsqlDataSource db)
             """, after, positionId, token);
         var holds = await Rows(connection, tx, """
             SELECT h.id,h.command_id,c.correlation_id,h.purpose,h.reason,h.quantity,h.released_quantity,h.remaining_quantity,
-                a.occurred_at,h.expected_purchase_revision,h.location_code,link.project_id,link.project_revision
+                a.occurred_at,h.expected_purchase_revision,h.location_code,link.project_id,link.project_revision,
+                EXISTS (SELECT FROM brickvault.project_custody x WHERE x.replacement_hold_id=h.id)
             FROM brickvault.current_build_holds h JOIN brickvault.commands c ON c.command_id=h.command_id
             JOIN brickvault.stock_build_holds link ON link.id=h.id
             JOIN brickvault.audit a ON a.command_id=h.command_id
@@ -119,7 +126,8 @@ internal sealed class BuildHolds(NpgsqlDataSource db)
             ORDER BY h.expected_purchase_revision DESC LIMIT $3
             """, r => new StockHoldRow(r.GetGuid(0), r.GetGuid(1), r.GetGuid(2), r.GetString(3), r.GetString(4),
                 r.GetInt32(5), r.GetInt32(6), r.GetInt32(7), r.GetDateTime(8), r.GetInt32(9), r.GetString(10),
-                !projectHolds || r.IsDBNull(11) ? null : new BuildProjectLink(r.GetGuid(11), r.GetInt32(12))),
+                !projectHolds || r.IsDBNull(11) ? null : new BuildProjectLink(r.GetGuid(11), r.GetInt32(12)),
+                custody && projectHolds && !r.IsDBNull(11) ? r.GetBoolean(13) : null),
             token, positionId, Nullable(NpgsqlDbType.Integer, cursor), limit + 1, Nullable(NpgsqlDbType.Uuid, commandId));
         RequireMatch(holds.Count, commandId);
         if (!quarantine && position.Quarantined > 0) throw StockQuarantines.Upgrade();

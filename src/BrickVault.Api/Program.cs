@@ -233,6 +233,7 @@ try
                 PostgresException { ConstraintName: "storage_rule_stale" } => new Fault(409, "storage_rule_stale",
                     "The item, bin or setting has changed. Refresh before saving."),
                 PostgresException pg when BinLocks.Rejection(pg.ConstraintName) is { } rejected => rejected,
+                PostgresException { ConstraintName: "project_inspection_required" } pg => BuildHolds.Rejection(pg)!,
                 PostgresException { ConstraintName: "customer_demand_priority" } => new Fault(409, "customer_demand_priority",
                     "An open buyer commitment has priority at this position. Review it before changing project holds."),
                 PostgresException { ConstraintName: "buyer_reserved_stock_unavailable" } => new Fault(409, "buyer_reserved_stock_unavailable",
@@ -316,12 +317,25 @@ try
     api.MapGet("/workspace", (HttpContext c, CancellationToken ct) =>
         references.Workspace(ct, c.Request.Query["audit"] == "all", SetContentsContract.Negotiate(c), PurchaseInvoices.Negotiate(c)));
     api.MapPost("/catalog", (HttpContext c, CancellationToken ct) => Save<CatalogCommand>(c, references.Save, ct));
+    var projectCustody = new ProjectCustody(db);
+    api.MapPost("/build-projects/custody", (HttpContext c, CancellationToken ct) =>
+        Save<ProjectCustodyCommand>(c, projectCustody.Save, ct));
+    api.MapGet("/build-projects/{projectId:guid}/custody/{commandId:guid}", (Guid projectId, Guid commandId, HttpContext c, CancellationToken ct) =>
+    {
+        ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
+        return projectCustody.Get(projectId, commandId, ct);
+    });
     api.MapGet("/build-projects", async (HttpContext c, CancellationToken ct) =>
     {
         ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
         var snapshot = await buildProjects.Snapshot(ct, c.Request.Headers["X-BrickVault-Project-Putaway"] == "1");
         if (c.Request.Headers["X-BrickVault-Project-Workflow"] != "1" || c.Request.Headers["X-BrickVault-Project-Holds"] != "1")
             snapshot = snapshot.WithoutWorkflow();
+        if (c.Request.Headers["X-BrickVault-Project-Custody"] != "1")
+            snapshot = snapshot with { Projects = snapshot.Projects.Select(p => p with
+            {
+                Lines = p.Lines.Select(l => l with { Holds = l.Holds.Select(h => h.WithoutCustody()).ToArray() }).ToArray()
+            }).ToArray() };
         if (c.Request.Headers["X-BrickVault-Project-Holds"] == "1") return Results.Ok(snapshot);
         return Results.Ok(snapshot.WithoutProjectHolds());
     });
@@ -334,6 +348,11 @@ try
         if (saleMinor is null && c.Request.Headers["X-BrickVault-Project-Sources"] != "1" &&
             result.Receipts.Any(receipt => receipt.UntrackedMaterials))
             throw new Fault(426, "project_sources_upgrade_required", "Update Workbench to review untracked material costs.");
+        if (c.Request.Headers["X-BrickVault-Project-Custody"] != "1")
+            result = result with { Receipts = result.Receipts.Select(r => r with
+            {
+                Holds = r.Holds.Select(h => h.WithoutCustody()).ToArray()
+            }).ToArray() };
         return result;
     });
     api.MapGet("/build-projects/{projectId:guid}/history", (Guid projectId, int through, int? before, HttpContext c, CancellationToken ct) =>
@@ -542,8 +561,8 @@ try
             : await receiving.CurrentSnapshot(c.Request.Query["holds"] == "true", ct, ReceiptPrecision.Negotiate(c)))
         .WithSetDetails().WithPoolProof(receiving: true).WithOfferPrices().WithFulfillmentStock();
     api.MapGet("/receiving/bins/{locationId:guid}/positions/{positionId:guid}/holds",
-        (Guid locationId, Guid positionId, Guid? after, int? limit, Guid? commandId, bool? quarantine, bool? buyerDemand, bool? projectHolds, CancellationToken ct) =>
-            holds.Snapshot(locationId, positionId, after, limit ?? 25, ct, commandId, quarantine == true, buyerDemand == true, projectHolds == true));
+        (Guid locationId, Guid positionId, Guid? after, int? limit, Guid? commandId, bool? quarantine, bool? buyerDemand, bool? projectHolds, bool? projectCustody, CancellationToken ct) =>
+            holds.Snapshot(locationId, positionId, after, limit ?? 25, ct, commandId, quarantine == true, buyerDemand == true, projectHolds == true, projectCustody == true));
     api.MapGet("/receiving/bins/{locationId:guid}/positions/{positionId:guid}/holds/{holdId:guid}/releases",
         (Guid locationId, Guid positionId, Guid holdId, Guid? after, int? limit, Guid? commandId, CancellationToken ct) =>
             holds.Releases(locationId, positionId, holdId, after, limit ?? 25, ct, commandId));

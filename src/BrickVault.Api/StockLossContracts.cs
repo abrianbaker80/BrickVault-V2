@@ -7,6 +7,10 @@ namespace BrickVault.Api;
 internal sealed record StockLossCommand
 {
     public required Guid CommandId { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ProjectRelease? ProjectRelease { get; init; }
+
     public required Guid PurchaseId { get; init; }
     public required int ExpectedRevision { get; init; }
     public required Guid PositionId { get; init; }

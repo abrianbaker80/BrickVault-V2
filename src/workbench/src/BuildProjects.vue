@@ -233,7 +233,7 @@ async function save(body: ProjectCommand['body']) {
           <button v-if="openPlan(current) && line.catalog.itemType === 'part' && line.catalog.colorState === 'known'"
             type="button" :disabled="!enabled || current.priority > 10 || line.catalog.revision !== line.currentRevision"
             @click="edit(current, line)">Substitute color</button>
-          <ProjectHolds v-if="openPlan(current) && snapshot" :line="line" :project="current" :locations="workspace.locations"
+          <ProjectHolds v-if="openPlan(current) && snapshot" :line="line" :project="current" :locations="workspace.locations" :catalog="workspace.catalog"
             :controls="controls" :as-of="snapshot.asOf" :ready="ready && !reading && !error"
             @failure="emit('failure', $event)" @refresh="refresh" />
         </article>
