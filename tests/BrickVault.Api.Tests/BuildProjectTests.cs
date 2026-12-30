@@ -1,0 +1,203 @@
+using Npgsql;
+using Xunit;
+
+namespace BrickVault.Api.Tests;
+
+public sealed class BuildProjectTests
+{
+    [Fact]
+    public void ProjectCommandsValidateMetadataAndEachDistinctLine()
+    {
+        var valid = Project(new BuildProjectLineInput(Guid.NewGuid(), 1, 2));
+        valid.Validate();
+        foreach (var invalid in new[]
+        {
+            valid with { Id = Guid.Empty }, valid with { ExpectedRevision = int.MaxValue },
+            valid with { Name = " Leading space" }, valid with { Name = new string('x', 121) },
+            valid with { Notes = "Contains\na control character" }, valid with { Priority = 0 },
+            valid with { Lines = [] }, valid with { Lines = [null!] },
+            valid with { Lines = [valid.Lines[0], valid.Lines[0] with { CatalogRevision = 2 }] },
+            valid with { Lines = [valid.Lines[0] with { CatalogId = Guid.Empty }] },
+            valid with { Lines = [valid.Lines[0] with { CatalogRevision = 0 }] },
+            valid with { Lines = [valid.Lines[0] with { Quantity = 1_000_001 }] },
+            valid with { Lines = Enumerable.Range(0, 501).Select(_ => new BuildProjectLineInput(Guid.NewGuid(), 1, 1)).ToArray() }
+        })
+        {
+            var error = Assert.Throws<Fault>(invalid.Validate);
+            Assert.Equal((400, "invalid_reference"), (error.Status, error.Code));
+        }
+    }
+
+    [Fact]
+    [Trait("Requires", "PostgreSQL")]
+    public async Task ConcurrentEditsKeepOrderedImmutableRevisionsAndReplayTheExactOriginalReceipt()
+    {
+        var token = TestContext.Current.CancellationToken;
+        await using var db = IsolatedDatabase();
+        var references = new References(db);
+        var projects = new BuildProjects(db);
+        var first = await references.Save(Catalog("Fictional windows"), Guid.NewGuid(), token);
+        var second = await references.Save(Catalog("Fictional arches"), Guid.NewGuid(), token);
+        var initial = Project(new(second.EntityId, second.Revision, 2), new(first.EntityId, first.Revision, 6));
+        Task<Receipt> Save(BuildProjectCommand command) => projects.Save(command, Guid.NewGuid(), token);
+        var original = await Save(initial);
+        Assert.Equal((initial.CommandId, initial.Id, 1, "build-project"),
+            (original.CommandId, original.EntityId, original.Revision, original.Kind));
+
+        var workspace = await projects.Snapshot(token);
+        Assert.Equal("build-projects", workspace.Scope);
+        Assert.True(workspace.Complete);
+        var created = Assert.Single(workspace.Projects, project => project.Id == initial.Id);
+        Assert.Equal(new[] { second.EntityId, first.EntityId }, created.Lines.Select(line => line.Catalog.Id));
+        Assert.Equal(new[] { 2, 6 }, created.Lines.Select(line => line.MissingQuantity));
+
+        var editor = initial with { ExpectedRevision = original.Revision, Priority = 1, Archived = true };
+        async Task<(BuildProjectCommand Command, Receipt? Receipt)> TrySave(string name)
+        {
+            var command = editor with { CommandId = Guid.NewGuid(), Name = name };
+            try { return (command, await Save(command)); }
+            catch (Fault fault) when (fault.Status == 409 && fault.Code == "revision_conflict") { return (command, null); }
+        }
+
+        var race = await Task.WhenAll(TrySave("First fictional editor"), TrySave("Second fictional editor"));
+        var winner = Assert.Single(race, row => row.Receipt is not null);
+        Assert.Single(race, row => row.Receipt is null);
+        Assert.Equal(original, await Save(initial));
+        Assert.Equal(winner.Receipt, await Save(winner.Command));
+        Assert.Equal("command_mismatch", (await Assert.ThrowsAsync<Fault>(() => Save(initial with { Priority = 100 }))).Code);
+        var latest = Assert.Single((await projects.Snapshot(token)).Projects, project => project.Id == initial.Id);
+        Assert.Equal((winner.Command.CommandId, 2, winner.Command.Name, 1, true),
+            (latest.CommandId, latest.Revision, latest.Name, latest.Priority, latest.Archived));
+
+        await using var connection = await db.OpenConnectionAsync(token);
+        var history = await Database.Rows(connection, null, """
+            SELECT revision,command_id,name FROM brickvault.build_project_revisions WHERE project_id=$1 ORDER BY revision
+            """, r => (r.GetInt32(0), r.GetGuid(1), r.GetString(2)), token, initial.Id);
+        Assert.Equal(new[] { (1, initial.CommandId, initial.Name), (2, winner.Command.CommandId, winner.Command.Name) }, history);
+        await using var access = Database.Query(connection, null, """
+            SELECT has_table_privilege('brickvault.build_project_revisions','UPDATE')
+                OR has_table_privilege('brickvault.build_project_revisions','DELETE')
+                OR has_table_privilege('brickvault.build_project_revisions','TRUNCATE')
+            """);
+        Assert.Equal(false, await access.ExecuteScalarAsync(token));
+    }
+
+    [Fact]
+    [Trait("Requires", "PostgreSQL")]
+    public async Task AvailabilityMatchesReceiptStockAcrossBinsWithoutAllocatingProjectDemand()
+    {
+        var token = TestContext.Current.CancellationToken;
+        await using var db = IsolatedDatabase();
+        var references = new References(db);
+        var receiving = new Receiving(db);
+        var projects = new BuildProjects(db);
+        var original = Catalog("Fictional build plate");
+        var catalog = await references.Save(original, Guid.NewGuid(), token);
+        var suffix = Guid.NewGuid().ToString("N")[..10].ToUpperInvariant();
+        var codeA = "PROJECT-A-" + suffix;
+        var codeB = "PROJECT-B-" + suffix;
+        Task<Receipt> Bin(string code) => references.Save(new LocationCommand
+        {
+            CommandId = Guid.NewGuid(), ExpectedRevision = 0, Code = code, Name = "Fictional project bin"
+        }, Guid.NewGuid(), token);
+        var a = await Bin(codeA);
+        var b = await Bin(codeB);
+        var purchase = await receiving.Save(new PurchaseCommand
+        {
+            CommandId = Guid.NewGuid(), ExpectedRevision = 0, Reference = suffix, Source = "Fictional build inventory",
+            Currency = "USD", OrderedQuantity = 8, PendingChargeMinor = null
+        }, Guid.NewGuid(), token);
+        var delivery = await receiving.Save(new DeliveryCommand
+        {
+            CommandId = Guid.NewGuid(), ExpectedRevision = purchase.Revision, PurchaseId = purchase.EntityId,
+            Reference = "Fictional plates", CatalogId = catalog.EntityId, Quantity = 8, ItemCostMinor = 40
+        }, Guid.NewGuid(), token);
+        Task<Receipt> Place(Receipt bin, string code, int revision, int quantity) => receiving.Save(new PutawayCommand
+        {
+            CommandId = Guid.NewGuid(), ExpectedRevision = revision, PurchaseId = purchase.EntityId,
+            DeliveryId = delivery.EntityId, CatalogId = catalog.EntityId, LocationId = bin.EntityId,
+            ConfirmedLocationCode = code, Quantity = quantity
+        }, Guid.NewGuid(), token);
+        var first = await Place(a, codeA, delivery.Revision, 5);
+        var second = await Place(b, codeB, first.Revision, 3);
+        var backed = await receiving.Save(new OfferCommand
+        {
+            CommandId = Guid.NewGuid(), ExpectedRevision = second.Revision, PurchaseId = purchase.EntityId,
+            CatalogId = catalog.EntityId, UnitPriceMinor = 100, Backing = [new(first.EntityId, 2)]
+        }, Guid.NewGuid(), token);
+
+        var line = new BuildProjectLineInput(catalog.EntityId, catalog.Revision, 6);
+        var one = Project(line);
+        var two = Project(line with { Quantity = 2 });
+        var originalSave = await projects.Save(one, Guid.NewGuid(), token);
+        await projects.Save(two, Guid.NewGuid(), token);
+        BuildProjectLine From(BuildProjectWorkspace workspace, Guid id) =>
+            Assert.Single(Assert.Single(workspace.Projects, row => row.Id == id).Lines);
+        async Task<BuildProjectLine> Read() => From(await projects.Snapshot(token), one.Id);
+        var full = await projects.Snapshot(token);
+        Assert.Equal(6L, From(full, one.Id).AvailableQuantity);
+        Assert.Equal(6L, From(full, two.Id).AvailableQuantity);
+
+        var held = await new BuildHolds(db).Save(new StockHoldCommand
+        {
+            CommandId = Guid.NewGuid(), PurchaseId = purchase.EntityId, ExpectedRevision = backed.Revision,
+            PositionId = first.EntityId, LocationId = a.EntityId, ConfirmedLocationCode = codeA,
+            Quantity = 1, Purpose = "Existing model", Reason = "Fictional build hold"
+        }, Guid.NewGuid(), token);
+        var quarantined = await new StockQuarantines(db).Save(new StockQuarantineCommand
+        {
+            CommandId = Guid.NewGuid(), PurchaseId = purchase.EntityId, ExpectedRevision = held.Revision,
+            PositionId = first.EntityId, LocationId = a.EntityId, ConfirmedLocationCode = codeA,
+            CatalogId = catalog.EntityId, CatalogRevision = catalog.Revision, Quantity = 1, Reason = "Fictional damaged plate"
+        }, Guid.NewGuid(), token);
+        var remaining = await Read();
+        Assert.Equal((4L, 2, 6), (remaining.AvailableQuantity, remaining.MissingQuantity, remaining.Quantity));
+        Assert.Equal(new[] { new BuildProjectBin(a.EntityId, codeA, 1), new BuildProjectBin(b.EntityId, codeB, 3) }, remaining.Bins);
+
+        await new StockCounts(db).Save(new StockCountCommand
+        {
+            CommandId = Guid.NewGuid(), PurchaseId = purchase.EntityId, ExpectedRevision = quarantined.Revision,
+            PositionId = second.EntityId, LocationId = b.EntityId, ConfirmedLocationCode = codeB,
+            CountedQuantity = 2, Reason = "Fictional shortage in the second bin"
+        }, Guid.NewGuid(), token);
+        var afterCount = await Read();
+        Assert.Equal((1L, 5), (afterCount.AvailableQuantity, afterCount.MissingQuantity));
+        Assert.Equal(a.EntityId, Assert.Single(afterCount.Bins).LocationId);
+
+        var corrected = await references.Save(original with
+        {
+            CommandId = Guid.NewGuid(), Id = catalog.EntityId, ExpectedRevision = catalog.Revision, Name = "Revised fictional plate"
+        }, Guid.NewGuid(), token);
+        var staleLine = await Read();
+        Assert.Equal((catalog.Revision, original.Name, corrected.Revision, 0L, 6),
+            (staleLine.Catalog.Revision, staleLine.Catalog.Name, staleLine.CurrentRevision, staleLine.AvailableQuantity, staleLine.MissingQuantity));
+        Assert.Empty(staleLine.Bins);
+        var staleCommand = one with { CommandId = Guid.NewGuid(), ExpectedRevision = originalSave.Revision };
+        var conflict = await Assert.ThrowsAsync<Fault>(() => projects.Save(staleCommand, Guid.NewGuid(), token));
+        Assert.Equal((409, "revision_conflict"), (conflict.Status, conflict.Code));
+        Assert.Equal(originalSave, await projects.Save(one, Guid.NewGuid(), token));
+    }
+
+    private static BuildProjectCommand Project(params BuildProjectLineInput[] lines) => new()
+    {
+        CommandId = Guid.NewGuid(), Id = Guid.NewGuid(), ExpectedRevision = 0, Name = "Fictional build", Priority = 10,
+        Notes = "Workshop exercise", Archived = false, Lines = lines
+    };
+
+    private static CatalogCommand Catalog(string name) => new()
+    {
+        CommandId = Guid.NewGuid(), ExpectedRevision = 0, ItemType = "part", ItemNumber = Guid.NewGuid().ToString("N"),
+        Variant = null, Name = name, ColorId = 0, ColorState = "known", Condition = "new", Completeness = "complete",
+        Source = "Fictional project catalog", License = "operator-owned", Mapping = "confirmed"
+    };
+
+    private static NpgsqlDataSource IsolatedDatabase()
+    {
+        var connection = Environment.GetEnvironmentVariable("BV_TEST_DB");
+        Assert.SkipWhen(string.IsNullOrEmpty(connection), "BV_TEST_DB with a dedicated bv_m2_test_ database is required.");
+        var settings = new NpgsqlConnectionStringBuilder(connection);
+        Assert.True(settings.Host is "127.0.0.1" or "::1" && settings.Username == "bv_api" &&
+            settings.Database?.StartsWith("bv_m2_test_", StringComparison.Ordinal) == true);
+        return NpgsqlDataSource.Create(settings.ConnectionString);
+    }
+}
