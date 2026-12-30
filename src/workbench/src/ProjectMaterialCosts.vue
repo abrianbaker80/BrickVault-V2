@@ -4,6 +4,7 @@ import { ApiFailure, ContractFailure, explain, read } from './api'
 import { partDescription, useLabels, type Project } from './buildProjects'
 import { minorText, scaledMinor } from './minorAmounts'
 import { time } from './presentation'
+import ProjectResaleShares from './ProjectResaleShares.vue'
 import { money } from './receiving'
 import type { components } from './schema'
 import * as valid from './validators.cjs'
@@ -12,6 +13,35 @@ const props = defineProps<{ project: Project; workspaceId: string; enabled: bool
 const emit = defineEmits<{ failure: [unknown]; refresh: [] }>()
 type Preview = components['schemas']['ProjectMaterialCosts']
 const preview = shallowRef<Preview>()
+type Sale = { amount: number; currency: string }
+const applied = shallowRef<Sale>()
+const currencies = shallowRef<string[]>([])
+
+// A share is usable only if both the proceeds and the exact material
+// amounts reconcile to this read. Keep estimates out of recorded sales.
+function verifySale(result: Preview, requested?: Sale) {
+  const split = result.resale
+  if (!requested) {
+    if (split) throw new ContractFailure()
+    return
+  }
+  if (!split || split.currency !== requested.currency || split.saleMinor !== requested.amount) throw new ContractFailure()
+  const rows = split.purchases
+  if (split.reason !== 'allocated') {
+    if (rows.length || split.unallocatedMinor !== split.saleMinor) throw new ContractFailure()
+    return
+  }
+  if (split.unallocatedMinor || !rows.length || new Set(rows.map(row => row.purchaseId)).size !== rows.length ||
+      rows.reduce((sum, row) => sum + row.shareMinor, 0) !== split.saleMinor ||
+      result.receipts.some(row => row.reviewQuantity || !row.adjustmentsComplete ||
+        row.currency !== split.currency || row.itemCostMinor === null)) throw new ContractFailure()
+  const total = result.receipts.reduce((sum, row) => sum + scaledMinor(row.itemCostMinor!) + scaledMinor(row.adjustmentMinor), 0n)
+  if (total <= 0n || rows.reduce((sum, row) => sum + scaledMinor(row.materialMinor), 0n) !== total) throw new ContractFailure()
+}
+function calculate(amount: number, currency: string) {
+  applied.value = { amount, currency }
+  void load()
+}
 const opened = ref(false), loading = ref(false), changed = ref(false), error = ref('')
 const byHold = computed(() => new Map(props.project.lines.flatMap(line =>
   line.holds.map(hold => [hold.holdId, { hold, item: line.catalog }] as const))))
@@ -59,6 +89,8 @@ let generation = 0
 function close() {
   generation++
   opened.value = loading.value = changed.value = false
+  applied.value = undefined
+  currencies.value = []
   preview.value = undefined
   error.value = ''
 }
@@ -77,12 +109,22 @@ async function load() {
   preview.value = undefined
   try {
     const { id, revision } = props.project
-    const result = await read('build-projects/' + encodeURIComponent(id) + '/material-costs?revision=' + revision,
+    const sale = applied.value
+    const query = new URLSearchParams({ revision: String(revision) })
+    if (sale) {
+      query.set('saleMinor', String(sale.amount))
+      query.set('saleCurrency', sale.currency)
+    }
+    const result = await read('build-projects/' + encodeURIComponent(id) + '/material-costs?' + query,
       valid.ProjectMaterialCosts, { headers: { 'X-Workspace-Id': props.workspaceId } })
     if (request !== generation) return
     if (result.projectId !== id || result.revision !== revision) throw new ContractFailure()
     if (!stillMatches(result)) changed.value = true
-    else preview.value = result
+    else {
+      verifySale(result, sale)
+      currencies.value = [...new Set(result.receipts.map(row => row.currency))].sort()
+      preview.value = result
+    }
   } catch (reason) {
     if (request !== generation) return
     if (reason instanceof ApiFailure && reason.status === 409) changed.value = true
@@ -138,6 +180,9 @@ async function load() {
           </li>
         </ul>
       </template>
+      <ProjectResaleShares v-if="project.workflow?.permanentUse === 'resale' && currencies.length && !changed"
+        :currencies="currencies" :enabled="enabled && !loading" :result="applied ? preview?.resale : undefined"
+        @calculate="calculate" @clear="applied = undefined" />
       <button v-if="changed" type="button" :disabled="!enabled" @click="emit('refresh')">Refresh projects</button>
       <button v-else type="button" :aria-disabled="loading || !enabled" @click="load">Refresh costs</button>
     </template>

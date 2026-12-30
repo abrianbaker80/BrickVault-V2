@@ -118,11 +118,13 @@
     "/api/v1/build-projects/{projectId}/material-costs": {
       "get": {
         "operationId": "readProjectMaterialCosts",
-        "description": "Estimate held material cost for the current project revision if consumed next. No slots are reserved or consumed.",
+        "description": "Estimate held material cost for the current project revision if consumed next. For an open resale plan, supply saleMinor and saleCurrency together to calculate purchase shares. No stock, sale or cost is posted.",
         "parameters": [
           {"name":"X-Workspace-Id","in":"header","required":true,"schema":{"type":"string","format":"uuid"}},
           {"name":"projectId","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},
-          {"name":"revision","in":"query","required":true,"schema":{"type":"integer","minimum":1}}
+          {"name":"revision","in":"query","required":true,"schema":{"type":"integer","minimum":1}},
+          {"name":"saleMinor","in":"query","schema":{"type":"integer","minimum":1,"maximum":100000000}},
+          {"name":"saleCurrency","in":"query","schema":{"type":"string","pattern":"^[A-Z]{3}$"}}
         ],
         "responses": {
           "200": {"description":"Success","content":{"application/json":{"schema":{"$ref":"#/components/schemas/ProjectMaterialCosts"}}}},
@@ -10294,7 +10296,29 @@
           "projectId":{"type":"string","format":"uuid"},
           "revision":{"type":"integer","minimum":1},
           "asOf":{"type":"string","format":"date-time"},
-          "receipts":{"type":"array","items":{"$ref":"#/components/schemas/ProjectMaterialReceipt"}}
+          "receipts":{"type":"array","items":{"$ref":"#/components/schemas/ProjectMaterialReceipt"}},
+          "resale":{"$ref":"#/components/schemas/ProjectResaleAllocation"}
+        }
+      },
+      "ProjectResaleAllocation": {
+        "type":"object","additionalProperties":false,
+        "required":["currency","saleMinor","unallocatedMinor","reason","purchases"],
+        "properties":{
+          "currency":{"type":"string","pattern":"^[A-Z]{3}$"},
+          "saleMinor":{"type":"integer","minimum":1,"maximum":100000000},
+          "unallocatedMinor":{"type":"integer","minimum":0,"maximum":100000000},
+          "reason":{"type":"string","enum":["allocated","missing-materials","review-holds","unknown-cost","incomplete-charges","different-currencies","no-cost","negative-cost","unverified-source"]},
+          "purchases":{"type":"array","items":{"$ref":"#/components/schemas/ProjectPurchaseShare"}}
+        }
+      },
+      "ProjectPurchaseShare": {
+        "type":"object","additionalProperties":false,
+        "required":["purchaseId","purchaseReference","materialMinor","shareMinor"],
+        "properties":{
+          "purchaseId":{"type":"string","format":"uuid"},
+          "purchaseReference":{"type":"string","minLength":1},
+          "materialMinor":{"type":"string","pattern":"^[0-9]+([.][0-9]{1,3})?$"},
+          "shareMinor":{"type":"integer","minimum":0,"maximum":100000000}
         }
       },
       "ProjectMaterialReceipt": {

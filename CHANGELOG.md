@@ -2,6 +2,8 @@
 
 ## M8.5 workflow completion
 
+- [Estimate a finished build’s sale by purchase](docs/verification/m8-5-build-projects.md#estimate-a-sale-by-purchase) using each purchase’s share of material cost. Check donor parts, freight and discounts. Leave the full sale unallocated when source amounts cannot be verified.
+
 - [Review material costs](docs/verification/m8-5-build-projects.md#review-material-costs) for a personal or resale build before using held pieces. Check exact receipt costs, invoice adjustments and excluded pieces separately for each currency.
 
 - [Pause, resume or complete a build](docs/verification/m8-5-build-projects.md#set-build-status-and-permanent-use). Keep paused holds and individual wanted lists while excluding paused demand from combined sourcing. Record the intended use for each build and review the history of changes.
