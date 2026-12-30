@@ -166,6 +166,7 @@
         "operationId": "readProjectMovements",
         "description": "Return up to 25 historical checkout actions and dispositions through this plan revision. Quantities count the selected project's released units only. Use nextBefore as the exclusive cursor.",
         "parameters": [
+          {"name":"X-BrickVault-Project-Use","in":"header","schema":{"type":"string","enum":["1"]},"description":"Accept permanent use and inspected catalog rename evidence. Required for pages containing these events."},
           {"name":"X-Workspace-Id","in":"header","required":true,"schema":{"type":"string","format":"uuid"}},
           {"name":"projectId","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},
           {"name":"through","in":"query","required":true,"schema":{"type":"integer","minimum":1}},
@@ -181,6 +182,7 @@
       "get": {
         "operationId": "readProjectCustody",
         "parameters": [
+          {"name":"X-BrickVault-Project-Use","in":"header","schema":{"type":"string","enum":["1"]},"description":"Accept permanent use and inspected catalog rename evidence. Required for pages containing these events."},
           {"name":"X-Workspace-Id","in":"header","required":true,"schema":{"type":"string","format":"uuid"}},
           {"name":"projectId","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},
           {"name":"commandId","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}
@@ -10702,6 +10704,7 @@
           "confirmedDestinationLocationCode":{"type":"string","minLength":1,"maxLength":48},
           "quantity":{"type":"integer","minimum":1,"maximum":1000000},
           "action":{"type":"string","enum":["checkout","return"]},
+          "reviewedCatalogRevision":{"type":"integer","minimum":1,"description":"Current revision explicitly inspected when only the name changed on return."},
           "inspected":{"type":"boolean","description":"True only for a return with the item, color and condition confirmed."}
         }
       },

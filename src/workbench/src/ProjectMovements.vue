@@ -33,7 +33,7 @@ async function load(earlier = false) {
     const query = new URLSearchParams({ through: String(revision) })
     if (earlier && next.value) query.set('before', next.value)
     const page = await read('build-projects/' + encodeURIComponent(id) + '/custody?' + query,
-      valid.ProjectMovementPage, { headers: { 'X-Workspace-Id': props.workspaceId } })
+      valid.ProjectMovementPage, { headers: { 'X-Workspace-Id': props.workspaceId, 'X-BrickVault-Project-Use': '1' } })
     if (request !== generation) return
     const prior = earlier ? rows.value : []
     const seen = new Set(prior.map(row => row.commandId))

@@ -195,10 +195,11 @@ function verifyCustodyReceipt(body: Schema['ProjectCustodyCommand'], receipt: Sc
 
 export async function recoverCustody(workspaceId: string, body: Schema['ProjectCustodyCommand']) {
   const result = await read('build-projects/' + encodeURIComponent(body.projectId) + '/custody/' +
-    encodeURIComponent(body.commandId), valid.ProjectCustodyEvidence, { headers: { 'X-Workspace-Id': workspaceId } })
+    encodeURIComponent(body.commandId), valid.ProjectCustodyEvidence, { headers: { 'X-Workspace-Id': workspaceId, 'X-BrickVault-Project-Use': '1' } })
   verifyCustodyReceipt(body, result.receipt)
   const { confirmedSourceLocationCode: source, confirmedDestinationLocationCode: destination, ...fields } = result.command
-  if (!sameLabel(source, body.confirmedSourceLocationCode) || !sameLabel(destination, body.confirmedDestinationLocationCode) ||
+  if (fields.reviewedCatalogRevision !== body.reviewedCatalogRevision ||
+      !sameLabel(source, body.confirmedSourceLocationCode) || !sameLabel(destination, body.confirmedDestinationLocationCode) ||
       (Object.keys(fields) as (keyof typeof fields)[]).some(key => fields[key] !== body[key]) ||
       (result.replacementHoldId === null) !== body.inspected || result.replacementHoldId === body.holdId)
     throw new ContractFailure()

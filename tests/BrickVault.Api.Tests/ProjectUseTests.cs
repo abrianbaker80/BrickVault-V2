@@ -166,4 +166,45 @@ public sealed partial class ProjectHoldTests
         await Conflict(() => new BuildProjects(db).RecordUse(request, Guid.NewGuid(), token));
         Assert.Equal(request.Inputs, PersonalUse(await fixture.ReadProject(plan.Id)).Inputs);
     }
+
+    [Fact]
+    [Trait("Requires", "PostgreSQL")]
+    public async Task NameOnlyChangeAllowsReviewedReturnButCannotAuthorizeUseOrAChangedIdentity()
+    {
+        await using var fixture = OpenMaterialCostFixture(out var db);
+        var token = TestContext.Current.CancellationToken;
+        var original = Fixture.NewCatalog("Fictional tower panel");
+        var item = await fixture.Save(original);
+        var source = await fixture.Receive(item, 2);
+        var (project, tray, holdId) = await CheckoutForException(fixture, db, item, source, 2);
+        var projects = new BuildProjects(db);
+        var custody = new ProjectCustody(db);
+        var use = PersonalUse(await fixture.ReadProject(project.EntityId));
+        var renamed = await fixture.Save(original with { CommandId = Guid.NewGuid(), ExpectedRevision = 1,
+            Id = item.EntityId, Name = "Fictional tower side panel" });
+        await Conflict(() => projects.RecordUse(use, Guid.NewGuid(), token));
+        var command = new ProjectCustodyCommand
+        {
+            CommandId = Guid.NewGuid(), Action = "return", Inspected = true, ProjectId = project.EntityId,
+            ProjectRevision = project.Revision, PurchaseId = tray.PurchaseId, ExpectedRevision = tray.Placement.Revision,
+            HoldId = holdId, SourcePlacementId = tray.Placement.EntityId, SourceLocationId = tray.LocationId,
+            ConfirmedSourceLocationCode = tray.Code, DestinationLocationId = source.LocationId,
+            ConfirmedDestinationLocationCode = source.Code, Quantity = 1, ReviewedCatalogRevision = renamed.Revision
+        };
+        Task<Receipt> Save(ProjectCustodyCommand request) => custody.Save(request, Guid.NewGuid(), token);
+        await Conflict(() => Save(command with { ReviewedCatalogRevision = null }));
+        await Conflict(() => Save(command with { ReviewedCatalogRevision = renamed.Revision + 1 }));
+        var returned = await Save(command);
+        var evidence = await custody.Get(project.EntityId, command.CommandId, token);
+        Assert.Equal(command, evidence.Command);
+        Assert.Equal(returned, evidence.Receipt);
+        var changed = await fixture.Save(original with { CommandId = Guid.NewGuid(), ExpectedRevision = renamed.Revision,
+            Id = item.EntityId, Name = "Fictional panel with changed color", ColorId = 5 });
+        var remaining = command with { CommandId = Guid.NewGuid(), ExpectedRevision = returned.Revision };
+        await Conflict(() => Save(remaining));
+        await Conflict(() => Save(remaining with { ReviewedCatalogRevision = changed.Revision }));
+        var held = Assert.Single((await fixture.ReadLine(project.EntityId, item.EntityId)).Holds);
+        Assert.Equal((1, returned.Revision, false), (held.RemainingQuantity, held.PurchaseRevision, held.Credited));
+        Assert.Equal(returned, await Save(command));
+    }
 }

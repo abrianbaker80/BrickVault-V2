@@ -15,9 +15,11 @@ const confirmed = ref(false), sending = ref(false), loading = ref(false), reject
 const bins = useBinRegistry(() => Object.values(labels.value))
 const personal = computed(() => !props.project.archived && !props.project.useCommandId &&
   props.project.workflow?.status === 'in-progress' && props.project.workflow.permanentUse === 'personal')
+const overPositionLimit = computed(() => props.project.lines.reduce((count, line) =>
+  count + line.holds.filter(hold => hold.checkedOut).length, 0) > 2000)
 const candidate = computed(() => {
   const project = props.project
-  if (!personal.value || !project.lines.length) return
+  if (!personal.value || overPositionLimit.value || !project.lines.length) return
   const locations = new Map(props.locations.map(location => [location.id, location]))
   const inputs = []
   for (const line of project.lines) {
@@ -29,7 +31,7 @@ const candidate = computed(() => {
       inputs.push({ hold, location, item: line.catalog, revision: hold.purchaseRevision })
     }
   }
-  if (!inputs.length || inputs.length > 2000) return
+  if (!inputs.length) return
   inputs.sort((left, right) => left.hold.holdId < right.hold.holdId ? -1 : 1)
   const key = JSON.stringify([props.controls.workspaceId, project.id, project.revision, inputs])
   return { project, inputs, key }
@@ -113,6 +115,7 @@ async function submit() {
 
 <template>
   <button v-if="candidate" ref="reviewButton" type="button" :disabled="!enabled || !!draft" @click="open">Review personal use</button>
+  <small v-else-if="personal && !draft && overPositionLimit">Recording personal use supports up to 2,000 checked-out positions per build.</small>
   <small v-else-if="personal && !draft">Check out every required piece before recording personal use.</small>
   <dialog v-if="draft" ref="dialog" aria-labelledby="project-use-title" @cancel.prevent="!sending && close()" @keydown.esc.stop>
     <header class="panel-head">

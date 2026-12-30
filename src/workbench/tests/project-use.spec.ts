@@ -98,6 +98,10 @@ test('post checked-out personal materials, retain source costs, inspect an empty
     expect(current.offers).toEqual(source.offers)
   }
   await page.getByRole('button', { name: 'Project movements', exact: true }).click()
+  const legacy = { ...f.headers, 'X-BrickVault-Project-Use': '' }
+  const history = projects + '/' + project.id + '/custody?through='
+  expect((await page.request.get(history + '2', { headers: legacy })).status()).toBe(426)
+  expect((await page.request.get(history + '1', { headers: legacy })).status()).toBe(200)
   const moves = page.getByRole('region', { name: 'Project movements', exact: true })
   await expect(moves.getByText(/^Personal use · /)).toHaveCount(2)
   await page.getByRole('button', { name: 'Archive project', exact: true }).click()
@@ -157,4 +161,36 @@ test('lost personal use reply survives reload and size-limited retry until every
   await page.getByRole('link', { name: 'Review recorded personal use', exact: true }).click()
   await expect(recorded(page)).toContainText('3 pieces used')
   expect(await purchases(page, ids)).toEqual(afterUse)
+})
+
+test('renamed checkout needs physical review and retains its original lot on return', async ({ page }) => {
+  const { f, project, dialog } = await checkOut(page)
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await f.revise()
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click()
+  const details = page.getByRole('region', { name: 'Project details', exact: true })
+  await expect(details).toContainText('Review required')
+  await expect(details.getByRole('button', { name: 'Review personal use' })).toHaveCount(0)
+  await details.getByRole('button', { name: 'Return pieces', exact: true }).first().click()
+  const returning = page.getByRole('dialog', { name: 'Return pieces', exact: true })
+  const review = returning.getByRole('region', { name: 'Catalog name review' })
+  await expect(review).toContainText(f.item)
+  await expect(review).toContainText('Reidentified plate')
+  await returning.getByLabel('Destination bin', { exact: true }).selectOption(f.a.id)
+  await returning.getByLabel('Confirm source label', { exact: true }).fill(f.empty.code)
+  await returning.getByLabel('Confirm destination label', { exact: true }).fill(f.a.code)
+  const submit = returning.getByRole('button', { name: 'Confirm return', exact: true })
+  await expect(submit).toBeDisabled()
+  await returning.getByRole('checkbox', { name: 'I checked the item, color and condition', exact: true }).check()
+  const posted = page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === projects + '/custody')
+  await submit.click()
+  const response = await posted
+  expect(response.status(), await response.text()).toBe(200)
+  const body = response.request().postDataJSON()
+  expect(body).toMatchObject({ reviewedCatalogRevision: 2, inspected: true, action: 'return' })
+  const path = projects + '/' + project.id + '/custody/' + body.commandId
+  expect((await page.request.get(path, { headers: { ...f.headers, 'X-BrickVault-Project-Use': '' } })).status()).toBe(426)
+  expect((await (await page.request.get(path, { headers: f.headers })).json()).command).toMatchObject(body)
+  await expect(returning).toHaveCount(0)
+  await expect(details.getByRole('button', { name: 'Return pieces', exact: true })).toHaveCount(1)
 })

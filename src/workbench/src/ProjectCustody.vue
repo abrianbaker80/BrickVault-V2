@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import type { Location, TransferControls } from './api'
+import type { Catalog, Location, TransferControls } from './api'
 import { partDescription, type Project, type Requirement } from './buildProjects'
 import { capacityPreview, exceedsCapacity } from './binCapacity'
 import { useBinRegistry } from './useBinRegistry'
@@ -10,10 +10,11 @@ import StoragePlacementStatus from './StoragePlacementStatus.vue'
 
 const props = defineProps<{
   hold: Requirement['holds'][number]; source: Location; project: Project; line: Requirement
+  reviewedCatalog?: Catalog
   controls: TransferControls; ready: boolean
 }>()
 const emit = defineEmits<{ close: []; failure: [unknown] }>()
-const { hold, project, source } = props
+const { hold, project, source, reviewedCatalog } = props
 const item = props.line.catalog
 const returning = hold.checkedOut === true
 const title = returning ? 'Return pieces' : 'Check out pieces'
@@ -27,18 +28,23 @@ const destination = computed(() => destinations.value.find(bin => bin.id === des
 const row = computed(() => bins.rows.value.get(destinationId.value))
 const tooFull = computed(() => exceedsCapacity(row.value, count.value || 0))
 const lock = useDestinationLock(() => props.controls.workspaceId, () => props.ready, reason => emit('failure', reason),
-  () => destinationId.value, () => item, () => hold.purchaseRevision, () => item.revision)
+  () => destinationId.value, () => reviewedCatalog ?? item, () => hold.purchaseRevision, () => item.revision)
 const placement = useStoragePlacement(() => props.controls.workspaceId, () => props.ready,
   () => destinationId.value, () => item.id, () => item.revision, () => count.value || undefined,
   () => [hold.purchaseRevision, row.value], reason => emit('failure', reason))
 const stale = computed(() => props.project.id !== project.id || props.project.revision !== project.revision ||
-  !props.line.holds.some(current => current.holdId === hold.holdId && current.credited &&
-    current.checkedOut === returning && current.code === source.code &&
+  props.line.catalog.id !== item.id || props.line.catalog.revision !== item.revision ||
+  props.line.currentRevision !== (reviewedCatalog ?? item).revision ||
+  props.reviewedCatalog?.revision !== reviewedCatalog?.revision || props.reviewedCatalog?.name !== reviewedCatalog?.name ||
+  !props.line.holds.some(current => current.holdId === hold.holdId && !current.shortageId &&
+    (reviewedCatalog ? returning && !current.credited : current.credited) &&
+    current.checkedOut === returning && current.locationId === source.id && current.code === source.code &&
+    current.positionId === hold.positionId && current.purchaseId === hold.purchaseId &&
     current.purchaseRevision === hold.purchaseRevision && current.remainingQuantity === hold.remainingQuantity))
 const sourceMismatch = computed(() => !!sourceLabel.value && !bins.pending(sourceLabel.value) && !bins.matches(source, sourceLabel.value))
 const destinationMismatch = computed(() => !!destinationLabel.value && !!destination.value &&
   !bins.pending(destinationLabel.value) && !bins.matches(destination.value, destinationLabel.value))
-const canMove = computed(() => props.ready && props.controls.enabled && !stale.value && !sending.value && !rejected.value &&
+const canMove = computed(() => props.ready && props.controls.enabled && !props.controls.pending && !stale.value && !sending.value && !rejected.value &&
   !!count.value && Number.isSafeInteger(count.value) && count.value > 0 && count.value <= hold.remainingQuantity &&
   !!destination.value && bins.confirmed.value && lock.allowed.value && placement.allowed.value && !tooFull.value &&
   !!sourceLabel.value && !bins.pending(sourceLabel.value) && !sourceMismatch.value &&
@@ -57,7 +63,8 @@ async function submit() {
       purchaseId: hold.purchaseId, expectedRevision: hold.purchaseRevision, holdId: hold.holdId,
       sourcePlacementId: hold.positionId, sourceLocationId: source.id, confirmedSourceLocationCode: sourceLabel.value,
       destinationLocationId: destination.value.id, confirmedDestinationLocationCode: destinationLabel.value,
-      quantity: count.value, action: returning ? 'return' : 'checkout', inspected: inspected.value
+      quantity: count.value, action: returning ? 'return' : 'checkout', inspected: inspected.value,
+      ...(reviewedCatalog ? { reviewedCatalogRevision: reviewedCatalog.revision } : {})
     } })
     if (receipt || props.controls.pending) emit('close')
     else rejected.value = true
@@ -78,6 +85,14 @@ async function submit() {
         <small v-if="line.holds.length > 1">Hold {{ hold.holdId }}</small>
         <p><b>{{ hold.remainingQuantity }} in {{ source.code }}</b> · {{ project.name }}</p>
       </div>
+      <section v-if="reviewedCatalog" class="name-review" aria-label="Catalog name review">
+        <p>The catalog name changed. Inspect the physical pieces against this receipt before returning them.</p>
+        <dl>
+          <dt>Recorded on this receipt</dt><dd>{{ item.name }} · Revision {{ item.revision }}</dd>
+          <dt>Current catalog</dt><dd>{{ reviewedCatalog.name }} · Revision {{ reviewedCatalog.revision }}</dd>
+        </dl>
+        <p>The return keeps the receipt's original catalog revision and lot.</p>
+      </section>
       <p v-if="returning">Only inspected pieces will be available again. Leave damaged or uncertain pieces checked out.</p>
       <p v-else>Choose a registered bin for this build. These pieces will stay reserved for {{ project.name }}.</p>
       <p v-if="stale || rejected" class="warning" role="alert">{{ controls.feedback }} Close and review the current hold before moving pieces.</p>
@@ -110,6 +125,10 @@ async function submit() {
 dialog { width: min(31rem, 96vw); overflow-wrap: anywhere }
 fieldset { display: grid; gap: .8rem; border: 0; padding: 0; margin: 0; min-width: 0 }
 p { margin: .25rem 0 }
+.name-review { padding: .65rem; background: var(--soft); border-radius: .45rem }
+.name-review dl { display: grid; gap: .25rem; margin: .6rem 0 }
+.name-review dt { font-weight: 600 }
+.name-review dd { margin: 0 0 .3rem }
 .inspect, footer { display: flex; align-items: center; gap: .6rem }
 .inspect input { width: auto }
 footer { justify-content: flex-end; flex-wrap: wrap }

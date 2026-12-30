@@ -11,6 +11,36 @@ ALTER TABLE brickvault.commands ADD CONSTRAINT commands_kind_check CHECK (kind I
      'opening-count','opening-count-close','fulfillment-opening-reservation',
      'storage-policy','storage-item','storage-bin','build-project','project-checkout','project-return','project-use'));
 
+-- A description edit must not strand a checkout. Keep the receipt revision
+-- on the returned position. Review both descriptions and require every
+-- other identity field to agree with the original project snapshot.
+ALTER TABLE brickvault.project_custody ADD COLUMN reviewed_catalog_revision integer
+    CHECK (reviewed_catalog_revision IS NULL OR (inspected AND reviewed_catalog_revision>0));
+
+CREATE FUNCTION brickvault.check_return_identity() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT FROM brickvault.stock_build_hold_releases r
+        JOIN brickvault.stock_build_holds h ON h.id=r.hold_id
+        JOIN brickvault.placement_positions p ON p.id=h.position_id
+        JOIN brickvault.catalog c ON c.id=p.catalog_id AND c.integration_eligible
+        JOIN brickvault.build_project_revisions plan ON plan.project_id=NEW.project_id AND plan.revision=NEW.project_revision
+        CROSS JOIN LATERAL jsonb_array_elements(plan.lines) line
+        WHERE r.id=NEW.release_id AND (line#>>'{catalog,id}')::uuid=c.id
+          AND (line#>>'{catalog,revision}')::integer=p.catalog_revision
+          AND ((c.revision=p.catalog_revision AND NEW.reviewed_catalog_revision IS NULL)
+            OR (c.revision=NEW.reviewed_catalog_revision AND c.revision>p.catalog_revision
+              AND (brickvault.part_out_catalog_snapshot(c) - ARRAY['name','revision']) =
+                  ((line->'catalog') - ARRAY['name','revision'])))
+        FOR SHARE OF c
+    ) THEN RAISE check_violation USING CONSTRAINT='project_return_identity'; END IF;
+    RETURN NEW;
+END $$;
+CREATE TRIGGER check_return_identity BEFORE INSERT ON brickvault.project_custody
+    FOR EACH ROW WHEN (NEW.inspected) EXECUTE FUNCTION brickvault.check_return_identity();
+REVOKE ALL ON FUNCTION brickvault.check_return_identity() FROM PUBLIC,bv_api,bv_worker;
+
 -- A consumption is one permanent posting on one project. Each input points
 -- back to its checked-out hold through the final release of that hold.
 CREATE TABLE brickvault.project_consumptions (
