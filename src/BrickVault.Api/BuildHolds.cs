@@ -70,7 +70,7 @@ internal sealed class BuildHolds(NpgsqlDataSource db)
         new(409, "revision_conflict", "This purchase has changed. Reload the selected position and confirm the hold action.");
 
     public async Task<StockHoldPositionSnapshot> Snapshot(Guid locationId, Guid positionId, Guid? after, int limit,
-        CancellationToken token, Guid? commandId = null, bool quarantine = false, bool buyerDemand = false)
+        CancellationToken token, Guid? commandId = null, bool quarantine = false, bool buyerDemand = false, bool projectHolds = true)
     {
         RequirePage(limit, after, commandId);
         await using var connection = await db.OpenConnectionAsync(token);
@@ -119,7 +119,7 @@ internal sealed class BuildHolds(NpgsqlDataSource db)
             ORDER BY h.expected_purchase_revision DESC LIMIT $3
             """, r => new StockHoldRow(r.GetGuid(0), r.GetGuid(1), r.GetGuid(2), r.GetString(3), r.GetString(4),
                 r.GetInt32(5), r.GetInt32(6), r.GetInt32(7), r.GetDateTime(8), r.GetInt32(9), r.GetString(10),
-                r.IsDBNull(11) ? null : new BuildProjectLink(r.GetGuid(11), r.GetInt32(12))),
+                !projectHolds || r.IsDBNull(11) ? null : new BuildProjectLink(r.GetGuid(11), r.GetInt32(12))),
             token, positionId, Nullable(NpgsqlDbType.Integer, cursor), limit + 1, Nullable(NpgsqlDbType.Uuid, commandId));
         RequireMatch(holds.Count, commandId);
         if (!quarantine && position.Quarantined > 0) throw StockQuarantines.Upgrade();

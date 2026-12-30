@@ -316,10 +316,12 @@ try
     api.MapGet("/workspace", (HttpContext c, CancellationToken ct) =>
         references.Workspace(ct, c.Request.Query["audit"] == "all", SetContentsContract.Negotiate(c), PurchaseInvoices.Negotiate(c)));
     api.MapPost("/catalog", (HttpContext c, CancellationToken ct) => Save<CatalogCommand>(c, references.Save, ct));
-    api.MapGet("/build-projects", (HttpContext c, CancellationToken ct) =>
+    api.MapGet("/build-projects", async (HttpContext c, CancellationToken ct) =>
     {
         ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
-        return buildProjects.Snapshot(ct);
+        var snapshot = await buildProjects.Snapshot(ct);
+        if (c.Request.Headers["X-BrickVault-Project-Holds"] == "1") return Results.Ok(snapshot);
+        return Results.Ok(snapshot.WithoutProjectHolds());
     });
     api.MapPost("/build-projects", (HttpContext c, CancellationToken ct) =>
         Save<BuildProjectCommand>(c, buildProjects.Save, ct, BuildProjectCommand.MaxRequestBodyBytes));
@@ -516,8 +518,8 @@ try
             : await receiving.CurrentSnapshot(c.Request.Query["holds"] == "true", ct, ReceiptPrecision.Negotiate(c)))
         .WithSetDetails().WithPoolProof(receiving: true).WithOfferPrices().WithFulfillmentStock();
     api.MapGet("/receiving/bins/{locationId:guid}/positions/{positionId:guid}/holds",
-        (Guid locationId, Guid positionId, Guid? after, int? limit, Guid? commandId, bool? quarantine, bool? buyerDemand, CancellationToken ct) =>
-            holds.Snapshot(locationId, positionId, after, limit ?? 25, ct, commandId, quarantine == true, buyerDemand == true));
+        (Guid locationId, Guid positionId, Guid? after, int? limit, Guid? commandId, bool? quarantine, bool? buyerDemand, bool? projectHolds, CancellationToken ct) =>
+            holds.Snapshot(locationId, positionId, after, limit ?? 25, ct, commandId, quarantine == true, buyerDemand == true, projectHolds == true));
     api.MapGet("/receiving/bins/{locationId:guid}/positions/{positionId:guid}/holds/{holdId:guid}/releases",
         (Guid locationId, Guid positionId, Guid holdId, Guid? after, int? limit, Guid? commandId, CancellationToken ct) =>
             holds.Releases(locationId, positionId, holdId, after, limit ?? 25, ct, commandId));

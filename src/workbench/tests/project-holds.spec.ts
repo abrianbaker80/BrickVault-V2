@@ -49,7 +49,7 @@ function expectProjectHold(f: HoldFixture, request: Request) {
 }
 
 async function readProject(page: Page, f: HoldFixture) {
-  const response = await page.request.get(projectsPath, { headers: f.headers })
+  const response = await page.request.get(projectsPath, { headers: { ...f.headers, 'X-BrickVault-Project-Holds': '1' } })
   expect(response.status()).toBe(200)
   const workspace = await response.json()
   expect(workspace.complete).toBe(true)
@@ -68,6 +68,13 @@ test('reserving and releasing project pieces preserves the wanted-list shortage 
   const close = holds(page).getByRole('button', { name: 'Close build holds', exact: true })
   const row = holds(page).getByRole('list', { name: 'Project holds' }).getByRole('listitem').filter({ hasText: holdId })
   await expect(row).toContainText('2 held · 0 released of 2')
+  const position = '/api/v1/receiving/bins/' + f.a.id + '/positions/' + f.position + '/holds?buyerDemand=true&quarantine=true'
+  const oldReader = await page.request.get(position, { headers: f.headers })
+  expect(oldReader.status()).toBe(200)
+  expect((await oldReader.json()).holds.find((hold: { id: string }) => hold.id === holdId)).not.toHaveProperty('project')
+  const currentReader = await page.request.get(position + '&projectHolds=true', { headers: f.headers })
+  expect((await currentReader.json()).holds[0].project).toEqual({ id: f.project.id, revision: 1 })
+  expect((await page.request.get(projectsPath, { headers: f.headers })).status()).toBe(426)
   await close.click()
   const view = details(page)
   await expect(view).toContainText('2 held for this project')
@@ -159,3 +166,52 @@ test('a lost project hold reply replays exactly once after reloading Build proje
   expect(await readProject(page, f)).toMatchObject({ revision: 1, lines: [{ availableQuantity: 6, missingQuantity: 2,
     holds: [{ holdId: receipt!.entityId, remainingQuantity: 2, credited: true }] }] })
 })
+
+for (const releasing of [false, true]) {
+  test('an absent receipt on a size-limited retry keeps a delayed ' + (releasing ? 'release' : 'hold') + ' pending', async ({ page }) => {
+    const f = await plan(page)
+    const path = holdPath + (releasing ? '/release' : '')
+    let confirm = await reserveDraft(page, f)
+    if (releasing) {
+      const created = posted(page, holdPath)
+      await confirm.click()
+      expect((await created).status()).toBe(200)
+      const dialog = holds(page)
+      await dialog.getByRole('button', { name: /^Release pieces from/ }).click()
+      await dialog.getByLabel('Quantity to release').fill('1')
+      await dialog.getByLabel('Reason', { exact: true }).fill('One piece still in the original bin')
+      confirm = dialog.getByRole('button', { name: /^Confirm release/ })
+    }
+    // Keep the original request outside the service until after the receipt lookup.
+    await page.route('**' + path, route => route.abort('connectionreset'), { times: 1 })
+    const sent = page.waitForRequest(request => isPost(request, path))
+    await confirm.click()
+    const original = (await sent).postDataJSON()
+    const pending = page.getByRole('region', { name: 'Pending confirmations' })
+    const retry = pending.getByRole('button', { name: 'Retry command' })
+    await expect(pending).toContainText(original.commandId)
+    await page.route('**' + path, route => route.fulfill({ status: 413, json: {
+      code: 'request_too_large', message: 'Retry rejected', correlationId: randomUUID()
+    } }), { times: 1 })
+    const read = page.waitForResponse(reply => reply.request().method() === 'GET' &&
+      new URL(reply.url()).searchParams.get('commandId') === original.commandId)
+    await retry.click()
+    const missing = await read
+    expect(missing.status()).toBe(404)
+    expect(await missing.json()).toMatchObject({ code: 'unknown_hold_command' })
+    await expect(page.getByRole('alert')).toContainText('verify the original command')
+    await expect(pending).toContainText(original.commandId)
+    await expect(retry).toBeDisabled()
+    const late = await page.request.post(path, { headers: f.headers, data: original })
+    expect(late.status()).toBe(200)
+    await page.reload()
+    await expect(pending).toContainText(original.commandId)
+    const recovered = posted(page, path)
+    await retry.click()
+    expect(await (await recovered).json()).toEqual(await late.json())
+    await expect(pending).toHaveCount(0)
+    expect((await readProject(page, f)).lines[0]).toMatchObject({
+      availableQuantity: releasing ? 7 : 6, missingQuantity: 2, holds: [{ remainingQuantity: releasing ? 1 : 2 }]
+    })
+  })
+}

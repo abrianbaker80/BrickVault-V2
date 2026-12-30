@@ -52,7 +52,24 @@ internal sealed record BuildProjectLine(CatalogRow Catalog, int CurrentRevision,
     IReadOnlyList<BuildProjectHold> Holds);
 internal sealed record BuildProjectRow(Guid Id, Guid CommandId, int Revision, string Name, int Priority, string Notes,
     bool Archived, IReadOnlyList<BuildProjectLine> Lines);
-internal sealed record BuildProjectWorkspace(string Scope, DateTime AsOf, bool Complete, IReadOnlyList<BuildProjectRow> Projects);
+internal sealed record BuildProjectWorkspace(string Scope, DateTime AsOf, bool Complete, IReadOnlyList<BuildProjectRow> Projects)
+{
+    // Earlier clients cannot distinguish reserved pieces from the common pool.
+    public object WithoutProjectHolds()
+    {
+        if (Projects.Any(project => project.Lines.Any(line => line.Holds.Count > 0)))
+            throw new Fault(426, "project_holds_upgrade_required", "Update Workbench to review project reservations and shortages.");
+        return new
+        {
+            Scope, AsOf, Complete,
+            Projects = Projects.Select(p => new
+            {
+                p.Id, p.CommandId, p.Revision, p.Name, p.Priority, p.Notes, p.Archived,
+                Lines = p.Lines.Select(l => new { l.Catalog, l.CurrentRevision, l.AvailableQuantity, l.MissingQuantity, l.Quantity, l.Bins })
+            })
+        };
+    }
+}
 
 internal sealed class BuildProjects(NpgsqlDataSource db)
 {
