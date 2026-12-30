@@ -121,6 +121,14 @@ Open **Inventory** and inspect the finished item. Compare the project and its in
 
 **Verification.** Move a fictional item out and back using aliases. Verify the original sales status, set inspection, donor receipts, quantities, offers and costs. Check the new location in the register, bin balances, valuation and positions CSV. A full or unsuitable destination, incorrect scan, duplicate or stale revision must never add a second unit. Race two moves of the same item and two arrivals for one remaining space. Each race must admit just one arrival. Check saved history after a reload, a lost response, a retry rejected for size and a move during pagination.
 
+## Find unfinished inspections
+
+In **Inventory**, select **Finished items awaiting review** in the stock register. This searches all pages. Use the project name, item, bin label or ID to narrow the list. Item type and bin filters still apply. **Clear filters** restores the full register. Recount selections remain separate while you work through these items.
+
+Open an item to check its recorded and observed quantities. A matching recheck keeps the item on this list until you explicitly close its review. After closure the inspector retains the receipt and the filtered list drops the item. Clear the filter to find the finished item again.
+
+**Verification.** Include receipt positions, an uninspected finished item and several open reviews. Check matching totals and pagination when the first open review is beyond the first ordinary page. Narrow by bin, type and project name. Close one review, confirm the remaining items and restore a previous recount selection. Withhold the server's filter confirmation or return a closed review and check that Workbench reports an unverifiable response. Only a complete, confirmed empty result can show that there are no matching reviews.
+
 ## Count and inspect a finished item
 
 In **Inventory**, choose the exact finished position, then **Count and inspect finished item**. Use the position and its project receipt to distinguish identical sets. This workflow covers one unlisted build. Receiving positions and opening balances keep their own counting workflows.

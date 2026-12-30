@@ -2,6 +2,8 @@
 
 ## M8.5 workflow completion
 
+- [Find finished items awaiting review](docs/verification/m8-5-build-projects.md#find-unfinished-inspections) across all inventory pages. Narrow the list by bin, type or project and keep any separate recount selections.
+
 - [Count and inspect finished builds](docs/verification/m8-5-build-projects.md#count-and-inspect-a-finished-item). Hold transfers for missing, extra, damaged, uncertain or mismatched items. Compare observed stock with recorded units and close a review only after confirming the exact item.
 
 - [Move a finished item](docs/verification/m8-5-build-projects.md#move-a-finished-item) between bins using both physical labels. Review each transfer while keeping the unit’s original build receipt and costs.

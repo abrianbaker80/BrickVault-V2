@@ -601,6 +601,12 @@ function verifyRegister(page: StockPage, query: StockQuery) {
     bins.set(row.locationId, row.binCode)
   }
   const finished = page.finished?.rows ?? []
+  // An older server can ignore the new filter and return a perfectly valid stock page.
+  // Only display a review count when the response confirms the narrower scope.
+  if (!!query.finishedReview !== !!page.finishedReview) throw new ContractFailure()
+  if (query.finishedReview && (page.opening || page.rows.length ||
+      page.matchingPositions !== (page.finished?.matchingPositions ?? 0) || page.matchingUnits !== page.matchingPositions ||
+      finished.some(row => !row.inspection?.current || !row.inspection.reviewRequired))) throw new ContractFailure()
   for (const row of finished) {
     checkFinished(row, positions)
     if ((query.positionId && query.positionId !== row.positionId) ||
@@ -1098,6 +1104,7 @@ export const api = {
     return workspace
   },
   async positions(query: StockQuery, workspaceId?: string) {
+    if (query.finishedReview && !workspaceId) throw new ContractFailure()
     const params = new URLSearchParams({ quarantine: 'true' })
     for (const [key, value] of Object.entries(query))
       if (value !== undefined && value !== '') params.set(key, String(value))
@@ -1108,7 +1115,7 @@ export const api = {
     const supported = capability(response, 'X-BrickVault-Set-Contents')
     for (const {layer} of page.rows) verifyPositionContents(layer, supported)
     if (workspaceId !== undefined) verifyRegister(page, query)
-    else if (page.opening) throw new ContractFailure()
+    else if (page.opening || page.finishedReview) throw new ContractFailure()
     return page
   },
   positionMovements(id: string, after: string) {
