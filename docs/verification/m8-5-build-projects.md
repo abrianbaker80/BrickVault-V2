@@ -111,6 +111,16 @@ Use **In progress** and **Finished item for resale**. Check out the exact materi
 
 **Verification.** Post two pieces from a fictional USD 0.011 receipt containing three pieces. Verify USD 0.007 in the finished unit and USD 0.004 in stock. Add USD 0.05 freight and reconcile USD 0.03 and USD 0.02 respectively. Repeat with an unknown second currency. Confirm no merchandise revenue, offer or new payment. A duplicate confirmation must create one unit. Change the requested contents on a retry and verify rejection. Test bin capacity, a mismatched physical label, missing box or instruction decisions and a stale catalog revision. Verify the recorded identity after a catalog rename. The finished stock contract uses `X-BrickVault-Finished-Stock: 1`. Earlier readers must update to see a response containing a finished unit.
 
+## Move a finished item
+
+Open **Inventory** and inspect the finished item. Compare the project and its inspected contents with the item in your hand. Confirm the current bin and read the latest transfer if a move is in doubt. The initial stock revision is 1. Each transfer advances that revision independently of the plan and its source purchases.
+
+1. Choose **Transfer finished item**. Select an active destination. Read the physical labels of the source and destination, enter both and give the reason. Registered aliases are accepted. A bin closed to arrivals may still be a source.
+2. Choose **Confirm transfer** once. If the reply is lost, retry the original command in **Pending confirmations**. Check the recorded receipt before starting another transfer. If stock changed, refresh the inspector and reconcile the actual location.
+3. Check the destination, revision, labels, time, reason and command under **Transfer history**. Older pages show up to 25 moves each. To correct a recorded move, confirm another move from the current bin. The assembly receipt continues to show the original bin.
+
+**Verification.** Move a fictional item out and back using aliases. Verify the original sales status, set inspection, donor receipts, quantities, offers and costs. Check the new location in the register, bin balances, valuation and positions CSV. A full or unsuitable destination, incorrect scan, duplicate or stale revision must never add a second unit. Race two moves of the same item and two arrivals for one remaining space. Each race must admit just one arrival. Check saved history after a reload, a lost response, a retry rejected for size and a move during pagination.
+
 ## Estimate a sale by purchase
 
 In **Build projects**, choose an open build marked **Finished item for resale**. Open **Review material costs → Sale by purchase**. Confirm the three-letter sale currency independently of the receipts. Enter the expected merchandise amount for the finished item, excluding shipping and order-level charges. Select **Calculate shares**. The estimate is read-only. It never creates stock, a listing or a sale. Personal builds and plans with no permanent-use decision have no resale calculator.

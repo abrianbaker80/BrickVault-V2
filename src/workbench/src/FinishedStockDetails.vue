@@ -18,6 +18,7 @@ defineProps<{ row: FinishedPosition; linkToPosition?: boolean }>()
       <a v-if="linkToPosition" :href="'#inventory/finished/' + row.positionId">Inspect finished item</a>
       <a :href="'#projects/' + row.projectId">Posted costs for {{ row.projectName }}</a>
     </nav>
+    <slot />
   </div>
 </template>
 

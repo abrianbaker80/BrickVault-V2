@@ -2,6 +2,8 @@
 
 ## M8.5 workflow completion
 
+- [Move a finished item](docs/verification/m8-5-build-projects.md#move-a-finished-item) between bins using both physical labels. Review each transfer while keeping the unit’s original build receipt and costs.
+
 - [Record a finished resale item](docs/verification/m8-5-build-projects.md#record-a-finished-item) from checked-out materials. Inspect set contents, confirm the bin and trace one unlisted unit through inventory, financial valuation and the stock export. Later supplier adjustments follow the material units used.
 
 - [Check the original purchases](docs/verification/m8-5-build-projects.md#check-the-original-purchases) on a recorded personal build. See which donor purchases contributed to repaired figures and follow later freight and discounts separately for each currency.

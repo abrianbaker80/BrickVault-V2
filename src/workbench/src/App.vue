@@ -125,7 +125,7 @@ const stockReceipt = computed(() => {
   return !!(link?.receiptId || link?.quarantineReceiptId || link?.lossReceiptId || link?.recovery?.receipt)
 })
 const bins=provideBinRegistry(()=>session.value?.workspaceId,()=>workspace.value,
-  ()=>(page.value==='locations' && !stockReceipt.value) || page.value==='projects' || page.value==='receiving' || page.value==='add-part' || hash.value.startsWith('#inventory/part-out/'),
+  ()=>(page.value==='locations' && !stockReceipt.value) || page.value==='projects' || page.value==='receiving' || page.value==='add-part' || hash.value.startsWith('#inventory/part-out/') || hash.value.startsWith('#inventory/finished/'),
   ()=>readState.value!=='disconnected',expired)
 const referencePage = computed(() => page.value === 'catalog' || page.value === 'locations')
 const storageRules = provideStorageRules(() => session.value?.workspaceId, () => session.value?.actor,
@@ -162,8 +162,10 @@ const addButton = ref<HTMLButtonElement>()
 const status = computed(() => ({ loading: 'Loading', ready: 'Connected', disconnected: 'Disconnected', partial: 'Partial read' })[readState.value])
 async function navigate() {
   const wasDetail = !!(lotRoute.value || publicationRoute.value || publicationRequestRoute.value || publicationIssuerRoute.value || reconciliationRoute.value)
+  const wasFinished = hash.value.startsWith('#inventory/finished/')
   hash.value = window.location.hash
   const viewHandlesFocus = page.value === route() && (page.value === 'locations' ||
+    (page.value === 'inventory' && (wasFinished || hash.value.startsWith('#inventory/finished/'))) ||
     (page.value === 'observations' && !wasDetail && !lotRoute.value && !publicationRoute.value && !publicationRequestRoute.value && !publicationIssuerRoute.value && !reconciliationRoute.value))
   page.value = route()
   dialogKind.value = null
@@ -263,6 +265,7 @@ function openBenchCatalog(seed: import('./addPart').CatalogSeed) {
           <div v-if="notice" class="success" role="status"><strong>{{ notice.message }}</strong>
             <div>Correlation ID {{ notice.correlationId }}</div>
             <a v-if="notice.putawayPosition" :href="'#inventory/' + notice.putawayPosition">Inspect putaway position</a>
+            <a v-if="notice.finishedPosition" :href="'#inventory/finished/' + notice.finishedPosition">Inspect transferred item</a>
             <a v-if="notice.transferDestination" :href="'#inventory/' + notice.transferDestination">Inspect transfer destination</a>
             <a v-if="notice.buildProject?.use" :href="'#projects/' + notice.buildProject.id">{{ notice.buildProject.finished ? 'Review recorded finished item' : 'Review recorded personal use' }}</a>
             <a v-if="notice.quarantineReceipt" :href="notice.quarantineReceipt">View quarantine receipt</a>

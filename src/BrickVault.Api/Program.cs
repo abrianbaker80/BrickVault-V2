@@ -169,6 +169,7 @@ try
     var receiptLots = new StockReceiptLots(db);
     var draftBacking = new DraftBackingWithdrawals(db);
     var transfers = new Transfers(db);
+    var finishedTransfers = new FinishedTransfers(db);
     var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions
     {
         Args = [], EnvironmentName = "Development", ContentRootPath = AppContext.BaseDirectory
@@ -317,6 +318,13 @@ try
     api.MapGet("/workspace", (HttpContext c, CancellationToken ct) =>
         references.Workspace(ct, c.Request.Query["audit"] == "all", SetContentsContract.Negotiate(c), PurchaseInvoices.Negotiate(c)));
     api.MapPost("/catalog", (HttpContext c, CancellationToken ct) => Save<CatalogCommand>(c, references.Save, ct));
+    api.MapPost("/finished-transfers", (HttpContext c, CancellationToken ct) =>
+        Save<FinishedTransferCommand>(c, finishedTransfers.Save, ct));
+    api.MapGet("/finished-transfers/{positionId:guid}", (Guid positionId, int? before, HttpContext c, CancellationToken ct) =>
+    {
+        ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
+        return finishedTransfers.History(positionId, before, ct);
+    });
     api.MapPost("/build-projects/use", (HttpContext c, CancellationToken ct) =>
         Save<ProjectUseCommand>(c, buildProjects.RecordUse, ct, 1024 * 1024));
     api.MapGet("/build-projects/{projectId:guid}/use/{commandId:guid}", async (Guid projectId, Guid commandId, HttpContext c, CancellationToken ct) =>

@@ -103,6 +103,7 @@ for (const mixed of [false, true]) {
     const inspector = page.getByRole('complementary', { name: 'Finished item inspector' })
     await expect(inspector).toContainText('1 unlisted unit · ' + f.b.code)
     await expect(inspector).toContainText('Box included · No instructions')
+    await expect(inspector).not.toContainText('not-applicable')
     const select = page.getByRole('checkbox', { name: 'Select eligible positions on this page for recount' })
     await expect(select).toBeEnabled()
     await select.check()
@@ -135,6 +136,64 @@ for (const mixed of [false, true]) {
     const bin = await page.request.get('/api/v1/receiving/bins/' + f.b.id + '/movements?opening=true&quarantine=true', { headers })
     expect(bin.status(), await bin.text()).toBe(200)
     expect(await bin.json()).toMatchObject({ physicalOnHand: 3, finishedInventory: [{ positionId: commandId }] })
+    // Move the same physical set without creating a supplier position or rewriting its assembly evidence.
+    const donorState = (await purchases(page, ids)).map(p => [p.id, p.revision, p.offers])
+    const moves = inspector.getByRole('region', { name: 'Finished item transfer history' })
+    await expect(moves).toContainText('No transfers recorded.')
+    await inspector.getByRole('button', { name: 'Transfer finished item', exact: true }).click()
+    const transfer = page.getByRole('dialog', { name: 'Transfer finished item', exact: true })
+    const submit = transfer.getByRole('button', { name: 'Confirm transfer', exact: true })
+    await transfer.getByRole('combobox', { name: 'Destination bin' }).selectOption(f.empty.id)
+    await transfer.getByLabel('Confirm source bin label').fill(f.b.code)
+    await transfer.getByLabel('Confirm destination bin label').fill(f.a.code)
+    await transfer.getByLabel('Reason for transfer').fill('Museum display')
+    await expect(submit).toBeDisabled()
+    await transfer.getByLabel('Confirm destination bin label').fill(f.empty.code)
+    await expect(submit).toBeEnabled()
+    await page.setViewportSize({ width: 320, height: 760 })
+    expect(await transfer.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+    await audit(page)
+    await page.setViewportSize({ width: 1440, height: 1024 })
+    const routePath = '/api/v1/finished-transfers'
+    if (mixed) await page.route(routePath, async route => {
+      const reply = await route.fetch()
+      expect(reply.status(), await reply.text()).toBe(200)
+      await reply.dispose()
+      await route.abort('connectionreset')
+    }, { times: 1 })
+    const sending = page.waitForRequest(r => new URL(r.url()).pathname === routePath)
+    await expect(transfer.getByLabel('Confirm destination bin label')).toHaveValue(f.empty.code)
+    await expect(transfer.getByLabel('Reason for transfer')).toHaveValue('Museum display')
+    await submit.press('Enter')
+    const move = (await sending).postDataJSON()
+    expect(move).toMatchObject({ positionId: commandId, expectedRevision: 1,
+      sourceLocationId: f.b.id, destinationLocationId: f.empty.id })
+    if (mixed) {
+      const pending = page.getByRole('region', { name: 'Pending confirmations', exact: true })
+      await expect(pending).toContainText(move.commandId)
+      await page.reload()
+      await expect(pending).toContainText(move.commandId)
+      await page.route(routePath, route => route.fulfill({ status: 413, json: {
+        code: 'request_too_large', message: 'Retry exceeds the limit', correlationId: randomUUID()
+      } }), { times: 1 })
+      await pending.getByRole('button', { name: 'Retry command', exact: true }).click()
+      await expect(pending).toHaveCount(0)
+    }
+    await expect(page.getByRole('link', { name: 'Inspect transferred item', exact: true }))
+      .toHaveAttribute('href', '#inventory/finished/' + commandId)
+    await expect(inspector).toContainText('1 unlisted unit · ' + f.empty.code)
+    await expect(moves).toContainText('Museum display')
+    await moves.getByText('Transfer receipt', { exact: true }).click()
+    await expect(moves).toContainText(move.commandId)
+    await expect(moves.getByRole('listitem')).toHaveCount(1)
+    await audit(page)
+    await inspector.screenshot({ path: info.outputPath('transferred-set.png') })
+    expect((await purchases(page, ids)).map(p => [p.id, p.revision, p.offers])).toEqual(donorState)
+    expect((await (await page.request.get(path, { headers })).json()).command.output).toEqual(proof.command.output)
+    const oldBin = await page.request.get(stockPath, { headers })
+    expect((await oldBin.json()).matchingUnits).toBe(2)
+    const newBin = await page.request.get(stockPath.replace(f.b.id, f.empty.id), { headers })
+    expect(await newBin.json()).toMatchObject({ matchingUnits: 1, finished: { rows: [{ positionId: commandId }] } })
     const file = await page.request.get('/api/v1/financial-exports/positions?workspaceId=' + headers['X-Workspace-Id'], { headers })
     expect(file.status(), await file.text()).toBe(200)
     // The fictional fields below contain neither commas nor quotes.
@@ -148,7 +207,7 @@ for (const mixed of [false, true]) {
     expect(rows).toHaveLength(mixed ? 3 : 1)
     expect(rows.reduce((total, row) => total + Number(row.bin_units), 0)).toBe(1)
     expect(rows.filter(row => row.origin === 'project-output')).toEqual([expect.objectContaining({
-      position_id: commandId, purchase_id: '', delivery_id: '', bin_units: '1', offer_backed_units: '0',
+      position_id: commandId, location_id: f.empty.id, purchase_id: '', delivery_id: '', bin_units: '1', offer_backed_units: '0',
       item_number: number, includes_box: 'true', includes_instructions: 'false', currency: mixed ? '' : 'USD'
     })])
     const usd = rows.find(row => row.currency === 'USD')!
