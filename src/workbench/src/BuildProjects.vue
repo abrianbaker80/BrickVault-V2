@@ -6,6 +6,8 @@ import { time } from './presentation'
 import BuildProjectEditor from './BuildProjectEditor.vue'
 import ProjectWantedList from './ProjectWantedList.vue'
 import ProjectHolds from './ProjectHolds.vue'
+import ProjectSubstitution from './ProjectSubstitution.vue'
+import ProjectColorHistory from './ProjectColorHistory.vue'
 
 type Saved = { id: string; commandId: string; revision: number }
 const props = defineProps<{
@@ -17,7 +19,7 @@ const reading = ref(false), saving = ref(false), error = ref('')
 const selected = ref(props.initialId ?? ''), query = ref(''), archived = ref(false), missingOnly = ref(false)
 const sort = ref<'priority' | 'coverage'>('priority')
 const wanted = ref<'all' | 'selected'>()
-const editor = shallowRef<{ original?: Project }>()
+const editor = shallowRef<{ original?: Project; substitute?: Project['lines'][number] }>()
 const sheet = ref<HTMLElement>(), newButton = ref<HTMLButtonElement>()
 const confirming = shallowRef<Saved>()
 const projects = computed(() => snapshot.value?.projects ?? [])
@@ -35,7 +37,7 @@ const summary = computed(() => current.value && totals(current.value))
 const lines = computed(() => current.value?.lines.filter(line => !missingOnly.value || line.missingQuantity) ?? [])
 let generation = 0
 function focusSheet() {
-  void nextTick(() => sheet.value?.querySelector<HTMLElement>(editor.value ? 'input' : 'h2')?.focus())
+  void nextTick(() => sheet.value?.querySelector<HTMLElement>(editor.value && !editor.value.substitute ? 'input' : 'h2')?.focus())
 }
 function select(id: string) {
   wanted.value = undefined
@@ -54,10 +56,10 @@ function showList(scope?: 'all' | 'selected') {
   if (!scope && !current.value) void nextTick(() => newButton.value?.focus())
   else focusSheet()
 }
-function edit(original?: Project) {
+function edit(original?: Project, substitute?: Project['lines'][number]) {
   if (!enabled.value) return
   wanted.value = undefined
-  editor.value = { original }
+  editor.value = { original, substitute }
   focusSheet()
 }
 function cancel() {
@@ -150,7 +152,10 @@ async function save(body: ProjectCommand['body']) {
       <p v-if="reading && !snapshot" role="status">Checking projects and bins…</p>
       <p v-if="confirming && !error" role="status">Verifying the saved project…</p>
       <p v-if="controls.pending && editor && !saving" role="status">Resolve Pending confirmations before changing this plan.</p>
-      <BuildProjectEditor v-if="editor" :original="editor.original" :catalog="workspace.catalog" :enabled="enabled"
+      <ProjectSubstitution v-if="editor?.substitute && current && editor.original" :project="current"
+        :revision="editor.original.revision" :original="editor.substitute" :catalog="workspace.catalog"
+        :enabled="enabled" :locked="busy" @cancel="cancel" @save="save" />
+      <BuildProjectEditor v-else-if="editor" :original="editor.original" :catalog="workspace.catalog" :enabled="enabled"
         :stale="editConflict" :locked="busy" @cancel="cancel" @save="save" />
       <ProjectWantedList v-else-if="wanted" :key="wanted" :projects="projects" :enabled="enabled"
         :project-id="wanted === 'selected' ? selected : undefined" :refresh="refresh" @close="showList()" />
@@ -206,11 +211,16 @@ async function save(body: ProjectCommand['body']) {
             <li v-for="bin in line.bins" :key="bin.locationId"><a :href="'#locations/' + bin.locationId">{{ bin.code }}</a>
               <b>{{ bin.availableQuantity }}</b></li>
           </ul>
+          <button v-if="!current.archived && line.catalog.itemType === 'part' && line.catalog.colorState === 'known'"
+            type="button" :disabled="!enabled || current.priority > 10 || line.catalog.revision !== line.currentRevision"
+            @click="edit(current, line)">Substitute color</button>
           <ProjectHolds v-if="!current.archived && snapshot" :line="line" :project="current" :locations="workspace.locations"
             :controls="controls" :as-of="snapshot.asOf" :ready="ready && !reading && !error"
             @failure="emit('failure', $event)" @refresh="refresh" />
         </article>
         <p v-if="!lines.length" class="notes">All requirements are covered for this project on its own.</p>
+        <ProjectColorHistory v-if="current.revision > 1" :key="current.id + ':' + current.revision"
+          :workspace-id="controls.workspaceId" :id="current.id" :revision="current.revision" @failure="emit('failure', $event)" />
       </section>
       <section v-else-if="snapshot && !error" class="panel empty">
         <h2 v-if="selected">The linked project is unavailable in this workspace.</h2>

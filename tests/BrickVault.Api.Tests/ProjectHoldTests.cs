@@ -3,7 +3,7 @@ using Xunit;
 
 namespace BrickVault.Api.Tests;
 
-public sealed class ProjectHoldTests
+public sealed partial class ProjectHoldTests
 {
     [Fact]
     [Trait("Requires", "PostgreSQL")]
@@ -281,12 +281,16 @@ public sealed class ProjectHoldTests
             return new Fixture(NpgsqlDataSource.Create(settings.ConnectionString), TestContext.Current.CancellationToken);
         }
 
-        public Task<Receipt> Catalog(string name) => references.Save(new CatalogCommand
+        public Task<Receipt> Catalog(string name) => Save(NewCatalog(name));
+
+        public Task<Receipt> Save(CatalogCommand command) => references.Save(command, Guid.NewGuid(), token);
+
+        public static CatalogCommand NewCatalog(string name) => new()
         {
             CommandId = Guid.NewGuid(), ExpectedRevision = 0, ItemType = "part", ItemNumber = Guid.NewGuid().ToString("N"),
             Variant = null, Name = name, ColorId = 0, ColorState = "known", Condition = "new", Completeness = "complete",
             Source = "Fictional project hold catalog", License = "operator-owned", Mapping = "confirmed"
-        }, Guid.NewGuid(), token);
+        };
 
         public async Task<Position> Receive(Receipt item, int quantity)
         {
@@ -323,6 +327,9 @@ public sealed class ProjectHoldTests
 
         public Task<Receipt> Save(BuildProjectCommand command) => projects.Save(command, Guid.NewGuid(), token);
         public Task<Receipt> Save(BuildHoldCommand command) => holds.Save(command, Guid.NewGuid(), token);
+
+        public Task<ProjectColorPage> ReadColors(Guid id, int through, int? before = null) =>
+            projects.ColorChanges(id, through, before, token);
 
         public async Task<BuildProjectRow> ReadProject(Guid id) =>
             Assert.Single((await projects.Snapshot(token)).Projects, project => project.Id == id);
