@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { expect, type Locator, type Page } from '@playwright/test'
 import { fixture, purchases } from './bin-fixture'
@@ -221,6 +222,9 @@ test('pausing a stale catalog requirement keeps the original reservation and unb
     locationId: f.a.id, confirmedLocationCode: f.a.code, quantity: 2, purpose: name, reason: 'Fictional frame',
     project: { id: plan.entityId, revision: 1 } })
   await f.revise()
+  const currentName = 'Fictional current lock ' + f.a.code
+  await f.write('build-projects', 0, { id: randomUUID(), name: currentName, priority: 5, notes: '', archived: false,
+    lines: [{ catalogId: f.catalogId, catalogRevision: 2, quantity: 3 }] })
   await page.reload()
   await button(page, 'Open ' + name).click()
   const catalogIssue = 'Review catalog change for BIN-' + f.a.code.slice(2)
@@ -237,4 +241,6 @@ test('pausing a stale catalog requirement keeps the original reservation and unb
   await button(page, 'All active projects · Wanted list').click()
   await expect(wanted(page)).toContainText('Paused builds are excluded.')
   await expect(wanted(page)).not.toContainText(catalogIssue)
+  const current = wanted(page).getByRole('article').filter({ hasText: currentName })
+  await expect(current).toContainText('3 required · 0 available · 3 missing')
 })
