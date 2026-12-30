@@ -15,6 +15,11 @@ export async function fixture(page: Page) {
   await signIn(page)
   const { workspaceId, csrfToken } = await (await page.request.get('/api/v1/session')).json()
   const headers = { Origin: new URL(page.url()).origin, 'X-CSRF-Token': csrfToken, 'X-Workspace-Id': workspaceId, 'X-BrickVault-Price-Scale': '1', 'X-BrickVault-Project-Use': '1' }
+  // A project-list response can contain previously completed builds from other scenarios.
+  // Current readers accept all project features. Legacy tests explicitly omit the feature under test.
+  const projectHeaders = { ...headers, 'X-BrickVault-Project-Holds': '1', 'X-BrickVault-Project-Workflow': '1',
+    'X-BrickVault-Project-Putaway': '1', 'X-BrickVault-Project-Custody': '1', 'X-BrickVault-Finished-Stock': '1',
+    'X-BrickVault-Finished-Inspections': '1' }
   async function write(path: string, expectedRevision: number, fields: object) {
     const response = await page.request.post('/api/v1/' + path, { headers, data: {
       commandId: randomUUID(), expectedRevision, ...fields
@@ -55,7 +60,7 @@ export async function fixture(page: Page) {
   await expect(page.getByRole('button', { name: 'Inspect ' + a.name })).toBeVisible()
   return { a, b, empty, paid, unknown, catalogId, position, write, firstOffer, secondOffer: () => write('receiving/offers', 5, {
     purchaseId: paid.purchaseId, catalogId, unitPriceMinor: 225, backing: [{ placementId: position, quantity: 2 }]
-  }), item: fields.name, headers, revise: () => write('catalog', 1, {
+  }), item: fields.name, headers, projectHeaders, revise: () => write('catalog', 1, {
     ...fields, id: catalogId, name: 'Reidentified plate ' + key
   }) }
 }

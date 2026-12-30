@@ -111,6 +111,6 @@ internal sealed record OpeningValuation(FinancialOpeningPosition Position, Guid 
             visible,visible ? "part" : null,visible ? p.ItemNumber : null,null,visible ? p.ColorId : null,
             visible ? "known" : null,visible ? (p.Condition == "N" ? "new" : "used") : null,ExportCompleteness,
             null,null,p.BinQuantity,0,p.BuildQuantity,p.ReservedInBin,0,basis,null,null,"opening-declaration",
-            p.BinQuantity,"opening",p.RunId,p.InventoryId], token);
+            p.BinQuantity,"opening",p.RunId,p.InventoryId,null,null,null,null,null,null], token);
     }
 }

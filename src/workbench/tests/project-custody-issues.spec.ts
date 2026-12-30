@@ -11,8 +11,7 @@ const posted = (page: Page, path: string) => page.waitForResponse(response => re
 test('damage and witnessed loss remove only the affected pieces from one checked-out project hold', async ({ page }) => {
   page.setDefaultTimeout(12_000)
   const f = await fixture(page)
-  const headers = { ...f.headers, 'X-BV-Location-Contract': '2', 'X-BrickVault-Project-Custody': '1',
-    'X-BrickVault-Project-Holds': '1', 'X-BrickVault-Project-Workflow': '1', 'X-BrickVault-Project-Putaway': '1' }
+  const headers = { ...f.projectHeaders, 'X-BV-Location-Contract': '2' }
   const name = 'Fictional checked-out build ' + f.a.code
   const projectId = randomUUID()
   expect(await f.write('build-projects', 0, { id: projectId, name, priority: 5, notes: '', archived: false,

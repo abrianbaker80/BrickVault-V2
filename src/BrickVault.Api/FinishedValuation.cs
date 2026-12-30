@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Npgsql;
 using static BrickVault.Api.Database;
 
@@ -8,7 +9,8 @@ namespace BrickVault.Api;
 
 internal sealed record FinishedValueCost(string Currency, string? KnownItemMinor, string? AdjustmentMinor, bool Complete);
 internal sealed record FinishedValue(Guid PositionId, Guid ProjectId, string ProjectName, string BinCode,
-    CatalogRow Catalog, IReadOnlyList<FinishedValueCost> Costs);
+    CatalogRow Catalog, IReadOnlyList<FinishedValueCost> Costs,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] FinishedInspectionStatus? Inspection);
 
 internal sealed partial class BuildProjects
 {
@@ -22,7 +24,8 @@ internal sealed partial class BuildProjects
     }
 
     private sealed record ValuedPosition(Guid PositionId, Guid ProjectId, string ProjectName, string BinCode,
-        CatalogRow Catalog, Guid LocationId, short? SetContents, bool ExportCatalog, FinishedCurrency[] Costs)
+        CatalogRow Catalog, Guid LocationId, short? SetContents, bool ExportCatalog, FinishedCurrency[] Costs,
+        FinishedInspectionStatus? Inspection)
     {
         internal Task ExportRow(ReconciledCsv csv, FinishedCurrency? cost, bool physical, CancellationToken token)
         {
@@ -38,7 +41,10 @@ internal sealed partial class BuildProjects
                 SetContents.HasValue ? (SetContents.Value & 2) != 0 : null,
                 physical ? 1 : 0, 0, 0, 0, 0, cost?.Items, cost?.Adjustments, cost?.ChargesComplete, precision,
                 physical && cost?.ItemsComplete == true ? 1 : 0,
-                physical ? "project-output" : "project-output-cost", null, null
+                physical ? "project-output" : "project-output-cost", null, null,
+                physical ? Inspection?.Version : null, physical ? Inspection?.StockRevision : null,
+                physical ? Inspection?.CountedQuantity : null, physical ? Inspection?.Assessment : null,
+                physical ? Inspection?.ReviewRequired : null, physical ? Inspection?.Current : null
             ], token);
         }
     }
@@ -48,7 +54,7 @@ internal sealed partial class BuildProjects
     {
         var values = new List<FinishedValue>();
         await foreach (var p in ReadFinishedValues(connection, tx, token))
-            values.Add(new(p.PositionId, p.ProjectId, p.ProjectName, p.BinCode, p.Catalog, p.Costs.Select(c => c.Report()).ToArray()));
+            values.Add(new(p.PositionId, p.ProjectId, p.ProjectName, p.BinCode, p.Catalog, p.Costs.Select(c => c.Report()).ToArray(), p.Inspection));
         return values;
     }
 
@@ -70,9 +76,10 @@ internal sealed partial class BuildProjects
     {
         await using var query = Query(connection, tx, """
         WITH RECURSIVE stock AS MATERIALIZED (
-            SELECT s.position_id,s.location_id,o.catalog,o.catalog_id,o.catalog_revision,o.set_contents,u.project_id,plan.name
+            SELECT s.position_id,s.location_id,o.catalog,o.catalog_id,o.catalog_revision,o.set_contents,u.project_id,plan.name,
+                   o.inspection_version,o.inspection_stock_revision,o.counted_quantity,o.assessment,o.review_required,o.revision
             FROM brickvault.physical_stock_positions s
-            JOIN brickvault.project_outputs o ON o.command_id=s.position_id
+            JOIN brickvault.current_project_outputs o ON o.command_id=s.position_id
             JOIN brickvault.project_consumptions u USING(command_id)
             JOIN brickvault.build_project_revisions plan ON plan.command_id=u.completion_id
             WHERE s.origin='project-output' AND s.quantity=1
@@ -102,7 +109,8 @@ internal sealed partial class BuildProjects
                 bool_and(slots_match) AS slots_match
             FROM currencies GROUP BY command_id
         )
-        SELECT s.position_id,s.project_id,s.name,l.code,s.catalog,v.costs,v.slots_match,s.location_id,s.set_contents,c.id IS NOT NULL
+        SELECT s.position_id,s.project_id,s.name,l.code,s.catalog,v.costs,v.slots_match,s.location_id,s.set_contents,c.id IS NOT NULL,
+               s.inspection_version,s.inspection_stock_revision,s.counted_quantity,s.assessment,s.review_required,s.revision
         FROM stock s JOIN brickvault.locations l ON l.id=s.location_id
         LEFT JOIN values_by_position v ON v.command_id=s.position_id
         LEFT JOIN brickvault.catalog c ON c.id=s.catalog_id AND c.revision=s.catalog_revision
@@ -120,7 +128,7 @@ internal sealed partial class BuildProjects
                 throw new InvalidOperationException("Missing finished stock valuation.");
             if (costs.Length == 0) throw new InvalidOperationException("Missing finished stock currencies.");
             yield return new(r.GetGuid(0), r.GetGuid(1), r.GetString(2), r.GetString(3), catalog, r.GetGuid(7),
-                Optional<short>(r, 8), r.GetBoolean(9), costs);
+                Optional<short>(r, 8), r.GetBoolean(9), costs, FinishedInspectionStatus.Read(r, 10));
         }
     }
 }

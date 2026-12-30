@@ -2,6 +2,8 @@
 
 ## M8.5 workflow completion
 
+- [Count and inspect finished builds](docs/verification/m8-5-build-projects.md#count-and-inspect-a-finished-item). Hold transfers for missing, extra, damaged, uncertain or mismatched items. Compare observed stock with recorded units and close a review only after confirming the exact item.
+
 - [Move a finished item](docs/verification/m8-5-build-projects.md#move-a-finished-item) between bins using both physical labels. Review each transfer while keeping the unit’s original build receipt and costs.
 
 - [Record a finished resale item](docs/verification/m8-5-build-projects.md#record-a-finished-item) from checked-out materials. Inspect set contents, confirm the bin and trace one unlisted unit through inventory, financial valuation and the stock export. Later supplier adjustments follow the material units used.

@@ -64,8 +64,7 @@ async function retryWithLimit(page: Page, original: Awaited<ReturnType<typeof lo
 test('partial checkout and inspected return retain exact custody across lost replies and a mismatched receipt', async ({ page }) => {
   page.setDefaultTimeout(12_000)
   const f = await fixture(page)
-  const headers = { ...f.headers, 'X-BrickVault-Project-Holds': '1', 'X-BrickVault-Project-Workflow': '1',
-    'X-BrickVault-Project-Putaway': '1', 'X-BrickVault-Project-Custody': '1' }
+  const headers = f.projectHeaders
   const project = { id: randomUUID(), name: 'Fictional checkout plan ' + f.a.code, priority: 5, notes: '', archived: false,
     workflow: { status: 'in-progress', permanentUse: 'personal' },
     lines: [{ catalogId: f.catalogId, catalogRevision: 1, quantity: 10 }] }
@@ -221,8 +220,10 @@ test('partial checkout and inspected return retain exact custody across lost rep
       destinationLocationId: f.a.id, quantity: 1, deliveryId: f.paid.deliveryId })
   ]))
 
-  const legacy = { ...f.headers, 'X-BrickVault-Project-Holds': '1', 'X-BrickVault-Project-Workflow': '1' }
-  expect((await page.request.get(projectsPath, { headers: legacy })).status()).toBe(426)
+  const legacy = { ...headers, 'X-BrickVault-Project-Custody': '' }
+  const preCustody = await page.request.get(projectsPath, { headers: legacy })
+  expect(preCustody.status()).toBe(426)
+  expect((await preCustody.json()).code).toBe('project_custody_upgrade_required')
   await openProject.click()
   const confirm = await move('return', f.empty, f.a, 1)
   const posted = page.waitForResponse(response => isCustodyWrite(response.request()))

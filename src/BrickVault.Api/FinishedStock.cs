@@ -8,7 +8,8 @@ namespace BrickVault.Api;
 
 internal sealed record FinishedPosition(Guid PositionId, Guid ProjectId, string ProjectName, Guid LocationId,
     string BinCode, CatalogRow Catalog,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SetContents? SetContents);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SetContents? SetContents,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] FinishedInspectionStatus? Inspection);
 
 internal sealed record FinishedRegisterPage(long MatchingPositions, IReadOnlyList<FinishedPosition> Rows);
 
@@ -23,6 +24,12 @@ internal static class FinishedStock
     internal static void Require(HttpContext context)
     {
         if (!Supported(context)) throw Upgrade();
+    }
+
+    internal static void Require(HttpContext context, IReadOnlyList<FinishedPosition> rows)
+    {
+        Require(context);
+        if (rows.Any(row => row.Inspection is not null)) FinishedInspectionStatus.Require(context);
     }
 
     // Earlier timeline readers describe every permanent deduction as personal use.
@@ -40,7 +47,8 @@ internal static class FinishedStock
         JsonSerializer.Deserialize<CatalogRow>(r.GetString(index), Wire.Json) ?? throw new InvalidOperationException();
 
     private const string Columns = """
-        SELECT o.command_id,u.project_id,plan.name,o.location_id,l.code,o.catalog,o.set_contents
+        SELECT o.command_id,u.project_id,plan.name,o.location_id,l.code,o.catalog,o.set_contents,
+               o.inspection_version,o.inspection_stock_revision,o.counted_quantity,o.assessment,o.review_required,o.revision
         """;
     private const string From = """
 
@@ -63,7 +71,7 @@ internal static class FinishedStock
         """;
 
     private static FinishedPosition Position(NpgsqlDataReader r) =>
-        new(r.GetGuid(0), r.GetGuid(1), r.GetString(2), r.GetGuid(3), r.GetString(4), Catalog(r, 5), SetContents.Read(r, 6));
+        new(r.GetGuid(0), r.GetGuid(1), r.GetString(2), r.GetGuid(3), r.GetString(4), Catalog(r, 5), SetContents.Read(r, 6), FinishedInspectionStatus.Read(r, 7));
 
     internal static async Task<List<FinishedPosition>?> InBin(NpgsqlConnection connection, NpgsqlTransaction tx,
         Guid id, CancellationToken token)

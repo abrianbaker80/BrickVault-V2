@@ -119,6 +119,7 @@ export type ReceivingCommand = { workspaceId: string } & (
   | { kind: 'set-inspection'; body: Schema['SetInspectionCommand'] }
   | { kind: 'project-custody'; body: Schema['ProjectCustodyCommand'] }
   | { kind: 'project-use'; body: ProjectUseCommand }
+  | { kind: 'finished-inspection'; body: FinishedInspectionCommand }
   | { kind: 'finished-transfer'; body: FinishedTransferCommand }
   | { kind: 'transfer'; body: TransferCommand }
   | { kind: 'count'; body: Schema['StockCountCommand'] }
@@ -135,6 +136,7 @@ export type OwnershipCommand = { workspaceId: string } & (
   | { kind: 'sim-order-lot-resolve'; body: Schema['ResolveSimOrderLotCommand'] })
 export type DemandCommand = { workspaceId: string; kind: 'customer-demand-hold-release'; body: Schema['ReleaseCustomerDemandHoldCommand'] }
 export type ProjectCommand = { workspaceId: string; kind: 'build-project'; body: Schema['BuildProjectCommand'] }
+export type FinishedInspectionCommand = Schema['FinishedInspectionCommand']
 export type FinishedTransferCommand = Schema['FinishedTransferCommand']
 export type ProjectUseCommand = Schema['ProjectUseCommand']
 export type ProjectUseEvidence = Schema['ProjectUseEvidence']
@@ -145,7 +147,7 @@ export function isOwnershipCommand(command: Command): command is OwnershipComman
   return command.kind === 'sim-lot-bind' || command.kind === 'sim-lot-retire' || command.kind === 'sim-order-lot-resolve'
 }
 export type Held = { workspaceId: string | null; commandId: string }
-export type Dispatch = (command: ReceivingCommand) => Promise<Schema['FinishedTransferReceipt'] | Schema['ProjectUseReceipt'] | Schema['ProjectCustodyReceipt'] | Schema['BuildProjectReceipt'] | Schema['SetInspectionReceipt'] | Schema['Receipt'] | Schema['ReceivingReceipt'] | Schema['TransferReceipt'] | Schema['StockCountReceipt'] | Schema['OpeningCountReceipt'] | Schema['StockHoldReceipt'] | Schema['StockLossReceipt'] | Schema['RecountReceipt'] | Schema['StockQuarantineReceipt'] | Schema['DraftBackingWithdrawalReceipt'] | Schema['StockShortageClosureReceipt'] | Schema['StockLossRecoveryReceipt'] | Schema['StockPartOutReceipt'] | Schema['LocationLabelReceipt'] | Schema['LocationArchiveReceipt'] | Schema['LocationCapacityReceipt'] | Schema['LotOwnershipReceipt'] | AddPartSaved | FigureSaved | undefined>
+export type Dispatch = (command: ReceivingCommand) => Promise<Schema['FinishedInspectionReceipt'] | Schema['FinishedTransferReceipt'] | Schema['ProjectUseReceipt'] | Schema['ProjectCustodyReceipt'] | Schema['BuildProjectReceipt'] | Schema['SetInspectionReceipt'] | Schema['Receipt'] | Schema['ReceivingReceipt'] | Schema['TransferReceipt'] | Schema['StockCountReceipt'] | Schema['OpeningCountReceipt'] | Schema['StockHoldReceipt'] | Schema['StockLossReceipt'] | Schema['RecountReceipt'] | Schema['StockQuarantineReceipt'] | Schema['DraftBackingWithdrawalReceipt'] | Schema['StockShortageClosureReceipt'] | Schema['StockLossRecoveryReceipt'] | Schema['StockPartOutReceipt'] | Schema['LocationLabelReceipt'] | Schema['LocationArchiveReceipt'] | Schema['LocationCapacityReceipt'] | Schema['LotOwnershipReceipt'] | AddPartSaved | FigureSaved | undefined>
 
 export function commandLabel(command: Command) {
   switch (command.kind) {
@@ -185,6 +187,8 @@ export function commandLabel(command: Command) {
     case 'count': return 'Stock count of ' + command.body.countedQuantity + ' in ' + command.body.confirmedLocationCode
     case 'opening-count': return (command.body.action === 'close' ? 'Opening shortage closure' :
       'Opening stock count of ' + command.body.countedQuantity) + ' in ' + command.body.confirmedLocationCode
+    case 'finished-inspection': return 'finished item count of ' + command.body.countedQuantity + ' in ' +
+      command.body.confirmedLocationCode + (command.body.closeReview ? ' and review closure' : '')
     case 'finished-transfer': return 'one finished item from ' + command.body.confirmedSourceLocationCode + ' to ' + command.body.confirmedDestinationLocationCode
     case 'transfer': return 'Transfer of ' + command.body.quantity + ' from ' + command.body.confirmedSourceLocationCode + ' to ' + command.body.confirmedDestinationLocationCode
   }
@@ -194,6 +198,46 @@ function verifyCustodyReceipt(body: Schema['ProjectCustodyCommand'], receipt: Sc
   if (receipt.commandId !== body.commandId || receipt.entityId === body.sourcePlacementId ||
       receipt.kind !== 'project-' + body.action || body.inspected !== (body.action === 'return') ||
       receipt.revision !== body.expectedRevision + (body.inspected ? 2 : 3)) throw new ContractFailure()
+}
+
+export async function readFinishedInspections(workspaceId: string, positionId: string, before?: number) {
+  const page = await read('finished-inspections/' + encodeURIComponent(positionId) + (before ? '?before=' + before : ''),
+    valid.FinishedInspectionHistory, { headers: { 'X-Workspace-Id': workspaceId } })
+  const newest = Math.min(page.inspectionVersion, (before ?? Infinity) - 1)
+  if (page.positionId !== positionId || page.locationId === emptyId || (!page.inspectionVersion && page.reviewRequired) ||
+      page.rows.length !== Math.min(25, newest) ||
+      page.nextBefore !== (newest > 25 ? newest - 24 : undefined)) throw new ContractFailure()
+  const seen = new Set<string>()
+  for (const [i, row] of page.rows.entries()) {
+    const previous = page.rows[i - 1]
+    if (row.version !== newest - i || row.commandId === emptyId || seen.has(row.commandId) ||
+        row.correlationId === emptyId || row.locationId === emptyId || row.stockRevision > page.revision ||
+        (row.stockRevision === page.revision && row.locationId !== page.locationId) ||
+        (previous && (row.stockRevision > previous.stockRevision ||
+          (previous.stockRevision === row.stockRevision && previous.locationId !== row.locationId))) ||
+        (row.version === page.inspectionVersion && page.reviewRequired !== row.reviewRequired) ||
+        ((row.countedQuantity === 0) !== (row.assessment === 'missing')) ||
+        ((row.countedQuantity > 1) !== (row.assessment === 'extra')) ||
+        (row.assessment !== 'match' && (!row.reviewRequired || row.observedContents)) ||
+        (row.closedReview && row.reviewRequired) || row.discrepancyId === emptyId ||
+        ((row.reviewRequired || row.closedReview) !== !!row.discrepancyId)) throw new ContractFailure()
+    seen.add(row.commandId)
+  }
+  return page
+}
+
+export async function recoverFinishedInspection(workspaceId: string, body: FinishedInspectionCommand) {
+  const version = body.expectedInspectionVersion + 1
+  const page = await readFinishedInspections(workspaceId, body.positionId, version < 2147483647 ? version + 1 : undefined)
+  const row = page.rows[0]
+  if (!row || row.version !== version) return undefined
+  if (row.commandId !== body.commandId || row.stockRevision !== body.expectedRevision ||
+      row.locationId !== body.locationId || row.locationCode !== body.confirmedLocationCode ||
+      row.countedQuantity !== body.countedQuantity || row.assessment !== body.assessment ||
+      row.observedContents?.includesBox !== body.observedContents?.includesBox ||
+      row.observedContents?.includesInstructions !== body.observedContents?.includesInstructions ||
+      row.closedReview !== body.closeReview || row.reason !== body.reason) throw new ContractFailure()
+  return row
 }
 
 export async function readFinishedTransfers(workspaceId: string, positionId: string, before?: number) {
@@ -222,6 +266,7 @@ export async function recoverFinishedTransfer(workspaceId: string, body: Finishe
   if (!row || row.revision !== revision) return undefined
   if (row.commandId !== body.commandId || row.sourceLocationId !== body.sourceLocationId ||
       row.destinationLocationId !== body.destinationLocationId || row.reason !== body.reason ||
+      (row.inspectionVersion ?? 0) !== (body.expectedInspectionVersion ?? 0) ||
       row.sourceLocationCode !== body.confirmedSourceLocationCode ||
       row.destinationLocationCode !== body.confirmedDestinationLocationCode) throw new ContractFailure()
   return row
@@ -341,6 +386,7 @@ const commands = {
   'opening-count': { path: 'inventory/opening-counts', valid: validOpeningCount },
   hold: { path: 'receiving/holds', valid: valid.StockHoldCommand },
   'hold-release': { path: 'receiving/holds/release', valid: valid.StockHoldReleaseCommand },
+  'finished-inspection': { path: 'finished-inspections', valid: valid.FinishedInspectionCommand },
   'finished-transfer': { path: 'finished-transfers', valid: valid.FinishedTransferCommand },
   transfer: { path: 'receiving/transfers', valid: valid.TransferCommand }
 }
@@ -380,7 +426,7 @@ async function request(path: string, options: RequestInit = {}) {
     signal: AbortSignal.timeout(15000),
     headers: { Accept: 'application/json', ...options.headers, 'X-BV-Bin-Locks': '1', 'X-BV-Storage-Rules': '1',
       'X-BrickVault-Price-Scale': '1', 'X-BrickVault-Receipt-Precision': '1',
-      'X-BrickVault-Set-Contents': '1', 'X-BrickVault-Finished-Stock': '1',
+      'X-BrickVault-Set-Contents': '1', 'X-BrickVault-Finished-Stock': '1', 'X-BrickVault-Finished-Inspections': '1',
       'X-BrickVault-Invoice-Components': '1', 'X-BrickVault-Invoice-Allocation': '1',
       'X-BrickVault-Buyer-Demand': '1', 'X-BrickVault-Fulfillment-Stock': '1' }
   })
@@ -1458,7 +1504,7 @@ export const api = {
   },
   async save(command: Command, csrf: string) {
     const headers:Record<string,string>={'Content-Type':'application/json','X-CSRF-Token':csrf,'X-Workspace-Id':command.workspaceId}
-    if(command.kind==='location' || command.kind==='putaway' || command.kind==='transfer' || command.kind==='finished-transfer' || command.kind==='project-custody' || command.kind==='project-use' || command.kind==='part-out' || command.kind==='add-part' || command.kind==='figure-repair')headers['X-BV-Location-Contract']='2'
+    if(command.kind==='location' || command.kind==='putaway' || command.kind==='transfer' || command.kind==='finished-inspection' || command.kind==='finished-transfer' || command.kind==='project-custody' || command.kind==='project-use' || command.kind==='part-out' || command.kind==='add-part' || command.kind==='figure-repair')headers['X-BV-Location-Contract']='2'
     const options = {
       method: 'POST', headers,
       body: JSON.stringify(command.body)
@@ -1479,6 +1525,13 @@ export const api = {
       const expectedKind = command.body.action === 'observe' ? 'opening-count' : 'opening-count-close'
       if (receipt.kind !== expectedKind || receipt.commandId !== command.body.commandId || receipt.entityId === emptyId ||
           receipt.revision !== command.body.expectedRevision + 1) throw new ContractFailure()
+      return receipt
+    }
+    if (command.kind === 'finished-inspection') {
+      const receipt = await read(path, valid.FinishedInspectionReceipt, options)
+      if (receipt.commandId !== command.body.commandId || receipt.entityId !== command.body.positionId ||
+          receipt.revision !== command.body.expectedInspectionVersion + 1 || receipt.correlationId === emptyId)
+        throw new ContractFailure()
       return receipt
     }
     if (command.kind === 'finished-transfer') {

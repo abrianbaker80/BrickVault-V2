@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import FinishedInspectionSummary from './FinishedInspectionSummary.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { api, ContractFailure, explain } from './api'
 import type { RecountSelection, StockPage, StockQuery, TransferControls, Workspace } from './api'
@@ -369,7 +370,10 @@ onBeforeUnmount(() => {
             </td>
             <td class="bin-col">{{ finished.binCode }}</td>
             <td class="receipt-col"><a :href="'#projects/' + finished.projectId">Posted costs for {{ finished.projectName }}</a></td>
-            <td><strong>1 on hand</strong><small>Unlisted finished item</small></td>
+            <td><strong>{{ finished.inspection?.reviewRequired ? '1 recorded' : '1 on hand' }}</strong>
+              <small>Unlisted finished item</small>
+              <FinishedInspectionSummary v-if="finished.inspection" :inspection="finished.inspection" />
+            </td>
           </tr>
           <tr v-else-if="layer && location" :class="{ inspecting: layer.placementId === selected }">
             <td><label class="recount-check"><input type="checkbox" :checked="checked.has(layer.placementId)" :disabled="!canSelect"
