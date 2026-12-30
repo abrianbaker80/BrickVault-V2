@@ -2,6 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { type FinishedTransferCommand, type StockPage, type TransferControls } from './api'
 import { partDescription } from './buildProjects'
+import { capacityLabel, exceedsCapacity } from './binCapacity'
 import { useBinRegistry } from './useBinRegistry'
 
 type FinishedPosition = NonNullable<StockPage['finished']>['rows'][number]
@@ -21,6 +22,8 @@ const bins = useBinRegistry(() => labels.value)
 const source = computed(() => bins.rows.value.get(position.locationId)?.location)
 const destinations = computed(() => bins.destinations.value.filter(bin => bin.id !== position.locationId))
 const destination = computed(() => destinations.value.find(bin => bin.id === destinationId.value))
+const destinationBin = computed(() => bins.rows.value.get(destinationId.value))
+const full = computed(() => exceedsCapacity(destinationBin.value, 1))
 const sourceMatching = computed(() => bins.matches(source.value, labels.value[0]))
 const destinationMatching = computed(() => bins.matches(destination.value, labels.value[1]))
 const labelsPending = computed(() => labels.value.some(value => bins.pending(value)))
@@ -28,7 +31,7 @@ const validReason = computed(() => !!reason.value.trim() && reason.value.trim().
   !/\p{Cc}/u.test(reason.value.trim()))
 const fieldsDisabled = computed(() => sending.value || rejected.value || !props.current ||
   !props.controls.enabled || props.controls.pending)
-const canSubmit = computed(() => !fieldsDisabled.value && !!destination.value &&
+const canSubmit = computed(() => !fieldsDisabled.value && !!destination.value && !full.value &&
   sourceMatching.value && destinationMatching.value && !labelsPending.value && validReason.value)
 
 watch([destinationId, () => destination.value?.code], () => { destinationLabel.value = '' })
@@ -82,6 +85,7 @@ async function submit() {
             <option v-for="bin in destinations" :key="bin.id" :value="bin.id">{{ bin.code }} · {{ bin.name }}</option>
           </select>
         </label>
+        <p v-if="destination" :class="{ warning: full }" role="status">{{ capacityLabel(destinationBin) }}<span v-if="full">. Choose another bin for this item.</span></p>
         <label>Confirm source bin label
           <input v-model="sourceLabel" required maxlength="48" autocomplete="off" spellcheck="false" />
         </label>

@@ -213,6 +213,11 @@ export function useWorkbench(page: Ref<string>) {
         let buildProject: NonNullable<typeof notice.value>['buildProject']
         if (command.kind === 'finished-transfer') {
           committed = await recoverFinishedTransfer(command.workspaceId, command.body)
+          if (checking !== generation) return
+          if (!committed) {
+            error.value = 'The original finished item transfer is still pending. Retry the same command before moving this item again.'
+            return
+          }
         } else if (command.kind === 'project-use') {
           const receipt = await recoverProjectUse(command.workspaceId, command.body)
           committed = receipt
