@@ -9,7 +9,8 @@ namespace BrickVault.Api;
 internal sealed record StockRegisterRow(BinStockLayer Layer, Guid OriginPlacementId, LocationRow Location);
 internal sealed record StockRegisterPage(string Scope, DateTime AsOf, bool Complete, long MatchingPositions,
     long MatchingUnits, Guid? NextAfter, IReadOnlyList<StockRegisterRow> Rows,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] OpeningRegisterPage? Opening = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] OpeningRegisterPage? Opening = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] FinishedRegisterPage? Finished = null);
 
 internal sealed record PositionMovement(Guid Id, Guid SourcePlacementId, Guid DestinationPlacementId,
     string SourceLocationCode, string DestinationLocationCode, int Quantity, string Reason, DateTime OccurredAt);
@@ -86,21 +87,11 @@ internal sealed class StockRegister(NpgsqlDataSource db)
             " AND ($6::uuid IS NULL OR p.id>$6) ORDER BY p.id LIMIT $7", r => PositionRows.ReadRegister(r, quarantine),
             ct, [.. Parameters(), Nullable(NpgsqlDbType.Uuid, after), limit + 1]);
         var total = totals.Single();
-        if (includesParts && opening)
-        {
-            var admitted = await OpeningRegisterPage.Read(connection, tx, query?.Trim() ?? "", locationId, positionId,
-                after, limit, ct);
-            if (admitted is not null)
-                return admitted.Merge(total.AsOf, total.Count, total.Units, rows, limit);
-        }
-
-        Guid? next = null;
-        if (rows.Count > limit)
-        {
-            rows.RemoveAt(limit);
-            next = rows[^1].Layer.PlacementId;
-        }
-        return new StockRegisterPage("inventory-positions", total.AsOf, true, total.Count, total.Units, next, rows);
+        var admitted = includesParts && opening
+            ? await OpeningRegisterPage.Read(connection, tx, query?.Trim() ?? "", locationId, positionId, after, limit, ct)
+            : null;
+        var finished = await FinishedStock.Read(connection, tx, Parameters, after, limit, ct);
+        return OpeningRegisterPage.Merge(total.AsOf, total.Count, total.Units, rows, limit, admitted, finished);
     }
 
     public async Task<PositionMovementPage> History(Guid positionId, Guid? after, int limit, CancellationToken ct)

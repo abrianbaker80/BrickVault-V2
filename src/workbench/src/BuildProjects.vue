@@ -189,7 +189,7 @@ async function archiveRecorded() {
       <section v-else-if="editor?.original?.useCommandId" class="panel" aria-label="Archive recorded build">
         <header class="panel-head"><h2 tabindex="-1">Archive project</h2></header>
         <form class="form-body" @submit.prevent="archiveRecorded">
-          <p>Archive {{ editor.original.name }} with its completed status and personal use receipt.</p>
+          <p>Archive {{ editor.original.name }} with its completed status and recorded materials.</p>
           <p v-if="editConflict" role="alert">The project changed. Close this review before continuing.</p>
           <footer class="actions">
             <button type="button" :disabled="busy" @click="cancel">Cancel</button>
@@ -214,7 +214,7 @@ async function archiveRecorded() {
         <p v-if="current.workflow" class="notes">
           <strong>{{ statusLabels[current.workflow.status] }}</strong> · {{ useLabels[current.workflow.permanentUse] }}
           <span v-if="current.workflow.status === 'paused'"> · Existing holds stay reserved. This project is off the combined list.</span>
-          <span v-if="current.useCommandId"> · Materials used</span>
+          <span v-if="current.useCommandId"> · {{ current.workflow.permanentUse === 'resale' ? 'Finished item recorded' : 'Materials used' }}</span>
           <span v-else-if="current.workflow.status === 'completed'"> · Planning closed. The quantities below show current availability only.</span>
         </p>
         <p v-if="current.notes" class="notes">{{ current.notes }}</p>
@@ -226,7 +226,7 @@ async function archiveRecorded() {
           <button v-if="openPlan(current)" type="button" :disabled="!enabled" @click="showList('selected')">Review wanted list</button>
           <button v-if="openPlan(current)" type="button" :aria-pressed="picking"
             @click="pickList = !pickList">{{ picking ? 'Show requirements' : 'Pick by bin' }}</button>
-          <ProjectUse :key="current.id" :project="current" :locations="workspace.locations" :controls="controls"
+          <ProjectUse :key="current.id" :project="current" :catalog="workspace.catalog" :locations="workspace.locations" :controls="controls"
             :enabled="enabled" @failure="emit('failure', $event)" />
           <label v-if="!picking"><input v-model="missingOnly" type="checkbox" />Missing items only</label>
         </div>

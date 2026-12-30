@@ -120,32 +120,35 @@ internal sealed partial class FinancialReports
                 r.IsDBNull(8) ? "Completed figure from inspected bag" : "Receipt slots used in figure repair",
                 r.GetGuid(10).ToString(),PurchaseId:r.GetGuid(1),DeliveryId:r.GetGuid(2),Quantity:r.GetInt32(3),
                 Slots:String(r,8),RecordedMinor:Optional<decimal>(r,4),AmountPrecision:r.GetString(7)),token,start,end));
-        // Permanent use is a transfer out of inventory. It has no buyer, revenue or
-        // second supplier expense. Later invoice evidence follows only the retired slots.
+        // Later supplier adjustments follow the consumed slots into the personal build or its resale output.
         facts.AddRange(await Rows(c, tx, """
             SELECT i.release_id,u.project_id,d.purchase_id,d.id,i.position_id,i.quantity,
-                i.item_cost_minor,a.occurred_at,b.currency,i.basis_slots::text,p.item_cost_precision
+                i.item_cost_minor,a.occurred_at,b.currency,i.basis_slots::text,p.item_cost_precision,o.command_id IS NOT NULL
             FROM brickvault.project_consumption_inputs i JOIN brickvault.project_consumptions u USING(command_id)
+            LEFT JOIN brickvault.project_outputs o USING(command_id)
             JOIN brickvault.audit a USING(command_id) JOIN brickvault.deliveries d ON d.id=i.delivery_id
             JOIN brickvault.purchases b ON b.id=d.purchase_id
             JOIN brickvault.financial_receipt_precision p ON p.delivery_id=d.id
             WHERE a.occurred_at >= $1 AND a.occurred_at < $2
-            """,r=>new FinancialFact("personal-build-material","basis-transfer",r.GetDateTime(7),"transformation-recorded",
-                r.GetString(8),Receipt(KnownMinor(r,6,10),r.GetString(8)),r.GetGuid(0),"Checked-out materials used in a personal build",
+            """,r=>new FinancialFact(r.GetBoolean(11) ? "finished-build-material" : "personal-build-material","basis-transfer",r.GetDateTime(7),"transformation-recorded",
+                r.GetString(8),Receipt(KnownMinor(r,6,10),r.GetString(8)),r.GetGuid(0),
+                r.GetBoolean(11) ? "Checked-out materials transferred to the finished resale item" : "Checked-out materials used in a personal build",
                 r.GetGuid(1).ToString(),PurchaseId:r.GetGuid(2),DeliveryId:r.GetGuid(3),PositionId:r.GetGuid(4),
                 Quantity:r.GetInt32(5),Slots:r.GetString(9),RecordedMinor:Optional<decimal>(r,6),AmountPrecision:r.GetString(10)),
                 token,start,end));
         facts.AddRange(await Rows(c, tx, """
             SELECT l.allocation_id,u.project_id,l.purchase_id,i.delivery_id,i.position_id,i.quantity,
                 brickvault.basis_slot_amount(i.basis_slots,l.slot_denominator,l.slot_amount),
-                greatest(a.occurred_at,f.effective_at),l.currency,i.basis_slots::text
+                greatest(a.occurred_at,f.effective_at),l.currency,i.basis_slots::text,o.command_id IS NOT NULL
             FROM brickvault.project_consumption_inputs i JOIN brickvault.project_consumptions u USING(command_id)
+            LEFT JOIN brickvault.project_outputs o USING(command_id)
             JOIN brickvault.audit a USING(command_id)
             JOIN brickvault.financial_cost_layers l ON l.delivery_id=i.delivery_id
             JOIN brickvault.financial_component_allocations f ON f.allocation_id=l.allocation_id
             WHERE greatest(a.occurred_at,f.effective_at) >= $1 AND greatest(a.occurred_at,f.effective_at) < $2
-            """,r=>new FinancialFact("personal-build-adjustment","basis-transfer",r.GetDateTime(7),"transformation-adjustment",
-                r.GetString(8),Receipt(Optional<decimal>(r,6),r.GetString(8)),r.GetGuid(0),"Supplier adjustment on personal build materials",
+            """,r=>new FinancialFact(r.GetBoolean(10) ? "finished-build-adjustment" : "personal-build-adjustment","basis-transfer",r.GetDateTime(7),"transformation-adjustment",
+                r.GetString(8),Receipt(Optional<decimal>(r,6),r.GetString(8)),r.GetGuid(0),
+                r.GetBoolean(10) ? "Supplier adjustment on finished resale materials" : "Supplier adjustment on personal build materials",
                 r.GetGuid(1).ToString(),PurchaseId:r.GetGuid(2),DeliveryId:r.GetGuid(3),PositionId:r.GetGuid(4),
                 Quantity:r.GetInt32(5),Slots:r.GetString(9)),token,start,end));
         return facts;

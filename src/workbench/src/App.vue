@@ -264,7 +264,7 @@ function openBenchCatalog(seed: import('./addPart').CatalogSeed) {
             <div>Correlation ID {{ notice.correlationId }}</div>
             <a v-if="notice.putawayPosition" :href="'#inventory/' + notice.putawayPosition">Inspect putaway position</a>
             <a v-if="notice.transferDestination" :href="'#inventory/' + notice.transferDestination">Inspect transfer destination</a>
-            <a v-if="notice.buildProject?.use" :href="'#projects/' + notice.buildProject.id">Review recorded personal use</a>
+            <a v-if="notice.buildProject?.use" :href="'#projects/' + notice.buildProject.id">{{ notice.buildProject.finished ? 'Review recorded finished item' : 'Review recorded personal use' }}</a>
             <a v-if="notice.quarantineReceipt" :href="notice.quarantineReceipt">View quarantine receipt</a>
             <a v-if="notice.withdrawalLink" :href="notice.withdrawalLink">View withdrawal receipt</a>
             <a v-if="notice.recountLink" :href="notice.recountLink">View recount receipt</a>

@@ -35,6 +35,9 @@ internal sealed partial class StorageRules
                 UNION ALL
                 SELECT position_id,location_id,catalog_id,catalog_revision,quantity,'opening'
                 FROM brickvault.opening_stock_scopes
+                UNION ALL
+                SELECT command_id,location_id,catalog_id,catalog_revision,1,'project-output'
+                FROM brickvault.project_outputs
             ), page AS (
                 SELECT p.id,p.location_id,l.code,p.origin,i.condition,p.introduced_quantity
                 FROM positions p JOIN brickvault.locations l ON l.id=p.location_id

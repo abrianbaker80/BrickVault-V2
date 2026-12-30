@@ -153,7 +153,7 @@ internal sealed partial class BuildProjects(NpgsqlDataSource db)
         }
         catch (PostgresException error) when (error.ConstraintName == "project_use_invalid")
         {
-            throw new Fault(409, "revision_conflict", "A recorded personal build can only be archived. Create a separate plan to build it again.");
+            throw new Fault(409, "revision_conflict", "A recorded build can only be archived. Create a separate plan to build it again.");
         }
         catch (PostgresException error) when (error.ConstraintName == "project_holds_outstanding")
         {

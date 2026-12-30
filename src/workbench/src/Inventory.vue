@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
-import { api, explain } from './api'
+import { api, ContractFailure, explain } from './api'
 import type { RecountSelection, StockPage, StockQuery, TransferControls, Workspace } from './api'
 import { label, time } from './presentation'
 import PositionInspector from './PositionInspector.vue'
@@ -9,10 +9,12 @@ import RecountPreview from './RecountPreview.vue'
 import RecountWork from './RecountWork.vue'
 import PartOut from './PartOut.vue'
 import SetInspection from './SetInspection.vue'
-import { positionContents } from './setContents'
+import { contentLabel, positionContents } from './setContents'
+import { partDescription } from './buildProjects'
 import SavedStockNotes from './SavedStockNotes.vue'
 import OpeningRegisterRow from './OpeningRegisterRow.vue'
 import OpeningCount from './OpeningCount.vue'
+import FinishedStockDetails from './FinishedStockDetails.vue'
 
 const props = defineProps<{ workspace: Workspace; connected: boolean; controls: TransferControls; csrf: string }>()
 const emit = defineEmits<{ failure: [reason: unknown]; refresh: [] }>()
@@ -27,13 +29,16 @@ const criteria = shallowRef<StockQuery>({})
 const starts = ref<string[]>([''])
 const after = computed(() => starts.value[starts.value.length - 1])
 const result = shallowRef<StockPage | null>(null)
+type FinishedPosition = NonNullable<StockPage['finished']>['rows'][number]
 const rows = computed(() => {
   const receipts = (result.value?.rows ?? []).map(({ layer, location }) =>
-    ({ id: layer.placementId, layer, location, opening: null }))
+    ({ id: layer.placementId, layer, location, opening: null, finished: null }))
   const admitted = (result.value?.opening?.rows ?? []).map(opening =>
-    ({ id: opening.positionId, layer: null, location: null, opening }))
+    ({ id: opening.positionId, layer: null, location: null, opening, finished: null }))
+  const finished = (result.value?.finished?.rows ?? []).map(row =>
+    ({ id: row.positionId, layer: null, location: null, opening: null, finished: row }))
   // Canonical UUID text sorts in PostgreSQL byte order without locale rules.
-  return [...receipts, ...admitted].sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+  return [...receipts, ...admitted, ...finished].sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
 })
 const error = ref('')
 const loading = ref(false)
@@ -61,25 +66,29 @@ const openingCountRoute = () => {
 const openingCount = ref(openingCountRoute())
 const recountView = ref(recountRoute())
 const checked = ref(new Map<string, (typeof rows.value)[number]['opening']>())
-const selectedOnPage = computed(() => rows.value.filter(row => checked.value.has(row.id)).length)
+const eligibleRows = computed(() => rows.value.filter(row => !row.finished))
+const containsFinished = computed(() => (result.value?.finished?.matchingPositions ?? 0) > 0)
+const selectedOnPage = computed(() => eligibleRows.value.filter(row => checked.value.has(row.id)).length)
 const outsidePage = computed(() => checked.value.size - selectedOnPage.value)
-const pageSelected = computed(() => rows.value.length > 0 && selectedOnPage.value === rows.value.length)
+const pageSelected = computed(() => eligibleRows.value.length > 0 && selectedOnPage.value === eligibleRows.value.length)
 const searchPending = computed(() => term.value.trim() !== (criteria.value.q || ''))
 const lastRead = computed(() => !props.connected || loading.value || Boolean(error.value))
 const canCount = computed(() => props.controls.enabled && result.value?.complete && !lastRead.value)
 const canSelect = computed(() => canCount.value && !searchPending.value)
+const canSelectPage = computed(() => canSelect.value && eligibleRows.value.length > 0)
 const preview = shallowRef<{ selected: RecountSelection; filter: StockQuery; route: string }>()
 const previewButton = ref<HTMLButtonElement>()
 const canPreview = computed(() => canSelect.value && !!result.value &&
-  (checked.value.size > 0 || (result.value.matchingPositions > 0 && (!result.value.opening || result.value.matchingUnits > 0))))
+  (checked.value.size > 0 || (!containsFinished.value && result.value.matchingPositions > 0 &&
+    (!result.value.opening || result.value.matchingUnits > 0))))
 function toggleSelection(id: string) {
   if (!canSelect.value) return
-  const row = rows.value.find(row => row.id === id)
+  const row = eligibleRows.value.find(row => row.id === id)
   if (row && !checked.value.delete(id)) checked.value.set(id, row.opening)
 }
 function selectPage(include: boolean) {
-  if (!canSelect.value) return
-  for (const row of rows.value) {
+  if (!canSelectPage.value) return
+  for (const row of eligibleRows.value) {
     if (!include) checked.value.delete(row.id)
     // An earlier selection retains its original opening evidence for preview.
     else if (!checked.value.has(row.id)) checked.value.set(row.id, row.opening)
@@ -103,6 +112,11 @@ const routeId = () => !openingCountRoute() && !partOutRoute() && !setInspectionR
 const selected = ref(routeId())
 const selectedLot = ref(lotRoute())
 const inspectorOpen = computed(() => Boolean(selected.value || selectedLot.value))
+const finishedId = computed(() => /^finished\/([a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12})$/.exec(selected.value)?.[1])
+const finishedPosition = shallowRef<FinishedPosition>()
+const positionError = ref(''), retryPosition = ref(0)
+const inspectorTitle = computed(() => selectedLot.value ? 'Receipt lot inspector' :
+  finishedId.value ? 'Finished item inspector' : 'Position inspector')
 const historyView = ref<'all' | 'transfers'>('all')
 const previousPosition = ref<string>(history.state?.timelineTo === selected.value ? history.state.timelineFrom : '')
 const lotFrom = ref<string>(history.state?.lotTo === selectedLot.value ? history.state.lotFrom : '')
@@ -146,6 +160,27 @@ watch([() => criteria.value, after, () => props.workspace.asOf, () => props.conn
     } catch (reason) {
       if (active) { error.value = explain(reason); emit('failure', reason) }
     } finally { if (active) loading.value = false }
+  }, { immediate: true })
+
+// A finished unit has its own record. Receipt links must make only the
+// original timeline or transfer read, including partial and failed reads.
+watch([finishedId, () => props.controls.workspaceId, () => props.workspace.asOf,
+  () => props.connected, retryPosition] as const,
+  async ([id, workspaceId, , connected], _, onCleanup) => {
+    let active = true
+    onCleanup(() => { active = false })
+    positionError.value = ''
+    finishedPosition.value = undefined
+    if (!id || !connected) return
+    try {
+      const page = await api.positions({ positionId: id, limit: 1 }, workspaceId)
+      if (!active) return
+      const finished = page.finished?.rows[0]
+      if (!page.complete || !finished || finished.positionId !== id) throw new ContractFailure()
+      finishedPosition.value = finished
+    } catch (reason) {
+      if (active) { positionError.value = explain(reason); emit('failure', reason) }
+    }
   }, { immediate: true })
 
 function countOpening(positionId: string) {
@@ -193,12 +228,12 @@ function inspectFromLot(id: string) {
   routeChanged()
 }
 async function close() {
-  const id = selected.value || lotFrom.value
+  const id = finishedId.value || selected.value || lotFrom.value
   selected.value = ''
   selectedLot.value = ''
   history.replaceState(history.state, '', '#inventory')
   await nextTick()
-  const button = host.value?.querySelector<HTMLButtonElement>('[data-position="' + CSS.escape(id) + '"]')
+  const button = host.value?.querySelector<HTMLElement>('[data-position="' + CSS.escape(id) + '"]')
   if (button) button.focus()
   else search.value?.focus()
 }
@@ -258,7 +293,8 @@ onBeforeUnmount(() => {
   <template v-else>
   <div class="metrics inventory-metrics" role="group" :aria-label="lastRead ? 'Last received matching totals' : 'Matching inventory totals'">
     <div><span>Matching positions</span><strong>{{ totalsKnown ? result?.matchingPositions : '—' }}</strong>
-      <small v-if="totalsKnown && result?.opening">{{ result.opening.matchingPositions }} from opening stock</small></div>
+      <small v-if="totalsKnown && result?.opening">{{ result.opening.matchingPositions }} from opening stock</small>
+      <small v-if="totalsKnown && containsFinished">{{ result?.finished?.matchingPositions }} from finished builds</small></div>
     <div><span>Units in matching positions</span><strong>{{ totalsKnown ? result?.matchingUnits : '—' }}</strong>
       <small v-if="totalsKnown && result?.opening">{{ result.opening.matchingUnits }} from opening stock in bins</small></div>
   </div>
@@ -286,22 +322,37 @@ onBeforeUnmount(() => {
       <div class="recount-actions">
         <a href="#inventory/recounts">Recount queue</a>
         <label class="select-page">
-          <input type="checkbox" :disabled="!canSelect || !rows.length" :checked="pageSelected"
+          <input type="checkbox" :disabled="!canSelectPage" :checked="pageSelected"
             :indeterminate="selectedOnPage > 0 && !pageSelected"
             @change="selectPage(($event.target as HTMLInputElement).checked)" />
-          Select this page for recount
+          {{ containsFinished ? 'Select eligible positions on this page for recount' : 'Select this page for recount' }}
         </label>
         <button ref="previewButton" :disabled="!canPreview" @click="openPreview">Preview recount</button>
         <span v-if="checked.size" aria-live="polite">{{ checked.size }} selected · {{ outsidePage }} outside this page</span>
         <button v-if="checked.size" @click="checked.clear()">Clear selection</button>
       </div>
       <p v-if="result?.opening" class="inventory-note">Count opening stock one position at a time. A recount can include both opening stock and receipt positions.</p>
+      <p v-if="containsFinished" class="inventory-note">Recounts include selected receipt and opening positions. Finished items require separate review.</p>
       <div v-if="result && rows.length" class="table-wrap">
         <table class="position-table"><caption class="sr">Stock positions</caption>
-          <thead><tr><th scope="col">Catalog item</th><th scope="col" class="bin-col">Bin</th><th scope="col" class="receipt-col">{{ result.opening ? 'Source' : 'Receipt' }}</th><th scope="col">Stock</th></tr></thead>
-          <tbody><template v-for="{ id, layer, location, opening } in rows" :key="id">
+          <thead><tr><th scope="col">Catalog item</th><th scope="col" class="bin-col">Bin</th><th scope="col" class="receipt-col">{{ result.opening || containsFinished ? 'Source' : 'Receipt' }}</th><th scope="col">Stock</th></tr></thead>
+          <tbody><template v-for="{ id, layer, location, opening, finished } in rows" :key="id">
           <OpeningRegisterRow v-if="opening" :row="opening" :count-disabled="!canCount" @count="countOpening(id)"
             :checked="checked.has(id)" :selection-disabled="!canSelect" @select="toggleSelection(id)" />
+          <tr v-else-if="finished" :class="{ inspecting: id === finishedId }">
+            <td>
+              <a class="row-link" :data-position="id" :href="'#inventory/finished/' + id" :aria-current="id === finishedId || undefined"
+                :aria-label="'Inspect finished item ' + finished.catalog.name + ' in ' + finished.binCode + ', position ' + id"
+                @click.exact.prevent="inspect('finished/' + id)"><strong>{{ finished.catalog.name }}</strong>
+                <small>{{ finished.catalog.itemNumber }} · {{ partDescription(finished.catalog) }}</small></a>
+              <small class="bin-short">Bin {{ finished.binCode }}</small>
+              <small v-if="finished.setContents">{{ contentLabel(finished.setContents) }}</small>
+              <small class="receipt-short"><a :href="'#projects/' + finished.projectId">Posted costs for {{ finished.projectName }}</a></small>
+            </td>
+            <td class="bin-col">{{ finished.binCode }}</td>
+            <td class="receipt-col"><a :href="'#projects/' + finished.projectId">Posted costs for {{ finished.projectName }}</a></td>
+            <td><strong>1 on hand</strong><small>Unlisted finished item</small></td>
+          </tr>
           <tr v-else-if="layer && location" :class="{ inspecting: layer.placementId === selected }">
             <td><label class="recount-check"><input type="checkbox" :checked="checked.has(layer.placementId)" :disabled="!canSelect"
               :aria-label="'Select position '+layer.placementId+' for recount · '+layer.currentCatalog.name+' in '+location.code" @change="toggleSelection(id)" /></label>
@@ -329,8 +380,8 @@ onBeforeUnmount(() => {
     </section>
     <component v-if="inspectorOpen" :is="compact ? 'dialog' : 'aside'" ref="inspector" class="panel inspector"
       aria-labelledby="position-title" @cancel.prevent="close" @keydown.esc.prevent="close">
-      <header class="panel-head"><h2 id="position-title">{{ selectedLot ? 'Receipt lot inspector' : 'Position inspector' }}</h2>
-        <button class="close" :aria-label="selectedLot ? 'Close receipt lot inspector' : 'Close position inspector'" @click="close">×</button></header>
+      <header class="panel-head"><h2 id="position-title">{{ inspectorTitle }}</h2>
+        <button class="close" :aria-label="'Close ' + inspectorTitle.toLowerCase()" @click="close">×</button></header>
       <template v-if="selectedLot">
         <p v-if="lotFrom" class="previous-position"><a :href="'#inventory/' + lotFrom">Return to opening position</a></p>
         <ReceiptLotInspector :key="selectedLot" :id="selectedLot" :as-of="workspace.asOf" :connected="connected"
@@ -339,7 +390,12 @@ onBeforeUnmount(() => {
       <template v-else>
         <p class="previous-position" v-if="previousPosition"><a :href="'#inventory/' + previousPosition">Return to previous position timeline</a></p>
         <p class="previous-position" v-if="positionFromLot"><a :href="'#inventory/lot/' + positionFromLot">Return to receipt lot</a></p>
-        <PositionInspector :history-view="historyView" @view="historyView = $event" @related="inspectRelated" :key="selected" :id="selected" :as-of="workspace.asOf" :connected="connected" @failure="emit('failure', $event)" @inspect="inspect" @lot="inspectLot" />
+        <FinishedStockDetails v-if="finishedId && finishedPosition" :row="finishedPosition" class="finished-inspector" />
+        <p v-else-if="finishedId" class="inventory-note" role="status">
+          {{ positionError || (!connected ? 'Connect to read this position.' : 'Reading selected position…') }}
+          <button v-if="positionError && connected" type="button" @click="retryPosition++">Retry position read</button>
+        </p>
+        <PositionInspector v-else :history-view="historyView" @view="historyView = $event" @related="inspectRelated" :key="selected" :id="selected" :as-of="workspace.asOf" :connected="connected" @failure="emit('failure', $event)" @inspect="inspect" @lot="inspectLot" />
       </template>
     </component>
   </div>
@@ -348,6 +404,7 @@ onBeforeUnmount(() => {
     :as-of="workspace.asOf" :connected="connected" :register-current="!!result?.complete && !lastRead"
     @close="closeOpeningCount" @failure="emit('failure', $event)" @refresh="emit('refresh')" />
   <RecountPreview v-if="preview" :selected="preview.selected" :filter="preview.filter" :csrf="csrf" :controls="controls" :connected="connected"
+    :allow-matching="!containsFinished"
     @close="closePreview" @failure="emit('failure',$event)" />
   </template>
 </template>
@@ -360,6 +417,7 @@ onBeforeUnmount(() => {
 :deep(.recount-check input) { width:16px; height:16px; margin:8px 4px 4px 0 }
 .previous-position a { color: #355340 }
 .previous-position { margin: 8px 16px; font-size: 13px }
+.finished-inspector { margin: 8px 16px 16px }
 .inventory-metrics { grid-template-columns: repeat(2,minmax(0,1fr)) }
 .inventory-metrics small { display: block; color: var(--muted); font-size: 12px }
 .inventory-register { container-type: inline-size }

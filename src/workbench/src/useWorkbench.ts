@@ -24,7 +24,7 @@ export function useWorkbench(page: Ref<string>) {
   const signedOut = ref(false)
   const readState = ref<ReadState>('loading')
   const error = ref('')
-  const notice = ref<{ buildProject?: { id: string; commandId: string; revision: number; use?: true }; message: string; correlationId: string; sourceLocationId?: string; transferDestination?: string; putawayPosition?: string; countLink?: string; openingCountLink?: string; lossLink?: string; recountLink?: string; quarantineReceipt?: string; withdrawalLink?: string; closureReceipt?:string; recoveryReceipt?:string; partOutReceipt?:string; registryReceipt?:string; capacityReceipt?:string; setReceipt?:string; addPart?:AddPartNotice; savedBag?:string } | null>(null)
+  const notice = ref<{ buildProject?: { id: string; commandId: string; revision: number; use?: true; finished?: boolean }; message: string; correlationId: string; sourceLocationId?: string; transferDestination?: string; putawayPosition?: string; countLink?: string; openingCountLink?: string; lossLink?: string; recountLink?: string; quarantineReceipt?: string; withdrawalLink?: string; closureReceipt?:string; recoveryReceipt?:string; partOutReceipt?:string; registryReceipt?:string; capacityReceipt?:string; setReceipt?:string; addPart?:AddPartNotice; savedBag?:string } | null>(null)
   const pending = shallowRef<Command[]>([])
   const held = shallowRef<Held[]>([])
   const journalError = ref('')
@@ -214,7 +214,7 @@ export function useWorkbench(page: Ref<string>) {
         if (command.kind === 'project-use') {
           const receipt = await recoverProjectUse(command.workspaceId, command.body)
           committed = receipt
-          buildProject = { id: receipt.entityId, commandId: receipt.commandId, revision: receipt.revision, use: true }
+          buildProject = { id: receipt.entityId, commandId: receipt.commandId, revision: receipt.revision, use: true, finished: !!command.body.output }
         } else if (command.kind === 'project-custody') {
           const receipt = await recoverCustody(command.workspaceId, command.body)
           committed = receipt
@@ -466,7 +466,7 @@ export function useWorkbench(page: Ref<string>) {
           : 'Saved ' + commandLabel(command) + ' · revision ' + receipt.revision + '.',
         buildProject: command.kind === 'build-project' || command.kind === 'project-use'
           ? { id: receipt.entityId, commandId: receipt.commandId, revision: receipt.revision,
-              ...(command.kind === 'project-use' ? { use: true as const } : {}) } : undefined,
+              ...(command.kind === 'project-use' ? { use: true as const, finished: !!command.body.output } : {}) } : undefined,
         savedBag: command.kind === 'figure-bag' ? command.body.commandId : undefined,
         addPart: command.kind === 'add-part' && 'addPart' in receipt ? { receipt: receipt.addPart,
           catalogId: command.body.catalogId, catalogRevision: command.body.catalogRevision, quantity: command.body.quantity,

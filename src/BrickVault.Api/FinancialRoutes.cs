@@ -35,7 +35,9 @@ internal static class FinancialRoutes
         api.MapGet("/financials", async (DateOnly from, DateOnly through, HttpContext context, CancellationToken token) =>
         {
             ((Session)context.Items[typeof(Session)]!).RequireWorkspace(context.Request.Headers);
-            return Results.Json(await reports.Read(from, through, token), ReportJson);
+            var report = await reports.Read(from, through, token);
+            if (report.FinishedInventory is { Count: > 0 }) FinishedStock.Require(context);
+            return Results.Json(report, ReportJson);
         });
         api.MapPost("/financials/settlement", (HttpContext context, CancellationToken token) =>
             save(context, reports.RecordSettlement, token));

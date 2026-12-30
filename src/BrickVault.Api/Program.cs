@@ -319,10 +319,12 @@ try
     api.MapPost("/catalog", (HttpContext c, CancellationToken ct) => Save<CatalogCommand>(c, references.Save, ct));
     api.MapPost("/build-projects/use", (HttpContext c, CancellationToken ct) =>
         Save<ProjectUseCommand>(c, buildProjects.RecordUse, ct, 1024 * 1024));
-    api.MapGet("/build-projects/{projectId:guid}/use/{commandId:guid}", (Guid projectId, Guid commandId, HttpContext c, CancellationToken ct) =>
+    api.MapGet("/build-projects/{projectId:guid}/use/{commandId:guid}", async (Guid projectId, Guid commandId, HttpContext c, CancellationToken ct) =>
     {
         ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
-        return buildProjects.UseEvidence(projectId, commandId, ct, c.Request.Headers["X-BrickVault-Project-Sources"] == "1");
+        var evidence = await buildProjects.UseEvidence(projectId, commandId, ct, c.Request.Headers["X-BrickVault-Project-Sources"] == "1");
+        if (evidence.Command.Output is not null) FinishedStock.Require(c);
+        return evidence;
     });
     var projectCustody = new ProjectCustody(db);
     api.MapPost("/build-projects/custody", (HttpContext c, CancellationToken ct) =>
@@ -331,6 +333,7 @@ try
     {
         ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
         var page = await buildProjects.Movements(projectId, through, before, ct);
+        if (page.Entries.Any(row => row.Kind == "project-output")) FinishedStock.Require(c);
         if (c.Request.Headers["X-BrickVault-Project-Use"] != "1" && page.Entries.Any(row => row.Kind == "project-use"))
             throw new Fault(426, "project_use_upgrade_required", "Update Workbench to review permanent project movements.");
         return page;
@@ -347,10 +350,12 @@ try
     {
         ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
         var snapshot = await buildProjects.Snapshot(ct, c.Request.Headers["X-BrickVault-Project-Putaway"] == "1");
+        var hasFinished = snapshot.Projects.Any(p => p.UseCommandId is not null && p.Workflow?.PermanentUse == "resale");
         if (c.Request.Headers["X-BrickVault-Project-Use"] != "1" && snapshot.Projects.Any(p => p.UseCommandId is not null))
-            throw new Fault(426, "project_use_upgrade_required", "Update Workbench to see the pieces already used in a personal build.");
+            throw new Fault(426, "project_use_upgrade_required", "Update Workbench to see the pieces already used in a build.");
         if (c.Request.Headers["X-BrickVault-Project-Workflow"] != "1" || c.Request.Headers["X-BrickVault-Project-Holds"] != "1")
             snapshot = snapshot.WithoutWorkflow();
+        if (hasFinished) FinishedStock.Require(c);
         if (c.Request.Headers["X-BrickVault-Project-Custody"] != "1")
             snapshot = snapshot with { Projects = snapshot.Projects.Select(p => p with
             {
@@ -393,11 +398,13 @@ try
         ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
         return storage.Snapshot(ct);
     });
-    api.MapGet("/storage-rules/lock-history", (HttpContext c, Guid locationId, int version, Guid? after,
+    api.MapGet("/storage-rules/lock-history", async (HttpContext c, Guid locationId, int version, Guid? after,
         CancellationToken ct) =>
     {
         ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
-        return storage.LockHistory(locationId, version, after, ct);
+        var page = await storage.LockHistory(locationId, version, after, ct);
+        if (page.Positions.Any(p => p.Origin == "project-output")) FinishedStock.Require(c);
+        return page;
     });
     api.MapGet("/storage-rules/occupancy", (HttpContext c, Guid? locationId, CancellationToken ct) =>
     {
@@ -638,24 +645,26 @@ try
         });
     api.MapPost("/inventory/opening-counts", (HttpContext c, CancellationToken ct) =>
         Save<OpeningCountCommand>(c, openingCounts.Save, ct));
-    api.MapGet("/inventory/positions", (string? q, string? itemType, Guid? locationId, Guid? positionId, Guid? after, int? limit,
+    api.MapGet("/inventory/positions", async (string? q, string? itemType, Guid? locationId, Guid? positionId, Guid? after, int? limit,
         bool? quarantine, bool? opening, HttpContext c, CancellationToken ct) =>
     {
         if (opening == true) ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
-        return inventory.Search(q, itemType, locationId, positionId, after, limit ?? 25, ct, quarantine == true, opening == true);
+        var page = await inventory.Search(q, itemType, locationId, positionId, after, limit ?? 25, ct, quarantine == true, opening == true);
+        if (page.Finished is not null) FinishedStock.Require(c);
+        return page;
     }).WithSetDetails();
     api.MapGet("/inventory/positions/{positionId:guid}/movements", (Guid positionId, Guid? after, int? limit, CancellationToken ct) =>
         inventory.History(positionId, after, limit ?? 25, ct));
     api.MapGet("/inventory/positions/{positionId:guid}/timeline",
         (HttpContext c, Guid positionId, string? after, int? limit, bool? withdrawals, bool? quarantine, bool? closures, bool? recoveries, bool? partOuts, string? buyerAfter, CancellationToken ct) =>
             positionTimelines.Read(positionId, after, limit ?? 25, ct, withdrawals == true, quarantine == true, closures == true, recoveries == true, partOuts == true,
-                BuyerStockProjection.Supported(c.Request), buyerAfter)).WithSetDetails().WithFulfillmentStock();
+                BuyerStockProjection.Supported(c.Request), buyerAfter, FinishedStock.Supported(c))).WithSetDetails().WithFulfillmentStock();
     api.MapGet("/inventory/receipt-lots/{deliveryId:guid}",
         (Guid deliveryId, string? positionAfter, string? eventAfter, int? positionLimit, int? eventLimit,
             bool? withdrawals, bool? quarantine, bool? closures, bool? recoveries, bool? partOuts, bool? buyerDemand, HttpContext c, CancellationToken ct) =>
             receiptLots.Read(deliveryId, positionAfter, eventAfter, positionLimit ?? 25, eventLimit ?? 25, ct,
                 withdrawals == true, quarantine == true, closures == true, recoveries == true, partOuts == true, buyerDemand == true,
-                ReceiptPrecision.Negotiate(c))).WithSetDetails().WithFulfillmentStock();
+                ReceiptPrecision.Negotiate(c), FinishedStock.Supported(c))).WithSetDetails().WithFulfillmentStock();
     api.MapGet("/inventory/positions/{positionId:guid}/quarantine",
         (Guid positionId, Guid? after, int? limit, bool? lossAttribution, bool? recoveries, bool? partOuts, CancellationToken ct) =>
             quarantines.Snapshot(positionId, after, limit ?? 25, ct, lossAttribution == true, recoveries == true, partOuts == true)).WithSetDetails().WithBuyerStock();
@@ -664,10 +673,12 @@ try
             quarantines.Evidence(positionId, receiptId, commandId, ct, recoveries == true, partOuts == true));
     api.MapPost("/inventory/quarantines", (HttpContext c, CancellationToken ct) => Save<StockQuarantineCommand>(c, quarantines.Save, ct));
     api.MapPost("/inventory/quarantine-releases", (HttpContext c, CancellationToken ct) => Save<StockQuarantineReleaseCommand>(c, quarantines.Save, ct));
-    api.MapGet("/receiving/bins/{locationId:guid}", (Guid locationId, bool? quarantine, bool? opening, HttpContext c, CancellationToken ct) =>
+    api.MapGet("/receiving/bins/{locationId:guid}", async (Guid locationId, bool? quarantine, bool? opening, HttpContext c, CancellationToken ct) =>
     {
         if (opening == true) ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
-        return bins.Snapshot(locationId, ct, quarantine == true, opening == true);
+        var page = await bins.Snapshot(locationId, ct, quarantine == true, opening == true);
+        if (page.FinishedInventory is not null) FinishedStock.Require(c);
+        return page;
     }).WithSetDetails();
     api.MapGet("/inventory/positions/{positionId:guid}/draft-backing", (HttpContext c, Guid positionId, string? after, int? limit, bool? quarantine, CancellationToken ct) =>
         draftBacking.Snapshot(positionId, after, limit ?? 25, ct, quarantine == true, PooledOffers.Supported(c.Request))).WithSetDetails().WithPoolProof().WithOfferPrices().WithBuyerStock();
@@ -681,10 +692,12 @@ try
     api.MapPost("/inventory/draft-backing-withdrawals", (HttpContext c, CancellationToken ct) =>
         Save<DraftBackingWithdrawalCommand>(c, draftBacking.Save, ct));
     api.MapGet("/receiving/bins/{locationId:guid}/movements",
-        (Guid locationId, bool? quarantine, bool? opening, HttpContext c, CancellationToken ct) =>
+        async (Guid locationId, bool? quarantine, bool? opening, HttpContext c, CancellationToken ct) =>
         {
             if (opening == true) ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
-            return bins.Movements(locationId, ct, quarantine == true, opening == true);
+            var page = await bins.Movements(locationId, ct, quarantine == true, opening == true);
+            if (page.FinishedInventory is not null) FinishedStock.Require(c);
+            return page;
         }).WithSetDetails().WithOfferPrices();
     api.MapPost("/receiving/transfers", (HttpContext c, CancellationToken ct) =>
         Save<TransferCommand>(c, transfers.Save, ct, TransferCommand.MaxRequestBodyBytes));

@@ -135,6 +135,7 @@
       "get": {
         "operationId": "readProjectUse",
         "parameters": [
+          {"name":"X-BrickVault-Finished-Stock","in":"header","description":"Accept one unlisted position per finished resale build.","schema":{"type":"string","enum":["1"]}},
           {"name":"X-BrickVault-Project-Sources","in":"header","description":"Include cost by original purchase for the exact units recorded on this receipt, verified separately per currency.","schema":{"type":"string","enum":["1"]}},
           {"name":"X-Workspace-Id","in":"header","required":true,"schema":{"type":"string","format":"uuid"}},
           {"name":"projectId","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},
@@ -167,6 +168,7 @@
         "operationId": "readProjectMovements",
         "description": "Return up to 25 historical checkout actions and dispositions through this plan revision. Quantities count the selected project's released units only. Use nextBefore as the exclusive cursor.",
         "parameters": [
+          {"name":"X-BrickVault-Finished-Stock","in":"header","description":"Accept one unlisted position per finished resale build.","schema":{"type":"string","enum":["1"]}},
           {"name":"X-BrickVault-Project-Use","in":"header","schema":{"type":"string","enum":["1"]},"description":"Accept permanent use and inspected catalog rename evidence. Required for pages containing these events."},
           {"name":"X-Workspace-Id","in":"header","required":true,"schema":{"type":"string","format":"uuid"}},
           {"name":"projectId","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},
@@ -250,6 +252,7 @@
         "operationId": "readBuildProjects",
         "description": "Read each saved build project and its current independent receipt-stock availability in one snapshot.",
         "parameters": [
+          {"name":"X-BrickVault-Finished-Stock","in":"header","description":"Accept one unlisted position per finished resale build.","schema":{"type":"string","enum":["1"]}},
           {"name":"X-Workspace-Id","in":"header","required":true,"schema":{"type":"string","format":"uuid"}},
           {"name":"X-BrickVault-Project-Holds","in":"header","schema":{"type":"string","enum":["1"]},"description":"Include receipt positions and linked holds. Earlier clients receive the prior shape or 426 when active links affect coverage."},
           {"name":"X-BrickVault-Project-Custody","in":"header","schema":{"type":"string","enum":["1"]},"description":"Include purchase revision and checkout state. Required for checked-out stock."},
@@ -280,7 +283,8 @@
       "get": {
         "operationId": "readLockedPartHistory",
         "description": "Open the recorded positions for the saved part and color across bins and conditions. Includes emptied positions. Check the lock version on each page.",
-        "parameters": [{"name":"X-Workspace-Id","in":"header","required":true,"schema":{"type":"string","format":"uuid"}},{"name":"locationId","required":true,"schema":{"type":"string","format":"uuid"},"in":"query"},{"name":"version","required":true,"schema":{"type":"integer","minimum":1},"in":"query"},{"name":"after","required":false,"schema":{"type":"string","format":"uuid"},"in":"query"}],
+        "parameters": [{"name":"X-BrickVault-Finished-Stock","in":"header","description":"Accept finished positions in part history.","schema":{"type":"string","enum":["1"]}},
+          {"name":"X-Workspace-Id","in":"header","required":true,"schema":{"type":"string","format":"uuid"}},{"name":"locationId","required":true,"schema":{"type":"string","format":"uuid"},"in":"query"},{"name":"version","required":true,"schema":{"type":"integer","minimum":1},"in":"query"},{"name":"after","required":false,"schema":{"type":"string","format":"uuid"},"in":"query"}],
         "responses": {"200":{"description":"Success","content":{"application/json":{"schema":{"$ref":"#/components/schemas/StorageLockHistory"}}}},"default":{"description":"Application error","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}}}
       }
     },
@@ -2072,6 +2076,7 @@
         },
         "description": "Read all placements in one registered location, across purchases. Current reference fields may differ from the catalog revision recorded at putaway.",
         "parameters": [
+          {"name":"X-BrickVault-Finished-Stock","in":"header","description":"Accept one unlisted position per finished resale build.","schema":{"type":"string","enum":["1"]}},
           {
             "$ref": "#/components/parameters/BinOpening"
           },
@@ -2167,6 +2172,7 @@
         },
         "description": "Read current stock in one registered bin. Transfer positions and their movement history cover only receipt stock.",
         "parameters": [
+          {"name":"X-BrickVault-Finished-Stock","in":"header","description":"Accept one unlisted position per finished resale build.","schema":{"type":"string","enum":["1"]}},
           {
             "$ref": "#/components/parameters/BinOpening"
           },
@@ -2555,6 +2561,7 @@
         "operationId": "searchStockPositions",
         "description": "Search receipt positions and optionally admitted opening parts. A single UUID cursor and page limit cover both arrays together. Opening quantities count physical bin units. Count an opening position separately from receipt stock.",
         "parameters": [
+          {"name":"X-BrickVault-Finished-Stock","in":"header","description":"Accept one unlisted position per finished resale build.","schema":{"type":"string","enum":["1"]}},
           {
             "name": "q",
             "in": "query",
@@ -3618,6 +3625,7 @@
         "operationId": "getStockPositionTimeline",
         "description": "Read retained immutable facts for one receipt position, including a depleted position. The page is ordered by committed purchase revision descending, then kind and stable ID and includes physical, witness, reservation and offer backing evidence. Each cursor belongs to the exact selected position and event.",
         "parameters": [
+          {"name":"X-BrickVault-Finished-Stock","in":"header","description":"Distinguish transfers to finished builds from personal use.","schema":{"type":"string","enum":["1"]}},
           {"name":"X-BrickVault-Fulfillment-Stock","in":"header","required":false,"schema":{"type":"string","enum":["1"]}},
           {
             "name": "buyerAfter",
@@ -4123,6 +4131,7 @@
         "operationId": "getStockReceiptLot",
         "description": "Read one complete delivery layer with independent position and evidence pages, including depleted positions. Transfers change location within this layer and count once. Reload both lists from the start after a stale purchase revision.",
         "parameters": [
+          {"name":"X-BrickVault-Finished-Stock","in":"header","description":"Distinguish transfers to finished builds from personal use.","schema":{"type":"string","enum":["1"]}},
           {"$ref":"#/components/parameters/OfferPriceScale"},
           {"$ref":"#/components/parameters/ReceiptPrecision"},
           {"name":"X-BrickVault-Fulfillment-Stock","in":"header","required":false,"schema":{"type":"string","enum":["1"]}},
@@ -8904,6 +8913,7 @@
           }
         },
         "parameters": [
+          {"name":"X-BrickVault-Finished-Stock","in":"header","description":"Accept one unlisted position per finished resale build.","schema":{"type":"string","enum":["1"]}},
           {
             "name": "from",
             "in": "query",
@@ -10334,7 +10344,7 @@
           "positionId": {"type":"string","format":"uuid"},
           "locationId": {"type":"string","format":"uuid"},
           "code": {"type":"string"},
-          "origin": {"type":"string","enum":["receipt","opening"]},
+          "origin": {"type":"string","enum":["receipt","opening","project-output"]},
           "condition": {"type":"string","enum":["new","used","unknown"]},
           "introduced": {"type":"integer","minimum":1},
           "remaining": {"type":"integer","minimum":0}
@@ -10598,7 +10608,7 @@
           "checkoutCommandId":{"type":"string","format":"uuid"},
           "receiptId":{"type":"string","format":"uuid"},
           "recordedAt":{"type":"string","format":"date-time"},
-          "kind":{"type":"string","enum":["project-checkout","project-return","stock-loss","quarantine","project-use"]},
+          "kind":{"type":"string","enum":["project-checkout","project-return","stock-loss","quarantine","project-use","project-output"]},
           "projectRevision":{"type":"integer","format":"int32","minimum":1},
           "projectName":{"type":"string","minLength":1},
           "quantity":{"type":"integer","format":"int32","minimum":1,"maximum":1000000},
@@ -10639,10 +10649,65 @@
           "confirmedLocationCode":{"type":"string","minLength":1,"maxLength":48}
         }
       },
+      "ProjectOutput": {
+        "type":"object","additionalProperties":false,
+        "required":["catalogId","catalogRevision","locationId","confirmedLocationCode"],
+        "properties": {
+          "catalogId":{"type":"string","format":"uuid"},
+          "catalogRevision":{"type":"integer","minimum":1,"format":"int32"},
+          "locationId":{"type":"string","format":"uuid"},
+          "confirmedLocationCode":{"type":"string","minLength":1,"maxLength":48},
+          "setContents":{"$ref":"#/components/schemas/SetContents"}
+        }
+      },
+      "FinishedPosition": {
+        "type":"object","additionalProperties":false,
+        "required":["positionId","projectId","projectName","binCode","catalog","locationId"],
+        "properties": {
+          "positionId":{"type":"string","format":"uuid"},
+          "projectId":{"type":"string","format":"uuid"},
+          "projectName":{"type":"string","minLength":1},
+          "binCode":{"type":"string","minLength":1},
+          "catalog":{"$ref":"#/components/schemas/CatalogRow"},
+          "locationId":{"type":"string","format":"uuid"},
+          "setContents":{"$ref":"#/components/schemas/SetContents"}
+        }
+      },
+      "FinishedRegisterPage": {
+        "type":"object","additionalProperties":false,
+        "required":["matchingPositions","rows"],
+        "properties": {
+          "matchingPositions":{"type":"integer","minimum":1},
+          "rows":{"type":"array","items":{"$ref":"#/components/schemas/FinishedPosition"}}
+        }
+      },
+      "FinishedValue": {
+        "type":"object","additionalProperties":false,
+        "required":["positionId","projectId","projectName","binCode","catalog","costs"],
+        "properties": {
+          "positionId":{"type":"string","format":"uuid"},
+          "projectId":{"type":"string","format":"uuid"},
+          "projectName":{"type":"string","minLength":1},
+          "binCode":{"type":"string","minLength":1},
+          "catalog":{"$ref":"#/components/schemas/CatalogRow"},
+          "costs":{"type":"array","items":{"$ref":"#/components/schemas/FinishedCost"},"minItems":1}
+        }
+      },
+      "FinishedCost": {
+        "type":"object","additionalProperties":false,
+        "required":["currency","knownItemMinor","adjustmentMinor","complete"],
+        "properties": {
+          "currency":{"type":"string","pattern":"^[A-Z]{3}$"},
+          "knownItemMinor":{"anyOf":[{"type":"string","pattern":"^[0-9]+([.][0-9]{1,3})?$"},{"type":"null"}]},
+          "adjustmentMinor":{"anyOf":[{"type":"string","pattern":"^-?[0-9]+$"},{"type":"null"}]},
+          "complete":{"type":"boolean"}
+        }
+      },
       "ProjectUseCommand": {
         "type":"object","additionalProperties":false,
         "required":["commandId","projectId","projectRevision","confirmed","inputs"],
         "properties": {
+          "output":{"$ref":"#/components/schemas/ProjectOutput"},
           "commandId":{"type":"string","format":"uuid"},
           "projectId":{"type":"string","format":"uuid"},
           "projectRevision":{"type":"integer","minimum":1,"format":"int32"},
@@ -10701,6 +10766,7 @@
         "type":"object","additionalProperties":false,
         "required":["command","receipt","recordedAt","materials"],
         "properties": {
+          "outputCatalog":{"$ref":"#/components/schemas/CatalogRow"},
           "command":{"$ref":"#/components/schemas/ProjectUseCommand"},
           "receipt":{"$ref":"#/components/schemas/ProjectUseReceipt"},
           "recordedAt":{"type":"string","format":"date-time"},
@@ -11926,6 +11992,7 @@
       "FinancialReport": {
         "type": "object",
         "properties": {
+          "finishedInventory":{"type":"array","items":{"$ref":"#/components/schemas/FinishedValue"}},
           "from": {
             "type": "string",
             "format": "date"
@@ -16215,6 +16282,7 @@
       "BinStockSnapshot": {
         "type": "object",
         "properties": {
+          "finishedInventory":{"type":"array","items":{"$ref":"#/components/schemas/FinishedPosition"}},
           "openingInventory": {
             "description": "Read-only admitted positions, including emptied positions. Only binQuantity contributes to physicalOnHand. All backing quantities apply to receipt positions alone.",
             "type": "array",
@@ -16599,6 +16667,7 @@
       "BinTransferSnapshot": {
         "type": "object",
         "properties": {
+          "finishedInventory":{"type":"array","items":{"$ref":"#/components/schemas/FinishedPosition"}},
           "openingInventory": {
             "description": "Read-only admitted positions, including emptied positions. Only binQuantity contributes to physicalOnHand. All backing quantities apply to receipt positions alone.",
             "type": "array",
@@ -16911,6 +16980,7 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
+          "finished":{"$ref":"#/components/schemas/FinishedRegisterPage"},
           "scope": {
             "const": "inventory-positions",
             "type": "string"

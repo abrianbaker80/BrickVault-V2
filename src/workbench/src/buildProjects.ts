@@ -112,7 +112,7 @@ export async function getProjects(workspaceId: string) {
   if (!result.complete || result.scope !== 'build-projects') throw new ContractFailure()
   for (const project of result.projects) {
     if (!project.workflow || projects.has(project.id) || !project.lines.length) throw new ContractFailure()
-    if (project.useCommandId && (project.workflow.status !== 'completed' || project.workflow.permanentUse !== 'personal'))
+    if (project.useCommandId && (project.workflow.status !== 'completed' || project.workflow.permanentUse === 'undecided'))
       throw new ContractFailure()
     projects.add(project.id)
     const items = new Set<string>()

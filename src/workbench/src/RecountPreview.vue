@@ -4,12 +4,13 @@ import { api, ContractFailure, explain } from './api'
 import type { RecountPreviewPage, RecountPreviewRequest, RecountSelection, StockQuery, TransferControls } from './api'
 import RecountTarget from './RecountTarget.vue'
 
-const props = defineProps<{ selected: RecountSelection; filter: StockQuery; csrf: string; controls: TransferControls; connected: boolean }>()
+const props = withDefaults(defineProps<{ selected: RecountSelection; filter: StockQuery; csrf: string; controls: TransferControls;
+  connected: boolean; allowMatching?: boolean }>(), { allowMatching: true })
 const emit = defineEmits<{ close: []; failure: [reason: unknown] }>()
 const dialog = ref<HTMLDialogElement>()
 const heading = ref<HTMLElement>()
 const retry = ref<HTMLButtonElement>()
-const mode = ref<'selected' | 'matching'>(props.selected.size ? 'selected' : 'matching')
+const mode = ref<'selected' | 'matching'>(props.selected.size || !props.allowMatching ? 'selected' : 'matching')
 const hasFilters = Boolean(props.filter.q || props.filter.itemType || props.filter.locationId)
 function scope(): RecountPreviewRequest {
   const matched = mode.value === 'matching'
@@ -27,7 +28,8 @@ const busy = ref(false)
 const submitting = ref(false)
 const feedback = ref('')
 const partial = ref(false)
-const allowed = computed(() => input.value.scope === mode.value && (mode.value === 'matching' || input.value.positionIds.length > 0))
+const allowed = computed(() => input.value.scope === mode.value &&
+  (mode.value === 'matching' ? props.allowMatching : input.value.positionIds.length > 0))
 const writable = computed(() => allowed.value && props.controls.enabled && props.connected && !busy.value && !error.value &&
   !partial.value && !submitting.value && !!page.value?.complete && page.value.total > 0)
 watch(mode, () => {
@@ -37,6 +39,7 @@ watch(mode, () => {
   partial.value = false
   feedback.value = ''
 })
+watch(() => props.allowMatching, matchingAllowed => { if (!matchingAllowed) mode.value = 'selected' }, { flush: 'sync' })
 watch(() => [input.value, requested.value, attempt.value, props.connected && allowed.value] as const, async ([body,cursors,,online],_,cleanup) => {
   let active = true
   cleanup(() => { active=false })
@@ -109,7 +112,8 @@ async function confirm() {
     <header class="panel-head"><h2 id="preview-title">Preview recount</h2><button class="close" aria-label="Close recount preview" :disabled="submitting" @click="dismiss">×</button></header>
     <div class="form-body">
       <label>Action scope<select v-model="mode" :disabled="submitting"><option value="selected" :disabled="!selected.size">Selected positions</option>
-        <option value="matching">{{ hasFilters ? 'All matching positions' : 'Entire active inventory' }}</option></select></label>
+        <option v-if="allowMatching" value="matching">{{ hasFilters ? 'All matching positions' : 'Entire active inventory' }}</option></select></label>
+      <p v-if="!allowMatching && !selected.size" role="status">These matches include finished items. Close and select eligible positions individually for a recount.</p>
       <p v-if="mode === 'selected'">Includes {{ selected.size }} selected {{ selected.size === 1 ? 'position' : 'positions' }} across pages and searches.</p>
       <p v-else>Includes both receipt positions and opening stock where present.</p>
       <p v-if="mode === 'matching' && hasFilters">{{ [filter.q,filter.itemType,filter.locationId ? 'Selected bin' : ''].filter(Boolean).join(' · ') }} · Includes every matching page.</p>

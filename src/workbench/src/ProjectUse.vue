@@ -1,25 +1,30 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
-import { ApiFailure, ContractFailure, explain, type Location, type ProjectUseCommand, type TransferControls } from './api'
+import { ApiFailure, ContractFailure, explain, type Catalog, type Location, type ProjectUseCommand, type TransferControls } from './api'
 import { partDescription, type Project } from './buildProjects'
 import { materialHoldsMatch, readProjectMaterialCosts } from './projectCosts'
 import { time } from './presentation'
 import { useBinRegistry } from './useBinRegistry'
 import ProjectUseCosts from './ProjectUseCosts.vue'
+import ProjectOutputFields from './ProjectOutputFields.vue'
 
-const props = defineProps<{ project: Project; locations: Location[]; controls: TransferControls; enabled: boolean }>()
+const props = defineProps<{ project: Project; catalog: Catalog[]; locations: Location[]; controls: TransferControls; enabled: boolean }>()
 const emit = defineEmits<{ failure: [unknown] }>()
 const dialog = ref<HTMLDialogElement>(), reviewButton = ref<HTMLButtonElement>(), title = ref<HTMLElement>()
 const labels = ref<Record<string, string>>({}), counts = ref<Record<string, number | ''>>({})
 const confirmed = ref(false), sending = ref(false), loading = ref(false), rejected = ref(false), error = ref('')
 const bins = useBinRegistry(() => Object.values(labels.value))
-const personal = computed(() => !props.project.archived && !props.project.useCommandId &&
-  props.project.workflow?.status === 'in-progress' && props.project.workflow.permanentUse === 'personal')
+const purpose = computed(() => {
+  const { archived, useCommandId, workflow } = props.project
+  if (!archived && !useCommandId && workflow?.status === 'in-progress' && workflow.permanentUse !== 'undecided')
+    return workflow.permanentUse
+})
 const overPositionLimit = computed(() => props.project.lines.reduce((count, line) =>
   count + line.holds.filter(hold => hold.checkedOut).length, 0) > 2000)
 const candidate = computed(() => {
   const project = props.project
-  if (!personal.value || overPositionLimit.value || !project.lines.length) return
+  const use = purpose.value
+  if (!use || overPositionLimit.value || !project.lines.length) return
   const locations = new Map(props.locations.map(location => [location.id, location]))
   const inputs = []
   for (const line of project.lines) {
@@ -33,10 +38,12 @@ const candidate = computed(() => {
   }
   if (!inputs.length) return
   inputs.sort((left, right) => left.hold.holdId < right.hold.holdId ? -1 : 1)
-  const key = JSON.stringify([props.controls.workspaceId, project.id, project.revision, inputs])
-  return { project, inputs, key }
+  const key = JSON.stringify([props.controls.workspaceId, project.id, project.revision, use, inputs])
+  return { project, inputs, key, use }
 })
 const draft = shallowRef<NonNullable<typeof candidate.value>>()
+const output = shallowRef<ProjectUseCommand['output']>()
+const finishing = computed(() => draft.value?.use === 'resale')
 const preview = shallowRef<Awaited<ReturnType<typeof readProjectMaterialCosts>>>()
 const previewRows = computed(() => preview.value?.receipts.map(row => ({ ...row, key: row.deliveryId,
   purchaseReference: row.holds[0].purchaseReference, deliveryReference: row.holds[0].deliveryReference })) ?? [])
@@ -58,8 +65,9 @@ const physicalConfirmed = computed(() => !!draft.value && bins.confirmed.value &
   return bins.rows.value.get(location.id)?.location.revision === location.revision &&
     !bins.pending(label) && bins.matches(location, label) && inputs.every(({ hold }) => counts.value[hold.holdId] === hold.remainingQuantity)
 }))
+const canConfirm = computed(() => physicalConfirmed.value && (!finishing.value || !!output.value))
 const canPost = computed(() => props.enabled && !props.controls.pending && !stale.value && !loading.value && !sending.value &&
-  !rejected.value && !!preview.value && physicalConfirmed.value && confirmed.value)
+  !rejected.value && !!preview.value && canConfirm.value && confirmed.value)
 watch([labels, counts], () => { confirmed.value = false }, { deep: true, flush: 'sync' })
 
 let request = 0
@@ -67,6 +75,7 @@ onBeforeUnmount(() => ++request)
 async function close(restoreFocus = true) {
   ++request
   draft.value = preview.value = undefined
+  output.value = undefined
   loading.value = false
   await nextTick()
   if (restoreFocus) reviewButton.value?.focus()
@@ -76,7 +85,7 @@ async function open() {
   if (!props.enabled || !candidate.value || draft.value) return
   const selected = candidate.value, reading = ++request
   const workspace = props.controls.workspaceId
-  labels.value = {}; counts.value = {}; confirmed.value = false
+  labels.value = {}; counts.value = {}; confirmed.value = false; output.value = undefined
   rejected.value = false; error.value = ''; loading.value = true
   draft.value = selected
   await nextTick()
@@ -99,8 +108,9 @@ async function open() {
 
 async function submit() {
   if (!canPost.value || !draft.value) return
-  const { inputs, project } = draft.value
+  const { inputs, project, use } = draft.value
   const body: ProjectUseCommand = { commandId: crypto.randomUUID(), projectId: project.id, projectRevision: project.revision,
+    ...(use === 'resale' && output.value ? { output: output.value } : {}),
     confirmed: true, inputs: inputs.map(({ hold, revision }) => ({ holdId: hold.holdId, positionId: hold.positionId,
       locationId: hold.locationId, confirmedLocationCode: labels.value[hold.locationId], purchaseId: hold.purchaseId,
       expectedRevision: revision, quantity: hold.remainingQuantity })) }
@@ -114,23 +124,26 @@ async function submit() {
 </script>
 
 <template>
-  <button v-if="candidate" ref="reviewButton" type="button" :disabled="!enabled || !!draft" @click="open">Review personal use</button>
-  <small v-else-if="personal && !draft && overPositionLimit">Recording personal use supports up to 2,000 checked-out positions per build.</small>
-  <small v-else-if="personal && !draft">Check out every required piece before recording personal use.</small>
+  <button v-if="candidate" ref="reviewButton" type="button" :disabled="!enabled || !!draft" @click="open">
+    {{ purpose === 'resale' ? 'Review finished item' : 'Review personal use' }}
+  </button>
+  <small v-else-if="purpose && !draft && overPositionLimit">{{ purpose === 'resale' ? 'Recording a finished item' : 'Recording personal use' }} supports up to 2,000 checked-out positions per build.</small>
+  <small v-else-if="purpose && !draft">Check out every required piece before {{ purpose === 'resale' ? 'recording the finished item' : 'recording personal use' }}.</small>
   <dialog v-if="draft" ref="dialog" aria-labelledby="project-use-title" @cancel.prevent="!sending && close()" @keydown.esc.stop>
     <header class="panel-head">
-      <h2 id="project-use-title" ref="title" tabindex="-1">Record personal use</h2>
-      <button type="button" class="close" :disabled="sending" aria-label="Close personal use" @click="close()">×</button>
+      <h2 id="project-use-title" ref="title" tabindex="-1">{{ finishing ? 'Record finished item' : 'Record personal use' }}</h2>
+      <button type="button" class="close" :disabled="sending" :aria-label="finishing ? 'Close finished item review' : 'Close personal use'" @click="close()">×</button>
     </header>
     <form class="use-form" @submit.prevent="submit">
       <p><strong>{{ draft.project.name }}</strong> · {{ total }} checked-out {{ total === 1 ? 'piece' : 'pieces' }}</p>
       <p>Confirm each bin label and the quantity from each receipt. Posting completes this build and permanently records these pieces as used.</p>
+      <p v-if="finishing">One finished item will be recorded as an unlisted unit in the bin you confirm.</p>
       <p v-if="stale || rejected" role="alert" class="warning">{{ controls.feedback }} Close this review and refresh the project before confirming again.</p>
       <p v-else-if="loading" role="status">Reading current receipt costs…</p>
       <p v-else-if="error" role="alert" class="warning">{{ error }}</p>
       <p v-if="bins.error.value" role="alert" class="warning">{{ bins.error.value }}</p>
       <template v-if="preview && !stale && !rejected">
-        <section aria-label="Personal use cost preview">
+        <section :aria-label="finishing ? 'Finished item cost preview' : 'Personal use cost preview'">
           <h3>Material costs</h3>
           <p class="hint">Estimated from the exact checked-out receipts · {{ time(preview.asOf) }}</p>
           <ProjectUseCosts :rows="previewRows" />
@@ -153,13 +166,16 @@ async function submit() {
           </div>
         </fieldset>
         <p v-if="!physicalConfirmed" class="hint">Confirm every bin label and enter each expected quantity to continue.</p>
-        <label class="confirm"><input v-model="confirmed" type="checkbox" :disabled="!physicalConfirmed || sending || !enabled" required />
-          I confirm these pieces were used and this cannot be undone
+        <ProjectOutputFields v-if="finishing" :catalog="catalog" :disabled="sending || !enabled"
+          @output="output = $event" @change="confirmed = false" />
+        <label class="confirm"><input v-model="confirmed" type="checkbox" :disabled="!canConfirm || sending || !enabled" required />
+          {{ finishing ? 'I confirm one finished item is in this bin and all listed materials were permanently used' :
+            'I confirm these pieces were used and this cannot be undone' }}
         </label>
       </template>
       <footer class="actions">
         <button type="button" :disabled="sending" @click="close()">Cancel</button>
-        <button type="submit" class="primary" :disabled="!canPost">Confirm personal use</button>
+        <button type="submit" class="primary" :disabled="!canPost">{{ finishing ? 'Confirm finished item' : 'Confirm personal use' }}</button>
       </footer>
     </form>
   </dialog>

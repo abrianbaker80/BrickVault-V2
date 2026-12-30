@@ -29,7 +29,7 @@ internal sealed class StockReceiptLots(NpgsqlDataSource db)
 {
     public async Task<StockReceiptLot> Read(Guid deliveryId, string? positionAfter, string? eventAfter, int positionLimit,
         int eventLimit, CancellationToken token, bool withdrawals = false, bool quarantine = false, bool closures = false,
-        bool recoveries = false, bool partOuts = false, bool buyerDemand = false, bool priceScaleSupported = false)
+        bool recoveries = false, bool partOuts = false, bool buyerDemand = false, bool priceScaleSupported = false, bool finishedStock = false)
     {
         if (positionLimit is < 1 or > 100 || eventLimit is < 1 or > 100)
             throw new Fault(400, "invalid_lot_page", "Choose page sizes from 1 to 100.");
@@ -38,6 +38,7 @@ internal sealed class StockReceiptLots(NpgsqlDataSource db)
         await using (var mode = Query(connection, tx, "SET TRANSACTION READ ONLY"))
             await mode.ExecuteNonQueryAsync(token);
         await Migration.CheckWithin(connection, tx, token);
+        if (!finishedStock) await FinishedStock.RequireLegacyHistory(connection, tx, deliveryId, true, token);
 
         var evidence = (await Rows(connection, tx, """
             SELECT transaction_timestamp(),d.reference,d.purchase_id,buy.reference,buy.revision,buy.source,buy.currency,

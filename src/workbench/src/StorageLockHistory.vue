@@ -66,6 +66,7 @@ watch([opened, () => props.ready, () => props.asOf, starts, retry], async (_, __
           <strong>{{ row.code }} · {{ row.condition }}</strong>
           <span>{{ row.introduced }} placed · {{ row.remaining }} now in bin</span>
           <a v-if="row.origin === 'receipt'" :href="'#inventory/' + row.positionId">Position timeline</a>
+          <a v-else-if="row.origin === 'project-output'" :href="'#inventory/finished/' + row.positionId">Finished item</a>
           <a v-else :href="'#locations/' + row.locationId">Opening bin details</a>
         </li>
       </ul>

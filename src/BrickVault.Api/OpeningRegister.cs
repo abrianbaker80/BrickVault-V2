@@ -29,27 +29,30 @@ internal sealed record OpeningRegisterPage(long MatchingPositions, long Matching
         return admitted ? new(positions, units, rows) : null;
     }
 
-    internal StockRegisterPage Merge(DateTime asOf, long receiptPositions, long receiptUnits,
-        List<StockRegisterRow> receipts, int limit)
+    internal static StockRegisterPage Merge(DateTime asOf, long receiptPositions, long receiptUnits,
+        List<StockRegisterRow> receipts, int limit, OpeningRegisterPage? opening, FinishedRegisterPage? finished)
     {
-        if (receiptPositions < 0 || receiptUnits < 0 || receiptPositions > MaxExactCount - MatchingPositions ||
-            receiptUnits > MaxExactCount - MatchingUnits) throw OpeningValuation.Incomplete();
+        var built = finished?.MatchingPositions ?? 0;
+        var extraPositions = (opening?.MatchingPositions ?? 0) + built;
+        var extraUnits = (opening?.MatchingUnits ?? 0) + built;
+        if (receiptPositions < 0 || receiptUnits < 0 || receiptPositions > MaxExactCount - extraPositions ||
+            receiptUnits > MaxExactCount - extraUnits) throw OpeningValuation.Incomplete();
 
-        // Guid.CompareTo orders unsigned fields in canonical UUID order, as
-        // PostgreSQL does. Each source supplied up to limit + 1 ordered keys.
-        // A shared key across origins was rejected during reconciliation.
-        var keys = receipts.Select(r => r.Layer.PlacementId).Concat(Rows.Select(p => p.PositionId))
-            .Order().Take(limit + 1).ToArray();
+        // Merge the ordered source pages with a single cursor across all origins.
+        var keys = receipts.Select(r => r.Layer.PlacementId)
+            .Concat((opening?.Rows ?? []).Select(p => p.PositionId))
+            .Concat((finished?.Rows ?? []).Select(p => p.PositionId)).Order().Take(limit + 1).ToArray();
+        if (keys.Distinct().Count() != keys.Length) throw OpeningValuation.Incomplete();
         Guid? next = null;
-        var opening = this;
         if (keys.Length > limit)
         {
             var last = keys[limit - 1];
             next = last;
             receipts.RemoveAll(r => r.Layer.PlacementId.CompareTo(last) > 0);
-            opening = this with { Rows = Rows.TakeWhile(p => p.PositionId.CompareTo(last) <= 0).ToList() };
+            if (opening is not null) opening = opening with { Rows = opening.Rows.TakeWhile(p => p.PositionId.CompareTo(last) <= 0).ToList() };
+            if (finished is not null) finished = finished with { Rows = finished.Rows.TakeWhile(p => p.PositionId.CompareTo(last) <= 0).ToList() };
         }
-        return new("inventory-positions", asOf, true, receiptPositions + MatchingPositions,
-            receiptUnits + MatchingUnits, next, receipts, opening);
+        return new("inventory-positions", asOf, true, receiptPositions + extraPositions,
+            receiptUnits + extraUnits, next, receipts, opening, finished);
     }
 }

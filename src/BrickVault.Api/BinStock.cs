@@ -14,7 +14,7 @@ internal sealed class BinStock(NpgsqlDataSource db)
         var bin = await Read(locationId, includeMovements: false, token, quarantine, opening);
         return new BinStockSnapshot("bin-stock", bin.AsOf, bin.Complete, bin.Location,
             bin.PhysicalOnHand, bin.BackedQuantity, bin.UnbackedQuantity, bin.FreeToBackQuantity,
-            bin.Positions.Select(p => p.Layer).ToList(), bin.OpeningInventory);
+            bin.Positions.Select(p => p.Layer).ToList(), bin.OpeningInventory, bin.FinishedInventory);
     }
 
     public Task<BinTransferSnapshot> Movements(Guid locationId, CancellationToken token, bool quarantine = false,
@@ -67,12 +67,13 @@ internal sealed class BinStock(NpgsqlDataSource db)
         }
 
         var inventory = opening ? await ReadOpening(connection, tx, location, token) : null;
+        var finished = await FinishedStock.InBin(connection, tx, locationId, token);
         // Picked and packed units remain on hand, but no longer occupy this bin.
         // Only receipt positions contribute to backing and transfer choices.
-        var physical = layers.Sum(r => (long)r.Layer.Quantity) + (inventory?.Sum(p => (long)p.BinQuantity) ?? 0);
+        var physical = layers.Sum(r => (long)r.Layer.Quantity) + (inventory?.Sum(p => (long)p.BinQuantity) ?? 0) + (finished?.Count ?? 0);
         if (opening)
         {
-            var occupied = layers.Count + (inventory?.LongCount(p => p.BinQuantity > 0) ?? 0);
+            var occupied = layers.Count + (finished?.Count ?? 0) + (inventory?.LongCount(p => p.BinQuantity > 0) ?? 0);
             await using var registry = Query(connection, tx, """
                 SELECT physical_quantity=$2 AND position_count=$3 FROM brickvault.location_physical_stock($1)
                 """, locationId, physical, occupied);
@@ -83,7 +84,7 @@ internal sealed class BinStock(NpgsqlDataSource db)
         }
         return new BinTransferSnapshot("bin-transfers", asOf, true, location, physical,
             layers.Sum(r => (long)r.Layer.BackedQuantity), layers.Sum(r => (long)r.Layer.UnbackedQuantity),
-            layers.Sum(r => (long)r.Layer.FreeToBackQuantity), layers, movements, inventory);
+            layers.Sum(r => (long)r.Layer.FreeToBackQuantity), layers, movements, inventory, finished);
     }
 
     private static async Task<List<FinancialOpeningPosition>?> ReadOpening(NpgsqlConnection connection,

@@ -1,6 +1,6 @@
 # Build projects
 
-Track W03 under [M8.5](https://github.com/abrianbaker80/BrickVault-V2/issues/99). This checkpoint covers saved plans, receipt-level project holds, checkout and inspected return, confirmed personal use, feasibility against received stock and local wanted-list XML.
+Track W03 under [M8.5](https://github.com/abrianbaker80/BrickVault-V2/issues/99). This checkpoint covers saved plans, receipt-level project holds, checkout and inspected return, confirmed personal use, unlisted finished items, feasibility against received stock and local wanted-list XML.
 
 ## Plan a build
 
@@ -97,6 +97,20 @@ Expand **Cost by original purchase** on the recorded build. Compare each origina
 - Repeat with a missing piece recovered from the original bag. Only the bag purchase contributes. An untracked spare, an unknown item cost, pending charges or purchase origins that cannot be reconciled prevent a breakdown for that currency. Check that verified amounts in other currencies remain separate and visible.
 - Check two bins from a single receipt and compare original item and adjustment sums individually. Reject a response that increases an item cost and offsets it with an equal credit. Earlier verified amounts keep their last check time.
 
+## Record a finished item
+
+Use **In progress** and **Finished item for resale**. Check out the exact materials for one complete physical build. Keep unfinished work in checkout. If the finished item has no eligible catalog identity, leave the pieces protected until the correct identity is available.
+
+1. Open **Review finished item**. Verify every project bin and the count used from each receipt. Compare the known item cost and supplier adjustments for each currency. Up to 2,000 checked-out positions can participate.
+2. In **Find finished item**, select the exact catalog entry. Check condition, completeness, variant and color. For a set, inspect the box and printed instructions separately. Both questions require a choice.
+3. Choose the **Finished item bin** and read its physical label. Confirm the one item and its consumed materials together. A stale item, invalid label, unsuitable bin or changed receipt rejects the transaction. Check the original project before retrying a lost response. The same confirmation returns the existing receipt.
+4. Under **Recorded finished item**, choose **Inspect finished item**. Confirm one unlisted unit and the inspected details. Follow the link back to posted costs. Verify **Project movements**, including the source receipts. Archiving the project preserves the stock position, original identity and links.
+5. Check the bin count, **Inventory** and **Financials → Inventory**. The unit is held separately from supplier receipts. It has no purchase of its own and does not back an offer. Current valuation follows the original material units. Unknown costs remain incomplete and currencies stay separate. Select individual eligible receipt or opening positions when recounting a mixed bin.
+
+**Stock export.** One `project-output` row carries the physical unit in the positions CSV. For multiple currencies the unit has no single currency. Separate `project-output-cost` rows for the same position carry native amounts with zero additional units. No supplier purchase is invented. Check the totals by currency, including missing amounts and zero costs.
+
+**Verification.** Post two pieces from a fictional USD 0.011 receipt containing three pieces. Verify USD 0.007 in the finished unit and USD 0.004 in stock. Add USD 0.05 freight and reconcile USD 0.03 and USD 0.02 respectively. Repeat with an unknown second currency. Confirm no merchandise revenue, offer or new payment. A duplicate confirmation must create one unit. Change the requested contents on a retry and verify rejection. Test bin capacity, a mismatched physical label, missing box or instruction decisions and a stale catalog revision. Verify the recorded identity after a catalog rename. The finished stock contract uses `X-BrickVault-Finished-Stock: 1`. Earlier readers must update to see a response containing a finished unit.
+
 ## Estimate a sale by purchase
 
 In **Build projects**, choose an open build marked **Finished item for resale**. Open **Review material costs → Sale by purchase**. Confirm the three-letter sale currency independently of the receipts. Enter the expected merchandise amount for the finished item, excluding shipping and order-level charges. Select **Calculate shares**. The estimate is read-only. It never creates stock, a listing or a sale. Personal builds and plans with no permanent-use decision have no resale calculator.
@@ -109,7 +123,7 @@ For a USD 100 sale, USD 15 of material from one purchase and USD 5 from another 
 
 **Verification.** Repeat with a single cent, fractional item costs, multiple deliveries from the same supplier purchase and a repaired figure. Check a late donor charge, a build with no holds, a sale currency different from the material currency, an unresolved fee, a changed amount during a slow response, keyboard controls and phone width. Compare stock and purchase revisions on both sides of each calculation. Older clients keep their receipt format. A preview containing untracked repair parts requires an updated Workbench to explain the incomplete cost.
 
-**Realized sales.** D28 applies to the merchandise amount once a finished build ships. The report must use the actual consumed units and their original purchases. Preserve the single order total and use the purchase shares for D17. The preview does not enter the realized report. Permanent-use posting, handoff and report integration still need qualification together.
+**Realized sales.** D28 applies to the merchandise amount once a finished build ships. The report must use the actual consumed units and their original purchases. Preserve the single order total and use the purchase shares for D17. The preview does not enter the realized report. The recorded output remains unlisted pending handoff and report integration.
 
 ## Check availability
 
@@ -194,8 +208,9 @@ The supported format is the V1 parts wanted list in UTF-8 XML, up to 512 KiB and
 - Upgrade a stopped fictional schema 60 copy with both a plan and a same-name standalone hold that has been partly released. Schema 61 must preserve both, leave both link fields empty and retain the original as a verified rollback source.
 - Upgrade a stopped fictional schema 64 copy and verify that schema 65 creates no checkout from an existing hold. Confirm that the source retains its original project, hold and buyer records.
 - Upgrade a stopped fictional schema 65 copy. Verify schema 66 creates no permanent posting from a hold and the source retains its original tables and rows.
-- Exercise the browser scenarios in `build-projects.spec.ts`, `project-holds.spec.ts`, `project-pick-list.spec.ts`, `project-use.spec.ts`, `project-checkout.spec.ts`, `project-custody-issues.spec.ts`, `project-custody-backing.spec.ts`, `project-colors.spec.ts`, `project-status.spec.ts`, `project-material-costs.spec.ts`, `project-resale-shares.spec.ts`, `project-repaired-shares.spec.ts`, `project-replenishment.spec.ts` and `wanted-list.spec.ts` and the PostgreSQL cases in `BuildProjectTests.cs`, `ProjectHoldTests.cs`, `ProjectCustodyTests.cs`, `ProjectUseTests.cs`, `ProjectMovementTests.cs`, `ProjectWorkflowTests.cs`, `ProjectMaterialCostTests.cs`, `ProjectResaleShareTests.cs` and `ProjectColorTests.cs`. Check both desktop and narrow layouts.
+- Upgrade a stopped fictional schema 66 copy. Verify that schema 67 invents no finished units, the original still has no output table and the recorded holds and buyer evidence are unchanged.
+- Exercise the browser scenarios in `build-projects.spec.ts`, `project-holds.spec.ts`, `project-pick-list.spec.ts`, `project-use.spec.ts`, `project-finished.spec.ts`, `project-checkout.spec.ts`, `project-custody-issues.spec.ts`, `project-custody-backing.spec.ts`, `project-colors.spec.ts`, `project-status.spec.ts`, `project-material-costs.spec.ts`, `project-resale-shares.spec.ts`, `project-repaired-shares.spec.ts`, `project-replenishment.spec.ts` and `wanted-list.spec.ts` and the PostgreSQL cases in `BuildProjectTests.cs`, `ProjectHoldTests.cs`, `ProjectCustodyTests.cs`, `ProjectUseTests.cs`, `FinishedBuildTests.cs`, `ProjectMovementTests.cs`, `ProjectWorkflowTests.cs`, `ProjectMaterialCostTests.cs`, `ProjectResaleShareTests.cs` and `ProjectColorTests.cs`. Check both desktop and narrow layouts.
 
 ## Remaining W03 work
 
-Account for opening inventory and verify resale consumption. Transfer the confirmed materials to one unlisted finished resale item, including subsequent cost adjustments and known and unknown receipt layers. Reconcile the shipped output with D28 purchase revenue, D17 fee shares and a dated correction without rewriting earlier facts. Supplier orders and unplaced receipts stay out of coverage. Pick a Brick sourcing remains a separate X10 decision. Repeat the wanted-list checks with opening inventory in the integrated workflow. Keep customer priority and explicit choices about existing holds throughout.
+Account for opening inventory. Carry the finished position through physical moves, inspection, offer backing, picking, handoff and return. Reconcile the shipped output with D28 purchase revenue, D17 fee shares and a dated correction without rewriting earlier facts. Supplier orders and unplaced receipts stay out of coverage. Pick a Brick sourcing remains a separate X10 decision. Repeat the wanted-list checks with opening inventory in the integrated workflow. Keep customer priority and explicit choices about existing holds throughout.

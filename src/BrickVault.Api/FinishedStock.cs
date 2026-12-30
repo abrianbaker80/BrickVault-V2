@@ -1,0 +1,94 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Npgsql;
+using NpgsqlTypes;
+using static BrickVault.Api.Database;
+
+namespace BrickVault.Api;
+
+internal sealed record FinishedPosition(Guid PositionId, Guid ProjectId, string ProjectName, Guid LocationId,
+    string BinCode, CatalogRow Catalog,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SetContents? SetContents);
+
+internal sealed record FinishedRegisterPage(long MatchingPositions, IReadOnlyList<FinishedPosition> Rows);
+
+// The output belongs to a build, not to any one supplier. It has its own
+// stock identity and remains outside receipt backing and buyer allocation.
+internal static class FinishedStock
+{
+    private static Fault Upgrade() => new(426, "finished_stock_upgrade_required",
+        "Update Workbench to review finished build inventory.");
+    internal static bool Supported(HttpContext context) => context.Request.Headers["X-BrickVault-Finished-Stock"] == "1";
+
+    internal static void Require(HttpContext context)
+    {
+        if (!Supported(context)) throw Upgrade();
+    }
+
+    // Earlier timeline readers describe every permanent deduction as personal use.
+    internal static async Task RequireLegacyHistory(NpgsqlConnection connection, NpgsqlTransaction tx,
+        Guid id, bool byDelivery, CancellationToken token)
+    {
+        await using var check = Query(connection, tx, """
+            SELECT 1 FROM brickvault.project_consumption_inputs i JOIN brickvault.project_outputs o USING(command_id)
+            WHERE
+            """ + (byDelivery ? " i.delivery_id=$1" : " i.position_id=$1") + " LIMIT 1", id);
+        if (await check.ExecuteScalarAsync(token) is not null) throw Upgrade();
+    }
+
+    internal static CatalogRow Catalog(NpgsqlDataReader r, int index) =>
+        JsonSerializer.Deserialize<CatalogRow>(r.GetString(index), Wire.Json) ?? throw new InvalidOperationException();
+
+    private const string Columns = """
+        SELECT o.command_id,u.project_id,plan.name,o.location_id,l.code,o.catalog,o.set_contents
+        """;
+    private const string From = """
+
+        FROM brickvault.project_outputs o
+        JOIN brickvault.project_consumptions u USING(command_id)
+        JOIN brickvault.build_project_revisions plan ON plan.command_id=u.completion_id
+        JOIN brickvault.locations l ON l.id=o.location_id
+        """;
+    private const string Filtered = From + """
+
+        WHERE ($5::uuid IS NULL OR o.command_id=$5)
+          AND ($3::text IS NULL OR o.catalog->>'itemType'=$3)
+          AND ($4::uuid IS NULL OR o.location_id=$4)
+          AND ($1='' OR o.command_id=$2 OR u.project_id=$2 OR o.catalog_id=$2
+            OR strpos(lower(plan.name),lower($1))>0 OR strpos(lower(l.code),lower($1))>0
+            OR strpos(lower(o.catalog->>'itemNumber'),lower($1))>0
+            OR strpos(lower(o.catalog->>'name'),lower($1))>0 OR strpos(lower(o.catalog->>'itemType'),lower($1))>0
+            OR o.location_id=(SELECT location_id FROM brickvault.location_labels
+                WHERE label_key=upper($1 COLLATE "C") COLLATE "default"))
+        """;
+
+    private static FinishedPosition Position(NpgsqlDataReader r) =>
+        new(r.GetGuid(0), r.GetGuid(1), r.GetString(2), r.GetGuid(3), r.GetString(4), Catalog(r, 5), SetContents.Read(r, 6));
+
+    internal static async Task<List<FinishedPosition>?> InBin(NpgsqlConnection connection, NpgsqlTransaction tx,
+        Guid id, CancellationToken token)
+    {
+        var rows = await Rows(connection, tx, Columns + From + " WHERE o.location_id=$1 ORDER BY o.command_id",
+            Position, token, id);
+        return rows.Count > 0 ? rows : null;
+    }
+
+    internal static async Task<bool> Matches(NpgsqlConnection c, NpgsqlTransaction tx, object[] filters, CancellationToken token)
+    {
+        await using var check = Query(c, tx, "SELECT 1" + Filtered + " LIMIT 1", filters);
+        return await check.ExecuteScalarAsync(token) is not null;
+    }
+
+    internal static async Task<FinishedRegisterPage?> Read(NpgsqlConnection connection, NpgsqlTransaction tx,
+        Func<object[]> filters, Guid? after, int limit, CancellationToken token)
+    {
+        long count;
+        await using (var tally = Query(connection, tx, "SELECT count(*)" + Filtered, filters()))
+            count = (long)(await tally.ExecuteScalarAsync(token))!;
+        if (count == 0) return null;
+        var rows = await Rows(connection, tx, Columns + Filtered +
+            " AND ($6::uuid IS NULL OR o.command_id>$6) ORDER BY o.command_id LIMIT $7",
+            Position, token, [.. filters(), Nullable(NpgsqlDbType.Uuid, after), limit + 1]);
+        return new(count, rows);
+    }
+}
