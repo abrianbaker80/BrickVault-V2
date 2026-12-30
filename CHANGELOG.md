@@ -2,6 +2,8 @@
 
 ## M8.5 workflow completion
 
+- [Pick by bin](docs/verification/m8-5-build-projects.md#pick-by-bin) in Build projects. Separate pieces still to reserve or review from those ready to pick or already checked out.
+
 - [Trace a project movement](docs/verification/m8-5-build-projects.md#trace-a-project-movement) from a checkout through inspected returns, quarantine and stock loss. Reopen the original lot after a rename or archive.
 
 - [Check out reserved pieces and return inspected quantities](docs/verification/m8-5-build-projects.md#check-out-and-return-pieces) between registered bins. Keep the exact receipt and protect pieces still in use. Quarantine damaged pieces or review a witnessed loss against the named checkout.

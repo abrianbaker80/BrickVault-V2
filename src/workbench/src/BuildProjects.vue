@@ -8,6 +8,7 @@ import { time } from './presentation'
 import BuildProjectEditor from './BuildProjectEditor.vue'
 import ProjectWantedList from './ProjectWantedList.vue'
 import ProjectHolds from './ProjectHolds.vue'
+import ProjectPickList from './ProjectPickList.vue'
 import ProjectMovements from './ProjectMovements.vue'
 import ProjectHistory from './ProjectHistory.vue'
 import ProjectMaterialCosts from './ProjectMaterialCosts.vue'
@@ -43,6 +44,12 @@ const busy = computed(() => saving.value || props.controls.pending || !!confirmi
 const enabled = computed(() => !!snapshot.value && props.ready && props.controls.enabled && !reading.value && !busy.value && !error.value)
 const editConflict = computed(() => !!editor.value?.original && editor.value.original.revision !== current.value?.revision)
 const summary = computed(() => current.value && totals(current.value))
+const pickList = ref(false)
+const picking = computed(() => pickList.value && !!current.value && openPlan(current.value))
+function reviewRequirement(catalogId: string) {
+  pickList.value = missingOnly.value = false
+  void nextTick(() => document.getElementById('requirement-' + catalogId)?.focus())
+}
 const lines = computed(() => current.value?.lines.filter(line => !missingOnly.value || line.missingQuantity) ?? [])
 let generation = 0
 function focusSheet() {
@@ -52,7 +59,7 @@ function select(id: string) {
   wanted.value = undefined
   selected.value = id
   if (props.initialId) history.replaceState(history.state, '', '#projects/' + id)
-  missingOnly.value = false
+  pickList.value = missingOnly.value = false
   focusSheet()
 }
 function reviewOther(id: string) {
@@ -189,11 +196,16 @@ async function save(body: ProjectCommand['body']) {
           <strong>{{ summary.required - summary.missing }} of {{ summary.required }} pieces covered ({{ summary.score }}%)</strong>
           <span class="tag" :class="{ held: summary.missing }">{{ summary.missing }} missing</span>
           <button v-if="openPlan(current)" type="button" :disabled="!enabled" @click="showList('selected')">Review wanted list</button>
-          <label><input v-model="missingOnly" type="checkbox" />Missing items only</label>
+          <button v-if="openPlan(current)" type="button" :aria-pressed="picking"
+            @click="pickList = !pickList">{{ picking ? 'Show requirements' : 'Pick by bin' }}</button>
+          <label v-if="!picking"><input v-model="missingOnly" type="checkbox" />Missing items only</label>
         </div>
         <ProjectMaterialCosts :project="current" :workspace-id="controls.workspaceId" :enabled="enabled"
           @failure="emit('failure', $event)" @refresh="refresh" />
-        <section v-if="shared.length" class="shared" aria-label="Shared requirements">
+        <ProjectPickList v-if="picking" :key="current.id" :project="current" :locations="workspace.locations"
+          :controls="controls" :ready="ready && !reading && !error" @review="reviewRequirement"
+          @failure="emit('failure', $event)" @refresh="refresh" />
+        <section v-if="!picking && shared.length" class="shared" aria-label="Shared requirements">
           <h3>Shared requirements</h3>
           <p>These plans need the same pieces. Priority sets the review order. Comparing plans does not assign pieces.</p>
           <article v-for="group in shared" :key="group.catalog.id">
@@ -214,8 +226,8 @@ async function save(body: ProjectCommand['body']) {
             </ul>
           </article>
         </section>
-        <article v-for="line in lines" :key="line.catalog.id" class="line">
-          <h3>{{ line.catalog.itemNumber }} · {{ line.catalog.name }}</h3>
+        <article v-for="line in picking ? [] : lines" :key="line.catalog.id" class="line">
+          <h3 :id="'requirement-' + line.catalog.id" tabindex="-1">{{ line.catalog.itemNumber }} · {{ line.catalog.name }}</h3>
           <small>{{ partDescription(line.catalog) }}</small>
           <p v-if="line.catalog.revision !== line.currentRevision" class="changed">
             Review catalog change · Saved revision {{ line.catalog.revision }}.
@@ -238,7 +250,7 @@ async function save(body: ProjectCommand['body']) {
             :controls="controls" :as-of="snapshot.asOf" :ready="ready && !reading && !error"
             @failure="emit('failure', $event)" @refresh="refresh" />
         </article>
-        <p v-if="!lines.length" class="notes">All requirements are covered for this project on its own.</p>
+        <p v-if="!picking && !lines.length" class="notes">All requirements are covered for this project on its own.</p>
         <ProjectMovements :key="'movements-' + current.id + ':' + current.revision" :ready="ready"
           :workspace-id="controls.workspaceId" :project="current" @failure="emit('failure', $event)" />
         <ProjectHistory :key="'history-' + current.id + ':' + current.revision"

@@ -25,6 +25,14 @@ Under **Permanent use**, choose **Personal use** to retain consumed cost on this
 
 **Verification.** Create two projects needing ten and seven of one item with eight pieces free. Reserve two for the first plan. The combined list needs nine. Pause the first plan. Its own list still needs two, and the combined list now needs one because the second plan can use only six. Resume to restore the combined shortage of nine. Verify the original hold and purchase balances before and after. Confirm the individual XML contains two missing units. Pause from a second session during the download check and confirm the earlier approval is cleared. Race completion with a reservation and check that only one operation commits. Verify the history across edits, exact retries, pagination and a schema 63 to 64 stopped-copy upgrade.
 
+## Pick by bin
+
+In an open project choose **Pick by bin**. Follow the registered labels in numeric order within each prefix. At each bin, match the item, color, condition, purchase and delivery before taking a piece. Each checkout or return uses the same receipt and label checks as the requirement view. **Show only pieces to pick** hides pieces already checked out and requirements still awaiting a reservation.
+
+The four counts describe different work. **Checked out** counts eligible pieces already at the build. **To pick** counts verified holds still in storage. **To reserve** counts requirements without a hold, including those with enough stock available. **To review** counts protected pieces with a shortage, buyer conflict or catalog change. Resolve an issue from **Review hold** or use **Review requirement** for a reservation. **Show requirements** returns to the full plan.
+
+Check two bins with suffixes 2 and 10. Verify the same part from two different deliveries stays separate in the project bin. Check out both receipts, return one, and confirm the other receipt stays reserved. Check at phone width with the stock of a competing plan unchanged.
+
 ## Check out and return pieces
 
 1. Open **Build projects** and select a plan. Find a held receipt by item, bin, purchase and delivery. Use **Manage holds** first if the project has no reserved pieces.
@@ -161,7 +169,7 @@ The supported format is the V1 parts wanted list in UTF-8 XML, up to 512 KiB and
 - Check the migration from schema 59 in a disposable instance and retain the source as a rollback candidate. Schema 60 adds the append-only project history. Any changed revision, including an archive, requires preservation during migration.
 - Upgrade a stopped fictional schema 60 copy with both a plan and a same-name standalone hold that has been partly released. Schema 61 must preserve both, leave both link fields empty and retain the original as a verified rollback source.
 - Upgrade a stopped fictional schema 64 copy and verify that schema 65 creates no checkout from an existing hold. Confirm that the source retains its original project, hold and buyer records.
-- Exercise the browser scenarios in `build-projects.spec.ts`, `project-holds.spec.ts`, `project-checkout.spec.ts`, `project-custody-issues.spec.ts`, `project-custody-backing.spec.ts`, `project-colors.spec.ts`, `project-status.spec.ts`, `project-material-costs.spec.ts`, `project-resale-shares.spec.ts`, `project-repaired-shares.spec.ts`, `project-replenishment.spec.ts` and `wanted-list.spec.ts` and the PostgreSQL cases in `BuildProjectTests.cs`, `ProjectHoldTests.cs`, `ProjectCustodyTests.cs`, `ProjectMovementTests.cs`, `ProjectWorkflowTests.cs`, `ProjectMaterialCostTests.cs`, `ProjectResaleShareTests.cs` and `ProjectColorTests.cs`. Check both desktop and narrow layouts.
+- Exercise the browser scenarios in `build-projects.spec.ts`, `project-holds.spec.ts`, `project-pick-list.spec.ts`, `project-checkout.spec.ts`, `project-custody-issues.spec.ts`, `project-custody-backing.spec.ts`, `project-colors.spec.ts`, `project-status.spec.ts`, `project-material-costs.spec.ts`, `project-resale-shares.spec.ts`, `project-repaired-shares.spec.ts`, `project-replenishment.spec.ts` and `wanted-list.spec.ts` and the PostgreSQL cases in `BuildProjectTests.cs`, `ProjectHoldTests.cs`, `ProjectCustodyTests.cs`, `ProjectMovementTests.cs`, `ProjectWorkflowTests.cs`, `ProjectMaterialCostTests.cs`, `ProjectResaleShareTests.cs` and `ProjectColorTests.cs`. Check both desktop and narrow layouts.
 
 ## Remaining W03 work
 
