@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ProjectPutaway from './ProjectPutaway.vue'
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { explain, type ProjectCommand, type Workspace } from './api'
 import { byPriority, getProjects, partDescription, sharedShortages, totals, type Project, type Projects, type ProjectControls } from './buildProjects'
@@ -207,6 +208,7 @@ async function save(body: ProjectCommand['body']) {
             <span>{{ line.availableQuantity }} available</span>
             <strong v-if="line.missingQuantity">{{ line.missingQuantity }} missing</strong>
           </div>
+          <ProjectPutaway v-if="!current.archived && line.missingQuantity" :receipts="line.awaitingPutaway" />
           <ul v-if="line.bins.length" class="bins" aria-label="Available by bin">
             <li v-for="bin in line.bins" :key="bin.locationId"><a :href="'#locations/' + bin.locationId">{{ bin.code }}</a>
               <b>{{ bin.availableQuantity }}</b></li>

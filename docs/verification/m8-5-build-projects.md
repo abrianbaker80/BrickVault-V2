@@ -23,6 +23,17 @@ Check a named build hold separately. An existing hold remains protected, even if
 
 Saving a plan does not modify receipts, costs, reservations, offers or holds. Inspect a changed catalog record before using its new revision. If its physical identity changes, remove the requirement and choose the correct entry again. Earlier stock retains its recorded identity. An unchanged plan can be archived with obsolete entries intact. Reactivation requires current, eligible entries.
 
+## Receive missing pieces
+
+Check the shortage for one plan or open the combined wanted list. **Awaiting putaway** shows matching deliveries still at intake. Review those pieces before ordering more. A single receipt can help several builds. The combined view shows each delivery once. Downloaded quantities still reflect the confirmed bin shortage. Place the pieces first and review the updated list if they are suitable for the build.
+
+1. Two fictional plans each require ten plates. Eight pieces are free in bins. Each plan needs two when considered alone. Together they need twelve. A purchase order for two pieces changes neither estimate.
+2. Receive the matching plates in **Receiving**. Return to the plan. Confirm the purchase, delivery and two pieces awaiting putaway. Unidentified stock, a different color, obsolete catalog revisions and bags awaiting repair cannot supply this shortcut.
+3. Follow the link to the exact delivery from the wanted list. Confirm one piece in a bin. Return to the plan and check one missing. Follow the remaining piece from the project into **Receiving** and confirm it in a second bin. Check both plans are covered individually, with ten missing across the two.
+4. Use **Manage holds** on the first new position. Reserve its piece explicitly for one plan. Check that the second plan now has nine available and one missing. Check the first plan's full coverage, the two placements and the unchanged delivery cost.
+
+Run `project-replenishment.spec.ts` with fictional purchases. The project view never records a supplier order, placement or hold by opening a link. Inspect current bin eligibility in Receiving before confirming putaway.
+
 ## Reserve pieces for a saved project
 
 1. In **Build projects**, open an active plan. Find the exact item, condition and color, then choose **Manage holds** beside the correct bin, purchase and delivery. Check the receipt position in the dialog.
@@ -89,4 +100,4 @@ The supported format is the V1 parts wanted list in UTF-8 XML, up to 512 KiB and
 
 ## Remaining W03 work
 
-Account for opening inventory, verify sourcing and prove physical custody through return or consumption. Repeat the wanted-list checks with opening inventory in the integrated workflow. Keep customer priority and explicit choices about existing holds throughout.
+Record project status history, account for opening inventory and prove physical custody through return or consumption. Supplier orders and unplaced receipts stay out of coverage. Pick a Brick sourcing remains a separate X10 decision. Repeat the wanted-list checks with opening inventory in the integrated workflow. Keep customer priority and explicit choices about existing holds throughout.

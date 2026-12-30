@@ -137,7 +137,8 @@
         "description": "Read each saved build project and its current independent receipt-stock availability in one snapshot.",
         "parameters": [
           {"name":"X-Workspace-Id","in":"header","required":true,"schema":{"type":"string","format":"uuid"}},
-          {"name":"X-BrickVault-Project-Holds","in":"header","schema":{"type":"string","enum":["1"]},"description":"Include receipt positions and linked holds. Earlier clients receive the prior shape or 426 when active links affect coverage."}
+          {"name":"X-BrickVault-Project-Holds","in":"header","schema":{"type":"string","enum":["1"]},"description":"Include receipt positions and linked holds. Earlier clients receive the prior shape or 426 when active links affect coverage."},
+          {"name":"X-BrickVault-Project-Putaway","in":"header","schema":{"type":"string","enum":["1"]},"description":"With project holds, show exact deliveries awaiting putaway separately from coverage."}
         ],
         "responses": {
           "200": {"description":"Success","content":{"application/json":{"schema":{"anyOf":[{"$ref":"#/components/schemas/BuildProjectWorkspace"},{"$ref":"#/components/schemas/LegacyProjectWorkspace"}]}}}},
@@ -10279,11 +10280,23 @@
           "lines":{"type":"array","minItems":1,"maxItems":500,"items":{"$ref":"#/components/schemas/BuildProjectLine"}}
         }
       },
+      "ProjectPutawayReceipt": {
+        "type":"object","additionalProperties":false,
+        "required":["purchaseId","purchaseReference","deliveryId","deliveryReference","intakeQuantity"],
+        "properties":{
+          "purchaseId":{"type":"string","format":"uuid"},
+          "purchaseReference":{"type":"string","minLength":1},
+          "deliveryId":{"type":"string","format":"uuid"},
+          "deliveryReference":{"type":"string","minLength":1},
+          "intakeQuantity":{"type":"integer","minimum":1,"format":"int32"}
+        }
+      },
       "BuildProjectLine": {
         "type":"object",
         "additionalProperties":false,
         "required":["catalog","currentRevision","availableQuantity","missingQuantity","quantity","bins","positions","holds"],
         "properties": {
+          "awaitingPutaway":{"type":"array","items":{"$ref":"#/components/schemas/ProjectPutawayReceipt"}},
           "catalog":{"$ref":"#/components/schemas/CatalogRow","description":"Exact identity recorded when the project revision was saved."},
           "currentRevision":{"type":"integer","minimum":0,"format":"int32","description":"Zero indicates an unavailable current catalog record."},
           "availableQuantity":{"type":"integer","minimum":0,"format":"int64"},

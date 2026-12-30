@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ProjectPutaway from './ProjectPutaway.vue'
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { partDescription, type Project, type Projects } from './buildProjects'
 import { wantedList, wantedXml } from './wantedList'
@@ -66,6 +67,7 @@ async function download() {
       <small>{{ group.plans.map(plan => plan.name + ' × ' + plan.quantity).join(' · ') }}</small>
       <p>{{ group.required }} required · {{ group.available }} available · <b>{{ row.quantity }} missing</b></p>
       <small v-if="group.held">{{ group.held }} held for these plans included in availability.</small>
+      <ProjectPutaway :receipts="group.awaitingPutaway" />
       <label><input v-model="confirmed" type="checkbox" :value="group.catalog.id"
         :disabled="checking || !enabled || !!preview.issues.length" />
         Confirm BrickLink match for {{ row.number }} · Color {{ row.color }} · {{ row.condition }}</label>

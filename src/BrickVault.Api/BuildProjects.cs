@@ -61,9 +61,12 @@ internal sealed record BuildProjectPosition(Guid PositionId, Guid LocationId, st
     string PurchaseReference, string DeliveryReference, long AvailableQuantity);
 internal sealed record BuildProjectHold(Guid HoldId, Guid PositionId, Guid LocationId, string Code, Guid PurchaseId,
     string PurchaseReference, string DeliveryReference, int ProjectRevision, int RemainingQuantity, bool Credited);
+internal sealed record ProjectPutawayReceipt(Guid PurchaseId, string PurchaseReference, Guid DeliveryId, string DeliveryReference,
+    int IntakeQuantity);
 internal sealed record BuildProjectLine(CatalogRow Catalog, int CurrentRevision, long AvailableQuantity, int MissingQuantity,
     int Quantity, IReadOnlyList<BuildProjectBin> Bins, IReadOnlyList<BuildProjectPosition> Positions,
-    IReadOnlyList<BuildProjectHold> Holds);
+    IReadOnlyList<BuildProjectHold> Holds,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<ProjectPutawayReceipt>? AwaitingPutaway);
 internal sealed record BuildProjectRow(Guid Id, Guid CommandId, int Revision, string Name, int Priority, string Notes,
     bool Archived, IReadOnlyList<BuildProjectLine> Lines);
 internal sealed record BuildProjectWorkspace(string Scope, DateTime AsOf, bool Complete, IReadOnlyList<BuildProjectRow> Projects)
@@ -176,7 +179,7 @@ internal sealed class BuildProjects(NpgsqlDataSource db)
         return new(id, through, rows.Take(25).ToArray(), rows.Count > 25);
     }
 
-    public async Task<BuildProjectWorkspace> Snapshot(CancellationToken token)
+    public async Task<BuildProjectWorkspace> Snapshot(CancellationToken token, bool includePutaway = true)
     {
         await using var connection = await db.OpenConnectionAsync(token);
         await using var tx = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
@@ -194,6 +197,7 @@ internal sealed class BuildProjects(NpgsqlDataSource db)
             SELECT id,revision FROM brickvault.catalog WHERE id=ANY($1)
             """, r => (Id: r.GetGuid(0), Revision: r.GetInt32(1)), token, ids)).ToDictionary(row => row.Id, row => row.Revision);
         var stock = await AvailablePositions(connection, tx, ids, token);
+        var unplaced = includePutaway ? await UnplacedReceipts(connection, tx, ids, token) : null;
         var holds = (await Rows(connection, tx, """
             SELECT link.project_id,p.catalog_id,p.catalog_revision,h.id,h.position_id,l.id,l.code,
                    h.purchase_id,b.reference,d.reference,link.project_revision,h.remaining_quantity,
@@ -219,12 +223,32 @@ internal sealed class BuildProjects(NpgsqlDataSource db)
                 .Select(g => new BuildProjectBin(g.Key.LocationId, g.Key.Code, g.Sum(p => p.AvailableQuantity))).ToArray();
             var available = bins.Sum(bin => bin.AvailableQuantity);
             return new(line.Catalog, current.GetValueOrDefault(line.Catalog.Id), available,
-                (int)Math.Max(0, line.Quantity - available - covered), line.Quantity, bins, positions, linked);
+                (int)Math.Max(0, line.Quantity - available - covered), line.Quantity, bins, positions, linked,
+                unplaced?[(line.Catalog.Id, line.Catalog.Revision)].ToArray());
         }
 
         var projects = saved.Select(project => new BuildProjectRow(project.Id, project.CommandId, project.Revision, project.Name,
             project.Priority, project.Notes, project.Archived, project.Lines.Select(line => ProjectLine(project.Id, line)).ToArray())).ToArray();
         return new("build-projects", asOf, true, projects);
+    }
+
+    private static async Task<ILookup<(Guid Id, int Revision), ProjectPutawayReceipt>> UnplacedReceipts(
+        NpgsqlConnection connection, NpgsqlTransaction tx, Guid[] catalogIds, CancellationToken token)
+    {
+        // Match the original placement guard. Transfers, losses, picks and sales never reopen intake.
+        // Unidentified receipts and bags awaiting repair cannot be directed to ordinary putaway.
+        var rows = await Rows(connection, tx, """
+            SELECT d.catalog_id,d.catalog_revision,b.id,b.reference,d.id,d.reference,(d.quantity-placed.units)::integer
+            FROM brickvault.deliveries d JOIN brickvault.purchases b ON b.id=d.purchase_id
+            JOIN brickvault.catalog c ON c.id=d.catalog_id AND c.revision=d.catalog_revision AND c.integration_eligible
+            CROSS JOIN LATERAL (SELECT COALESCE(sum(p.quantity),0) units FROM brickvault.placements p
+                WHERE p.delivery_id=d.id) placed
+            WHERE d.catalog_id=ANY($1) AND d.quantity>placed.units
+                AND NOT EXISTS (SELECT FROM brickvault.figure_bags f WHERE f.delivery_id=d.id AND NOT f.placed_directly)
+            ORDER BY b.reference,d.reference,d.id
+            """, r => (Key: (r.GetGuid(0), r.GetInt32(1)), Receipt: new ProjectPutawayReceipt(
+                r.GetGuid(2), r.GetString(3), r.GetGuid(4), r.GetString(5), r.GetInt32(6))), token, catalogIds);
+        return rows.ToLookup(row => row.Key, row => row.Receipt);
     }
 
     private static async Task<ILookup<(Guid CatalogId, int Revision), BuildProjectPosition>> AvailablePositions(
