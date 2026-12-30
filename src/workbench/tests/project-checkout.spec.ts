@@ -87,6 +87,15 @@ test('partial checkout and inspected return retain exact custody across lost rep
   await page.getByRole('link', { name: 'Build projects', exact: true }).click()
   await openProject.click()
   await expect(view).toContainText('3 held for this project')
+  await view.getByRole('checkbox', { name: 'Missing items only' }).check()
+  await view.getByRole('button', { name: 'Pick by bin' }).click()
+  const checklist = view.getByRole('region', { name: 'Project pick list', exact: true })
+  await expect(checklist).toContainText('0 of 10 checked out')
+  await expect(checklist).toContainText('3 to pick')
+  await expect(checklist).toContainText('7 to reserve')
+  await checklist.getByRole('button', { name: 'Review requirement' }).click()
+  await expect(view.locator('h3[id^="requirement-"]')).toBeFocused()
+  await expect(view.getByRole('checkbox', { name: 'Missing items only' })).not.toBeChecked()
 
   async function move(action: 'checkout' | 'return', source: typeof f.a, destination: typeof f.a, quantity: number) {
     await projectHolds.getByRole('button', { name: action === 'checkout' ? 'Check out' : 'Return pieces', exact: true }).click()

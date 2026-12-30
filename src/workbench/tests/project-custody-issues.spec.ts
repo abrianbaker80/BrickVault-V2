@@ -93,7 +93,16 @@ test('damage and witnessed loss remove only the affected pieces from one checked
 
   const witness = await f.write('receiving/counts', damage.revision, { ...position, countedQuantity: 1,
     reason: 'Witnessed one quarantined plate and two missing checked-out plates' })
-  await page.goto('/' + lossCaseLink(f.empty.id, positionId, witness))
+  await page.goto('/#projects/' + projectId)
+  await page.reload()
+  await page.getByRole('button', { name: 'Pick by bin' }).click()
+  const checklist = page.getByRole('region', { name: 'Project pick list' })
+  await expect(checklist).toContainText('2 to review')
+  await expect(checklist.getByRole('button', { name: 'Return pieces' })).toHaveCount(0)
+  await checklist.getByRole('button', { name: 'Review hold' }).click()
+  const shortage = page.getByRole('link', { name: 'Review shortage', exact: true })
+  await expect(shortage).toHaveAttribute('href', lossCaseLink(f.empty.id, positionId, witness))
+  await shortage.click()
   const lossForm = page.getByRole('dialog', { name: 'Post stock loss', exact: true })
   await expect(lossForm.getByRole('link', { name: 'Latest witnessed count', exact: true })).toHaveAttribute('href', countReceiptLink(f.empty.id, witness))
   await lossForm.getByRole('radio', { name: 'None of the missing pieces were in quarantine', exact: true }).check()
