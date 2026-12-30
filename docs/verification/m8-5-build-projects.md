@@ -1,6 +1,6 @@
 # Build projects
 
-Track W03 under [M8.5](https://github.com/abrianbaker80/BrickVault-V2/issues/99). This checkpoint covers saved plans and independent feasibility against received stock.
+Track W03 under [M8.5](https://github.com/abrianbaker80/BrickVault-V2/issues/99). This checkpoint covers saved plans, feasibility against received stock and local wanted-list XML.
 
 ## Plan a build
 
@@ -29,13 +29,30 @@ Give two active projects exact requirements for five and six of the same part wh
 
 Change one requirement to another color, archive a plan or make the total exactly eight. The shared warning should clear. A superseded catalog revision requires review and does not compete with the new revision. No calculation assigns pieces, releases a hold or changes a purchase.
 
+## Review a wanted list
+
+Open a project and choose **Review wanted list** for that plan alone. Use **All active projects · Wanted list** in the queue for a combined list. The combined list includes active plans hidden by search filters and excludes archived plans. Both views use the received-stock scope described above. Confirm opening inventory separately before using an estimate for sourcing.
+
+For each exact catalog identity, add the requirements, subtract available pieces once and keep only positive shortages. Two projects needing five and six with eight available each have no individual shortage. Together they need three more. Check the source, variant, item number, color and condition against BrickLink before confirming each match. The XML has no source or separate variant field. If the item number and color do not represent that exact part on BrickLink, leave the row unconfirmed.
+
+**Download wanted list** rechecks the projects and availability. Change backing between review and download to check that the quantities update and confirmations clear. Stale identities, unsupported shortages or two different records that would have the same XML identity block the entire file. No partial download, order, reservation, provider request or inventory edit occurs.
+
+### Round-trip a local file
+
+1. Use a fictional plan needing ten with eight available. Confirm the part and download a file. Check for one ITEM with MINQTY 2. Only the missing quantity is exported.
+2. Choose **New project** and **Import wanted list** in an empty draft. Verify each proposed catalog match including its source, variant, color and condition. A unique match still requires selection. **Add to draft** copies the file quantities into the editor for review.
+3. Check that the requirement is two. Saving creates a separate project and increases combined demand. Cancel if the goal is only to check the file. The source project still requires ten.
+4. Repeat with two catalog variants that share a number, color and condition. Check that no match is preselected. Verify the exact chosen record on reopening. Try a file with a duplicate row or unsupported field and verify that nothing is added.
+
+The supported format is the V1 parts wanted list in UTF-8 XML, up to 512 KiB and 500 unique rows. Each INVENTORY/ITEM contains exactly ITEMTYPE P, ITEMID, positive COLOR, MINQTY from 1 to 1,000,000 and CONDITION N or U. Conditions are preserved per row. Parts must be eligible and complete or have no applicable completeness. Zero remains a valid recorded color in the catalog and falls outside this file format. Do not include price, notes, optional fields, document types or processing instructions.
+
 ## Verify recovery and conflicts
 
 - Save from two browser sessions. A stale edit must fail without replacing the newer plan. Review the current revision before changing it.
 - Lose a committed response, reload and retry under **Pending confirmations**. The original command returns the same project ID and revision. A new revision requires a distinct command.
 - Check the migration from schema 59 in a disposable instance and retain the source as a rollback candidate. Schema 60 adds the append-only project history. Any changed revision, including an archive, requires preservation during migration.
-- Exercise the browser scenarios in `build-projects.spec.ts` and the PostgreSQL cases in `BuildProjectTests.cs`. Check both desktop and narrow layouts.
+- Exercise the browser scenarios in `build-projects.spec.ts` and `wanted-list.spec.ts` and the PostgreSQL cases in `BuildProjectTests.cs`. Check both desktop and narrow layouts.
 
 ## Remaining W03 work
 
-Link authorized holds to specific projects and receipt positions. Resolve competing allocations and substitutions, verify wanted-list import and export, account for opening inventory and prove physical custody through return or consumption. Keep customer priority and explicit choices about existing holds throughout.
+Link authorized holds to specific projects and receipt positions. Resolve competing allocations and substitutions, account for opening inventory and prove physical custody through return or consumption. Repeat the wanted-list checks with linked holds and opening inventory in the integrated workflow. Keep customer priority and explicit choices about existing holds throughout.

@@ -4,6 +4,7 @@ import { explain, type ProjectCommand, type Workspace } from './api'
 import { byPriority, getProjects, partDescription, sharedShortages, totals, type Project, type Projects, type ProjectControls } from './buildProjects'
 import { time } from './presentation'
 import BuildProjectEditor from './BuildProjectEditor.vue'
+import ProjectWantedList from './ProjectWantedList.vue'
 
 type Saved = { id: string; commandId: string; revision: number }
 const props = defineProps<{
@@ -14,6 +15,7 @@ const snapshot = shallowRef<Projects>()
 const reading = ref(false), saving = ref(false), error = ref('')
 const selected = ref(''), query = ref(''), archived = ref(false), missingOnly = ref(false)
 const sort = ref<'priority' | 'coverage'>('priority')
+const wanted = ref<'all' | 'selected'>()
 const editor = shallowRef<{ original?: Project }>()
 const sheet = ref<HTMLElement>(), newButton = ref<HTMLButtonElement>()
 const confirming = shallowRef<Saved>()
@@ -35,6 +37,7 @@ function focusSheet() {
   void nextTick(() => sheet.value?.querySelector<HTMLElement>(editor.value ? 'input' : 'h2')?.focus())
 }
 function select(id: string) {
+  wanted.value = undefined
   selected.value = id
   missingOnly.value = false
   focusSheet()
@@ -44,8 +47,14 @@ function reviewOther(id: string) {
   query.value = ''
   select(id)
 }
+function showList(scope?: 'all' | 'selected') {
+  wanted.value = scope
+  if (!scope && !current.value) void nextTick(() => newButton.value?.focus())
+  else focusSheet()
+}
 function edit(original?: Project) {
   if (!enabled.value) return
+  wanted.value = undefined
   editor.value = { original }
   focusSheet()
 }
@@ -67,7 +76,7 @@ async function refresh() {
     if (request !== generation) return
     snapshot.value = result
     const receipt = confirming.value
-    if (!receipt) return
+    if (!receipt) return result
     const saved = result.projects.find(project => project.id === receipt.id)
     if (!saved || saved.revision < receipt.revision ||
         (saved.revision === receipt.revision && saved.commandId !== receipt.commandId)) {
@@ -113,8 +122,10 @@ async function save(body: ProjectCommand['body']) {
           <option value="priority">Highest priority first</option>
           <option value="coverage">Most covered first</option>
         </select>
+        <button type="button" class="sorting" :disabled="!enabled || !!editor || !projects.some(row => !row.archived)"
+          @click="showList('all')">All active projects · Wanted list</button>
       </div>
-      <ul v-if="queue.length">
+      <ul v-if="queue.length" aria-label="Saved projects" tabindex="0">
         <li v-for="{ project, required, missing, reviews, score } in queue" :key="project.id">
           <button type="button" :aria-label="'Open ' + project.name" :aria-pressed="project.id === selected"
             :aria-describedby="'queue-' + project.id" :disabled="!!editor || busy" @click="select(project.id)">
@@ -137,6 +148,8 @@ async function save(body: ProjectCommand['body']) {
       <p v-if="controls.pending && editor && !saving" role="status">Resolve Pending confirmations before changing this plan.</p>
       <BuildProjectEditor v-if="editor" :original="editor.original" :catalog="workspace.catalog" :enabled="enabled"
         :stale="editConflict" :locked="busy" @cancel="cancel" @save="save" />
+      <ProjectWantedList v-else-if="wanted" :key="wanted" :projects="projects" :enabled="enabled"
+        :project-id="wanted === 'selected' ? selected : undefined" :refresh="refresh" @close="showList()" />
       <section v-else-if="current && summary" class="panel" aria-label="Project details">
         <header class="panel-head">
           <div>
@@ -149,6 +162,7 @@ async function save(body: ProjectCommand['body']) {
         <div class="summary">
           <strong>{{ summary.required - summary.missing }} of {{ summary.required }} pieces covered ({{ summary.score }}%)</strong>
           <span class="tag" :class="{ held: summary.missing }">{{ summary.missing }} missing</span>
+          <button v-if="!current.archived" type="button" :disabled="!enabled" @click="showList('selected')">Review wanted list</button>
           <label><input v-model="missingOnly" type="checkbox" />Missing items only</label>
         </div>
         <section v-if="shared.length" class="shared" aria-label="Shared requirements">

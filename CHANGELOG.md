@@ -2,6 +2,8 @@
 
 ## M8.5 workflow completion
 
+- [Review missing pieces](docs/verification/m8-5-build-projects.md#review-a-wanted-list) for one build or all active projects. Verify the BrickLink matches, download a local parts wanted list and import reviewed XML into a separate draft.
+
 - Sort build projects by priority or by the share of required pieces available. New projects start at 5 on the original 1 to 10 scale, with 10 first.
 
 - [Check shared requirements](docs/verification/m8-5-build-projects.md#compare-active-projects) to spot when plans that look feasible separately need more pieces than are available together.

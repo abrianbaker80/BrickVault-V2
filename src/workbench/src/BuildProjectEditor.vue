@@ -2,6 +2,7 @@
 import { computed, nextTick, ref } from 'vue'
 import type { Catalog, ProjectCommand } from './api'
 import { sameIdentity } from './catalogEntry'
+import WantedListImport from './WantedListImport.vue'
 import { partDescription, type Project } from './buildProjects'
 
 const props = defineProps<{
@@ -16,6 +17,7 @@ const lines = ref<Line[]>(props.original?.lines.map(line => ({ catalog: line.cat
 const catalog = computed(() => new Map(props.catalog.map(item => [item.id, item])))
 const query = ref(''), search = ref<HTMLInputElement>(), limit = ref(12)
 const requirements = ref<HTMLElement>()
+const importing = ref(false)
 const selected = computed(() => new Set(lines.value.map(line => line.catalog.id)))
 const matches = computed(() => {
   const terms = query.value.trim().toLowerCase().split(/\s+/)
@@ -27,7 +29,7 @@ const matches = computed(() => {
   })
 })
 function add(item: Catalog) {
-  if (props.locked || selected.value.has(item.id) || lines.value.length === 500) return
+  if (props.locked || importing.value || selected.value.has(item.id) || lines.value.length === 500) return
   lines.value.push({ catalog: item, quantity: 1 })
   query.value = ''
   void nextTick(() => {
@@ -62,6 +64,7 @@ const archivingOriginal = computed(() => {
 })
 const issue = computed(() => {
   if (props.stale) return 'Another save changed this project. Cancel to review the latest plan before editing again.'
+  if (importing.value) return 'Finish or cancel the wanted list import.'
   if (archivingOriginal.value) return ''
   if (!name.value.trim()) return 'Enter a project name.'
   if (!whole(priority.value, 10)) return 'Choose a priority from 1 to 10.'
@@ -96,6 +99,8 @@ function submit() {
         <label class="span">Notes<input v-model="notes" maxlength="500" /></label>
         <label v-if="original" class="archive span"><input v-model="archived" type="checkbox" />Archive this plan</label>
       </fieldset>
+      <WantedListImport v-if="!original && !lines.length" :catalog="props.catalog" :locked="locked"
+        @pending="importing = $event" @apply="lines = $event" />
       <div ref="requirements">
         <h3>Requirements · {{ lines.length }} / 500</h3>
         <div v-for="(line, index) in lines" :key="line.catalog.id" class="requirement">
@@ -115,7 +120,7 @@ function submit() {
           </div>
         </div>
       </div>
-      <div>
+      <div v-if="!importing">
         <label>Find catalog item<input ref="search" v-model="query" type="search" :disabled="locked"
           placeholder="Number, name or color ID" @input="limit = 12"
           @keydown.enter.prevent="matches.length === 1 && add(matches[0])" /></label>

@@ -39,7 +39,7 @@ type Shared = {
 }
 
 // Each matching line sees the same stock. Sum the requirements and count that stock once.
-export function sharedShortages(projects: Project[]) {
+export function activeDemand(projects: Project[]) {
   const demand = new Map<string, Shared>()
   for (const plan of projects.filter(row => !row.archived).sort(byPriority)) {
     for (const line of plan.lines) {
@@ -53,8 +53,12 @@ export function sharedShortages(projects: Project[]) {
       demand.set(line.catalog.id, group)
     }
   }
+  return [...demand.values()]
+}
+
+export function sharedShortages(projects: Project[]) {
   const shortages = new Map<string, Shared[]>()
-  for (const group of demand.values()) {
+  for (const group of activeDemand(projects)) {
     if (group.plans.length < 2 || group.required <= group.available) continue
     for (const plan of group.plans) {
       const rows = shortages.get(plan.id) ?? []
