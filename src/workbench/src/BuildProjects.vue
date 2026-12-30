@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { explain, type ProjectCommand, type Workspace } from './api'
-import { getProjects, partDescription, totals, type Project, type Projects, type ProjectControls } from './buildProjects'
+import { byPriority, getProjects, partDescription, sharedShortages, totals, type Project, type Projects, type ProjectControls } from './buildProjects'
 import { time } from './presentation'
 import BuildProjectEditor from './BuildProjectEditor.vue'
 
@@ -17,10 +17,12 @@ const editor = shallowRef<{ original?: Project }>()
 const sheet = ref<HTMLElement>(), newButton = ref<HTMLButtonElement>()
 const confirming = shallowRef<Saved>()
 const projects = computed(() => snapshot.value?.projects ?? [])
+const shortages = computed(() => sharedShortages(projects.value))
+const shared = computed(() => shortages.value.get(selected.value) ?? [])
 const current = computed(() => projects.value.find(project => project.id === selected.value))
 const queue = computed(() => projects.value.filter(project => project.archived === archived.value &&
   project.name.toLowerCase().includes(query.value.trim().toLowerCase()))
-  .sort((a, b) => a.priority - b.priority || a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
+  .sort(byPriority)
   .map(project => ({ project, ...totals(project) })))
 const busy = computed(() => saving.value || props.controls.pending || !!confirming.value)
 const enabled = computed(() => !!snapshot.value && props.ready && props.controls.enabled && !reading.value && !busy.value && !error.value)
@@ -35,6 +37,11 @@ function select(id: string) {
   selected.value = id
   missingOnly.value = false
   focusSheet()
+}
+function reviewOther(id: string) {
+  archived.value = false
+  query.value = ''
+  select(id)
 }
 function edit(original?: Project) {
   if (!enabled.value) return
@@ -109,6 +116,7 @@ async function save(body: ProjectCommand['body']) {
             <strong>{{ project.name }}</strong>
             <span :id="'queue-' + project.id">Priority {{ project.priority }} · {{ required - missing }} of {{ required }} covered
               <small v-if="reviews">Review catalog change</small>
+              <small v-if="shortages.has(project.id)">Shares a shortage with another project</small>
             </span>
             <progress :value="required - missing" :max="required" :aria-label="'Pieces available for ' + project.name"></progress>
           </button>
@@ -137,6 +145,26 @@ async function save(body: ProjectCommand['body']) {
           <span class="tag" :class="{ held: summary.missing }">{{ summary.missing }} missing</span>
           <label><input v-model="missingOnly" type="checkbox" />Missing items only</label>
         </div>
+        <section v-if="shared.length" class="shared" aria-label="Shared requirements">
+          <h3>Shared requirements</h3>
+          <p>These plans need the same pieces. Priority sets the review order. Comparing plans does not assign pieces.</p>
+          <article v-for="group in shared" :key="group.catalog.id">
+            <strong>{{ group.catalog.itemNumber }} · {{ group.catalog.name }}</strong>
+            <small>{{ partDescription(group.catalog) }}</small>
+            <div class="counts">
+              <span>{{ group.required }} required across {{ group.plans.length }} projects</span>
+              <span>{{ group.available }} available</span>
+              <strong>{{ group.required - group.available }} short across projects</strong>
+            </div>
+            <ul>
+              <li v-for="plan in group.plans" :key="plan.id">
+                <span>Priority {{ plan.priority }} · {{ plan.quantity }} needed</span>
+                <b v-if="plan.id === current.id">This project</b>
+                <button v-else type="button" :disabled="busy" @click="reviewOther(plan.id)">Review {{ plan.name }}</button>
+              </li>
+            </ul>
+          </article>
+        </section>
         <article v-for="line in lines" :key="line.catalog.id" class="line">
           <h3>{{ line.catalog.itemNumber }} · {{ line.catalog.name }}</h3>
           <small>{{ partDescription(line.catalog) }}</small>
@@ -154,7 +182,7 @@ async function save(body: ProjectCommand['body']) {
               <b>{{ bin.availableQuantity }}</b></li>
           </ul>
         </article>
-        <p v-if="!lines.length" class="notes">All requirements are covered in this snapshot.</p>
+        <p v-if="!lines.length" class="notes">All requirements are covered for this project on its own.</p>
       </section>
       <section v-else-if="snapshot && !error" class="panel empty">
         <h2>Plan a build</h2>
@@ -162,7 +190,7 @@ async function save(body: ProjectCommand['body']) {
       </section>
       <aside class="scope" aria-label="Availability scope">
         <strong v-if="snapshot">{{ error || !ready ? 'Last confirmed' : 'Checked' }} {{ time(snapshot.asOf) }} · Received stock only</strong>
-        <p>Each project is checked separately. The same pieces can appear in multiple plans. Saving a plan does not hold stock.</p>
+        <p>Coverage is shown for each plan on its own. Shared shortages compare all active plans with current catalog entries. Saving a plan does not hold stock.</p>
         <p>Opening inventory is excluded. Pieces already promised to orders, offers or builds, quarantined stock and positions with unresolved shortages are excluded too.</p>
       </aside>
     </div>
@@ -188,7 +216,14 @@ progress { width: 100%; height: .5rem; accent-color: #296144 }
 .summary { background: var(--soft) }
 .summary label { margin-left: auto; gap: .4rem; font-size: .9rem }
 .summary input { min-height: 0; width: auto }
-.line h3 { margin: 0; font-size: 1rem }
+.line h3,.shared h3 { margin: 0; font-size: 1rem }
+.shared { background: #fff7e7; border-top: 1px solid #e6d4ae; padding: 1rem }
+.shared p { margin: .25rem 0 0; font-size: .9rem }
+.shared article { border-top: 1px solid #e6d4ae; margin-top: .75rem; padding-top: .75rem }
+.shared small { display: block }
+.shared ul { display: grid; gap: .35rem; margin-top: .65rem }
+.shared li { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem 1rem; font-size: .87rem }
+.shared li button { max-width: 100%; white-space: normal; overflow-wrap: anywhere }
 .changed,.counts strong { color: #834719 }
 .counts { margin-top: .6rem; font-variant-numeric: tabular-nums }
 .bins { margin-top: .7rem }

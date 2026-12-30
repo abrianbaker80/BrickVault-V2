@@ -1,6 +1,7 @@
 import { ContractFailure, read, type Catalog, type ProjectCommand } from './api'
 import type { components } from './schema'
 import * as valid from './validators.cjs'
+import { sameIdentity } from './catalogEntry'
 import { sourceLabel } from './catalogVisuals'
 
 type Schema = components['schemas']
@@ -26,9 +27,47 @@ export function totals(project: Project) {
   return { required, missing, reviews }
 }
 
+export function byPriority(a: Project, b: Project) {
+  return a.priority - b.priority || a.name.localeCompare(b.name) || a.id.localeCompare(b.id)
+}
+
+type Shared = {
+  catalog: Catalog; required: number; available: number
+  plans: { id: string; name: string; priority: number; quantity: number }[]
+}
+
+// Each matching line sees the same stock. Sum the requirements and count that stock once.
+export function sharedShortages(projects: Project[]) {
+  const demand = new Map<string, Shared>()
+  for (const plan of projects.filter(row => !row.archived).sort(byPriority)) {
+    for (const line of plan.lines) {
+      if (line.catalog.revision !== line.currentRevision) continue
+      const { id, name, priority } = plan
+      const group: Shared = demand.get(line.catalog.id) ?? {
+        catalog: line.catalog, required: 0, available: line.availableQuantity, plans: []
+      }
+      group.required += line.quantity
+      group.plans.push({ id, name, priority, quantity: line.quantity })
+      demand.set(line.catalog.id, group)
+    }
+  }
+  const shortages = new Map<string, Shared[]>()
+  for (const group of demand.values()) {
+    if (group.plans.length < 2 || group.required <= group.available) continue
+    for (const plan of group.plans) {
+      const rows = shortages.get(plan.id) ?? []
+      rows.push(group)
+      shortages.set(plan.id, rows)
+    }
+  }
+  return shortages
+}
+
 export async function getProjects(workspaceId: string) {
   const result = await read('build-projects', valid.BuildProjectWorkspace, { headers: { 'X-Workspace-Id': workspaceId } })
   const projects = new Set<string>()
+  const revisions = new Map<string, number>()
+  const current = new Map<string, Project['lines'][number]>()
   if (!result.complete || result.scope !== 'build-projects') throw new ContractFailure()
   for (const project of result.projects) {
     if (projects.has(project.id) || !project.lines.length) throw new ContractFailure()
@@ -43,6 +82,17 @@ export async function getProjects(workspaceId: string) {
           new Set(bins.map(bin => bin.locationId)).size !== bins.length ||
           bins.some(bin => !Number.isSafeInteger(bin.availableQuantity) || bin.availableQuantity <= 0) ||
           bins.reduce((count, bin) => count + bin.availableQuantity, 0) !== availableQuantity) throw new ContractFailure()
+      if (revisions.has(catalog.id) && revisions.get(catalog.id) !== currentRevision) throw new ContractFailure()
+      revisions.set(catalog.id, currentRevision)
+      if (currentRevision === catalog.revision) {
+        const prior = current.get(catalog.id)
+        if (prior && (!sameIdentity(prior.catalog, catalog) || prior.availableQuantity !== availableQuantity ||
+            prior.bins.length !== bins.length || bins.some((bin, index) => {
+              const other = prior.bins[index]
+              return other.locationId !== bin.locationId || other.code !== bin.code || other.availableQuantity !== bin.availableQuantity
+            }))) throw new ContractFailure()
+        current.set(catalog.id, line)
+      }
       items.add(catalog.id)
     }
   }

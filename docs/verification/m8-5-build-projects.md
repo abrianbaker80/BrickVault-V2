@@ -19,6 +19,12 @@ Check a named build hold separately. An existing hold remains protected, even if
 
 Planning does not modify receipts, costs, reservations, offers or holds. Inspect a changed catalog record before using its new revision. If its physical identity changes, remove the requirement and choose the correct entry again. Earlier stock retains its recorded identity. An unchanged plan can be archived with obsolete entries intact. Reactivation requires current, eligible entries.
 
+## Compare active projects
+
+Give two active projects exact requirements for five and six of the same part when eight are available. Each project is covered individually. **Shared requirements** should show eleven required, eight available and three short. Follow the other project from the comparison. Search filters and the **Missing items only** display do not narrow this comparison.
+
+Change one requirement to another color, archive a plan or make the total exactly eight. The shared warning should clear. A superseded catalog revision requires review and does not compete with the new revision. No calculation assigns pieces, releases a hold or changes a purchase.
+
 ## Verify recovery and conflicts
 
 - Save from two browser sessions. A stale edit must fail without replacing the newer plan. Review the current revision before changing it.
@@ -28,4 +34,4 @@ Planning does not modify receipts, costs, reservations, offers or holds. Inspect
 
 ## Remaining W03 work
 
-Link authorized holds to specific projects and receipt positions. Reconcile competing requirements and substitutions, verify wanted-list import and export, account for opening inventory and prove physical custody through return or consumption. Keep customer priority and explicit choices about existing holds throughout.
+Link authorized holds to specific projects and receipt positions. Resolve competing allocations and substitutions, verify wanted-list import and export, account for opening inventory and prove physical custody through return or consumption. Keep customer priority and explicit choices about existing holds throughout.

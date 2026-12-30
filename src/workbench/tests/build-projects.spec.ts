@@ -254,7 +254,7 @@ test('a missing catalog record keeps its project visible without contributing st
   await expect(page.getByRole('button', { name: 'Open ' + project.name, exact: true })).toBeEnabled()
 })
 
-test('active projects share demand for the exact part until a competing plan is archived', async ({ page }) => {
+test('active projects share demand for the exact part until a competing plan is archived', async ({ page }, info) => {
   const f = await fixture(page)
   const originalPurchases = [f.paid.purchaseId, f.unknown.purchaseId]
   const before = await purchases(page, originalPurchases)
@@ -294,11 +294,27 @@ test('active projects share demand for the exact part until a competing plan is 
   for (const text of ['11 required across 2 projects', '8 available', '3 short across projects']) {
     await expect(shared).toContainText(text)
   }
+  await page.getByRole('searchbox', { name: 'Find project' }).fill(first.name)
+  await view.getByRole('checkbox', { name: 'Missing items only' }).check()
+  await expect(shared).toContainText('3 short across projects')
   await expect(shared.getByRole('button', { name: 'Review ' + colorName, exact: true })).toHaveCount(0)
+  await page.setViewportSize({ width: 320, height: 700 })
+  await audit(page)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  await page.screenshot({ path: info.outputPath('shared-requirements.png'), fullPage: true })
   await shared.getByRole('button', { name: 'Review ' + competingName, exact: true }).click()
   await expect(view.getByRole('heading', { name: competingName, exact: true })).toBeVisible()
   await expect(view).toContainText('6 of 6 pieces covered')
   await expect(shared.getByRole('button', { name: 'Review ' + first.name, exact: true })).toBeVisible()
+  await view.getByRole('button', { name: 'Edit project' }).click()
+  await required(page).fill('3')
+  await saveProject(page)
+  await expect(view).toContainText('3 of 3 pieces covered')
+  await expect(shared).toHaveCount(0)
+  await view.getByRole('button', { name: 'Edit project' }).click()
+  await required(page).fill('6')
+  await saveProject(page)
+  await expect(shared).toContainText('3 short across projects')
 
   await view.getByRole('button', { name: 'Edit project' }).click()
   await page.getByRole('checkbox', { name: 'Archive this plan' }).check()
