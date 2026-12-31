@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch } from 'vue'
-import { explain } from './api'
+import { ApiFailure, explain } from './api'
 import { actionLabels, addressLabels, readOrder, type OrderDetail, type AddressCommand } from './fulfillmentOrders'
 import { useFulfillmentCommand } from './useFulfillmentCommand'
 import FulfillmentPending from './FulfillmentPending.vue'
@@ -38,7 +38,13 @@ watch([() => props.workspaceId, () => props.orderId, () => props.refreshKey, cur
     if (!active) return
     data.value = fresh
   } catch (e) {
-    if (active) { error.value = explain(e); emit('failure',e) }
+    if (active) {
+      data.value = undefined
+      error.value = e instanceof ApiFailure && e.status === 404 && e.detail?.code === 'fulfillment_order_missing'
+        ? 'Order ' + props.orderId + ' has not been recorded in this workspace.'
+        : 'Could not read order ' + props.orderId + '. ' + explain(e)
+      emit('failure',e)
+    }
   } finally { if (active) reading.value = false }
 }, { immediate:true })
 

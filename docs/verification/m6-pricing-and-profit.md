@@ -10,7 +10,7 @@ Select lots and choose **Preview selected prices**. Check each row and enter a r
 
 ## Reconcile a purchase or order
 
-Open **Profitability**, set the inclusive UTC dates and choose **Apply dates**. The order CSV link uses the dates of the displayed report. Open an order to trace its merchandise, discounts, fees, postage, refunds and cost of goods in each currency. Seller revenue, pass-through amounts, known contribution and missing evidence have separate fields. A zero fee supported by an external statement counts as known. An absent fee leaves the result incomplete. An unexplained difference between the order total and its documented components leaves realized profit blank. Workbench shows the difference in Evidence. A documented pass-through amount can account for that difference without increasing seller revenue. If the statement also confirms an unresolved coupon, Evidence shows the coupon adjustment on the date the confirmation was recorded, linked to the original handoff. A recorded fee proves the observed entry. Use the original statement to check whether all fees were entered. Purchases and Batches show unmatched order and supplier amounts separately, with a link to each group of supporting entries.
+Open **Profitability**, set the inclusive UTC dates and choose **Apply dates**. The order CSV link uses the dates of the displayed report. Choose an order in the desired currency to trace its merchandise, discounts, fees, postage, refunds and cost of goods. Seller revenue, pass-through amounts, known contribution and missing evidence have separate fields. A zero fee supported by an external statement counts as known. An absent fee leaves the result incomplete. An unexplained difference between the order total and its documented components leaves realized profit blank. Workbench shows the difference in Evidence. A documented pass-through amount can account for that difference without increasing seller revenue. If the statement also confirms an unresolved coupon, Evidence shows the coupon adjustment on the date the confirmation was recorded, linked to the original handoff. A recorded fee proves the observed entry. Use the original statement to check whether all fees were entered. Purchases and Batches show unmatched order and supplier amounts separately, with a link to each group of supporting entries.
 
 Identifiable units carry the cost of their source receipt at carrier handoff. When units in the same bin are genuinely indistinguishable, choose **Indistinguishable mixed-bin stock · FIFO** during picking and record what you observed. The cost assignment uses an eligible receipt and keeps that evidence. An inspected return restores the applicable original basis.
 
@@ -19,6 +19,17 @@ In **Receiving → Purchase invoice**, enter the supplier document’s effective
 For a supplier charge covering several receipts, open **Profitability → Purchases → Assign supplier invoice costs**. Select the invoice component and the affected original receipt, enter the portion supported by the invoice, and record the evidence. Each assignment reduces the unassigned balance. An unresolved portion stays visible for review.
 
 **Inventory** shows remaining receipt basis and estimated asking value at the current snapshot time. The report date range selects financial activity by its stated event date.
+
+## Trace a total to its entries
+
+In **Profitability**, apply the dates first. Choose a row in **Orders**, **Purchases** or **Batches**. The evidence view uses the exact reporting period, identity and currency of that total.
+
+- An order shows the direct entries once. A review confirming no refund appears separately for the whole order when it falls within the report dates. Its timestamp distinguishes that observation from a later refund. A shared fee appears on the order and its shares can be inspected from the contributing purchases.
+- A purchase shows its direct entries and its share of allocated amounts. Follow its ID to the purchase in Receiving.
+- A batch shows the direct realized entries for the selected receipt. Check the receipt ID if two references have the same name.
+- Open **Unattributed amounts** separately for charges without an assignment at that level. Check missing evidence before interpreting the result. A zero with incomplete cost coverage cannot establish a zero cost.
+
+Use **Back** to return to the totals or **Show all evidence** to remove the selection. Applying a different date range clears the selection. Check a two-purchase order with an entry in another currency, a missing cost and an unassigned supplier adjustment. Compare each view with its own supporting entries. Adding the order and purchase views together would duplicate the activity.
 
 ## Reconcile a CSV
 
