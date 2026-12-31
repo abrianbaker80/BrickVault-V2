@@ -4,11 +4,12 @@ import { ApiFailure, ContractFailure, explain, type Catalog, type Location, type
 import { partDescription, type Project } from './buildProjects'
 import { materialHoldsMatch, readProjectMaterialCosts } from './projectCosts'
 import { time } from './presentation'
+import { money } from './receiving'
 import { useBinRegistry } from './useBinRegistry'
 import ProjectUseCosts from './ProjectUseCosts.vue'
 import ProjectOutputFields from './ProjectOutputFields.vue'
 
-const props = defineProps<{ project: Project; catalog: Catalog[]; locations: Location[]; controls: TransferControls; reviewable: boolean; enabled: boolean }>()
+const props = defineProps<{ project: Project; catalog: Catalog[]; locations: Location[]; controls: TransferControls; reviewable: boolean; enabled: boolean; openingUse: boolean }>()
 const emit = defineEmits<{ failure: [unknown] }>()
 const dialog = ref<HTMLDialogElement>(), reviewButton = ref<HTMLButtonElement>(), title = ref<HTMLElement>()
 const labels = ref<Record<string, string>>({}), counts = ref<Record<string, number | ''>>({})
@@ -19,21 +20,33 @@ const purpose = computed(() => {
   if (!archived && !useCommandId && workflow?.status === 'in-progress' && workflow.permanentUse !== 'undecided')
     return workflow.permanentUse
 })
+const hasOpening = computed(() => props.project.lines.some(line => line.openingReservations?.length))
+const archivedOpeningBin = computed(() => bins.confirmed.value && props.project.lines.some(line =>
+  line.openingReservations?.some(hold => hold.projectLocationId && bins.rows.value.get(hold.projectLocationId)?.archived)))
 const overPositionLimit = computed(() => props.project.lines.reduce((count, line) =>
-  count + line.holds.filter(hold => hold.checkedOut).length, 0) > 2000)
+  count + line.holds.filter(hold => hold.checkedOut).length +
+  (line.openingReservations ?? []).filter(hold => hold.checkedOut).length, 0) > 2000)
 const candidate = computed(() => {
   const project = props.project
   const use = purpose.value
-  if (!use || overPositionLimit.value || !project.lines.length) return
+  if (!use || overPositionLimit.value || !project.lines.length || (hasOpening.value && (!props.openingUse || use === 'resale'))) return
   const locations = new Map(props.locations.map(location => [location.id, location]))
   const inputs = []
   for (const line of project.lines) {
-    if (line.catalog.revision !== line.currentRevision ||
-        line.holds.reduce((total, hold) => total + hold.remainingQuantity, 0) !== line.quantity) return
+    const opening = line.openingReservations ?? []
+    if (line.catalog.revision !== line.currentRevision || line.linkedOpeningQuantity ||
+        [...line.holds, ...opening].reduce((total, hold) => total + hold.remainingQuantity, 0) !== line.quantity) return
     for (const hold of line.holds) {
       const location = locations.get(hold.locationId)
       if (!hold.checkedOut || !hold.credited || !hold.purchaseRevision || location?.code !== hold.code) return
-      inputs.push({ hold, location, item: line.catalog, revision: hold.purchaseRevision })
+      inputs.push({ hold, location, item: line.catalog, revision: hold.purchaseRevision,
+        source: hold.purchaseReference + ' · ' + hold.deliveryReference })
+    }
+    for (const hold of opening) {
+      const location = hold.projectLocationId && locations.get(hold.projectLocationId)
+      if (!location || location.code !== hold.projectBinCode || !hold.credited ||
+          hold.checkedOut !== hold.remainingQuantity || !bins.isActive(location.id)) return
+      inputs.push({ hold, location, item: line.catalog, revision: hold.revision, source: 'Opening listing ' + hold.inventoryId })
     }
   }
   if (!inputs.length) return
@@ -47,6 +60,13 @@ const finishing = computed(() => draft.value?.use === 'resale')
 const preview = shallowRef<Awaited<ReturnType<typeof readProjectMaterialCosts>>>()
 const previewRows = computed(() => preview.value?.receipts.map(row => ({ ...row, key: row.deliveryId,
   purchaseReference: row.holds[0].purchaseReference, deliveryReference: row.holds[0].deliveryReference })) ?? [])
+const openingCosts = computed(() => {
+  const costs = new Map(preview.value?.openingMaterials?.map(row => [row.holdId, row]))
+  return (draft.value?.inputs ?? []).flatMap(({ hold, item, location }) => {
+    const cost = costs.get(hold.holdId)
+    return cost && 'inventoryId' in hold ? [{ ...cost, item, bin: location.code, inventoryId: hold.inventoryId }] : []
+  })
+})
 const natural = new Intl.Collator(undefined, { numeric: true })
 const groups = computed(() => {
   const byBin = new Map<string, { location: Location; inputs: NonNullable<typeof draft.value>['inputs'] }>()
@@ -109,11 +129,17 @@ async function open() {
 async function submit() {
   if (!canPost.value || !draft.value) return
   const { inputs, project, use } = draft.value
+  const receiptInputs: ProjectUseCommand['inputs'] = []
+  const openingInputs: NonNullable<ProjectUseCommand['openingInputs']> = []
+  for (const { hold, location, revision } of inputs) {
+    const row = { holdId: hold.holdId, positionId: hold.positionId, locationId: location.id,
+      expectedRevision: revision, confirmedLocationCode: labels.value[location.id], quantity: hold.remainingQuantity }
+    if ('purchaseId' in hold) receiptInputs.push({ ...row, purchaseId: hold.purchaseId })
+    else openingInputs.push({ ...row, runId: hold.runId, locationRevision: location.revision })
+  }
   const body: ProjectUseCommand = { commandId: crypto.randomUUID(), projectId: project.id, projectRevision: project.revision,
     ...(use === 'resale' && output.value ? { output: output.value } : {}),
-    confirmed: true, inputs: inputs.map(({ hold, revision }) => ({ holdId: hold.holdId, positionId: hold.positionId,
-      locationId: hold.locationId, confirmedLocationCode: labels.value[hold.locationId], purchaseId: hold.purchaseId,
-      expectedRevision: revision, quantity: hold.remainingQuantity })) }
+    confirmed: true, inputs: receiptInputs, ...(openingInputs.length ? { openingInputs } : {}) }
   sending.value = true
   try {
     const saved = await props.controls.dispatch({ kind: 'project-use', workspaceId: props.controls.workspaceId, body })
@@ -127,6 +153,9 @@ async function submit() {
   <button v-if="candidate" ref="reviewButton" type="button" :disabled="!reviewable || !!draft" @click="open">
     {{ purpose === 'resale' ? 'Review finished item' : 'Review personal use' }}
   </button>
+  <small v-else-if="purpose === 'resale' && hasOpening && !draft">Recording a finished resale item with opening stock is unavailable.</small>
+  <small v-else-if="purpose === 'personal' && hasOpening && !openingUse && !draft">This server does not support recording personal use of opening stock.</small>
+  <small v-else-if="purpose === 'personal' && archivedOpeningBin && !draft">Opening pieces are in an archived project bin. Inspect and return them before checking them out to an active bin.</small>
   <small v-else-if="purpose && !draft && overPositionLimit">{{ purpose === 'resale' ? 'Recording a finished item' : 'Recording personal use' }} supports up to 2,000 checked-out positions per build.</small>
   <small v-else-if="purpose && !draft">Check out every required piece before {{ purpose === 'resale' ? 'recording the finished item' : 'recording personal use' }}.</small>
   <dialog v-if="draft" ref="dialog" aria-labelledby="project-use-title" @cancel.prevent="!sending && close()" @keydown.esc.stop>
@@ -136,10 +165,10 @@ async function submit() {
     </header>
     <form class="use-form" @submit.prevent="submit">
       <p><strong>{{ draft.project.name }}</strong> · {{ total }} checked-out {{ total === 1 ? 'piece' : 'pieces' }}</p>
-      <p>Confirm each bin label and the quantity from each receipt. Posting completes this build and permanently records these pieces as used.</p>
+      <p>Confirm each bin label and count the pieces from each source. Posting completes this build and permanently records these pieces as used.</p>
       <p v-if="finishing">One finished item will be recorded as an unlisted unit in the bin you confirm.</p>
       <p v-if="stale || rejected" role="alert" class="warning">{{ controls.feedback }} Close this review and refresh the project before confirming again.</p>
-      <p v-else-if="loading" role="status">Reading current receipt costs…</p>
+      <p v-else-if="loading" role="status">Reading current material costs…</p>
       <p v-else-if="error" role="alert" class="warning">{{ error }}</p>
       <p v-if="preview && !stale && !rejected && !enabled && !sending" role="status">
         Confirmation is paused until the current project and checked-out pieces are verified.
@@ -148,8 +177,15 @@ async function submit() {
       <template v-if="preview && !stale && !rejected">
         <section :aria-label="finishing ? 'Finished item cost preview' : 'Personal use cost preview'">
           <h3>Material costs</h3>
-          <p class="hint">Estimated from the exact checked-out receipts · {{ time(preview.asOf) }}</p>
-          <ProjectUseCosts :rows="previewRows" />
+          <p class="hint">Checked {{ time(preview.asOf) }}</p>
+          <ProjectUseCosts v-if="previewRows.length" :rows="previewRows" :receipt-only="!!openingCosts.length" />
+          <section v-if="openingCosts.length" aria-label="Opening material costs">
+            <h4>Opening materials</h4>
+            <div v-for="row in openingCosts" :key="row.holdId">
+              <strong>{{ row.item.itemNumber }} · {{ row.bin }} · {{ row.quantity }} from opening listing {{ row.inventoryId }}</strong>
+              <p>Owner-declared opening basis · {{ money(row.itemCostMinor, row.currency) }}</p>
+            </div>
+          </section>
         </section>
         <fieldset v-for="{ location, inputs } in groups" :key="location.id" :disabled="sending || controls.pending">
           <legend>{{ location.code }} · {{ location.name }}</legend>
@@ -158,13 +194,14 @@ async function submit() {
           </label>
           <p v-if="labels[location.id] && !bins.pending(labels[location.id]) && !bins.matches(location, labels[location.id])"
             class="warning" role="status">Check the label on this bin.</p>
-          <div v-for="{ hold, item } in inputs" :key="hold.holdId" class="material">
+          <div v-for="{ hold, item, source } in inputs" :key="hold.holdId" class="material">
             <strong>{{ item.itemNumber }} · {{ item.name }}</strong>
             <small>{{ partDescription(item) }}</small>
-            <span>{{ hold.purchaseReference }} · {{ hold.deliveryReference }} · {{ hold.remainingQuantity }} expected</span>
+            <span>{{ source }} · {{ hold.remainingQuantity }} expected</span>
+            <small v-if="'inventoryId' in hold">Original bin {{ hold.binCode }} · Reservation {{ hold.holdId }}</small>
             <label>Count used
               <input v-model.number="counts[hold.holdId]" type="number" inputmode="numeric" min="1" :max="hold.remainingQuantity" required
-                :aria-label="'Count used from ' + location.code + ' · ' + hold.purchaseReference + ' · ' + hold.deliveryReference + ' · ' + hold.holdId" />
+                :aria-label="'Count used from ' + location.code + ' · ' + source + ' · ' + hold.holdId" />
             </label>
           </div>
         </fieldset>

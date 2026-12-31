@@ -9,15 +9,15 @@ import { money } from './receiving'
 const props = defineProps<{ rows: (ProjectCost & {
   key: string; deliveryId: string; purchaseReference: string; deliveryReference: string; catalog?: Catalog;
   positionId?: string; confirmedLocationCode?: string; basisSlots?: string
-})[]; recorded?: boolean }>()
+})[]; recorded?: boolean; receiptOnly?: boolean }>()
 const totals = computed(() => materialTotals(props.rows))
 </script>
 
 <template>
   <div class="costs">
     <div v-for="[currency, row] in totals" :key="currency" class="total">
-      <strong v-if="row.incomplete || row.untracked || row.unknown">{{ currency }} · Incomplete cost</strong>
-      <strong v-else>{{ recorded ? 'Recorded material cost' : 'Estimated material cost' }} · {{ money(minorText(row.known + row.adjustments), currency) }}</strong>
+      <strong v-if="row.incomplete || row.untracked || row.unknown">{{ currency }} · {{ receiptOnly ? 'Incomplete receipt cost' : 'Incomplete cost' }}</strong>
+      <strong v-else>{{ recorded ? 'Recorded' : 'Estimated' }} {{ receiptOnly ? 'receipt' : 'material' }} cost · {{ money(minorText(row.known + row.adjustments), currency) }}</strong>
       <span v-if="row.units > row.unknown">Known item cost · {{ money(minorText(row.known), currency) }} for {{ row.units - row.unknown }} of {{ row.units }} {{ row.units === 1 ? 'piece' : 'pieces' }}</span>
       <span v-if="row.unknown">Unknown item cost · {{ row.unknown }} of {{ row.units }} {{ row.units === 1 ? 'piece' : 'pieces' }}</span>
       <span v-if="row.adjustments !== 0n">Known supplier adjustments · {{ money(minorText(row.adjustments), currency) }}</span>

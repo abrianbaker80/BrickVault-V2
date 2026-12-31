@@ -159,7 +159,8 @@ export function commandLabel(command: Command) {
   switch (command.kind) {
     case 'project-custody': return (command.body.action === 'checkout' ? 'Project checkout of ' : 'Inspected return of ') +
       command.body.quantity + ' from ' + command.body.confirmedSourceLocationCode + ' to ' + command.body.confirmedDestinationLocationCode
-    case 'project-use': return (command.body.output ? 'one finished item from ' : 'personal use of ') + command.body.inputs.reduce((n, row) => n + row.quantity, 0) + ' project pieces'
+    case 'project-use': return (command.body.output ? 'one finished item from ' : 'personal use of ') +
+      [...command.body.inputs, ...(command.body.openingInputs ?? [])].reduce((n, row) => n + row.quantity, 0) + ' project pieces'
     case 'project-opening-reservation': {
       const b = command.body
       if (b.action === 'checkout' || b.action === 'return') {
@@ -382,6 +383,7 @@ function verifyProjectUseReceipt(body: ProjectUseCommand, receipt: Schema['Proje
 function verifyPostedSources({ materials, sources }: ProjectUseEvidence) {
   const currencies = new Set(materials.map(row => row.currency))
   const seen = new Set<string>()
+  if (!currencies.size && !sources?.length) return
   if (!sources || sources.length !== currencies.size) throw new ContractFailure()
   for (const { currency, purchases, reason } of sources) {
     if (!currencies.delete(currency)) throw new ContractFailure()
@@ -406,10 +408,14 @@ export async function readProjectUse(workspaceId: string, projectId: string, com
       ...(sources ? { 'X-BrickVault-Project-Sources': '1' } : {}) } })
   const { command, receipt, materials } = evidence
   verifyProjectUseReceipt(command, receipt)
-  if (command.commandId !== commandId || command.projectId !== projectId || !orderedUseInputs(command.inputs) ||
+  if (command.commandId !== commandId || command.projectId !== projectId || !validUseInputs(command) ||
       materials.length !== command.inputs.length) throw new ContractFailure()
   const expected = new Set(command.inputs.map(input => input.holdId))
   if (materials.some(row => !expected.delete(row.holdId))) throw new ContractFailure()
+  const opening = evidence.openingMaterials ?? [], inputs = command.openingInputs ?? []
+  if (opening.length !== inputs.length || opening.some((row, i) =>
+    row.holdId !== inputs[i].holdId || row.currency !== 'USD' || scaledMinor(row.itemCostMinor) < 0n))
+    throw new ContractFailure()
   const target = command.output, catalog = evidence.outputCatalog
   if (!!target !== !!catalog || (target && catalog && (!catalog.integrationEligible ||
       catalog.id !== target.catalogId || catalog.revision !== target.catalogRevision ||
@@ -432,11 +438,27 @@ export async function recoverProjectUse(workspaceId: string, body: ProjectUseCom
           input.confirmedLocationCode !== original.confirmedLocationCode ||
           input.expectedRevision !== original.expectedRevision || input.quantity !== original.quantity
       })) throw new ContractFailure()
+  const posted = command.openingInputs ?? [], original = body.openingInputs ?? []
+  if (posted.length !== original.length || posted.some((row, i) => {
+    const input = original[i]
+    return row.holdId !== input.holdId || row.expectedRevision !== input.expectedRevision ||
+      row.positionId !== input.positionId || row.runId !== input.runId || row.locationId !== input.locationId ||
+      row.locationRevision !== input.locationRevision || row.confirmedLocationCode !== input.confirmedLocationCode ||
+      row.quantity !== input.quantity
+  })) throw new ContractFailure()
   return receipt
 }
 
-function orderedUseInputs(inputs: ProjectUseCommand['inputs']) {
+function orderedUseInputs(inputs: { holdId: string }[]) {
   return inputs.every((input, index) => index === 0 || inputs[index - 1].holdId.toLowerCase() < input.holdId.toLowerCase())
+}
+
+function validUseInputs(body: ProjectUseCommand) {
+  const opening = body.openingInputs ?? []
+  const ids = [...body.inputs, ...opening].map(input => input.holdId.toLowerCase())
+  return ids.length >= 1 && ids.length <= 2000 && new Set(ids).size === ids.length &&
+    (!body.openingInputs || (opening.length > 0 && !body.output)) &&
+    orderedUseInputs(body.inputs) && orderedUseInputs(opening)
 }
 
 export const addPartPath = 'receiving/intake/add-part'
@@ -444,7 +466,7 @@ const commands = {
   'project-opening-reservation': { path: 'build-projects/opening-reservations', valid: valid.ProjectOpeningReservationCommand },
   'project-opening-link': { path: 'build-projects/opening-links', valid: valid.ProjectOpeningLinkCommand },
   'project-custody': { path: 'build-projects/custody', valid: valid.ProjectCustodyCommand },
-  'project-use': { path: 'build-projects/use', valid: (body: unknown) => valid.ProjectUseCommand(body) && orderedUseInputs(body.inputs) },
+  'project-use': { path: 'build-projects/use', valid: (body: unknown) => valid.ProjectUseCommand(body) && validUseInputs(body) },
   'build-project': { path: 'build-projects', valid: valid.BuildProjectCommand },
   'location-capacity': {path:'locations/capacities',valid:valid.LocationCapacityCommand},
   'location-label': {path:'locations/labels',valid:valid.LocationLabelCommand},
@@ -521,6 +543,7 @@ async function request(path: string, options: RequestInit = {}) {
       'X-BrickVault-Price-Scale': '1', 'X-BrickVault-Receipt-Precision': '1',
       'X-BrickVault-Set-Contents': '1', 'X-BrickVault-Finished-Stock': '1', 'X-BrickVault-Finished-Inspections': '1',
       'X-BrickVault-Finished-Dispositions': '1', 'X-BrickVault-Project-Opening-Custody': '1',
+      'X-BrickVault-Project-Opening-Use': '1',
       'X-BrickVault-Invoice-Components': '1', 'X-BrickVault-Invoice-Allocation': '1',
       'X-BrickVault-Buyer-Demand': '1', 'X-BrickVault-Fulfillment-Stock': '1' }
   })
@@ -541,9 +564,9 @@ export async function read<T>(path: string, guard: (value: unknown) => value is 
   return validatedBody(await request(path, options), guard)
 }
 
-export async function readWithCapability<T>(path: string, guard: (value: unknown) => value is T, name: string, options: RequestInit) {
+export async function readWithCapabilities<T>(path: string, guard: (value: unknown) => value is T, options: RequestInit) {
   const response = await request(path, options)
-  return { value: await validatedBody(response, guard), supported: capability(response, name) }
+  return { value: await validatedBody(response, guard), supports: (name: string) => capability(response, name) }
 }
 
 async function readWithOfferSources<T>(path: string, guard: (value: unknown) => value is T) {
