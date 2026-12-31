@@ -10,7 +10,7 @@ import { contentLabel, inspectionLink } from './setContents'
 import { componentPlan, itemBasis, priceComponents, quotedPrice, type OutputPlan, type Reference } from './setEstimate'
 
 const props = defineProps<{ review: PartOutReview; workspaceId: string; source: string; catalog: Catalog[]
-  lines: OutputPlan[]; ready: boolean }>()
+  lines: OutputPlan[]; eligible: boolean; ready: boolean }>()
 const emit = defineEmits<{ failure: [unknown] }>()
 const expanded = ref(false), comparing = ref(false), busy = ref(false)
 const date = ref(''), note = ref(''), intact = ref(''), sealed = ref(false)
@@ -45,12 +45,15 @@ watch(() => props.review.requestedQuantity, () => { sealed.value = false })
 watch(sealed, () => { intact.value = '' })
 const scope = computed(() => JSON.stringify([props.workspaceId, currency.value, props.review.purchaseRevision,
   props.review.requestedQuantity, props.lines.map(line => [line.catalog, line.revision, line.quantity, line.disposition])]))
-watch([scope, date, note, intact, sealed, quotes, guides, () => props.ready], () => { comparing.value = false },
+watch([scope, date, note, intact, sealed, quotes, guides, basis, () => props.eligible], () => { comparing.value = false },
   { deep: true, flush: 'sync' })
 
 const result = ref<HTMLElement>()
 async function compare() {
-  if (busy.value || delta.value === undefined || !props.ready) return
+  if (!props.ready || !props.eligible || busy.value) return
+  // A clock jump or wake from sleep can precede a queued expiry timer.
+  expireOverdue()
+  if (delta.value === undefined) return
   comparing.value = true
   await nextTick()
   result.value?.focus()
@@ -64,14 +67,26 @@ function invalidate() {
   busy.value = false
 }
 onBeforeUnmount(invalidate)
-watch(() => JSON.stringify([props.workspaceId, currency.value, plan.value.components.map(row => row.key)]),
+watch(() => JSON.stringify([props.workspaceId, currency.value, props.lines.map(line =>
+    [line.catalog, line.revision, line.disposition])]),
   () => {
     invalidate()
-    const keys = new Set(plan.value.components.map(row => row.key))
+    // A temporary blank while editing a quantity leaves the item unchanged.
+    const keys = new Set(props.lines.filter(row => row.disposition === 'stock').map(row => row.catalog + '/' + row.revision))
     for (const key of Object.keys(quotes.value)) if (!keys.has(key)) delete quotes.value[key]
   }, { flush: 'sync' })
 
+function expireOverdue() {
+  const now = Date.now()
+  if ([...guides.value.values()].some(row => row.value && Date.parse(row.value.until) <= now))
+    publish(new Map(guides.value))
+}
+watch(expanded, expireOverdue)
+document.addEventListener('visibilitychange', expireOverdue)
+onBeforeUnmount(() => document.removeEventListener('visibilitychange', expireOverdue))
+
 function publish(current: Map<string, Reference>) {
+  window.clearTimeout(timer)
   const now = Date.now()
   let next = Infinity
   for (const [key, entry] of current) {
@@ -84,7 +99,7 @@ function publish(current: Map<string, Reference>) {
   if (next !== Infinity) timer = window.setTimeout(() => publish(current), Math.min(next - now, 2_147_483_647))
 }
 async function load() {
-  if (!props.ready || busy.value || !plan.value.components.length) return
+  if (!props.ready || !props.eligible || busy.value || !plan.value.components.length) return
   invalidate()
   const request = generation, rows = plan.value.components, results = new Map<string, Reference>()
   const workspace = props.workspaceId, code = currency.value
@@ -120,9 +135,10 @@ async function load() {
     <summary>Compare intact and part-out resale</summary>
     <section v-if="expanded" aria-label="Set resale comparison">
       <small>Estimates stay on this page. They never change stock, costs or listings.</small>
-      <p v-if="!ready" role="status">Enter the number of sets under <strong>Input units consumed</strong> below. Use available stock and resolve any warnings first.</p>
+      <p v-if="!eligible" role="status">Enter the number of sets under <strong>Input units consumed</strong> below. Use available stock and resolve any warnings first.</p>
       <template v-else>
-        <div class="strip">
+        <p v-if="!ready" role="status">Verifying input stock and costs. You can keep editing quotes.</p>
+        <div v-else class="strip">
           <div><span>Receipt item cost · {{ review.requestedQuantity }} {{ review.requestedQuantity === 1 ? 'set' : 'sets' }}</span>
             <strong>{{ basis === undefined ? 'Cost unverified' : amount(basis) }}</strong></div>
           <div><span>{{ sealed && canSeal ? 'Sealed' : 'Intact' }} resale</span>
@@ -131,7 +147,7 @@ async function load() {
             <strong>{{ prices.mixed ? 'Rules differ' : prices.covered ? amount(prices.subtotal) : 'Prices needed' }}</strong>
             <small v-if="prices.covered && !prices.complete && !prices.mixed">Partial subtotal</small></div>
         </div>
-        <div v-if="comparing && delta !== undefined && whole !== undefined" role="status" class="result" ref="result" tabindex="-1">
+        <div v-if="ready && comparing && delta !== undefined && whole !== undefined" role="status" class="result" ref="result" tabindex="-1">
           <strong v-if="delta > 0n">Parts would bring {{ amount(delta) }} more.</strong>
           <strong v-else-if="delta < 0n">An intact sale would bring {{ amount(-delta) }} more.</strong>
           <strong v-else>Estimated gross sales are equal.</strong>
@@ -181,7 +197,7 @@ async function load() {
         </div>
         <small>Review all quantities and prices, including missing and extra pieces. An estimate assumes all accepted pieces sell.
           Receipt item cost excludes separate invoice adjustments. Fees, shipping and labor are excluded.</small>
-        <button type="button" :disabled="delta === undefined || busy" @click="compare">Compare reviewed quantities</button>
+        <button type="button" :disabled="!ready || delta === undefined || busy" @click="compare">Compare reviewed quantities</button>
       </template>
     </section>
   </details>

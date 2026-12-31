@@ -157,7 +157,8 @@ async function save() {
     <template v-if="page && current">
       <SetResale v-if="current.itemType === 'set'" :key="JSON.stringify([controls.workspaceId, source, page.purchaseRevision, current.revision, page.currency])"
         :review="page" :workspace-id="controls.workspaceId" :source="source" :catalog="workspace.catalog" :lines="outputs"
-        :ready="live && editable && selected && !page.hasOpenShortage && !repeatsInput" @failure="emit('failure', $event)" />
+        :eligible="confirmedRead && selected && !page.hasOpenShortage && !repeatsInput"
+        :ready="live && editable" @failure="emit('failure', $event)" />
       <div class="layout"><aside class="panel context" aria-label="Input receipt and commitments">
         <h3>Input receipt</h3><p><strong>{{ itemLabel([current],current.id) }}</strong><small>Current catalog revision {{ current.revision }} · Placed at revision {{ page.position.layer.catalogRevision }}</small></p>
         <p v-if="positionContents(page.position.layer)">{{ positionContents(page.position.layer) }}</p>

@@ -1,7 +1,7 @@
 import { expect, type Page } from '@playwright/test'
 import { test } from './trusted'
 import { quote } from './guide-quote'
-import { audit, fixture, purchases } from './bin-fixture'
+import { audit, fixture, purchases, duringBackgroundRead } from './bin-fixture'
 import { partOutLink } from '../src/countLinks'
 
 async function receiveSet(page: Page, verified = true) {
@@ -24,12 +24,13 @@ async function receiveSet(page: Page, verified = true) {
   page.on('request', req => {
     if (req.method() === 'POST' && req.url().includes('/api/v1/receiving/')) writes.push(req.url())
   })
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click()
   await page.goto('/' + partOutLink(position))
   const start = page.getByText('Compare intact and part-out resale', { exact: true })
   await start.focus()
   await page.keyboard.press('Enter')
   const panel = page.getByRole('region', { name: 'Set resale comparison' })
-  await expect(panel).toContainText('Select available input units')
+  await expect(panel).toContainText('Enter the number of sets under Input units consumed')
   await page.getByLabel('Input units consumed').fill('2')
   const compare = panel.getByRole('button', { name: 'Compare reviewed quantities' })
   await expect(compare).toBeVisible()
@@ -77,16 +78,36 @@ test('compare sealed sets with grouped outputs and exact costs before any physic
   await expect(compare).toBeDisabled()
   await panel.getByLabel(/Unit quote BIN-/).fill('1.1111')
   await expect(compare).toBeDisabled()
-  await panel.getByLabel(/Unit quote BIN-/).fill('1.111')
+  const price = panel.getByLabel(/Unit quote BIN-/)
+  await price.fill('1.11')
+  await price.press('End')
+  const read = (url: URL) => url.pathname.endsWith('/part-out-review')
+  await duringBackgroundRead(page, read, async () => {
+    await expect(price).toBeFocused()
+    await expect(compare).toBeDisabled()
+    await page.keyboard.type('1')
+    await expect(price).toHaveValue('1.111')
+  })
+  await expect(compare).toBeEnabled()
   await compare.press('Enter')
   await expect(panel).toContainText('Parts would bring USD 2.112 more.')
   await expect(panel).toContainText('Intact USD 10.001 · Parts USD 12.113')
+  await duringBackgroundRead(page, read, async () => {
+    await expect(compare).toBeDisabled()
+    await expect(panel).not.toContainText('would bring')
+  })
+  await expect(panel).toContainText('Parts would bring USD 2.112 more.')
   await page.setViewportSize({ width: 1440, height: 950 })
   await start.scrollIntoViewIfNeeded()
   await page.screenshot({ path: info.outputPath('set-comparison.png') })
   await page.setViewportSize({ width: 320, height: 780 })
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   await audit(page)
+  const units = variant.getByLabel('Output quantity')
+  await units.fill('')
+  await units.fill('2')
+  await expect(price).toHaveValue('1.111')
+  await expect(panel).not.toContainText('would bring')
   await variant.getByLabel('Output disposition').selectOption('retained')
   await expect(panel).not.toContainText('would bring')
   await expect(panel).toContainText('3 of 3 priced')
@@ -131,6 +152,15 @@ test('verified guides expire during comparison and a new input quantity requires
   await expect(compare).toBeEnabled()
   await compare.click()
   await expect(panel).toContainText('An intact sale would bring USD 2.97 more.')
+  await page.clock.setSystemTime(new Date(observed.getTime() + 3_600_000))
+  await compare.click()
+  await expect(panel).toContainText('Guide expired.')
+  await expect(panel).not.toContainText('would bring')
+  await expect(compare).toBeDisabled()
+  await page.clock.setSystemTime(observed)
+  await panel.getByRole('button', { name: 'Check recorded guides' }).click()
+  await expect(compare).toBeEnabled()
+  await compare.click()
   await page.clock.fastForward(3_600_000)
   await expect(panel).toContainText('Guide expired.')
   await expect(panel).not.toContainText('would bring')

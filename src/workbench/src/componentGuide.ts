@@ -71,6 +71,12 @@ export function componentGuide(item: Catalog, guide: AddPartGuide, currency: str
       min === undefined || max === undefined || average === undefined || weighted === undefined ||
       average < min || average > max || weighted < min || weighted > max) return { reason: unverified }
 
+  // Verify the returned price against the positive, half-away-from-zero
+  // interval in Pricing.Calculate. Never replace a mismatching server value.
+  const numerator = guideAmount(input)! * BigInt(rule.multiplierBasisPoints) * 10n ** BigInt(price.scale)
+  const denominator = 10n ** BigInt(decimals) * 10_000n
+  if ((numerator + denominator / 2n) / denominator !== BigInt(price.minor)) return { reason: unverified }
+
   const now = Date.now(), asOf = instant(guide.asOf), ruleAt = instant(rule.recordedAt)
   const attempted = instant(observation.attemptedAt), finished = instant(observation.finishedAt), until = instant(recommendation.validUntil)
   if (!(attempted <= finished && finished <= asOf && ruleAt <= asOf && asOf <= now) ||

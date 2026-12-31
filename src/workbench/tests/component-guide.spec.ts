@@ -40,12 +40,25 @@ for (const item of [part, minifigure]) {
   })
 }
 
+test('a non-unity multiplier at an exact half-minor boundary must agree with the recorded amount', () => {
+  const guide = quote(part)
+  guide.rule.statistic = 'minimum'
+  guide.rule.multiplierBasisPoints = 12500
+  guide.recommendation.inputValue = guide.observation.evidence.minimum
+  // 0.98 × 1.25 = 1.225
+  guide.recommendation.price.minor = 123
+  expect(componentGuide(part, guide, 'USD').value?.minor).toBe(123)
+  guide.recommendation.price.minor = 122
+  expect(componentGuide(part, guide, 'USD').value).toBeUndefined()
+})
+
 test('withholds values for contradictory evidence, out-of-range prices and mismatched decision receipts', () => {
   const mutations: [string, (guide: Quote) => void][] = [
     ['another rule', guide => { guide.recommendation.decisionId = guide.observation.ruleId }],
     ['another observation', guide => { guide.recommendation.guideAttemptId = guide.rule.id }],
     ['another price currency', guide => { guide.recommendation.price.currency = 'EUR' }],
     ['wrong scale', guide => { guide.recommendation.price.scale = 3 }],
+    ['contradictory amount', guide => { guide.recommendation.price.minor = 50_000 }],
     ['unsafe minor units', guide => { guide.recommendation.price.minor = 100_000_001 }],
     ['fractional minor units', guide => { guide.recommendation.price.minor = 100.5 }],
     ['manual override', guide => { guide.recommendation.source = 'manual-override' }],
