@@ -150,6 +150,17 @@ def verify(lab, mixed, workbench=False):
     plan = snapshot(owner, project)
     require(plan["useCommandId"] == command_id and plan["workflow"]["status"] == "completed")
     require(not plan["lines"][0].get("openingReservations") and not plan["lines"][0]["holds"])
+    # Change only the projected disposition. The totals still balance, but the
+    # declared basis belongs to a personal build and cannot become a shipment.
+    lab.sql("""ALTER VIEW brickvault.financial_opening_inventory RENAME TO real_valuation;
+               CREATE VIEW brickvault.financial_opening_inventory AS
+               SELECT edited.* FROM brickvault.real_valuation v
+               CROSS JOIN LATERAL jsonb_populate_record(v, jsonb_build_object(
+                   'shipped',v.shipped+v.consumed_units,'consumed_units',0,
+                   'shipped_cost',v.shipped_cost+v.consumed_cost,'consumed_cost',0)) edited;
+               GRANT SELECT ON brickvault.financial_opening_inventory TO bv_api""", lab.database, "bv_migrator")
+    for route in (links.REPORT, f"financial-exports/positions?workspaceId={owner.lineage}"):
+        require(owner.call(route, headers=CURRENT, expected=409)["code"] == "opening_valuation_incomplete")
     print("Verified personal use, exact declared costs, customer protection and empty project bin.",
           "Mixed receipt." if mixed else "Opening only.", flush=True)
 
