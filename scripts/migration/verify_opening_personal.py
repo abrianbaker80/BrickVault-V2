@@ -24,12 +24,12 @@ def snapshot(owner, project):
     return plan
 
 
-def setup(lab, mixed):
+def setup(lab, mixed, *, resale=False):
     owner, _, _, part, _ = market.setup(lab, second_bin_units=2)
     project = links.write(owner, "build-projects", 0, id=unique_id(), name="Training tower", priority=5,
-                          notes="", archived=False, workflow=dict(status="in-progress", permanentUse="personal"),
+                          notes="", archived=False, workflow=dict(status="in-progress", permanentUse="resale" if resale else "personal"),
                           lines=[dict(catalogId=part, catalogRevision=1, quantity=3 if mixed else 2)])
-    tray = links.bin_with_capacity(owner, "P-01", 4)
+    tray = links.bin_with_capacity(owner, "P-01", (3 if mixed else 2) if resale else 4)
     if mixed:
         source = links.bin_with_capacity(owner, "A-03", 4)
         purchase = links.purchase(owner, "Training receipt", 3)

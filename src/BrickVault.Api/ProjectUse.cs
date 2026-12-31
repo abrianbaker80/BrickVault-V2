@@ -26,8 +26,7 @@ internal sealed record ProjectUseCommand([property: JsonRequired] Guid CommandId
     {
         if (CommandId == Guid.Empty || ProjectId == Guid.Empty || ProjectRevision is < 1 or int.MaxValue ||
             !Confirmed || Inputs is null || OpeningInputs is { Length: 0 } ||
-            (Inputs.Length + (OpeningInputs?.Length ?? 0)) is < 1 or > 2000 ||
-            (Output is not null && OpeningInputs is not null)) throw Fault.Invalid();
+            (Inputs.Length + (OpeningInputs?.Length ?? 0)) is < 1 or > 2000) throw Fault.Invalid();
         if (Output is { } target && (target.CatalogId == Guid.Empty || target.CatalogRevision < 1 ||
             target.LocationId == Guid.Empty || target.ConfirmedLocationCode is not { Length: >= 1 and <= 48 })) throw Fault.Invalid();
         var previous = Guid.Empty;
