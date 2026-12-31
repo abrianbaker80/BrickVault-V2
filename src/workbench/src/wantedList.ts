@@ -1,5 +1,5 @@
 import type { Catalog } from './api'
-import { activeDemand, listPlan, type Project } from './buildProjects'
+import { activeDemand, listPlan, needsHoldReview, type Project } from './buildProjects'
 
 export type WantedItem = { number: string; color: number; condition: 'new' | 'used'; quantity: number }
 const limit = 500, maxQuantity = 1_000_000
@@ -27,7 +27,7 @@ export function wantedList(projects: Project[], projectId?: string) {
   const active = projects.filter(project => listPlan(project, projectId))
   for (const plan of active) {
     for (const line of plan.lines) {
-      if (line.holds.some(hold => !hold.credited))
+      if (needsHoldReview(line))
         issues.add(plan.name + ' · Review the protected hold for ' + line.catalog.itemNumber + ' before exporting.')
       if (line.catalog.revision !== line.currentRevision)
         issues.add(plan.name + ' · Review catalog change for ' + line.catalog.itemNumber + ' before exporting.')

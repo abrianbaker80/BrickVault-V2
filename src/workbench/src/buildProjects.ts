@@ -36,6 +36,10 @@ export const creditedReceipt = (line: Requirement) => line.holds.reduce((n, hold
 export const credited = (line: Requirement) => creditedReceipt(line) +
   (line.openingReservations ?? []).reduce((n, hold) => n + (hold.credited ? hold.remainingQuantity : 0), 0)
 
+// Historical links identify an existing hold but do not reserve stock for this plan.
+export const needsHoldReview = (line: Requirement) =>
+  line.holds.some(hold => !hold.credited) || (line.openingReservations ?? []).some(hold => !hold.credited)
+
 export function receiptPositions(line: Requirement) {
   const entries = new Map(line.positions.map(position => [position.positionId, position]))
   for (const hold of line.holds) {
@@ -58,7 +62,7 @@ export function totals(project: Project) {
   for (const line of project.lines) {
     required += line.quantity
     missing += line.missingQuantity
-    if (line.currentRevision !== line.catalog.revision || heldFor(line) + openingReservedFor(line) !== credited(line)) reviews++
+    if (line.currentRevision !== line.catalog.revision || needsHoldReview(line)) reviews++
   }
   const coverage = (required - missing) / required
   return { required, missing, reviews, coverage, score: Math.floor((required - missing) * 100 / required) }

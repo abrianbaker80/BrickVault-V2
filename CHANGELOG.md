@@ -2,6 +2,8 @@
 
 ## M8.5 workflow completion
 
+- [Review disputed reservations before exporting a wanted list](docs/verification/m8-5-build-projects.md#review-a-wanted-list). Both the project and combined lists wait for a protected opening or purchase hold to be resolved. Recheck the match after a count changes.
+
 - [Record personal builds with opening stock](docs/verification/m8-5-build-projects.md#use-opening-pieces-in-a-personal-build) alone or alongside purchased pieces. Confirm the counts together and keep each source’s cost visible on the completed build.
 
 - [Check out reserved opening pieces](docs/verification/m8-5-build-projects.md#check-out-and-return-opening-pieces) to a project bin and inspect returns in batches. Review the movements after a reservation closes and see where the pieces are without counting their cost twice.
