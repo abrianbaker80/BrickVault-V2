@@ -81,7 +81,7 @@ function expireOverdue() {
   if ([...guides.value.values()].some(row => row.value && Date.parse(row.value.until) <= now))
     publish(new Map(guides.value))
 }
-watch(expanded, expireOverdue)
+watch([expanded, () => props.ready], expireOverdue, { flush: 'sync' })
 document.addEventListener('visibilitychange', expireOverdue)
 onBeforeUnmount(() => document.removeEventListener('visibilitychange', expireOverdue))
 
@@ -147,12 +147,15 @@ async function load() {
             <strong>{{ prices.mixed ? 'Rules differ' : prices.covered ? amount(prices.subtotal) : 'Prices needed' }}</strong>
             <small v-if="prices.covered && !prices.complete && !prices.mixed">Partial subtotal</small></div>
         </div>
-        <div v-if="ready && comparing && delta !== undefined && whole !== undefined" role="status" class="result" ref="result" tabindex="-1">
-          <strong v-if="delta > 0n">Parts would bring {{ amount(delta) }} more.</strong>
-          <strong v-else-if="delta < 0n">An intact sale would bring {{ amount(-delta) }} more.</strong>
-          <strong v-else>Estimated gross sales are equal.</strong>
-          <p v-if="basis !== undefined">Gross sales less receipt item cost · Intact {{ amount(whole - basis) }} · Parts {{ amount(prices.subtotal - basis) }}</p>
-          <p v-else>Receipt cost is unverified. Only gross sales are compared.</p>
+        <div v-if="comparing && delta !== undefined && whole !== undefined" role="status" aria-label="Comparison result" class="result" ref="result" tabindex="-1">
+          <span v-if="!ready">Checking the comparison…</span>
+          <template v-else>
+            <strong v-if="delta > 0n">Parts would bring {{ amount(delta) }} more.</strong>
+            <strong v-else-if="delta < 0n">An intact sale would bring {{ amount(-delta) }} more.</strong>
+            <strong v-else>Estimated gross sales are equal.</strong>
+            <p v-if="basis !== undefined">Gross sales less receipt item cost · Intact {{ amount(whole - basis) }} · Parts {{ amount(prices.subtotal - basis) }}</p>
+            <p v-else>Receipt cost is unverified. Only gross sales are compared.</p>
+          </template>
         </div>
         <div>
           <h3>Intact set</h3>
@@ -179,7 +182,7 @@ async function load() {
           <p v-if="plan.unresolved" class="warning">Under <strong>Identified outputs</strong> below, enter each part or minifigure, quantity and disposition.
             Keep the total within 1,000,000 pieces. Leave bin confirmations for the physical work.</p>
           <p v-if="plan.retained">{{ plan.retained }} retained in quarantine · excluded from resale</p>
-          <button type="button" :disabled="busy || !prices.quantity" @click="load">Check recorded guides</button>
+          <button type="button" :disabled="!ready || busy || !prices.quantity" @click="load">Check recorded guides</button>
           <small v-if="busy" role="status">Checking local price records…</small>
           <p v-if="prices.mixed" class="warning">The pricing rule changed during review. Check the guides again.</p>
           <div v-for="row in prices.rows" :key="row.key" class="entry">
