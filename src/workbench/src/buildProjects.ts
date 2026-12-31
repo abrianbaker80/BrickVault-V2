@@ -28,6 +28,7 @@ export type ProjectTarget = {
 }
 
 export const heldFor = (line: Requirement) => line.holds.reduce((n, hold) => n + hold.remainingQuantity, 0)
+export const protectedFor = (line: Requirement) => heldFor(line) + (line.linkedOpeningQuantity ?? 0)
 export const credited = (line: Requirement) => line.holds.reduce((n, hold) => n + (hold.credited ? hold.remainingQuantity : 0), 0)
 
 export function receiptPositions(line: Requirement) {
@@ -106,7 +107,7 @@ export function sharedShortages(projects: Project[]) {
 }
 
 export async function getProjects(workspaceId: string) {
-  const result = await read('build-projects', valid.BuildProjectWorkspace, { headers: { 'X-BrickVault-Project-Custody': '1', 'X-Workspace-Id': workspaceId, 'X-BrickVault-Project-Holds': '1', 'X-BrickVault-Project-Putaway': '1', 'X-BrickVault-Project-Workflow': '1', 'X-BrickVault-Project-Use': '1' } })
+  const result = await read('build-projects', valid.BuildProjectWorkspace, { headers: { 'X-BrickVault-Project-Custody': '1', 'X-Workspace-Id': workspaceId, 'X-BrickVault-Project-Holds': '1', 'X-BrickVault-Project-Putaway': '1', 'X-BrickVault-Project-Workflow': '1', 'X-BrickVault-Project-Use': '1', 'X-BrickVault-Project-Opening-Links': '1' } })
   const projects = new Set<string>()
   const holdIds = new Set<string>()
   const revisions = new Map<string, number>()
@@ -119,7 +120,7 @@ export async function getProjects(workspaceId: string) {
     projects.add(project.id)
     const items = new Set<string>()
     for (const line of project.lines) {
-      const { catalog, currentRevision, bins, availableQuantity, missingQuantity, quantity } = line
+      const { catalog, currentRevision, bins, availableQuantity, missingQuantity, quantity, openingClaimQuantity, linkedOpeningQuantity } = line
       const pending = line.awaitingPutaway
       if (!pending || (pending.length > 0 && currentRevision !== catalog.revision) ||
           new Set(pending.map(delivery => delivery.deliveryId)).size !== pending.length ||
@@ -140,7 +141,10 @@ export async function getProjects(workspaceId: string) {
       if (items.has(catalog.id) || !catalog.integrationEligible || (currentRevision !== 0 && currentRevision < catalog.revision) ||
           (currentRevision !== catalog.revision && availableQuantity !== 0) ||
           !Number.isSafeInteger(availableQuantity) || availableQuantity < 0 ||
-          heldFor(line) > quantity || missingQuantity !== Math.max(0, quantity - availableQuantity - credited(line)) ||
+          (openingClaimQuantity !== undefined && (!Number.isSafeInteger(openingClaimQuantity) || openingClaimQuantity < 1)) ||
+          (linkedOpeningQuantity !== undefined && (!Number.isSafeInteger(linkedOpeningQuantity) || linkedOpeningQuantity < 1 ||
+            linkedOpeningQuantity > (openingClaimQuantity ?? 0) || !openPlan(project))) ||
+          protectedFor(line) > quantity || missingQuantity !== Math.max(0, quantity - availableQuantity - credited(line)) ||
           bins.some(bin => byBin.get(bin.locationId) !== bin.availableQuantity) ||
           new Set(bins.map(bin => bin.locationId)).size !== bins.length ||
           bins.some(bin => !Number.isSafeInteger(bin.availableQuantity) || bin.availableQuantity <= 0) ||

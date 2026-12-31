@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import ProjectOpeningStock from './ProjectOpeningStock.vue'
+import ProjectOpeningHolds from './ProjectOpeningHolds.vue'
 import ProjectPutaway from './ProjectPutaway.vue'
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { explain, type ProjectCommand, type Workspace } from './api'
-import { byPriority, combinedPlan, getProjects, openPlan, partDescription, sharedShortages, statusLabels, totals,
+import { byPriority, combinedPlan, getProjects, openPlan, partDescription, protectedFor, sharedShortages, statusLabels, totals,
   useLabels, type Project, type Projects, type ProjectControls } from './buildProjects'
 import { time } from './presentation'
 import BuildProjectEditor from './BuildProjectEditor.vue'
@@ -45,7 +46,17 @@ const queue = computed(() => projects.value.filter(project =>
   .sort((a, b) => (sort.value === 'coverage' ? b.coverage - a.coverage : 0) || byPriority(a.project, b.project)))
 const busy = computed(() => saving.value || props.controls.pending || !!confirming.value)
 const enabled = computed(() => !!snapshot.value && props.ready && props.controls.enabled && !reading.value && !busy.value && !error.value)
-const editConflict = computed(() => !!editor.value?.original && editor.value.original.revision !== current.value?.revision)
+const editConflict = computed(() => {
+  const original = editor.value?.original, latest = current.value
+  if (!original) return false
+  if (!latest || original.id !== latest.id || original.revision !== latest.revision) return true
+  if (editor.value?.substitute) return false
+  return original.lines.some((line, index) => {
+    const fresh = latest.lines[index]
+    return !fresh || fresh.catalog.id !== line.catalog.id || protectedFor(fresh) !== protectedFor(line) ||
+      fresh.linkedOpeningQuantity !== line.linkedOpeningQuantity
+  })
+})
 const summary = computed(() => current.value && totals(current.value))
 const pickList = ref(false)
 const picking = computed(() => pickList.value && !!current.value && openPlan(current.value))
@@ -275,6 +286,10 @@ async function archiveRecorded() {
             :key="[controls.workspaceId, current.id, current.revision, line.catalog.id, line.catalog.revision].join(':')"
             :project="current" :line="line" :workspace-id="controls.workspaceId" :as-of="snapshot.asOf"
             :ready="ready && !reading && !error && !busy" @failure="emit('failure', $event)" />
+          <ProjectOpeningHolds v-if="openPlan(current) && snapshot && line.openingClaimQuantity"
+            :key="controls.workspaceId + ':' + current.id + ':' + line.catalog.id"
+            :project="current" :line="line" :controls="controls" :as-of="snapshot.asOf"
+            :ready="ready && !reading && !error" @failure="emit('failure', $event)" @refresh="refresh" />
           <ul v-if="line.bins.length" class="bins" aria-label="Available by bin">
             <li v-for="bin in line.bins" :key="bin.locationId"><a :href="'#locations/' + bin.locationId">{{ bin.code }}</a>
               <b>{{ bin.availableQuantity }}</b></li>
@@ -302,7 +317,7 @@ async function archiveRecorded() {
       <aside class="scope" aria-label="Availability scope">
         <strong v-if="snapshot">{{ error || !ready ? 'Last confirmed' : 'Checked' }} {{ time(snapshot.asOf) }} · Received stock only</strong>
         <p>Coverage is shown for each plan on its own. Shared shortages compare all active plans with current catalog entries. Saving a plan does not hold stock.</p>
-        <p>Check opening stock separately on missing parts. It does not count toward coverage. Available counts exclude all holds, orders, offers, quarantine and unresolved shortages. Coverage adds this project’s confirmed holds once.</p>
+        <p>Opening stock is reviewed separately and stays outside coverage. Available counts exclude holds, orders, offers, quarantine and unresolved shortages. Coverage adds this project’s confirmed receipt holds once.</p>
       </aside>
     </div>
   </div>

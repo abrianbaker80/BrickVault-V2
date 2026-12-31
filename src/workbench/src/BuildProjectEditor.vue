@@ -3,7 +3,7 @@ import { computed, nextTick, ref } from 'vue'
 import type { Catalog, ProjectCommand } from './api'
 import { sameIdentity } from './catalogEntry'
 import WantedListImport from './WantedListImport.vue'
-import { heldFor, partDescription, statusLabels, useLabels, type Project, type Workflow } from './buildProjects'
+import { protectedFor, partDescription, statusLabels, useLabels, type Project, type Workflow } from './buildProjects'
 
 const props = defineProps<{
   original?: Project; catalog: Catalog[]; stale: boolean; enabled: boolean; locked: boolean
@@ -67,15 +67,20 @@ const retainingOriginal = computed(() => {
       line.catalog.revision === lines.value[i].catalog.revision && line.quantity === lines.value[i].quantity)
 })
 const issue = computed(() => {
-  if (props.stale) return 'Another save changed this project. Cancel to review the latest plan before editing again.'
+  if (props.stale) return 'Another save changed this project or its holds. Cancel to review the latest plan before editing again.'
   if (importing.value) return 'Finish or cancel the wanted list import.'
   for (const original of props.original?.lines ?? []) {
-    const reserved = heldFor(original)
+    const reserved = protectedFor(original)
     if (!reserved) continue
-    if (status.value === 'completed') return 'Resolve the outstanding holds before completing this build.'
+    if (status.value === 'completed') return original.linkedOpeningQuantity
+      ? 'Unlink the opening holds for ' + original.catalog.itemNumber + ' before completing this build.'
+      : 'Resolve the outstanding holds before completing this build.'
     const line = lines.value.find(entry => entry.catalog.id === original.catalog.id)
-    if (archived.value || !line || line.catalog.revision !== original.catalog.revision || Number(line.quantity) < reserved)
+    if (archived.value || !line || line.catalog.revision !== original.catalog.revision || Number(line.quantity) < reserved) {
+      if (original.linkedOpeningQuantity) return 'Review the ' + original.linkedOpeningQuantity + ' linked opening pieces for ' +
+        original.catalog.itemNumber + ' before making this change. Unlinking leaves the historical holds protected.'
       return 'Release or review the ' + reserved + ' held for ' + original.catalog.itemNumber + ' before making this change.'
+    }
   }
   if (retainingOriginal.value) return ''
   if (!name.value.trim()) return 'Enter a project name.'

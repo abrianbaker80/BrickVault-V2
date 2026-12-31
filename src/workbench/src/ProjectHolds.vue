@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, shallowRef } from 'vue'
 import type { Catalog, Location, TransferControls } from './api'
-import { heldFor, credited, receiptPositions, type Project, type Requirement, type ProjectTarget } from './buildProjects'
+import { heldFor, protectedFor, credited, receiptPositions, type Project, type Requirement, type ProjectTarget } from './buildProjects'
 import ProjectQuarantine from './ProjectQuarantine.vue'
 import { lossCaseLink } from './countLinks'
 import ProjectCustody from './ProjectCustody.vue'
@@ -34,6 +34,7 @@ function move(hold: Hold, quarantine = false) {
     moving.value = { hold, source, quarantine, reviewName }
 }
 const reserved = computed(() => heldFor(props.line))
+const atLimit = computed(() => protectedFor(props.line) >= props.line.quantity)
 const positions = computed(() => receiptPositions(props.line))
 type Row = ReturnType<typeof receiptPositions>[number]
 const target = shallowRef<{ position: Row; bin: Location; revision: number }>()
@@ -42,7 +43,7 @@ function bin(position: Row) {
 }
 function manage(position: Row) {
   const location = bin(position)
-  if (!location || !props.ready || !props.controls.enabled) return
+  if (!location || !props.ready || !props.controls.enabled || (!position.holds.length && atLimit.value)) return
   target.value = { position, bin: location, revision: props.project.revision }
 }
 const context = computed<ProjectTarget | undefined>(() => {
@@ -52,7 +53,7 @@ const context = computed<ProjectTarget | undefined>(() => {
   return {
     id: project.id, revision: active.revision, name: project.name, catalogId: line.catalog.id,
     catalogRevision: line.catalog.revision, purchaseId: active.position.purchaseId,
-    remaining: line.quantity - reserved.value,
+    remaining: line.quantity - protectedFor(line),
     stale: project.revision !== active.revision || !bin(active.position)
   }
 })
@@ -87,7 +88,7 @@ function close() {
         <small v-if="!bin(position)">Refresh to verify this bin.</small>
       </div>
       <button type="button" :aria-label="'Manage holds in ' + position.code + ' · ' + position.purchaseReference + ' · ' + position.deliveryReference"
-        :disabled="!ready || !controls.enabled || !bin(position) || (!position.holds.length && reserved === line.quantity)"
+        :disabled="!ready || !controls.enabled || !bin(position) || (!position.holds.length && atLimit)"
         @click="manage(position)">Manage holds</button>
     </div>
     <ProjectQuarantine v-if="moving?.quarantine" :hold="moving.hold" :source="moving.source" :line="line" :project="project"
