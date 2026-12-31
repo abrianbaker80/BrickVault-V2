@@ -2,6 +2,8 @@
 
 ## M8.5 workflow completion
 
+- [Record personal builds with opening stock](docs/verification/m8-5-build-projects.md#use-opening-pieces-in-a-personal-build) alone or alongside purchased pieces. Confirm the counts together and keep each source’s cost visible on the completed build.
+
 - [Check out reserved opening pieces](docs/verification/m8-5-build-projects.md#check-out-and-return-opening-pieces) to a project bin and inspect returns in batches. Review the movements after a reservation closes and see where the pieces are without counting their cost twice.
 
 - [Review larger sets](docs/verification/m8-5-set-resale.md#review-a-set-contents-list) across pages. Jump straight to the first unchecked component or unfinished output and see how many outputs are ready.
