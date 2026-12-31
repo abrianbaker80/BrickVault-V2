@@ -134,8 +134,8 @@ def verify(lab, mixed, workbench=False):
     fact, = [r for r in period["facts"] if r["kind"] == "personal-opening-material"]
     require(fact["basis"] == "basis-transfer" and fact["evidenceId"] == command_id)
     require(fact["positionId"] == opening["positionId"] and fact["externalReference"] == project)
-    require(fact["quantity"] == 2 and fact["amount"] == Decimal("0.002") and not fact.get("purchaseId"))
-    require(fact["recordedMinor"] == Decimal("0.2") and fact["amountPrecision"] == "opening-declaration")
+    require(fact["quantity"] == 2 and Decimal(fact["amount"]) == Decimal("0.002") and not fact.get("purchaseId"))
+    require(Decimal(fact["recordedMinor"]) == Decimal("0.2") and fact["amountPrecision"] == "opening-declaration")
     after = ledger(owner)
     require(after["A-01"] == before["A-01"] and after["A-01"]["customerQuantity"] == 3)
     row = after["A-02"]
