@@ -5,13 +5,13 @@ import { protectedFor, partDescription, type OpeningReservation, type Project, t
 import ProjectCustody from './ProjectCustody.vue'
 
 const props = defineProps<{
-  project: Project; locations: Location[]; ready: boolean; controls: TransferControls
+  project: Project; locations: Location[]; ready: boolean; controls: TransferControls; openingCustody: boolean
 }>()
 const emit = defineEmits<{ review: [string]; failure: [unknown]; refresh: [] }>()
 type Hold = Requirement['holds'][number]
 type Pick = { line: Requirement; hold: Hold }
 type Bin = { id: string; code: string; picks: Pick[]; remaining: number }
-type OpeningBin = { id: string; code: string; reservations: { line: Requirement; hold: OpeningReservation }[] }
+type OpeningBin = { id: string; code: string; reservations: { line: Requirement; hold: OpeningReservation; quantity: number; checkedOut: boolean }[] }
 const natural = new Intl.Collator('en', { numeric: true, sensitivity: 'base' })
 const bins = computed(() => new Map(props.locations.map(bin => [bin.id, bin])))
 const heading = ref<HTMLElement>()
@@ -32,9 +32,16 @@ const summary = computed(() => {
       linked += line.linkedOpeningQuantity
     }
     for (const hold of line.openingReservations ?? []) {
-      const group: OpeningBin = openingByBin.get(hold.locationId) ?? { id: hold.locationId, code: hold.binCode, reservations: [] }
-      openingByBin.set(group.id, group)
-      group.reservations.push({ line, hold })
+      const out = hold.checkedOut ?? 0, atSource = hold.remainingQuantity - out
+      const add = (id: string, code: string, quantity: number, checkedOut: boolean) => {
+        const group: OpeningBin = openingByBin.get(id) ?? { id, code, reservations: [] }
+        openingByBin.set(id, group)
+        group.reservations.push({ line, hold, quantity, checkedOut })
+      }
+      if (atSource) add(hold.locationId, hold.binCode, atSource, false)
+      if (out && hold.projectLocationId && hold.projectBinCode) add(hold.projectLocationId, hold.projectBinCode, out, true)
+      checkedOut += out
+      if (props.openingCustody && hold.credited) toPick += atSource
       openingReserved += hold.remainingQuantity
       if (!hold.credited) review += hold.remainingQuantity
     }
@@ -63,6 +70,10 @@ const visible = computed(() => pickingOnly.value
   ? summary.value.groups.filter(group => group.remaining).map(group => ({ ...group,
     picks: group.picks.filter(row => row.hold.credited && !row.hold.checkedOut) }))
   : summary.value.groups)
+const visibleOpening = computed(() => pickingOnly.value
+  ? summary.value.openingGroups.map(bin => ({ ...bin, reservations: bin.reservations.filter(row => props.openingCustody && row.hold.credited && !row.checkedOut) }))
+      .filter(bin => bin.reservations.length)
+  : summary.value.openingGroups)
 const selected = shallowRef<{ hold: Hold; source: Location; catalogId: string }>()
 const current = computed(() => props.project.lines.find(line => line.catalog.id === selected.value?.catalogId))
 
@@ -90,7 +101,7 @@ function close() {
     </div>
     <p v-if="summary.checkedOut === summary.required">All required pieces are checked out. They remain reserved until you record their disposition.</p>
     <label><input type="checkbox" v-model="pickingOnly" /> Show only pieces to pick</label>
-    <p v-if="pickingOnly && !visible.length">No reserved pieces are ready to pick. Clear the filter to review all requirements.</p>
+    <p v-if="pickingOnly && !visible.length && !visibleOpening.length">No reserved pieces are ready to pick. Clear the filter to review all requirements.</p>
     <section v-for="bin in visible" :key="bin.id" :aria-label="bin.code" class="bin">
       <h4>{{ bin.code }}</h4>
       <ul>
@@ -121,15 +132,15 @@ function close() {
         </li>
       </ul>
     </section>
-    <section v-if="summary.openingReserved && !pickingOnly" class="bin" aria-label="Opening stock reserved for this project">
+    <section v-if="visibleOpening.length" class="bin" aria-label="Opening stock reserved for this project">
       <h4>Opening stock reservations</h4>
-      <p>These pieces remain in their opening bins. Review the requirement to manage its reservation.</p>
-      <section v-for="bin in summary.openingGroups" :key="bin.id" :aria-label="'Opening reservations in ' + bin.code">
+      <section v-for="bin in visibleOpening" :key="bin.id" :aria-label="'Opening reservations in ' + bin.code">
         <h5>{{ bin.code }}</h5>
         <ul role="list">
-          <li v-for="{ line, hold } in bin.reservations" :key="hold.holdId">
+          <li v-for="{ line, hold, quantity, checkedOut } in bin.reservations" :key="hold.holdId">
             <div>
-              <strong>{{ hold.remainingQuantity }} × {{ line.catalog.itemNumber }} · {{ line.catalog.name }}</strong>
+              <strong>{{ quantity }} × {{ line.catalog.itemNumber }} · {{ line.catalog.name }}</strong>
+              <small v-if="checkedOut">Checked out</small>
               <small>Listing {{ hold.inventoryId }} · {{ hold.credited ? 'Counted toward coverage' : 'Review required' }}</small>
             </div>
             <button type="button" @click="emit('review', line.catalog.id)">Review requirement</button>

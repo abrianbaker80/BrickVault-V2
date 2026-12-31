@@ -80,6 +80,14 @@ internal sealed class Recounts(NpgsqlDataSource db)
         }
         else
         {
+            if (input.Scope == "selected")
+            {
+                await using var checkedOut = Query(c, tx, """
+                    SELECT 1 FROM brickvault.project_opening_custody WHERE hold_id=ANY($1::uuid[]) LIMIT 1
+                    """, input.PositionIds);
+                if (await checkedOut.ExecuteScalarAsync(ct) is not null)
+                    throw new Fault(409, "opening_project_stock_in_scope", "Inspect checked-out pieces in Projects. Choose other positions to recount.");
+            }
             if (input.Scope == "matching" && await FinishedStock.Matches(c, tx,
                 StockRegister.Filters(input.Q, input.ItemType, input.LocationId, null), ct))
                 throw new Fault(409, "finished_stock_in_scope", "Select the receipt or opening positions to recount. Finished builds require individual review.");

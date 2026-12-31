@@ -23,6 +23,11 @@ export function confirmsCapacityRejection(command:Command, failure:ApiFailure) {
     case 'project-use':
       return command.body.output?.locationId.toLowerCase() === bin && c.requestedNetQuantity === 1 &&
         !command.body.inputs.some(input => input.locationId.toLowerCase() === bin)
+    case 'project-opening-reservation': {
+      const b = command.body
+      const destination = b.action === 'checkout' ? b.projectLocationId : b.action === 'return' ? b.locationId : undefined
+      return destination?.toLowerCase() === bin && b.quantity === c.requestedNetQuantity
+    }
     case 'project-custody':
     case 'transfer':
       return command.body.destinationLocationId.toLowerCase()===bin && command.body.sourceLocationId.toLowerCase()!==bin &&

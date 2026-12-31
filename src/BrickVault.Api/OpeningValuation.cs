@@ -12,17 +12,9 @@ internal sealed record OpeningValuation(FinancialOpeningPosition Position, Guid 
 {
     internal static async IAsyncEnumerable<OpeningValuation> Read(NpgsqlConnection connection, NpgsqlTransaction tx,
         [EnumeratorCancellation] CancellationToken token, Guid? locationId = null, Guid? positionId = null,
-        string? registerSearch = null, Guid? catalogId = null, int? catalogRevision = null)
+        string? registerSearch = null, Guid? catalogId = null, int? catalogRevision = null, bool storage = false)
     {
         object[] Scope() => [Nullable(NpgsqlDbType.Uuid, locationId), Nullable(NpgsqlDbType.Uuid, positionId)];
-        if (registerSearch is null)
-        {
-            await using var present = Query(connection, tx, """
-                SELECT 1 FROM brickvault.opening_stock_scopes
-                WHERE ($1::uuid IS NULL OR location_id=$1) AND ($2::uuid IS NULL OR position_id=$2) LIMIT 1
-                """, Scope());
-            if (await present.ExecuteScalarAsync(token) is null) yield break;
-        }
         // Check the frozen roster independently of the valuation and custody
         // controls. Even an emptied position with no physical row must match.
         // Text and pagination must never filter away a reconciliation failure.
@@ -33,15 +25,32 @@ internal sealed record OpeningValuation(FinancialOpeningPosition Position, Guid 
              registerSearch.Equals(id.ToString("N"), StringComparison.OrdinalIgnoreCase) ||
              registerSearch.Equals(id.ToString("B"), StringComparison.OrdinalIgnoreCase) ||
              registerSearch.Equals(id.ToString("P"), StringComparison.OrdinalIgnoreCase)) ? id : null;
+        var custody = await OpeningProjectCustody.Read(connection, tx, registerSearch, exact, token);
+        bool InScope(Guid bin, Guid position) => (!locationId.HasValue || locationId == bin) &&
+            (!positionId.HasValue || positionId == position);
+        // When a project bin or hold ID was requested, reconcile its original
+        // position as well, but only emit the requested physical rows.
+        var sources = storage && (locationId.HasValue || positionId.HasValue)
+            ? custody.Where(group => group.Any(h => InScope(h.Bin.LocationId, h.Bin.HoldId))).Select(g => g.Key).ToArray()
+            : Array.Empty<Guid>();
+        if (registerSearch is null && sources.Length == 0)
+        {
+            await using var present = Query(connection, tx, """
+                SELECT 1 FROM brickvault.opening_stock_scopes
+                WHERE ($1::uuid IS NULL OR location_id=$1) AND ($2::uuid IS NULL OR position_id=$2) LIMIT 1
+                """, Scope());
+            if (await present.ExecuteScalarAsync(token) is null) yield break;
+        }
         await using var command = Query(connection, tx, """
             WITH roster AS MATERIALIZED (SELECT * FROM brickvault.opening_stock_scopes
-                WHERE ($1::uuid IS NULL OR location_id=$1) AND ($2::uuid IS NULL OR position_id=$2)),
+                WHERE ($1::uuid IS NULL OR location_id=$1) AND ($2::uuid IS NULL OR position_id=$2) OR position_id=ANY($7::uuid[])),
             scope AS MATERIALIZED (SELECT * FROM brickvault.financial_opening_controls
-                WHERE ($1::uuid IS NULL OR location_id=$1) AND ($2::uuid IS NULL OR position_id=$2)),
+                WHERE ($1::uuid IS NULL OR location_id=$1) AND ($2::uuid IS NULL OR position_id=$2) OR position_id=ANY($7::uuid[])),
             stock AS MATERIALIZED (SELECT * FROM brickvault.financial_opening_inventory
-                WHERE ($1::uuid IS NULL OR location_id=$1) AND ($2::uuid IS NULL OR position_id=$2)),
+                WHERE ($1::uuid IS NULL OR location_id=$1) AND ($2::uuid IS NULL OR position_id=$2) OR position_id=ANY($7::uuid[])),
             bins AS MATERIALIZED (SELECT * FROM brickvault.physical_stock_positions
-                WHERE origin='opening' AND ($1::uuid IS NULL OR location_id=$1) AND ($2::uuid IS NULL OR position_id=$2))
+                WHERE origin='opening' AND ((($1::uuid IS NULL OR location_id=$1) AND ($2::uuid IS NULL OR position_id=$2))
+                    OR position_id=ANY($7)))
             SELECT v.run_id,v.position_id,v.location_id,v.code,v.listing,v.item_number,v.color_id,v.condition_code,
                    v.currency,v.quantity,v.on_hand,v.shipped,v.build_units,v.customer_units,v.unclaimed_units,
                    v.unit_cost,v.recorded_cost,v.on_hand_cost,v.shipped_cost,coalesce(b.quantity,0),
@@ -54,7 +63,7 @@ internal sealed record OpeningValuation(FinancialOpeningPosition Position, Guid 
                    (s.currency,s.unit_cost,s.recorded_cost,s.build_units,s.unclaimed_units,s.shipped)=
                        (v.currency,v.unit_cost,v.recorded_cost,v.build_units,v.unclaimed_units,v.shipped) AND
                    s.shipped_minor=v.shipped_cost*100 AND s.customer_units-s.shipped=v.customer_units AND
-                   v.on_hand-s.in_custody=coalesce(b.quantity,0) AND
+                   v.on_hand-s.in_custody-s.project_checked_out=coalesce(b.quantity,0) AND
                    (b.position_id IS NULL OR (b.location_id,b.catalog_id,b.catalog_revision)=
                        (s.location_id,s.catalog_id,s.catalog_revision)) AS matched,
                    ($3 IS NULL OR ((b.quantity>0 OR s.position_id=$2 OR s.position_id=$4::uuid)
@@ -64,7 +73,7 @@ internal sealed record OpeningValuation(FinancialOpeningPosition Position, Guid 
                             OR strpos(s.listing,$3)>0 OR l.id=(
                                 SELECT location_id FROM brickvault.location_labels
                                 WHERE label_key=upper($3 COLLATE "C") COLLATE "default")))) IS TRUE AS matches_search,
-                   shortage.open_shortage_id IS NOT NULL AS count_shortage_open
+                   shortage.open_shortage_id IS NOT NULL AS count_shortage_open,s.project_checked_out::integer
             FROM scope s FULL JOIN stock v
                 USING (run_id,position_id,location_id,listing,quantity,item_number,color_id,condition_code)
             FULL JOIN bins b ON b.position_id=s.position_id
@@ -83,7 +92,7 @@ internal sealed record OpeningValuation(FinancialOpeningPosition Position, Guid 
             )
             ORDER BY CASE WHEN $3 IS NOT NULL OR $5 IS NOT NULL THEN v.position_id END,v.code,v.item_number,v.listing,v.position_id
             """, [.. Scope(), Nullable(NpgsqlDbType.Text, registerSearch), Nullable(NpgsqlDbType.Uuid, exact),
-                Nullable(NpgsqlDbType.Uuid, catalogId), Nullable(NpgsqlDbType.Integer, catalogRevision)]);
+                Nullable(NpgsqlDbType.Uuid, catalogId), Nullable(NpgsqlDbType.Integer, catalogRevision), sources]);
         await using var r = await command.ExecuteReaderAsync(token);
         while (await r.ReadAsync(token))
         {
@@ -92,16 +101,27 @@ internal sealed record OpeningValuation(FinancialOpeningPosition Position, Guid 
                 r.GetString(4),r.GetString(5),r.GetInt32(6),r.GetString(7),r.GetString(8),r.GetInt32(9),
                 r.GetInt32(10),r.GetInt32(11),r.GetInt32(12),r.GetInt32(13),r.GetInt32(14),r.GetDecimal(15),
                 r.GetDecimal(16),r.GetDecimal(17),r.GetDecimal(18),r.GetInt32(19),r.GetBoolean(25));
-            if (p.OriginalQuantity <= 0 || p.BinQuantity < 0 || p.ShippedQuantity < 0 || p.BuildQuantity < 0 ||
+            var moves = custody[p.PositionId];
+            if (custody.Contains(p.PositionId))
+            {
+                if (moves.Any(m => m.RunId != p.RunId)) throw Incomplete();
+                p = p with { ProjectBins = moves.Select(m => m.Bin).ToArray() };
+            }
+            if (p.CheckedOut != r.GetInt32(26) || p.CheckedOut > p.BuildQuantity ||
+                p.OriginalQuantity <= 0 || p.BinQuantity < 0 || p.ShippedQuantity < 0 || p.BuildQuantity < 0 ||
                 p.CustomerQuantity < 0 || p.UnclaimedQuantity < 0 || p.UnitCost < 0 ||
-                p.BinQuantity > p.OpenQuantity || p.ReservedInBin < 0 ||
+                (long)p.BinQuantity + p.CheckedOut > p.OpenQuantity || p.ReservedInBin < 0 ||
                 p.OriginalQuantity != (long)p.OpenQuantity + p.ShippedQuantity ||
                 p.OpenQuantity != (long)p.BuildQuantity + p.CustomerQuantity + p.UnclaimedQuantity ||
                 p.OriginalItemCost != p.OriginalQuantity * p.UnitCost ||
                 p.RemainingItemCost != p.OpenQuantity * p.UnitCost ||
                 p.ShippedItemCost != p.ShippedQuantity * p.UnitCost)
                 throw Incomplete();
-            yield return new(p, r.GetGuid(20), r.GetInt32(21), r.IsDBNull(22) ? null : r.GetString(22), r.GetBoolean(24));
+            var source = new OpeningValuation(p, r.GetGuid(20), r.GetInt32(21), r.IsDBNull(22) ? null : r.GetString(22), r.GetBoolean(24));
+            if (InScope(p.LocationId, p.PositionId)) yield return source;
+            if (storage)
+                foreach (var move in moves)
+                    if (InScope(move.Bin.LocationId, move.Bin.HoldId)) yield return move.InProjectBin(source);
         }
     }
 
@@ -118,7 +138,7 @@ internal sealed record OpeningValuation(FinancialOpeningPosition Position, Guid 
             null,null,null,null,p.PositionId,null,p.LocationId,p.BinCode,CatalogId,CatalogRevision,
             visible,visible ? "part" : null,visible ? p.ItemNumber : null,null,visible ? p.ColorId : null,
             visible ? "known" : null,visible ? (p.Condition == "N" ? "new" : "used") : null,ExportCompleteness,
-            null,null,p.BinQuantity,0,p.BuildQuantity,p.ReservedInBin,0,basis,null,null,"opening-declaration",
-            p.BinQuantity,"opening",p.RunId,p.InventoryId,null,null,null,null,null,null,null,null,null], token);
+            null,null,p.BinQuantity,0,p.BuildQuantity-p.CheckedOut,p.ReservedInBin,0,basis,null,null,"opening-declaration",
+            p.BinQuantity,p.ProjectId.HasValue ? "opening-project" : "opening",p.RunId,p.InventoryId,null,null,null,null,null,null,null,null,null], token);
     }
 }

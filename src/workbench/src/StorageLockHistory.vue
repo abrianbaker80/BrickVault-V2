@@ -64,10 +64,16 @@ watch([opened, () => props.ready, () => props.asOf, starts, retry], async (_, __
       <ul v-else aria-label="Matching stock positions">
         <li v-for="row of result.positions" :key="row.positionId">
           <strong>{{ row.code }} · {{ row.condition }}</strong>
-          <span>{{ row.introduced }} placed · {{ row.remaining }} now in bin</span>
-          <a v-if="row.origin === 'receipt'" :href="'#inventory/' + row.positionId">Position timeline</a>
-          <a v-else-if="row.origin === 'project-output'" :href="'#inventory/finished/' + row.positionId">Finished item</a>
-          <a v-else :href="'#locations/' + row.locationId">Opening bin details</a>
+          <template v-if="row.origin === 'opening-project'">
+            <span>{{ row.introduced }} checked out here · {{ row.remaining }} now in bin</span>
+            <a :href="'#locations/' + row.locationId">Project bin details</a>
+          </template>
+          <template v-else>
+            <span>{{ row.introduced }} placed · {{ row.remaining }} now in bin</span>
+            <a v-if="row.origin === 'receipt'" :href="'#inventory/' + row.positionId">Position timeline</a>
+            <a v-else-if="row.origin === 'project-output'" :href="'#inventory/finished/' + row.positionId">Finished item</a>
+            <a v-else :href="'#locations/' + row.locationId">Opening bin details</a>
+          </template>
         </li>
       </ul>
       <div v-if="result.nextAfter || starts.length > 1" class="pages">

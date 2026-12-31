@@ -62,11 +62,12 @@ internal sealed class OpeningReservations(NpgsqlDataSource db)
             JOIN brickvault.opening_count_state b USING (run_id,position_id,location_id)
             JOIN brickvault.financial_opening_inventory p USING (run_id,position_id,location_id,listing)
             WHERE e.remote_order=$1 AND e.order_revision=1 AND e.listing=$2 AND e.quantity=$3
-              AND p.unclaimed_units>=$3 AND b.open_shortage_id IS NULL AND b.movement_version=0
+              AND p.unclaimed_units>=$3 AND b.open_shortage_id IS NULL
+              AND b.customer_movement_version=0 AND b.ledger_quantity=s.quantity
               AND NOT EXISTS (SELECT FROM brickvault.opening_reservations v WHERE v.remote_order=e.remote_order)
               AND NOT EXISTS (SELECT FROM brickvault.recount_task_states t
                   WHERE t.position_id=s.position_id AND t.observation_id IS NULL AND NOT t.depleted)
-              AND (b.revision=0 OR EXISTS (
+              AND ((b.revision=0 AND b.movement_version=0) OR EXISTS (
                   SELECT FROM brickvault.opening_count_history h
                   WHERE (h.run_id,h.position_id,h.revision)=(b.run_id,b.position_id,b.revision)
                     AND h.location_revision=b.location_revision AND h.movement_version=b.movement_version

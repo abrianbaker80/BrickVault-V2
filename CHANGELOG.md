@@ -2,6 +2,8 @@
 
 ## M8.5 workflow completion
 
+- [Check out reserved opening pieces](docs/verification/m8-5-build-projects.md#check-out-and-return-opening-pieces) to a project bin and inspect returns in batches. Review the movements after a reservation closes and see where the pieces are without counting their cost twice.
+
 - [Review larger sets](docs/verification/m8-5-set-resale.md#review-a-set-contents-list) across pages. Jump straight to the first unchecked component or unfinished output and see how many outputs are ready.
 
 - [Find an order by number](docs/verification/m5-fulfillment.md#find-an-order-by-number) without losing your queue position. [Inspect a financial total](docs/verification/m6-pricing-and-profit.md#trace-a-total-to-its-entries) by order, purchase or batch in the selected currency and period.

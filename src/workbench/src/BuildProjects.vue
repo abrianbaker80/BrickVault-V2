@@ -2,6 +2,7 @@
 import ProjectOpeningStock from './ProjectOpeningStock.vue'
 import ProjectOpeningHolds from './ProjectOpeningHolds.vue'
 import ProjectOpeningReservations from './ProjectOpeningReservations.vue'
+import ProjectOpeningHistory from './ProjectOpeningHistory.vue'
 import ProjectPutaway from './ProjectPutaway.vue'
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { explain, type ProjectCommand, type Workspace } from './api'
@@ -248,7 +249,7 @@ async function archiveRecorded() {
         </div>
         <ProjectMaterialCosts v-if="!current.useCommandId" :project="current" :workspace-id="controls.workspaceId" :enabled="enabled"
           @failure="emit('failure', $event)" @refresh="refresh" />
-        <ProjectPickList v-if="picking" :key="current.id" :project="current" :locations="workspace.locations"
+        <ProjectPickList v-if="picking" :key="current.id" :project="current" :locations="workspace.locations" :opening-custody="snapshot?.openingCustodySupported === true"
           :controls="controls" :ready="ready && !reading && !error" @review="reviewRequirement"
           @failure="emit('failure', $event)" @refresh="refresh" />
         <section v-if="!picking && shared.length" class="shared" aria-label="Shared requirements">
@@ -292,7 +293,8 @@ async function archiveRecorded() {
             :ready="ready && !reading && !error && !busy" @failure="emit('failure', $event)" @refresh="refresh" />
           <ProjectOpeningReservations v-if="openPlan(current) && snapshot"
             :key="controls.workspaceId + ':reservations:' + current.id + ':' + line.catalog.id"
-            :project="current" :line="line" :controls="controls" :ready="ready && !reading && !error && !busy"
+            :project="current" :line="line" :controls="controls" :custody="snapshot.openingCustodySupported === true" :catalog="workspace.catalog"
+            :ready="ready && !reading && !error && !busy" @failure="emit('failure', $event)"
             @refresh="refresh" />
           <ProjectOpeningHolds v-if="openPlan(current) && snapshot && line.openingClaimQuantity"
             :key="controls.workspaceId + ':' + current.id + ':' + line.catalog.id"
@@ -310,6 +312,9 @@ async function archiveRecorded() {
             @failure="emit('failure', $event)" @refresh="refresh" />
         </article>
         <p v-if="!picking && !current.useCommandId && !lines.length" class="notes">All requirements are covered for this project on its own.</p>
+        <ProjectOpeningHistory v-if="snapshot?.openingCustodySupported" :key="'opening-history-' + current.id"
+          :workspace-id="controls.workspaceId" :project-id="current.id" :as-of="snapshot.asOf" :ready="ready && !reading && !error"
+          @failure="emit('failure', $event)" />
         <ProjectMovements :key="'movements-' + current.id + ':' + current.revision" :ready="ready"
           :workspace-id="controls.workspaceId" :project="current" @failure="emit('failure', $event)" />
         <ProjectHistory :key="'history-' + current.id + ':' + current.revision"

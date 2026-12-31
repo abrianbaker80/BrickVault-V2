@@ -34,6 +34,8 @@ internal sealed record FinancialInventoryPosition(
     decimal? UnallocatedTransformAdjustment, bool LandedCoverageComplete, Guid? SourceDeliveryId, decimal? RecordedItemCostMinor,
     string ItemCostPrecision, Guid BasisRootDeliveryId, int KnownBasisQuantity);
 
+internal sealed record OpeningProjectBin(Guid HoldId, Guid ProjectId, Guid LocationId, string BinCode, int Quantity);
+
 internal sealed record FinancialOpeningPosition(
     Guid RunId, Guid PositionId, Guid LocationId, string BinCode, string InventoryId, string ItemNumber,
     int ColorId, string Condition, string Currency, int OriginalQuantity, int OpenQuantity, int ShippedQuantity,
@@ -42,9 +44,13 @@ internal sealed record FinancialOpeningPosition(
     [property: JsonNumberHandling(JsonNumberHandling.WriteAsString)] decimal OriginalItemCost,
     [property: JsonNumberHandling(JsonNumberHandling.WriteAsString)] decimal RemainingItemCost,
     [property: JsonNumberHandling(JsonNumberHandling.WriteAsString)] decimal ShippedItemCost, int BinQuantity,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool CountShortageOpen = false)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool CountShortageOpen = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<OpeningProjectBin>? ProjectBins = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? ProjectId = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? SourcePositionId = null)
 {
-    internal long ReservedInBin => (long)BinQuantity - BuildQuantity - UnclaimedQuantity;
+    internal int CheckedOut => ProjectBins?.Sum(b => b.Quantity) ?? 0;
+    internal long ReservedInBin => (long)BinQuantity - BuildQuantity + CheckedOut - UnclaimedQuantity;
 }
 
 internal sealed record FinancialEstimate(string Currency, decimal? AskingValue, int Quantity, int UnverifiedQuantity);

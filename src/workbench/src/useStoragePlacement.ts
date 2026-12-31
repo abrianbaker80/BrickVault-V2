@@ -4,7 +4,7 @@ import { checkStoragePlacement, type StorageCheck } from './storageRules'
 
 export function useStoragePlacement(workspace: () => string, connected: () => boolean,
   location: () => string, catalog: () => string | undefined, revision: () => number | undefined,
-  quantity: () => number | undefined, refreshKey: () => unknown, failure: (reason: unknown) => void) {
+  quantity: () => number | undefined, refreshKey: () => unknown, failure: (reason: unknown) => void, reviewedRevision?: number) {
   const check = shallowRef<StorageCheck>()
   const loading = ref(false), error = ref(''), retry = ref(0)
   const configured = computed(() => {
@@ -22,7 +22,7 @@ export function useStoragePlacement(workspace: () => string, connected: () => bo
     let current = true
     const timer = window.setTimeout(async () => {
       try {
-        const result = await checkStoragePlacement(id, bin, item, version, units)
+        const result = await checkStoragePlacement(id, bin, item, version, units, reviewedRevision)
         if (current) check.value = result
       } catch (reason) {
         if (current) { error.value = explain(reason); failure(reason) }

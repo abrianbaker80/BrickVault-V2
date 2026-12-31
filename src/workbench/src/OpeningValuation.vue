@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import OpeningProjectBins from './OpeningProjectBins.vue'
+import { inTransit } from './openingBins'
 import { computed, ref, watch } from 'vue'
 import { addFinancialAmounts, displayFinancialAmount as money } from './financialAmounts'
 import type { components } from './schema'
@@ -42,7 +44,7 @@ const matches = computed(() => {
   const exact: Position[] = []
   const partial: Position[] = []
   for (const row of props.positions) {
-    const keys = [row.binCode, row.inventoryId, row.itemNumber].map(key => key.toLowerCase())
+    const keys = [row.binCode, row.inventoryId, row.itemNumber, ...(row.projectBins ?? []).map(bin => bin.binCode)].map(key => key.toLowerCase())
     if (keys.includes(term)) exact.push(row)
     else if (keys.some(key => key.includes(term))) partial.push(row)
   }
@@ -102,7 +104,8 @@ const count = new Intl.NumberFormat('en-US').format
               <dd>{{ money(row[m.cost], row.currency) }}</dd>
             </div>
           </dl>
-          <p v-if="row.binQuantity !== row.openQuantity">In bin {{ count(row.binQuantity) }} · In totes or parcels {{ count(row.openQuantity - row.binQuantity) }}</p>
+          <p v-if="row.binQuantity !== row.openQuantity">In bin {{ count(row.binQuantity) }} · In totes or parcels {{ count(inTransit(row)) }}</p>
+          <OpeningProjectBins :row="row" />
           <p><span class="balance">Build holds {{ count(row.buildQuantity) }}</span> · <span class="balance">Customer reservations {{ count(row.customerQuantity) }}</span> · <span class="balance">Unclaimed {{ count(row.unclaimedQuantity) }}</span></p>
         </div>
       </li>

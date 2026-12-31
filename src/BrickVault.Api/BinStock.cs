@@ -91,7 +91,7 @@ internal sealed class BinStock(NpgsqlDataSource db)
         NpgsqlTransaction tx, LocationRow location, CancellationToken token)
     {
         List<FinancialOpeningPosition>? positions = null;
-        await foreach (var row in OpeningValuation.Read(connection, tx, token, location.Id))
+        await foreach (var row in OpeningValuation.Read(connection, tx, token, location.Id, storage: true))
         {
             if (row.Position.LocationId != location.Id || row.Position.BinCode != location.Code)
                 throw OpeningValuation.Incomplete();

@@ -8,7 +8,7 @@ import type { components } from './schema'
 type Command = components['schemas']['ProjectOpeningReservationCommand']
 type Position = Pick<Command, 'runId' | 'positionId' | 'locationId' | 'inventoryId'> & { binCode: string }
 const props = defineProps<{
-  project: Project; line: Requirement; position: Position; action: Command['action']; maximum: number
+  project: Project; line: Requirement; position: Position; action: 'hold' | 'release'; maximum: number
   proof?: components['schemas']['ProjectOpeningReservationProof']; hold?: { holdId: string; revision: number }
   controls: TransferControls; current: boolean; reading: boolean
 }>()

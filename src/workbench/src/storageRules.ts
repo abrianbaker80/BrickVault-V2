@@ -46,9 +46,11 @@ export async function saveStorageRules(workspace: string, csrf: string, change: 
   if (!confirmsStorageChange(change, row)) throw new ContractFailure()
 }
 
-export function checkStoragePlacement(workspace: string, location: string, catalog: string, revision: number, quantity: number) {
+export function checkStoragePlacement(workspace: string, location: string, catalog: string, revision: number,
+  quantity: number, reviewedRevision?: number) {
   const query = new URLSearchParams({ locationId: location, catalogId: catalog,
     catalogRevision: String(revision), quantity: String(quantity) })
+  if (reviewedRevision) query.set('reviewedCatalogRevision', String(reviewedRevision))
   return read('storage-rules/check?' + query, valid.StorageCheck, { headers: { 'X-Workspace-Id': workspace } })
 }
 

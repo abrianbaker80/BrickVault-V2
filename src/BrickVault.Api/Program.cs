@@ -224,6 +224,8 @@ try
                 BadHttpRequestException { StatusCode: StatusCodes.Status413PayloadTooLarge } => new Fault(413,
                     "request_too_large", "This request exceeds the allowed size. Reduce the payload and submit it again."),
                 BadHttpRequestException bad => new Fault(bad.StatusCode, "invalid_request", "The request could not be read."),
+                PostgresException { ConstraintName: "opening_project_stock_in_scope" } =>
+                    new Fault(409, "opening_project_stock_in_scope", "Choose individual stock positions. Inspect checked-out pieces in Projects."),
                 PostgresException { ConstraintName: "figure_pending" } => new Fault(409, "figure_pending",
                     "Complete this bag in Add Part → Awaiting Parts before putting it away."),
                 PostgresException { ConstraintName: "figure_destination" } => new Fault(409,"bin_confirmation_mismatch","Check the destination bin."),
@@ -380,6 +382,9 @@ try
     {
         ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
         var snapshot = await buildProjects.Snapshot(ct, c.Request.Headers["X-BrickVault-Project-Putaway"] == "1");
+        if (snapshot.Projects.Any(p => p.Lines.Any(l => l.OpeningReservations?.Any(h => h.CheckedOut > 0) == true)))
+            OpeningProjectCustody.Require(c);
+        c.Response.Headers[OpeningProjectCustody.Header] = "1";
         if ((c.Request.Headers["X-BrickVault-Project-Opening-Reservations"] != "1" ||
              c.Request.Headers["X-BrickVault-Project-Holds"] != "1") &&
             snapshot.Projects.Any(p => p.Lines.Any(l => l.OpeningReservations is not null)))
@@ -413,14 +418,27 @@ try
         ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
         return buildProjects.OpeningHolds(projectId, projectRevision, catalogId, catalogRevision, after, ct);
     });
-    api.MapGet("/build-projects/{projectId:guid}/opening-reservations/{commandId:guid}", (Guid projectId,
+    api.MapGet("/build-projects/{projectId:guid}/opening-reservations", (Guid projectId, Guid? after,
+        HttpContext c, CancellationToken ct) =>
+    {
+        ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
+        OpeningProjectCustody.Require(c);
+        return buildProjects.OpeningReservationHistory(projectId, after, ct);
+    });
+    api.MapGet("/build-projects/{projectId:guid}/opening-reservations/{commandId:guid}", async (Guid projectId,
         Guid commandId, HttpContext c, CancellationToken ct) =>
     {
         ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
-        return buildProjects.OpeningReservation(projectId, commandId, ct);
+        var entry = await buildProjects.OpeningReservation(projectId, commandId, ct);
+        if (entry.Command.ProjectLocationId.HasValue) OpeningProjectCustody.Require(c);
+        return entry;
     });
     api.MapPost("/build-projects/opening-reservations", (HttpContext c, CancellationToken ct) =>
-        Save<ProjectOpeningReservationCommand>(c, buildProjects.SaveOpeningReservation, ct));
+        Save<ProjectOpeningReservationCommand>(c, (input, correlation, token) =>
+        {
+            if (input.Action is "checkout" or "return") OpeningProjectCustody.Require(c);
+            return buildProjects.SaveOpeningReservation(input, correlation, token);
+        }, ct));
     api.MapGet("/build-projects/{projectId:guid}/opening-links/{commandId:guid}", (Guid projectId,
         Guid commandId, HttpContext c, CancellationToken ct) =>
     {
@@ -429,12 +447,14 @@ try
     });
     api.MapPost("/build-projects/opening-links", (HttpContext c, CancellationToken ct) =>
         Save<ProjectOpeningLinkCommand>(c, buildProjects.SaveOpeningLink, ct));
-    api.MapGet("/build-projects/{projectId:guid}/opening-stock", (Guid projectId, int projectRevision,
+    api.MapGet("/build-projects/{projectId:guid}/opening-stock", async (Guid projectId, int projectRevision,
         Guid catalogId, int catalogRevision, Guid? after, HttpContext c, CancellationToken ct) =>
     {
         ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
-        return buildProjects.OpeningStock(projectId, projectRevision, catalogId, catalogRevision, after, ct,
+        var page = await buildProjects.OpeningStock(projectId, projectRevision, catalogId, catalogRevision, after, ct,
             c.Request.Headers["X-BrickVault-Project-Opening-Reservations"] == "1");
+        OpeningProjectCustody.Check(c, page.Rows.Select(r => r.Position));
+        return page;
     });
     api.MapGet("/build-projects/{projectId:guid}/material-costs", async (Guid projectId, int revision,
         int? saleMinor, string? saleCurrency, HttpContext c, CancellationToken ct) =>
@@ -478,6 +498,7 @@ try
         ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
         var page = await storage.LockHistory(locationId, version, after, ct);
         if (page.Positions.Any(p => p.Origin == "project-output")) FinishedStock.Require(c);
+        if (page.Positions.Any(p => p.Origin == "opening-project")) OpeningProjectCustody.Require(c);
         return page;
     });
     api.MapGet("/storage-rules/occupancy", (HttpContext c, Guid? locationId, CancellationToken ct) =>
@@ -486,10 +507,10 @@ try
         return storage.Occupancy(locationId, ct);
     });
     api.MapGet("/storage-rules/check", (HttpContext c, Guid locationId, Guid catalogId, int catalogRevision,
-        int quantity, CancellationToken ct) =>
+        int quantity, int? reviewedCatalogRevision, CancellationToken ct) =>
     {
         ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
-        return storage.Check(locationId, catalogId, catalogRevision, quantity, ct);
+        return storage.Check(locationId, catalogId, catalogRevision, quantity, ct, reviewedCatalogRevision);
     });
 
     api.MapPost("/storage-rules/policy", async (HttpContext c, CancellationToken ct) =>
@@ -715,10 +736,12 @@ try
         (Guid locationId, Guid positionId, Guid postingId, Guid? recoveryId, Guid? commandId, string? after, int? limit, CancellationToken ct) =>
             recoverLoss.Evidence(locationId, positionId, postingId, recoveryId, commandId, after, limit ?? 25, ct)).WithSetDetails();
     api.MapGet("/inventory/opening-positions/{positionId:guid}/counts",
-        (Guid positionId, int? before, Guid? commandId, HttpContext c, CancellationToken ct) =>
+        async (Guid positionId, int? before, Guid? commandId, HttpContext c, CancellationToken ct) =>
         {
             ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
-            return openingCounts.Read(positionId, before, commandId, ct);
+            var page = await openingCounts.Read(positionId, before, commandId, ct);
+            OpeningProjectCustody.Check(c, [page.Position]);
+            return page;
         });
     api.MapPost("/inventory/opening-counts", (HttpContext c, CancellationToken ct) =>
         Save<OpeningCountCommand>(c, openingCounts.Save, ct));
@@ -735,6 +758,8 @@ try
         }
         var page = await inventory.Search(q, itemType, locationId, positionId, after, limit ?? 25, ct,
             quarantine == true, opening == true, finishedReview == true, finishedExceptions == true);
+        if (page.Opening?.MatchingProjectPositions > 0) OpeningProjectCustody.Require(c);
+        OpeningProjectCustody.Check(c, page.Opening?.Rows);
         if (page.Finished is not null) FinishedStock.Require(c, page.Finished.Rows);
         if (page.Finished?.MatchingLost > 0) FinishedDispositions.Require(c);
         return page;
@@ -763,6 +788,7 @@ try
     {
         if (opening == true) ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
         var page = await bins.Snapshot(locationId, ct, quarantine == true, opening == true);
+        OpeningProjectCustody.Check(c, page.OpeningInventory);
         if (page.FinishedInventory is not null) FinishedStock.Require(c, page.FinishedInventory);
         return page;
     }).WithSetDetails();
@@ -782,6 +808,7 @@ try
         {
             if (opening == true) ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
             var page = await bins.Movements(locationId, ct, quarantine == true, opening == true);
+            OpeningProjectCustody.Check(c, page.OpeningInventory);
             if (page.FinishedInventory is not null) FinishedStock.Require(c, page.FinishedInventory);
             return page;
         }).WithSetDetails().WithOfferPrices();

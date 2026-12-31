@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, shallowRef } from 'vue'
 import type { Catalog, Location, TransferControls } from './api'
-import { heldFor, protectedFor, creditedReceipt, receiptPositions, type Project, type Requirement, type ProjectTarget } from './buildProjects'
+import { reviewedName, heldFor, protectedFor, creditedReceipt, receiptPositions, type Project, type Requirement, type ProjectTarget } from './buildProjects'
 import ProjectQuarantine from './ProjectQuarantine.vue'
 import { lossCaseLink } from './countLinks'
 import ProjectCustody from './ProjectCustody.vue'
@@ -14,15 +14,7 @@ const emit = defineEmits<{ failure: [unknown]; refresh: [] }>()
 type Hold = Requirement['holds'][number]
 const moving = shallowRef<{ hold: Hold; source: Location; quarantine: boolean; reviewName: boolean }>()
 const currentCatalog = computed(() => props.catalog.find(item => item.id === props.line.catalog.id))
-const renamedCatalog = computed(() => {
-  const recorded = props.line.catalog, current = currentCatalog.value
-  if (!recorded.integrationEligible || !current?.integrationEligible || current.revision <= recorded.revision ||
-      current.revision !== props.line.currentRevision) return
-  const fields = new Set<keyof Catalog>([...Object.keys(recorded), ...Object.keys(current)] as (keyof Catalog)[])
-  fields.delete('name')
-  fields.delete('revision')
-  if ([...fields].every(field => recorded[field] === current[field])) return current
-})
+const renamedCatalog = computed(() => reviewedName(props.line, currentCatalog.value))
 function canReviewName(hold: Hold) {
   return hold.checkedOut === true && !hold.credited && !hold.shortageId && !!renamedCatalog.value
 }
