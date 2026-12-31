@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import type { Catalog, PartOutReview } from './api'
 import { setBench, setCountKey } from './setDraft'
 import { parseSetList, setListBytes } from './setList'
@@ -76,6 +76,19 @@ const pageSize = 12
 const lastPage = computed(() => Math.max(0, Math.ceil(filtered.value.length / pageSize) - 1))
 watch(lastPage, last => { page.value = Math.min(last, page.value) })
 const visible = computed(() => filtered.value.slice(page.value * pageSize, (page.value + 1) * pageSize))
+const physical = ref<HTMLFieldSetElement>()
+const firstUnchecked = computed(() => props.report?.rows.find(r => !r.verified))
+async function goToLine() {
+  const target = firstUnchecked.value
+  if (!target) return
+  search.value = ''
+  page.value = Math.floor(target.index / pageSize)
+  await nextTick()
+  const row = physical.value?.querySelector<HTMLElement>('[data-component="' + target.index + '"]')
+  const selector = target.item && !target.duplicate ? 'input[inputmode="numeric"]'
+    : target.spec ? 'select' : 'button'
+  row?.querySelector<HTMLElement>(selector)?.focus()
+}
 const label = (c: Catalog) => [c.itemNumber, c.variant, c.name, c.colorId === null ? '' : 'color '+ c.colorId,
   c.condition, c.source, 'rev ' + c.revision].filter(Boolean).join(' · ')
 function choose(row: Count, value: string) {
@@ -233,7 +246,9 @@ defineExpose({ conflict: changed, draftId, busy })
       <template v-else-if="report">
         <div class="totals" role="status">
           <strong>{{ report.found }} counted of {{ report.expected }} expected</strong>
-          <span>{{ report.pending }} lines to check</span>
+          <span>{{ report.pending }} {{ report.pending === 1 ? 'line' : 'lines' }} to check</span>
+          <button v-if="!staged && firstUnchecked && (report.rows.length > pageSize || search)"
+            type="button" :disabled="!editable || changed || busy" @click="goToLine">Go to line {{ firstUnchecked.index+1 }}</button>
           <span :class="{ difference: report.missing }">{{ report.missing }} missing</span>
           <span :class="{ difference: report.extra }">{{ report.extra }} extra</span>
         </div>
@@ -252,9 +267,9 @@ defineExpose({ conflict: changed, draftId, busy })
             </template>
           </div>
           <p v-if="!visible.length">No components match this search.</p>
-          <fieldset :disabled="!editable || changed || busy">
+          <fieldset ref="physical" :disabled="!editable || changed || busy">
             <legend>Physical count</legend>
-            <fieldset class="piece" v-for="r in visible" :key="r.index">
+            <fieldset class="piece" v-for="r in visible" :key="r.index" :data-component="r.index">
               <legend>Line {{ r.index+1 }} · {{ r.spec?.number || r.item?.itemNumber || 'Extra item' }}</legend>
               <div>
                 <small v-if="r.spec">{{ r.spec.kind === 'part' ? 'Part' : 'Minifigure' }} · {{ r.spec.condition }}{{ r.spec.color !== null ? ' · color ' + r.spec.color : '' }} · {{ r.spec.quantity }} per set</small>

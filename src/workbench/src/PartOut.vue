@@ -35,8 +35,10 @@ const integer=(s:string)=>/^\d{1,7}$/.test(s) && Number(s)>0 && Number(s)<=1_000
 const dirty=computed(()=>!!(input.value || code.value || reason.value || residualMode.value || acknowledged.value ||
   outputs.value.length!==1 || outputs.value.some(o=>o.catalog || o.bin || o.quantity || o.amount || o.disposition)))
 const current=computed(()=>page.value?.position.layer.currentCatalog)
-const catalog=(id:string)=>props.workspace.catalog.find(c=>c.id===id)
-const location=(id:string)=>props.workspace.locations.find(l=>l.id===id)
+const catalogById=computed(()=>new Map(props.workspace.catalog.map(c=>[c.id,c])))
+const locationById=computed(()=>new Map(props.workspace.locations.map(l=>[l.id,l])))
+const catalog=(id:string)=>catalogById.value.get(id)
+const location=(id:string)=>locationById.value.get(id)
 const changedBins=computed(()=>outputs.value.filter(o=>o.bin && location(o.bin)?.revision!==o.binRevision))
 const changedOutput=computed(()=>!!changedBins.value.length || outputs.value.some(o=>o.catalog && catalog(o.catalog)?.revision!==o.revision))
 const confirmedRead=computed(()=>props.connected && props.workspace.complete && !error.value && !stale.value && !changedOutput.value)
@@ -131,10 +133,33 @@ const destinationRoom=computed(()=>{
     return {id,outputs,consumed,net:outputs-consumed,row:bins.rows.value.get(id)}
   })
 })
-const validOutputs=computed(()=>!destinationRoom.value.some(d=>exceedsCapacity(d.row,d.net)) && !repeatsInput.value && outputs.value.length>0 && outputs.value.every(o=>(o.disposition==='retained' || catalog(o.catalog)?.integrationEligible) && o.revision===catalog(o.catalog)?.revision &&
-  (catalog(o.catalog)?.itemType!=='set' || (page.value?.setContentsSupported && recordedContents(o.box,o.instructions))) &&
-  bins.isActive(o.bin) && bins.matches(location(o.bin),o.code) && integer(o.quantity) && !!o.disposition && (!known.value || (o.basis && outputCost(o)!==undefined))) &&
+const overfullBins=computed(()=>new Set(destinationRoom.value.filter(d=>exceedsCapacity(d.row,d.net)).map(d=>d.id)))
+function firstProblem(o:Output) {
+  const item=catalog(o.catalog)
+  if (!item || o.revision!==item.revision || !o.disposition || !integer(o.quantity) ||
+      (o.disposition!=='retained' && !item.integrationEligible) ||
+      (item.itemType==='set' && !(page.value?.setContentsSupported && recordedContents(o.box,o.instructions)))) return 'item'
+  if (!bins.isActive(o.bin) || overfullBins.value.has(o.bin)) return 'bin'
+  if (!bins.matches(location(o.bin),o.code)) return 'scan'
+  if (known.value && !o.basis) return 'basis'
+  if (known.value && outputCost(o)===undefined) return 'amount'
+}
+const incompleteOutputs=computed(()=>outputs.value.flatMap((o,index)=>{
+  const field=firstProblem(o)
+  return field ? [{index,field}] : []
+}))
+const firstIncomplete=computed(()=>incompleteOutputs.value[0])
+const validOutputs=computed(()=>!repeatsInput.value && outputs.value.length>0 && !incompleteOutputs.value.length &&
   outputs.value.reduce((n,o)=>n+Number(o.quantity),0)<=1_000_000)
+const outputFields=ref<HTMLFieldSetElement>()
+async function goToOutput() {
+  const target=firstIncomplete.value
+  if(!target) return
+  outputPage.value=Math.floor(target.index/8)
+  await nextTick()
+  const row=outputFields.value?.querySelector<HTMLElement>('[data-output="'+target.index+'"]')
+  row?.querySelector<HTMLElement>('[data-field="'+target.field+'"]')?.focus()
+}
 const validResiduals=computed(()=>residualMode.value==='none' || (residualMode.value==='record' && physical.value.length>0 &&
   physical.value.every(r=>r.disposition && r.description.trim() && integer(r.quantity)) && physical.value.reduce((n,r)=>n+Number(r.quantity),0)<=1_000_000))
 const allowed=computed(()=>reviewMatches.value && editable.value && !loading.value && selected.value && !page.value?.hasOpenShortage && bins.matches(page.value?.position.location,code.value) &&
@@ -295,17 +320,22 @@ async function save() {
           <p v-else-if="input && !selected" class="warning">Enter a whole quantity within the available input stock.</p>
         </fieldset>
         <p v-if="sheet && !staged">Review all components above and choose <strong>Use counted pieces</strong> before assigning bins and costs.</p>
-        <fieldset v-else :disabled="!editable || !selected">
+        <fieldset v-else ref="outputFields" :disabled="!editable || !selected">
           <legend>Identified outputs</legend>
           <p>Confirm each actual item, its count and the bin where you placed it. Identify retained material and place it in quarantine.</p>
+          <div v-if="staged && outputs.length>8" class="pager">
+            <strong role="status">{{ outputs.length-incompleteOutputs.length }} of {{ outputs.length }} outputs ready</strong>
+            <button v-if="firstIncomplete" type="button" :disabled="!bins.confirmed.value"
+              @click="goToOutput">Go to output {{ firstIncomplete.index+1 }}</button>
+          </div>
           <div v-if="staged && outputs.length>8" class="pager">
             <button type="button" :disabled="!outputPage" @click="outputPage--">Previous outputs</button>
             <span>{{ firstOutput+1 }}–{{ firstOutput+visibleOutputs.length }} of {{ outputs.length }}</span>
             <button type="button" :disabled="firstOutput+8>=outputs.length" @click="outputPage++">Next outputs</button>
           </div>
-          <fieldset v-for="(o,index) in visibleOutputs" :key="o.id" class="line">
+          <fieldset v-for="(o,index) in visibleOutputs" :key="o.id" class="line" :data-output="firstOutput+index">
             <legend>Output {{ firstOutput+index+1 }}</legend>
-            <strong v-if="staged">{{ o.quantity }} × {{ itemLabel(workspace.catalog,o.catalog) }} · {{ o.disposition==='retained' ? 'Quarantine' : 'Accepted stock' }}</strong>
+            <strong v-if="staged" data-field="item" tabindex="-1">{{ o.quantity }} × {{ itemLabel(workspace.catalog,o.catalog) }} · {{ o.disposition==='retained' ? 'Quarantine' : 'Accepted stock' }}</strong>
             <template v-else>
             <label>Output item<select :value="o.catalog" @change="selectCatalog(o,$event)" required><option disabled value="">Choose registered catalog item</option>
               <option v-for="c in workspace.catalog" :key="c.id" :value="c.id">{{ itemLabel([c],c.id) }}{{ c.integrationEligible ? '' : ' · Quarantine only' }}</option></select></label>
@@ -325,14 +355,14 @@ async function save() {
             <PartOutBins v-if="finding===o.id && focusedItem" :item="focusedItem" :workspace-id="controls.workspaceId"
               :csrf="csrf" :ready="live && editable && bins.confirmed.value" :as-of="workspace.asOf" :selected="o.bin"
               :destinations="bins.destinations.value" :request="binRequest" @choose="selectBin(o,$event.id)" @failure="emit('failure',$event)" />
-            <div class="pair"><label>Output bin<select :value="o.bin" @change="selectBin(o,($event.target as HTMLSelectElement).value)" required><option value="">{{ o.bin ? 'Clear destination' : 'Choose registered bin' }}</option>
+            <div class="pair"><label>Output bin<select data-field="bin" :value="o.bin" @change="selectBin(o,($event.target as HTMLSelectElement).value)" required><option value="">{{ o.bin ? 'Clear destination' : 'Choose registered bin' }}</option>
               <option v-for="l in bins.destinations.value" :key="l.id" :value="l.id">{{ l.code }} · {{ l.name }}</option></select></label>
-              <label>Confirm output bin code<input v-model="o.code" maxlength="48" autocomplete="off" spellcheck="false" required /></label></div>
+              <label>Confirm output bin code<input data-field="scan" v-model="o.code" maxlength="48" autocomplete="off" spellcheck="false" required /></label></div>
             <small v-if="o.bin && bins.rows.value.get(o.bin)?.archived" class="warning">This output bin is archived. Select an active bin.</small>
             <small v-if="o.code && !bins.pending(o.code) && !bins.matches(location(o.bin),o.code)" class="warning">The typed code must match this output bin.</small>
-            <div v-if="known" class="pair"><label>Output cost basis<select v-model="o.basis" required><option disabled value="">Choose cost basis</option>
+            <div v-if="known" class="pair"><label>Output cost basis<select data-field="basis" v-model="o.basis" required><option disabled value="">Choose cost basis</option>
               <option value="known">Assign a known cost</option><option value="unassigned">Leave basis unassigned</option></select></label>
-              <label v-if="o.basis==='known'">Assigned cost ({{ rawPrecision ? 'recorded units' : page.currency }})<input v-model="o.amount" :inputmode="rawPrecision ? 'numeric' : 'decimal'" required /></label></div>
+              <label v-if="o.basis==='known'">Assigned cost ({{ rawPrecision ? 'recorded units' : page.currency }})<input data-field="amount" v-model="o.amount" :inputmode="rawPrecision ? 'numeric' : 'decimal'" required /></label></div>
             <small v-else-if="selected">Input cost is unknown. This output retains unknown basis.</small>
             <button v-if="!staged && outputs.length>1" type="button" @click="outputs.splice(index,1)">Remove output {{ index+1 }}</button>
           </fieldset>
