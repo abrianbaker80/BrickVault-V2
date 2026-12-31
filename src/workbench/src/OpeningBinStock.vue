@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import OpeningProjectBins from './OpeningProjectBins.vue'
+import { buildInBin, reservedInBin, inTransit } from './openingBins'
 import { computed } from 'vue'
 import type { components } from './schema'
 import { displayFinancialAmount } from './financialAmounts'
@@ -26,14 +28,16 @@ const units = computed(() => props.positions.reduce((total, row) => total + row.
         </div>
         <p>Listing {{ row.inventoryId }} · {{ row.condition === 'N' ? 'New' : 'Used' }} · Color {{ row.colorId }}</p>
         <p v-if="row.countShortageOpen"><span class="tag held">Count shortage</span> New picks paused for this position.</p>
-        <p>{{ row.buildQuantity }} on build hold · {{ row.binQuantity - row.buildQuantity - row.unclaimedQuantity }} reserved in bin · {{ row.unclaimedQuantity }} unclaimed</p>
-        <small>{{ row.openQuantity - row.binQuantity }} in totes or parcels · {{ row.shippedQuantity }} shipped</small>
+        <p>{{ buildInBin(row) }} on build hold · {{ reservedInBin(row) }} reserved in bin · {{ row.unclaimedQuantity }} unclaimed</p>
+        <small>{{ inTransit(row) }} in totes or parcels · {{ row.shippedQuantity }} shipped</small>
+        <OpeningProjectBins :row="row" />
         <small>Declared unit cost {{ displayFinancialAmount(row.unitCost, row.currency) }}</small>
         <details>
           <summary>Opening position details</summary>
           <small>Position {{ row.positionId }}</small>
           <small>Run {{ row.runId }}</small>
-          <small>Original quantity {{ row.originalQuantity }} · Declared cost {{ displayFinancialAmount(row.originalItemCost, row.currency) }}</small>
+          <small v-if="row.sourcePositionId">Source position {{ row.sourcePositionId }}</small>
+        <small v-else>Original quantity {{ row.originalQuantity }} · Declared cost {{ displayFinancialAmount(row.originalItemCost, row.currency) }}</small>
         </details>
       </li>
     </ul>

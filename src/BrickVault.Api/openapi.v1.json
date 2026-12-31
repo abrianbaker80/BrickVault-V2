@@ -739,7 +739,8 @@
       "get": {
         "operationId": "readLockedPartHistory",
         "description": "Open the recorded positions for the saved part and color across bins and conditions. Includes emptied positions. Check the lock version on each page.",
-        "parameters": [{"name":"X-BrickVault-Finished-Stock","in":"header","description":"Accept finished positions in part history.","schema":{"type":"string","enum":["1"]}},
+        "parameters": [
+          {"name":"X-BrickVault-Project-Opening-Custody","in":"header","schema":{"type":"string","enum":["1"]},"description":"Understand project bins and inspected opening stock returns."},{"name":"X-BrickVault-Finished-Stock","in":"header","description":"Accept finished positions in part history.","schema":{"type":"string","enum":["1"]}},
           {"name":"X-Workspace-Id","in":"header","required":true,"schema":{"type":"string","format":"uuid"}},{"name":"locationId","required":true,"schema":{"type":"string","format":"uuid"},"in":"query"},{"name":"version","required":true,"schema":{"type":"integer","minimum":1},"in":"query"},{"name":"after","required":false,"schema":{"type":"string","format":"uuid"},"in":"query"}],
         "responses": {"200":{"description":"Success","content":{"application/json":{"schema":{"$ref":"#/components/schemas/StorageLockHistory"}}}},"default":{"description":"Application error","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}}}
       }
@@ -2532,6 +2533,7 @@
         },
         "description": "Read all placements in one registered location, across purchases. Current reference fields may differ from the catalog revision recorded at putaway.",
         "parameters": [
+          {"name":"X-BrickVault-Project-Opening-Custody","in":"header","schema":{"type":"string","enum":["1"]},"description":"Understand project bins and inspected opening stock returns."},
           {"name":"X-BrickVault-Finished-Dispositions","in":"header","description":"Required when the scope includes finished-item dispositions or explicitly requests finished exceptions.","schema":{"type":"string","enum":["1"]}},
           {"name":"X-BrickVault-Finished-Inspections","in":"header","description":"Recognize counts and open reviews on finished stock. Required when returning inspection evidence.","schema":{"type":"string","enum":["1"]}},
           {"name":"X-BrickVault-Finished-Stock","in":"header","description":"Accept one unlisted position per finished resale build.","schema":{"type":"string","enum":["1"]}},
@@ -2630,6 +2632,7 @@
         },
         "description": "Read current stock in one registered bin. Transfer positions and their movement history cover only receipt stock.",
         "parameters": [
+          {"name":"X-BrickVault-Project-Opening-Custody","in":"header","schema":{"type":"string","enum":["1"]},"description":"Understand project bins and inspected opening stock returns."},
           {"name":"X-BrickVault-Finished-Inspections","in":"header","description":"Recognize counts and open reviews on finished stock. Required when returning inspection evidence.","schema":{"type":"string","enum":["1"]}},
           {"name":"X-BrickVault-Finished-Stock","in":"header","description":"Accept one unlisted position per finished resale build.","schema":{"type":"string","enum":["1"]}},
           {
@@ -2896,6 +2899,7 @@
         "operationId": "openingCounts",
         "description": "Return the current position with newest counts first. Choose either an exclusive before revision for older counts or one exact commandId for a receipt.",
         "parameters": [
+          {"name":"X-BrickVault-Project-Opening-Custody","in":"header","schema":{"type":"string","enum":["1"]},"description":"Understand project bins and inspected opening stock returns."},
           {
             "name": "X-Workspace-Id",
             "in": "header",
@@ -3020,6 +3024,7 @@
         "operationId": "searchStockPositions",
         "description": "Search receipt and finished positions and optionally admitted opening parts. One UUID cursor pages all matching positions. Select finishedReview to search only finished items with an open inspection review.",
         "parameters": [
+          {"name":"X-BrickVault-Project-Opening-Custody","in":"header","schema":{"type":"string","enum":["1"]},"description":"Understand project bins and inspected opening stock returns."},
           {"name":"X-BrickVault-Finished-Dispositions","in":"header","description":"Required when the scope includes finished-item dispositions or explicitly requests finished exceptions.","schema":{"type":"string","enum":["1"]}},
           {"name":"finishedExceptions","in":"query","schema":{"type":"boolean","default":false},"description":"Return lost and quarantined finished positions. Requires the workspace and finished capabilities; mutually exclusive with finishedReview."},
           {"name":"X-BrickVault-Finished-Inspections","in":"header","description":"Required for finishedReview, including empty results, or when returning inspection evidence.","schema":{"type":"string","enum":["1"]}},
@@ -9411,6 +9416,7 @@
           }
         },
         "parameters": [
+          {"name":"X-BrickVault-Project-Opening-Custody","in":"header","schema":{"type":"string","enum":["1"]},"description":"Understand project bins and inspected opening stock returns."},
           {"name":"X-BrickVault-Finished-Inspections","in":"header","description":"Recognize counts and open reviews on finished stock. Required when returning inspection evidence.","schema":{"type":"string","enum":["1"]}},
           {"name":"X-BrickVault-Finished-Stock","in":"header","description":"Accept one unlisted position per finished resale build.","schema":{"type":"string","enum":["1"]}},
           {
@@ -10843,7 +10849,7 @@
           "positionId": {"type":"string","format":"uuid"},
           "locationId": {"type":"string","format":"uuid"},
           "code": {"type":"string"},
-          "origin": {"type":"string","enum":["receipt","opening","project-output"]},
+          "origin": {"type":"string","enum":["receipt","opening","project-output","opening-project"]},
           "condition": {"type":"string","enum":["new","used","unknown"]},
           "introduced": {"type":"integer","minimum":1},
           "remaining": {"type":"integer","minimum":0}

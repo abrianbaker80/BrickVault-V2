@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import OpeningProjectBins from './OpeningProjectBins.vue'
+import { buildInBin, reservedInBin, inTransit } from './openingBins'
 import { computed, nextTick, onMounted, ref, shallowRef, watch } from 'vue'
 import { api, ApiFailure, ContractFailure, explain } from './api'
 import type { OpeningCountCommand, OpeningCountEvent, OpeningCountPage, TransferControls } from './api'
@@ -207,8 +209,9 @@ async function submit() {
         </div>
         <p>Listing {{ position.inventoryId }} · <strong>{{ position.binQuantity }} in bin</strong></p>
         <small>Position {{ position.positionId }}</small>
-        <small>{{ position.buildQuantity }} on build hold · {{ position.binQuantity - position.buildQuantity - position.unclaimedQuantity }} reserved in bin · {{ position.unclaimedQuantity }} unclaimed</small>
-        <small>{{ position.openQuantity - position.binQuantity }} in totes or parcels · {{ position.shippedQuantity }} shipped · {{ displayFinancialAmount(position.unitCost, position.currency) }} per unit</small>
+        <small>{{ buildInBin(position) }} on build hold · {{ reservedInBin(position) }} reserved in bin · {{ position.unclaimedQuantity }} unclaimed</small>
+        <small>{{ inTransit(position) }} in totes or parcels · {{ position.shippedQuantity }} shipped · {{ displayFinancialAmount(position.unitCost, position.currency) }} per unit</small>
+        <OpeningProjectBins :row="position" />
         <small>Count read {{ time(page.asOf) }} · Revision {{ page.revision }}</small>
         <p v-if="saved" class="success" role="status">{{ saved }}</p>
         <p v-if="page.openShortageId" class="warning">

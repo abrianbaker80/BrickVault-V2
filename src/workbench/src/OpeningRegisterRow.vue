@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import OpeningProjectBins from './OpeningProjectBins.vue'
+import { buildInBin, reservedInBin, inTransit } from './openingBins'
 import type { components } from './schema'
 import { displayFinancialAmount } from './financialAmounts'
 
@@ -14,7 +16,7 @@ defineEmits<{ count: []; select: [] }>()
 <template>
   <tr :data-opening-position="row.positionId">
     <td>
-      <label class="recount-check"><input type="checkbox" :checked="checked" :disabled="selectionDisabled"
+      <label v-if="!row.projectId" class="recount-check"><input type="checkbox" :checked="checked" :disabled="selectionDisabled"
         :aria-label="'Select position ' + row.positionId + ' for recount · Opening stock · Listing ' + row.inventoryId + ' · ' + row.itemNumber + ' in ' + row.binCode"
         @change="$emit('select')" /></label>
       <strong>{{ row.itemNumber }}</strong> <span class="tag">Opening stock</span>
@@ -24,21 +26,23 @@ defineEmits<{ count: []; select: [] }>()
       <details>
         <summary :aria-label="'Opening details for ' + row.itemNumber + ' in ' + row.binCode + ', position ' + row.positionId">Opening details</summary>
         <p>Declared unit cost {{ displayFinancialAmount(row.unitCost, row.currency) }}</p>
-        <p>{{ row.openQuantity - row.binQuantity }} in totes or parcels · {{ row.shippedQuantity }} shipped</p>
-        <small>Original quantity {{ row.originalQuantity }}</small>
+        <p>{{ inTransit(row) }} in totes or parcels · {{ row.shippedQuantity }} shipped</p>
+        <small v-if="row.sourcePositionId">Source position {{ row.sourcePositionId }}</small>
+        <small v-else>Original quantity {{ row.originalQuantity }}</small>
         <small>Position {{ row.positionId }}</small>
         <small>Run {{ row.runId }}</small>
         <a :href="'#locations/' + row.locationId">Inspect bin {{ row.binCode }}</a>
       </details>
-      <button type="button" :disabled="countDisabled" @click="$emit('count')">Count opening stock</button>
+      <button v-if="!row.projectId" type="button" :disabled="countDisabled" @click="$emit('count')">Count opening stock</button>
     </td>
     <td class="opening-bin">{{ row.binCode }}</td>
     <td class="opening-source">Listing {{ row.inventoryId }}</td>
     <td>
       <strong>{{ row.binQuantity }} in bin</strong>
       <span v-if="row.countShortageOpen" class="tag held">Count shortage</span>
-      <small>{{ row.buildQuantity }} on build hold</small>
-      <small>{{ row.binQuantity - row.buildQuantity - row.unclaimedQuantity }} reserved in bin</small>
+      <small>{{ buildInBin(row) }} on build hold</small>
+      <small>{{ reservedInBin(row) }} reserved in bin</small>
+      <OpeningProjectBins :row="row" />
       <small>{{ row.unclaimedQuantity }} unclaimed</small>
     </td>
   </tr>

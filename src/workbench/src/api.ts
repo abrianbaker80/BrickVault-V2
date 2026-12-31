@@ -610,6 +610,18 @@ export function verifyOpeningRows(opening: Schema['FinancialOpeningPosition'][],
   for (const row of opening) {
     checkPosition(positions, row.positionId)
     const { originalQuantity, openQuantity, binQuantity, shippedQuantity, buildQuantity, customerQuantity, unclaimedQuantity } = row
+    const validId = (id: string) => uuid.test(id) && id !== emptyId
+    const bins = row.projectBins ?? []
+    const away = bins.reduce((total, b) => total + b.quantity, 0)
+    if (row.projectBins && (!bins.length || new Set(bins.map(b => b.holdId)).size !== bins.length ||
+        bins.some(b => !validId(b.holdId) || b.holdId === row.positionId || !validId(b.projectId) ||
+          !validId(b.locationId) || b.locationId === row.locationId || !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,47}$/.test(b.binCode) ||
+          !Number.isSafeInteger(b.quantity) || b.quantity < 1))) throw new ContractFailure()
+    if (row.projectId !== undefined || row.sourcePositionId !== undefined) {
+      if (!row.projectId || !validId(row.projectId) || !row.sourcePositionId || !validId(row.sourcePositionId) ||
+          row.sourcePositionId === row.positionId || row.countShortageOpen || bins.length ||
+          originalQuantity !== binQuantity || buildQuantity !== binQuantity) throw new ContractFailure()
+    }
     if (!uuid.test(row.runId) || row.runId === emptyId || row.runId !== opening[0].runId ||
         !uuid.test(row.locationId) || row.locationId === emptyId || !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,47}$/.test(row.binCode) ||
         (locationId && row.locationId !== locationId) || (binCode && row.binCode !== binCode) || !row.itemNumber.trim() ||
@@ -619,7 +631,7 @@ export function verifyOpeningRows(opening: Schema['FinancialOpeningPosition'][],
           .some(n => !Number.isInteger(n) || n < 0 || n > 2147483647) ||
         originalQuantity < 1 || originalQuantity !== openQuantity + shippedQuantity ||
         openQuantity !== buildQuantity + customerQuantity + unclaimedQuantity ||
-        binQuantity > openQuantity || binQuantity < buildQuantity + unclaimedQuantity ||
+        away > buildQuantity || binQuantity + away > openQuantity || binQuantity + away < buildQuantity + unclaimedQuantity ||
         row.currency !== 'USD' || rate < 1n || rate >= 1000000000n || openingMills(row.unitCost) !== rate ||
         openingMills(row.originalItemCost) !== rate * BigInt(originalQuantity) ||
         openingMills(row.remainingItemCost) !== rate * BigInt(openQuantity) ||

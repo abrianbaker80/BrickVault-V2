@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { checkedOut as inProject } from './openingBins'
 import { computed, nextTick, ref, shallowRef, watch } from 'vue'
 import { ContractFailure, explain, read, verifyOpeningRows } from './api'
 import { partDescription, protectedFor, type Project, type ProjectControls, type Requirement } from './buildProjects'
@@ -9,7 +10,6 @@ import * as valid from './validators.cjs'
 
 type Page = components['schemas']['ProjectOpeningStock']
 type Row = Page['rows'][number]
-const inProject = (p: Row['position']) => (p.projectBins ?? []).reduce((n, bin) => n + bin.quantity, 0)
 type Proof = components['schemas']['ProjectOpeningReservationProof']
 const props = defineProps<{
   project: Project; line: Requirement; controls: ProjectControls; asOf: string; ready: boolean

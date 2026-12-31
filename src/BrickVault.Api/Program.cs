@@ -498,6 +498,7 @@ try
         ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
         var page = await storage.LockHistory(locationId, version, after, ct);
         if (page.Positions.Any(p => p.Origin == "project-output")) FinishedStock.Require(c);
+        if (page.Positions.Any(p => p.Origin == "opening-project")) OpeningProjectCustody.Require(c);
         return page;
     });
     api.MapGet("/storage-rules/occupancy", (HttpContext c, Guid? locationId, CancellationToken ct) =>
