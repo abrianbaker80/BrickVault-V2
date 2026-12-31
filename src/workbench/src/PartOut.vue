@@ -37,8 +37,8 @@ const dirty=computed(()=>!!(input.value || code.value || reason.value || residua
 const current=computed(()=>page.value?.position.layer.currentCatalog)
 const catalog=(id:string)=>props.workspace.catalog.find(c=>c.id===id)
 const location=(id:string)=>props.workspace.locations.find(l=>l.id===id)
-const changedOutput=computed(()=>outputs.value.some(o=>(o.catalog && catalog(o.catalog)?.revision!==o.revision) ||
-  (o.bin && location(o.bin)?.revision!==o.binRevision)))
+const changedBins=computed(()=>outputs.value.filter(o=>o.bin && location(o.bin)?.revision!==o.binRevision))
+const changedOutput=computed(()=>!!changedBins.value.length || outputs.value.some(o=>o.catalog && catalog(o.catalog)?.revision!==o.revision))
 const confirmedRead=computed(()=>props.connected && props.workspace.complete && !error.value && !stale.value && !changedOutput.value)
 const live=computed(()=>confirmedRead.value && !loading.value)
 const editable=computed(()=>confirmedRead.value && props.controls.enabled && !sending.value)
@@ -166,6 +166,11 @@ const binRequest=computed<components['schemas']['StockPartOutBinRequest'] | unde
 function selectBin(o:Output,id:string) {
   o.bin=id;o.binRevision=location(id)?.revision ?? 0;o.code='';acknowledged.value=false
 }
+function clearChangedBins() {
+  if (sending.value || props.controls.pending || loading.value || !props.workspace.complete || !props.connected) return
+  for (const row of changedBins.value) selectBin(row,'')
+  finding.value=''
+}
 function addResidual() {physical.value.push({id:crypto.randomUUID(),disposition:'',description:'',quantity:''})}
 function changeResidualMode(mode:'none'|'record') {
   residualMode.value=mode
@@ -248,12 +253,14 @@ async function save() {
     <p v-if="error || !connected || !workspace.complete" class="warning" role="status">{{ error || (!connected ? 'The workspace is offline.' : 'The workspace read is incomplete.') }} {{ page ? 'Showing the last confirmed position.' : '' }}
       <button v-if="connected && workspace.complete" :disabled="loading" @click="emit('refresh');retry++">Retry part-out review</button></p>
     <p v-if="stale || changedOutput" class="warning" role="alert">The stock, catalog identity or registered bin changed. Review the position and confirm the physical items again.
+      <button v-if="changedBins.length" :disabled="loading || !connected || !workspace.complete || sending || controls.pending"
+        @click="clearChangedBins">Clear changed destinations and keep counts</button>
       <template v-if="sheet">
         Keep your counts and recheck bin labels. If the input receipt changed, inspect the old count below before discarding it.
         <button :disabled="loading || !connected || sending || !!controls.pending" @click="refreshCount">Review stock and keep counts</button>
         <button :disabled="loading || !connected || sending || !!controls.pending" @click="reset">Discard unsaved count and start over</button>
       </template>
-      <button v-else :disabled="loading || !connected" @click="reset">Review updated stock</button></p>
+      <button v-else :disabled="loading || !connected || sending || controls.pending" @click="reset">Review updated stock and discard draft</button></p>
     <p v-else-if="loading && !page" role="status">Reading input stock and cost…</p>
     <template v-if="page && current">
       <SetContentsReview v-if="current.itemType === 'set'" ref="contents" :key="current.id"
