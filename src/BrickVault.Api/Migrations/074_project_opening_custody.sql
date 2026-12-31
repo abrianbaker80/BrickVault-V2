@@ -499,8 +499,8 @@ WITH policy AS (
     LEFT JOIN brickvault.storage_identities c ON c.id=parent.id AND c.revision=recorded
     LEFT JOIN measures m ON m.catalog_id=c.id AND m.catalog_revision=recorded
     WHERE parent.id=wanted AND (lock_revision=recorded OR (lock_revision>recorded AND EXISTS (
-        SELECT FROM brickvault.opening_return_identities proof
-        WHERE (proof.catalog_id,proof.catalog_revision,proof.current_revision,proof.location_id)
+        SELECT FROM brickvault.opening_return_identities identity_match
+        WHERE (identity_match.catalog_id,identity_match.catalog_revision,identity_match.current_revision,identity_match.location_id)
             =(wanted,recorded,lock_revision,target))))
 ), profile AS MATERIALIZED (
     SELECT DISTINCT ON (b.location_id) b.* FROM brickvault.storage_bins b
@@ -842,8 +842,8 @@ BEGIN
         ELSIF NEW.action='return' THEN
             IF NEW.quantity>active.checked_out OR active.project_location_id IS DISTINCT FROM NEW.project_location_id
                OR NOT EXISTS (
-                   SELECT FROM brickvault.opening_return_identities proof
-                   WHERE (proof.hold_id,proof.location_id,proof.catalog_id,proof.catalog_revision,proof.current_revision)
+                   SELECT FROM brickvault.opening_return_identities identity_match
+                   WHERE (identity_match.hold_id,identity_match.location_id,identity_match.catalog_id,identity_match.catalog_revision,identity_match.current_revision)
                        =(NEW.hold_id,NEW.location_id,NEW.catalog_id,NEW.catalog_revision,
                          coalesce(NEW.reviewed_catalog_revision,NEW.catalog_revision)))
             THEN RAISE check_violation USING CONSTRAINT='project_reservation_ineligible'; END IF;
