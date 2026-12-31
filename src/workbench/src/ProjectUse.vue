@@ -8,7 +8,7 @@ import { useBinRegistry } from './useBinRegistry'
 import ProjectUseCosts from './ProjectUseCosts.vue'
 import ProjectOutputFields from './ProjectOutputFields.vue'
 
-const props = defineProps<{ project: Project; catalog: Catalog[]; locations: Location[]; controls: TransferControls; enabled: boolean }>()
+const props = defineProps<{ project: Project; catalog: Catalog[]; locations: Location[]; controls: TransferControls; reviewable: boolean; enabled: boolean }>()
 const emit = defineEmits<{ failure: [unknown] }>()
 const dialog = ref<HTMLDialogElement>(), reviewButton = ref<HTMLButtonElement>(), title = ref<HTMLElement>()
 const labels = ref<Record<string, string>>({}), counts = ref<Record<string, number | ''>>({})
@@ -82,7 +82,7 @@ async function close(restoreFocus = true) {
 }
 
 async function open() {
-  if (!props.enabled || !candidate.value || draft.value) return
+  if (!props.reviewable || !candidate.value || draft.value) return
   const selected = candidate.value, reading = ++request
   const workspace = props.controls.workspaceId
   labels.value = {}; counts.value = {}; confirmed.value = false; output.value = undefined
@@ -124,7 +124,7 @@ async function submit() {
 </script>
 
 <template>
-  <button v-if="candidate" ref="reviewButton" type="button" :disabled="!enabled || !!draft" @click="open">
+  <button v-if="candidate" ref="reviewButton" type="button" :disabled="!reviewable || !!draft" @click="open">
     {{ purpose === 'resale' ? 'Review finished item' : 'Review personal use' }}
   </button>
   <small v-else-if="purpose && !draft && overPositionLimit">{{ purpose === 'resale' ? 'Recording a finished item' : 'Recording personal use' }} supports up to 2,000 checked-out positions per build.</small>
@@ -141,6 +141,9 @@ async function submit() {
       <p v-if="stale || rejected" role="alert" class="warning">{{ controls.feedback }} Close this review and refresh the project before confirming again.</p>
       <p v-else-if="loading" role="status">Reading current receipt costs…</p>
       <p v-else-if="error" role="alert" class="warning">{{ error }}</p>
+      <p v-if="preview && !stale && !rejected && !enabled && !sending" role="status">
+        Confirmation is paused until the current project and checked-out pieces are verified.
+      </p>
       <p v-if="bins.error.value" role="alert" class="warning">{{ bins.error.value }}</p>
       <template v-if="preview && !stale && !rejected">
         <section :aria-label="finishing ? 'Finished item cost preview' : 'Personal use cost preview'">
@@ -148,7 +151,7 @@ async function submit() {
           <p class="hint">Estimated from the exact checked-out receipts · {{ time(preview.asOf) }}</p>
           <ProjectUseCosts :rows="previewRows" />
         </section>
-        <fieldset v-for="{ location, inputs } in groups" :key="location.id" :disabled="sending || !enabled">
+        <fieldset v-for="{ location, inputs } in groups" :key="location.id" :disabled="sending || controls.pending">
           <legend>{{ location.code }} · {{ location.name }}</legend>
           <label>Confirm bin label for {{ location.code }}
             <input v-model="labels[location.id]" required maxlength="48" autocomplete="off" spellcheck="false" />
@@ -166,7 +169,7 @@ async function submit() {
           </div>
         </fieldset>
         <p v-if="!physicalConfirmed" class="hint">Confirm every bin label and enter each expected quantity to continue.</p>
-        <ProjectOutputFields v-if="finishing" :catalog="catalog" :disabled="sending || !enabled"
+        <ProjectOutputFields v-if="finishing" :catalog="catalog" :disabled="sending || controls.pending"
           @output="output = $event" @change="confirmed = false" />
         <label class="confirm"><input v-model="confirmed" type="checkbox" :disabled="!canConfirm || sending || !enabled" required />
           {{ finishing ? 'I confirm one finished item is in this bin and all listed materials were permanently used' :

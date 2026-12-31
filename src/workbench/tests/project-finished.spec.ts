@@ -40,8 +40,10 @@ for (const mixed of [false, true]) {
     const dialog = page.getByRole('dialog', { name: 'Record finished item' })
     const confirm = dialog.getByRole('checkbox', { name: /I confirm one finished/ })
     const post = dialog.getByRole('button', { name: 'Confirm finished item' })
+    const review = page.getByRole('button', { name: 'Review finished item', exact: true })
     async function reviewItem() {
-      await page.getByRole('button', { name: 'Review finished item' }).press('Enter')
+      await review.press('Enter')
+      await expect(dialog).toBeVisible()
       await dialog.getByLabel('Confirm bin label for ' + f.empty.code, { exact: true }).fill(f.empty.code)
       await dialog.getByRole('spinbutton', { name: new RegExp(f.paid.purchase) }).fill('2')
       if (mixed) await dialog.getByRole('spinbutton', { name: new RegExp(f.unknown.purchase) }).fill('1')
@@ -56,15 +58,38 @@ for (const mixed of [false, true]) {
       await dialog.getByLabel('Printed instructions').selectOption('no')
       await confirm.check()
       await f.write('locations/capacities', 1, { locationId: f.a.id, pieceLimit: 7, reason: 'Seven places' })
+      // The conflict reloads the general workspace first and the project list
+      // separately. Reopen by keyboard while that second read is still pending.
+      const projects = (url: URL) => url.pathname === '/api/v1/build-projects'
+      let resume!: () => void
+      const paused = new Promise<void>(resolve => { resume = resolve })
+      await page.route(projects, async route => {
+        await paused
+        await route.continue()
+      }, { times: 1 })
+      const reloading = page.waitForRequest(r => projects(new URL(r.url())))
       const rejected = page.waitForResponse(r => r.url().endsWith('/build-projects/use'))
       await post.click()
       expect((await rejected).status()).toBe(409)
       await expect(dialog).toContainText('has room for 0 more pieces')
       await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
       await expect(page.getByRole('region', { name: 'Pending confirmations' })).toHaveCount(0)
-      await reviewItem()
+      try {
+        await reloading
+        await reviewItem()
+        await expect(dialog).toContainText('Confirmation is paused')
+        await dialog.getByRole('combobox', { name: 'Finished item bin' }).selectOption(f.b.id)
+        await dialog.getByLabel('Confirm finished item bin label').fill(f.b.code)
+        await dialog.getByLabel('Original box').selectOption('yes')
+        await dialog.getByLabel('Printed instructions').selectOption('no')
+        await expect(post).toBeDisabled()
+        await expect(confirm).toBeDisabled()
+      } finally { resume() }
+      await expect(confirm).toBeEnabled()
+      await expect(confirm).not.toBeChecked()
+      await expect(dialog.getByLabel('Printed instructions')).toHaveValue('no')
     }
-    await dialog.getByRole('combobox', { name: 'Finished item bin' }).selectOption(f.b.id)
+    if (!mixed) await dialog.getByRole('combobox', { name: 'Finished item bin' }).selectOption(f.b.id)
     await dialog.getByLabel('Confirm finished item bin label').fill(f.a.code)
     await dialog.getByLabel('Original box').selectOption('yes')
     await expect(confirm).toBeDisabled()

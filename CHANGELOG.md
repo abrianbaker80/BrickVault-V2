@@ -2,6 +2,8 @@
 
 ## M8.5 workflow completion
 
+- [Reopen a finished item or personal use review](docs/verification/m8-5-build-projects.md#record-a-finished-item) while the project refreshes. Keep typing bin labels and counts. Confirm only after Workbench verifies the project and materials.
+
 - [Reserve off-sale opening pieces](docs/verification/m8-5-build-projects.md#reserve-off-sale-opening-pieces) for one project and release a selected quantity. Check the wanted list, bin, declared basis and buyer protections. Conflicting evidence suspends coverage while the pieces remain protected.
 
 - [Link an existing opening hold](docs/verification/m8-5-build-projects.md#link-an-existing-opening-hold) to a saved project by its original project number, reservation and bin. Inspect the last decision or correct the link. The original hold remains protected.
