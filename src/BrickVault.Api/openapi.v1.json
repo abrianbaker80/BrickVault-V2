@@ -472,9 +472,10 @@
     "/api/v1/build-projects/use": {
       "post": {
         "operationId": "recordProjectUse",
-        "description": "Permanently consume all checked-out materials for personal use or one inspected resale item. Confirm physical labels and quantities. Inputs must be in ascending hold ID order. The receipt identifies the completed project revision.",
+        "description": "Permanently consume all checked-out materials for personal use or one inspected resale item. Confirm physical labels and quantities. Sort each input array by ascending hold ID. Opening and receipt materials may contribute to one output. The receipt identifies the completed project revision.",
         "parameters": [
           {"name":"X-BrickVault-Project-Opening-Use","in":"header","schema":{"type":"string","enum":["1"]},"description":"Understand permanent personal use of opening pieces."},
+          {"name":"X-BrickVault-Project-Opening-Finished","in":"header","schema":{"type":"string","enum":["1"]},"description":"Understand opening pieces transferred to finished resale stock."},
           {"name":"X-Workspace-Id","in":"header","required":true,"schema":{"type":"string","format":"uuid"}},
           {"name":"X-CSRF-Token","in":"header","required":true,"schema":{"type":"string"}},
           {"name":"X-BV-Location-Contract","in":"header","schema":{"type":"string","enum":["2"]}}
@@ -491,6 +492,7 @@
         "operationId": "readProjectUse",
         "parameters": [
           {"name":"X-BrickVault-Project-Opening-Use","in":"header","schema":{"type":"string","enum":["1"]},"description":"Understand permanent personal use of opening pieces."},
+          {"name":"X-BrickVault-Project-Opening-Finished","in":"header","schema":{"type":"string","enum":["1"]},"description":"Understand opening pieces transferred to finished resale stock."},
           {"name":"X-BrickVault-Finished-Stock","in":"header","description":"Accept one unlisted position per finished resale build.","schema":{"type":"string","enum":["1"]}},
           {"name":"X-BrickVault-Project-Sources","in":"header","description":"Include cost by original purchase for the exact units recorded on this receipt, verified separately per currency.","schema":{"type":"string","enum":["1"]}},
           {"name":"X-Workspace-Id","in":"header","required":true,"schema":{"type":"string","format":"uuid"}},
@@ -636,6 +638,7 @@
         "description": "Inspect physically present opening positions for the exact current saved project requirement. These observations do not reserve stock or change project coverage or wanted lists.",
         "parameters": [
           {"name":"X-BrickVault-Project-Opening-Use","in":"header","schema":{"type":"string","enum":["1"]},"description":"Understand permanent personal use of opening pieces."},
+          {"name":"X-BrickVault-Project-Opening-Finished","in":"header","schema":{"type":"string","enum":["1"]},"description":"Understand opening pieces transferred to finished resale stock."},
           {"name":"X-BrickVault-Project-Opening-Custody","in":"header","schema":{"type":"string","enum":["1"]},"description":"Understand project bins and inspected opening stock returns."},
           {"name":"X-BrickVault-Project-Opening-Reservations","in":"header","schema":{"type":"string","enum":["1"]},"description":"Request off-sale eligibility and understand opening stock reserved for a build."},
           {"name":"projectId","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},
@@ -709,6 +712,7 @@
         "description": "Read each saved build project and its current independent receipt-stock availability in one snapshot.",
         "parameters": [
           {"name":"X-BrickVault-Project-Opening-Use","in":"header","schema":{"type":"string","enum":["1"]},"description":"Understand permanent personal use of opening pieces."},
+          {"name":"X-BrickVault-Project-Opening-Finished","in":"header","schema":{"type":"string","enum":["1"]},"description":"Understand opening pieces transferred to finished resale stock."},
           {"name":"X-BrickVault-Project-Opening-Custody","in":"header","schema":{"type":"string","enum":["1"]},"description":"Understand project bins and inspected opening stock returns."},
           {"name":"X-BrickVault-Finished-Stock","in":"header","description":"Accept one unlisted position per finished resale build.","schema":{"type":"string","enum":["1"]}},
           {"name":"X-Workspace-Id","in":"header","required":true,"schema":{"type":"string","format":"uuid"}},
@@ -2538,6 +2542,7 @@
         "description": "Read all placements in one registered location, across purchases. Current reference fields may differ from the catalog revision recorded at putaway.",
         "parameters": [
           {"name":"X-BrickVault-Project-Opening-Use","in":"header","schema":{"type":"string","enum":["1"]},"description":"Understand permanent personal use of opening pieces."},
+          {"name":"X-BrickVault-Project-Opening-Finished","in":"header","schema":{"type":"string","enum":["1"]},"description":"Understand opening pieces transferred to finished resale stock."},
           {"name":"X-BrickVault-Project-Opening-Custody","in":"header","schema":{"type":"string","enum":["1"]},"description":"Understand project bins and inspected opening stock returns."},
           {"name":"X-BrickVault-Finished-Dispositions","in":"header","description":"Required when the scope includes finished-item dispositions or explicitly requests finished exceptions.","schema":{"type":"string","enum":["1"]}},
           {"name":"X-BrickVault-Finished-Inspections","in":"header","description":"Recognize counts and open reviews on finished stock. Required when returning inspection evidence.","schema":{"type":"string","enum":["1"]}},
@@ -2638,6 +2643,7 @@
         "description": "Read current stock in one registered bin. Transfer positions and their movement history cover only receipt stock.",
         "parameters": [
           {"name":"X-BrickVault-Project-Opening-Use","in":"header","schema":{"type":"string","enum":["1"]},"description":"Understand permanent personal use of opening pieces."},
+          {"name":"X-BrickVault-Project-Opening-Finished","in":"header","schema":{"type":"string","enum":["1"]},"description":"Understand opening pieces transferred to finished resale stock."},
           {"name":"X-BrickVault-Project-Opening-Custody","in":"header","schema":{"type":"string","enum":["1"]},"description":"Understand project bins and inspected opening stock returns."},
           {"name":"X-BrickVault-Finished-Inspections","in":"header","description":"Recognize counts and open reviews on finished stock. Required when returning inspection evidence.","schema":{"type":"string","enum":["1"]}},
           {"name":"X-BrickVault-Finished-Stock","in":"header","description":"Accept one unlisted position per finished resale build.","schema":{"type":"string","enum":["1"]}},
@@ -2906,6 +2912,7 @@
         "description": "Return the current position with newest counts first. Choose either an exclusive before revision for older counts or one exact commandId for a receipt.",
         "parameters": [
           {"name":"X-BrickVault-Project-Opening-Use","in":"header","schema":{"type":"string","enum":["1"]},"description":"Understand permanent personal use of opening pieces."},
+          {"name":"X-BrickVault-Project-Opening-Finished","in":"header","schema":{"type":"string","enum":["1"]},"description":"Understand opening pieces transferred to finished resale stock."},
           {"name":"X-BrickVault-Project-Opening-Custody","in":"header","schema":{"type":"string","enum":["1"]},"description":"Understand project bins and inspected opening stock returns."},
           {
             "name": "X-Workspace-Id",
@@ -3032,6 +3039,7 @@
         "description": "Search receipt and finished positions and optionally admitted opening parts. One UUID cursor pages all matching positions. Select finishedReview to search only finished items with an open inspection review.",
         "parameters": [
           {"name":"X-BrickVault-Project-Opening-Use","in":"header","schema":{"type":"string","enum":["1"]},"description":"Understand permanent personal use of opening pieces."},
+          {"name":"X-BrickVault-Project-Opening-Finished","in":"header","schema":{"type":"string","enum":["1"]},"description":"Understand opening pieces transferred to finished resale stock."},
           {"name":"X-BrickVault-Project-Opening-Custody","in":"header","schema":{"type":"string","enum":["1"]},"description":"Understand project bins and inspected opening stock returns."},
           {"name":"X-BrickVault-Finished-Dispositions","in":"header","description":"Required when the scope includes finished-item dispositions or explicitly requests finished exceptions.","schema":{"type":"string","enum":["1"]}},
           {"name":"finishedExceptions","in":"query","schema":{"type":"boolean","default":false},"description":"Return lost and quarantined finished positions. Requires the workspace and finished capabilities; mutually exclusive with finishedReview."},
@@ -9425,6 +9433,7 @@
         },
         "parameters": [
           {"name":"X-BrickVault-Project-Opening-Use","in":"header","schema":{"type":"string","enum":["1"]},"description":"Understand permanent personal use of opening pieces."},
+          {"name":"X-BrickVault-Project-Opening-Finished","in":"header","schema":{"type":"string","enum":["1"]},"description":"Understand opening pieces transferred to finished resale stock."},
           {"name":"X-BrickVault-Project-Opening-Custody","in":"header","schema":{"type":"string","enum":["1"]},"description":"Understand project bins and inspected opening stock returns."},
           {"name":"X-BrickVault-Finished-Inspections","in":"header","description":"Recognize counts and open reviews on finished stock. Required when returning inspection evidence.","schema":{"type":"string","enum":["1"]}},
           {"name":"X-BrickVault-Finished-Stock","in":"header","description":"Accept one unlisted position per finished resale build.","schema":{"type":"string","enum":["1"]}},
@@ -11424,6 +11433,7 @@
         "required":["currency","knownItemMinor","adjustmentMinor","complete"],
         "properties": {
           "currency":{"type":"string","pattern":"^[A-Z]{3}$"},
+          "openingItemMinor":{"type":"string","pattern":"^[0-9]+([.][0-9]{1,3})?$","description":"Declared opening cost included in knownItemMinor, separate from supplier receipts."},
           "knownItemMinor":{"anyOf":[{"type":"string","pattern":"^[0-9]+([.][0-9]{1,3})?$"},{"type":"null"}]},
           "adjustmentMinor":{"anyOf":[{"type":"string","pattern":"^-?[0-9]+$"},{"type":"null"}]},
           "complete":{"type":"boolean"}
