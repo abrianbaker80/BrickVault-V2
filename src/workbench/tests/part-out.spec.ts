@@ -419,6 +419,7 @@ test('Find a bin counts other retained outputs once and renews choices when a ro
   await expect(b).toBeVisible()
   await expect(a).toBeVisible()
   await expect(bins).toContainText('1 other assigned line')
+  await expect(bins.getByText('2 matching pieces · 1 space', { exact: true })).toBeVisible()
   await bins.scrollIntoViewIfNeeded()
   await page.screenshot({ path: info.outputPath('part-out-bins.png') })
   await page.setViewportSize({ width: 320, height: 760 })
