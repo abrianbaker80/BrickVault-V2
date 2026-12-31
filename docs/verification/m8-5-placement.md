@@ -73,7 +73,7 @@ Open **Inventory → an input position → Record a manual part-out**. Enter the
 
 1. Choose **Find a bin** on the line you are placing. Only one picker opens at a time. The shortlist uses the same storage profiles, size checks, locks, mixing limits and cabinet preferences as Add Part.
 2. Review the proposed space. The picker subtracts the consumed units once in their original location. It includes every other output that has a bin, including pieces awaiting inspection and rows on other pages. The selected line contributes only once, even if you are changing its destination. **Current fill** describes this draft before adding the selected line. **Projected fill** includes that line. Unassigned lines still need space.
-3. Select a suggestion or choose an active bin manually. Check any physical fit warnings. Scan or type the actual bin label. A new choice clears the previous scan. Use **Refresh suggestions** after another operator moves stock.
+3. Select a suggestion or choose an active bin manually. Check any physical fit warnings. Scan or type the actual bin label. A new choice clears the previous scan. Use **Refresh suggestions** after another operator moves stock. An invalid assignment on any other output can prevent a recommendation. Choose **Clear destination** in that output’s bin list to remove its bin and scan while keeping its count and cost.
 4. Review combined capacity and confirm all physical labels and costs. Only **Record part-out** posts the transaction. If stock has changed, recheck the assigned bins and the source. For a counted set, **Review stock and keep counts** retains the quantities when the source is still current. Reconfirm labels before recording.
 
 ### Check the draft

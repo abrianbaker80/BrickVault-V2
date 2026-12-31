@@ -64,44 +64,54 @@ internal sealed partial class StockPartOuts
             throw new Fault(409, "part_out_identity_gain", "Outputs with the same catalog identity as the input cannot exceed the input quantity.");
 
         // Retained outputs occupy the bin too. Integration eligibility governs disposition, not the physical fit of an exact identity.
-        await using var item = Query(connection, tx, "SELECT 1 FROM brickvault.catalog WHERE id=$1 AND revision=$2",
-            input.CatalogId, input.CatalogRevision);
-        if (await item.ExecuteScalarAsync(token) is null)
-            throw new Fault(409, "part_out_catalog", "Review the current selected output identity before choosing a destination.");
+        var assigned = JsonSerializer.Serialize(input.Assigned, Wire.Json);
+        await using var item = Query(connection, tx, """
+            WITH items AS (
+                SELECT $1::uuid AS id,$2::integer AS revision
+                UNION SELECT a."catalogId",a."catalogRevision"
+                FROM jsonb_to_recordset($3) AS a("catalogId" uuid,"catalogRevision" integer)
+            )
+            SELECT 1 FROM items i WHERE NOT EXISTS (
+                SELECT FROM brickvault.catalog c WHERE c.id=i.id AND c.revision=i.revision
+            ) LIMIT 1
+            """, input.CatalogId, input.CatalogRevision, Nullable(NpgsqlDbType.Jsonb, assigned));
+        if (await item.ExecuteScalarAsync(token) is not null)
+            throw new Fault(409, "part_out_catalog", "Review the current output identities before choosing a destination.");
 
-        // Assess each candidate with its assigned siblings only. A different bin can be corrected independently.
-        // Selected units are passed as incoming for the selected item and included once in the stock used to test a sibling.
-        var assigned = Nullable(NpgsqlDbType.Jsonb, JsonSerializer.Serialize(input.Assigned, Wire.Json));
+        // A candidate cannot fix a bad assignment elsewhere. Check the fixed placements once,
+        // then check affected siblings again with the selected output in their bin.
         var bins = await Rows(connection, tx, """
             WITH by_bin AS MATERIALIZED (
                 SELECT a."locationId" AS location_id,jsonb_agg(to_jsonb(a)) AS assigned
                 FROM jsonb_to_recordset($6) AS a("locationId" uuid,"catalogId" uuid,"catalogRevision" integer,quantity integer)
                 GROUP BY a."locationId"
+            ), siblings AS MATERIALIZED (
+                SELECT DISTINCT d.location_id,a."catalogId" AS id,a."catalogRevision" AS revision
+                FROM by_bin d CROSS JOIN LATERAL
+                    jsonb_to_recordset(d.assigned) AS a("catalogId" uuid,"catalogRevision" integer)
             ), eligible AS MATERIALIZED (
                 SELECT candidate.*
                 FROM brickvault.storage_candidates_for_draft($1,$2,$3,NULL,$4,$5,$6) candidate
                 WHERE candidate.allowed AND NOT EXISTS (
-                    SELECT FROM by_bin d
-                    CROSS JOIN LATERAL (
-                        SELECT DISTINCT a."catalogId",a."catalogRevision"
-                        FROM jsonb_to_recordset(d.assigned) AS a("catalogId" uuid,"catalogRevision" integer)
-                    ) sibling
-                    WHERE d.location_id=candidate.bin_id AND (
-                        NOT EXISTS (SELECT FROM brickvault.catalog c
-                            WHERE c.id=sibling."catalogId" AND c.revision=sibling."catalogRevision")
-                        OR NOT EXISTS (
-                            SELECT FROM brickvault.storage_candidates_for_draft(sibling."catalogId",sibling."catalogRevision",
-                                0,d.location_id,$4,$5,d.assigned || jsonb_build_array(jsonb_build_object(
-                                    'locationId',d.location_id,'catalogId',$1::uuid,'catalogRevision',$2::integer,'quantity',$3::integer))) fit
-                            WHERE fit.allowed
-                        )
+                    SELECT FROM siblings s JOIN by_bin d USING (location_id)
+                    WHERE NOT EXISTS (
+                        SELECT FROM brickvault.storage_candidates_for_draft(s.id,s.revision,0,d.location_id,$4,$5,d.assigned) fit
+                        WHERE fit.allowed
+                    )
+                ) AND NOT EXISTS (
+                    SELECT FROM siblings s JOIN by_bin d USING (location_id)
+                    WHERE d.location_id=candidate.bin_id AND NOT EXISTS (
+                        SELECT FROM brickvault.storage_candidates_for_draft(s.id,s.revision,0,d.location_id,$4,$5,
+                            d.assigned || jsonb_build_array(jsonb_build_object(
+                                'locationId',d.location_id,'catalogId',$1::uuid,'catalogRevision',$2::integer,'quantity',$3::integer))) fit
+                        WHERE fit.allowed
                     )
                 )
             )
             """ + "\n" + StorageRules.RankedBinSuggestions + "\n" + """
             LIMIT coalesce((SELECT result_count FROM brickvault.storage_policies ORDER BY version DESC LIMIT 1),5)
             """, row => StorageRules.ReadBinSuggestion(row, true), token, input.CatalogId, input.CatalogRevision, input.Incoming,
-            input.SourcePositionId, input.Quantity, assigned);
+            input.SourcePositionId, input.Quantity, Nullable(NpgsqlDbType.Jsonb, assigned));
         return new(source.AsOf, bins);
     }
 }

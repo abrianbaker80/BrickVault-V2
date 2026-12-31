@@ -254,7 +254,7 @@ async function save() {
         <button :disabled="loading || !connected || sending || !!controls.pending" @click="reset">Discard unsaved count and start over</button>
       </template>
       <button v-else :disabled="loading || !connected" @click="reset">Review updated stock</button></p>
-    <p v-else-if="loading" role="status">Reading input stock and cost…</p>
+    <p v-else-if="loading && !page" role="status">Reading input stock and cost…</p>
     <template v-if="page && current">
       <SetContentsReview v-if="current.itemType === 'set'" ref="contents" :key="current.id"
         :workspace-id="controls.workspaceId" :actor="actor" :source="source" :review="page" :index="indexByItem"
@@ -284,7 +284,8 @@ async function save() {
           <div class="pair"><label>Input units consumed<input v-model="input" :disabled="!!sheet" inputmode="numeric" maxlength="7" required /></label>
             <label>Confirm input bin code<input v-model="code" :disabled="!!sheet && !staged" maxlength="48" autocomplete="off" spellcheck="false" required /></label></div>
           <small v-if="code && !bins.pending(code) && !bins.matches(page.position.location,code)" class="warning">Enter the code from the physical input bin.</small>
-          <p v-if="input && !loading && !selected" class="warning">Enter a whole quantity within the available input stock.</p>
+          <p v-if="loading" role="status">Reading input stock and cost…</p>
+          <p v-else-if="input && !selected" class="warning">Enter a whole quantity within the available input stock.</p>
         </fieldset>
         <p v-if="sheet && !staged">Review all components above and choose <strong>Use counted pieces</strong> before assigning bins and costs.</p>
         <fieldset v-else :disabled="!editable || !selected">
@@ -317,7 +318,7 @@ async function save() {
             <PartOutBins v-if="finding===o.id && focusedItem" :item="focusedItem" :workspace-id="controls.workspaceId"
               :csrf="csrf" :ready="live && editable && bins.confirmed.value" :as-of="workspace.asOf" :selected="o.bin"
               :destinations="bins.destinations.value" :request="binRequest" @choose="selectBin(o,$event.id)" @failure="emit('failure',$event)" />
-            <div class="pair"><label>Output bin<select :value="o.bin" @change="selectBin(o,($event.target as HTMLSelectElement).value)" required><option disabled value="">Choose registered bin</option>
+            <div class="pair"><label>Output bin<select :value="o.bin" @change="selectBin(o,($event.target as HTMLSelectElement).value)" required><option value="">{{ o.bin ? 'Clear destination' : 'Choose registered bin' }}</option>
               <option v-for="l in bins.destinations.value" :key="l.id" :value="l.id">{{ l.code }} · {{ l.name }}</option></select></label>
               <label>Confirm output bin code<input v-model="o.code" maxlength="48" autocomplete="off" spellcheck="false" required /></label></div>
             <small v-if="o.bin && bins.rows.value.get(o.bin)?.archived" class="warning">This output bin is archived. Select an active bin.</small>

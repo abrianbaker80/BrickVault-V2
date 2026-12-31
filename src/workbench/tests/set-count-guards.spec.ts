@@ -24,6 +24,7 @@ async function openSetCount(page: Page) {
   await page.getByRole('button', { name: 'Refresh', exact: true }).click()
   await page.goto('/' + partOutLink(position))
   await page.getByLabel('Input units consumed').fill('2')
+  await expect(page.getByText('Consumed input cost', { exact: true })).toBeVisible()
   await page.locator('summary').filter({ hasText: /^Set contents/ }).click()
   const panel = page.getByRole('region', { name: 'Set contents review' })
   await panel.getByLabel('List source and version').fill('Training station parts list, edition 1')

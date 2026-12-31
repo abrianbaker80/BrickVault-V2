@@ -50,7 +50,8 @@ const ranking = useRankedBins(() => props.workspaceId, () => props.item, () => p
         Current fill assumes the inputs are removed and those pieces are in place. Confirm the physical label after choosing.</small>
       <p v-if="ranking.error.value || lock.error.value" class="warning" role="status">{{ ranking.error.value || lock.error.value }}</p>
       <p v-else-if="!ready || !ranking.page.value" role="status">Checking bins and space…</p>
-      <p v-else-if="!ranking.rows.value.length" role="status">No available bins fit this output with the other assigned pieces.</p>
+      <p v-else-if="!ranking.rows.value.length" role="status">No available bins fit this output with the other assigned pieces.
+        <template v-if="request.assigned.length">Check the other labels and restrictions. Choose <strong>Clear destination</strong> on any line that needs a new bin.</template></p>
       <RankedBinCards v-else :rows="ranking.rows.value" :scope="scope" :selected="selected"
         :disabled="!lock.ready.value" :lock-status="lock.lockStatus" @choose="emit('choose', $event)" />
     </template>
