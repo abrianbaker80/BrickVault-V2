@@ -1,4 +1,5 @@
 using System.Data;
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -80,11 +81,13 @@ internal sealed record StockPartOutCommand
 
 internal sealed record StockPartOutSummary(Guid Id,Guid CommandId,DateTime RecordedAt,int Quantity,
     decimal? SourceItemCostMinor,decimal? ResidualItemCostMinor,int OutputCount);
+internal sealed record StockPartOutSetCost(string InvoiceAdjustmentMinor, bool AdjustmentsComplete);
 internal sealed record StockPartOutReview(string Scope,DateTime AsOf,bool Complete,StockRegisterRow Position,int PurchaseRevision,
     bool HasOpenShortage,int HeldQuantity,int AvailableQuantity,int RequestedQuantity,bool SelectionAvailable,decimal? SourceItemCostMinor,
     string Currency,IReadOnlyList<StockPartOutSummary> PartOuts,Guid? NextAfter,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? BuyerReservedQuantity = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SourceItemCostPrecision = null) : IBuyerStockProjection;
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SourceItemCostPrecision = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] StockPartOutSetCost? SetCost = null) : IBuyerStockProjection;
 internal sealed record StockPartOutOutput(Guid LineId,Guid DeliveryId,Guid PositionId,Guid CommandId,Guid CorrelationId,
     CatalogRow RecordedCatalog,LocationRow Location,string ConfirmedLocationCode,int Quantity,decimal? ItemCostMinor,
     string Disposition,Guid? QuarantineId,
@@ -98,6 +101,15 @@ internal sealed record StockPartOutEvidence(string Scope,DateTime AsOf,bool Comp
 
 internal sealed class StockPartOuts(NpgsqlDataSource db)
 {
+    private const string SetCostHeader = "X-BrickVault-Part-Out-Set-Cost";
+
+    internal static bool NegotiateSetCost(HttpContext context)
+    {
+        if (context.Request.Headers[SetCostHeader] is not { Count: 1 } value || value[0] != "1") return false;
+        context.Response.Headers[SetCostHeader] = "1";
+        return true;
+    }
+
     public async Task<Receipt> Save(StockPartOutCommand command,Guid correlation,CancellationToken token)
     {
         command.Validate();
@@ -193,7 +205,7 @@ internal sealed class StockPartOuts(NpgsqlDataSource db)
     }
 
     public async Task<StockPartOutReview> Review(Guid positionId,int quantity,Guid? after,int limit,CancellationToken token,
-        bool priceScaleSupported = false)
+        bool priceScaleSupported = false, bool setCostSupported = false)
     {
         CheckLimit(limit);
         if (quantity is <1 or >1_000_000) throw new Fault(400,"invalid_stock_part_out","Choose a positive source quantity.");
@@ -213,6 +225,7 @@ internal sealed class StockPartOuts(NpgsqlDataSource db)
         var available=position.Shortage?0:layer.Quantity-position.Held-layer.BackedQuantity-layer.QuarantinedQuantity.GetValueOrDefault();
         var selected=quantity<=available;
         decimal? basis=null;
+        StockPartOutSetCost? setCost = null;
         if (selected)
         {
             await using var value=Query(connection,tx,"""
@@ -220,6 +233,11 @@ internal sealed class StockPartOuts(NpgsqlDataSource db)
                     d.quantity,d.item_cost_minor,d.item_cost_extra_digits) FROM brickvault.deliveries d WHERE d.id=$1
                 """,layer.DeliveryId,quantity);
             basis=(await value.ExecuteScalarAsync(token)) as decimal?;
+            if (setCostSupported && layer.CurrentCatalog.ItemType == "set" && layer.CurrentCatalog.Revision == layer.CatalogRevision)
+            {
+                var charges = await BuildProjects.SelectedInvoiceAdjustments(connection, tx, layer.DeliveryId, quantity, token);
+                setCost = new(charges.AdjustmentMinor.ToString("0", CultureInfo.InvariantCulture), charges.Complete);
+            }
         }
         int? previous=null;
         if (after.HasValue)
@@ -239,7 +257,7 @@ internal sealed class StockPartOuts(NpgsqlDataSource db)
                 Optional<decimal>(r,5),r.GetInt32(6)),token,positionId,Nullable(NpgsqlDbType.Integer,previous),limit+1);
         return new StockPartOutReview("part-out-review",position.AsOf,true,position.Position,position.Revision,position.Shortage,
             position.Held-position.Buyer,available,quantity,selected,basis,layer.Currency,history,Next(history,limit,row=>row.Id),
-            BuyerStockProjection.Positive(position.Buyer), priceScaleSupported ? precision : null);
+            BuyerStockProjection.Positive(position.Buyer), priceScaleSupported ? precision : null, setCost);
     }
 
     public async Task<StockPartOutEvidence> Evidence(Guid sourcePositionId,Guid? partOutId,Guid? commandId,string? outputAfter,int outputLimit,

@@ -697,7 +697,8 @@ try
         Save<StockPartOutCommand>(c, stockPartOuts.Save, ct, TransferCommand.MaxRequestBodyBytes));
     api.MapGet("/inventory/positions/{positionId:guid}/part-out-review",
         (Guid positionId, int? quantity, Guid? after, int? limit, HttpContext c, CancellationToken ct) =>
-            stockPartOuts.Review(positionId, quantity ?? 1, after, limit ?? 25, ct, ReceiptPrecision.Negotiate(c))).WithSetDetails().WithBuyerStock();
+            stockPartOuts.Review(positionId, quantity ?? 1, after, limit ?? 25, ct,
+                ReceiptPrecision.Negotiate(c), StockPartOuts.NegotiateSetCost(c))).WithSetDetails().WithBuyerStock();
     api.MapGet("/inventory/positions/{positionId:guid}/part-out-receipt",
         (Guid positionId, Guid? partOutId, Guid? commandId, string? outputAfter, int? outputLimit, string? residualAfter,
             int? residualLimit, HttpContext c, CancellationToken ct) =>

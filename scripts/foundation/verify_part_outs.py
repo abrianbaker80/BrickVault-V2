@@ -7,6 +7,7 @@ from verify_stock_recoveries import receive
 
 PART_OUT = "receiving/part-outs"
 HISTORY = "withdrawals=true&quarantine=true&closures=true&recoveries=true"
+SET_COST = {"X-BrickVault-Part-Out-Set-Cost": "1"}
 
 
 def output(catalog, where, quantity, cost, disposition):
@@ -57,6 +58,37 @@ def check_lot(client, layer, on_hand, cost, consumed, consumed_cost, parent=None
     return lot
 
 
+def check_selected_set_cost(client, where, revision, label, item_cost):
+    review = f"inventory/positions/{where['positionId']}/part-out-review?quantity="
+    assert "setCost" not in client.call(review + "1")
+
+    def quote(quantity, expected_cost, adjustment, complete):
+        result = client.call(review + str(quantity), headers=SET_COST)
+        assert result["selectionAvailable"] and result["sourceItemCostMinor"] == expected_cost
+        assert result["setCost"] == dict(invoiceAdjustmentMinor=adjustment, adjustmentsComplete=complete)
+
+    def charge(at_revision, kind, amount):
+        _, receipt = post(client, "receiving/invoice-components", at_revision, purchaseId=where["purchaseId"],
+                          currency="USD", componentKind=kind, amountMinor=amount, source="Fictional late invoice")
+        return receipt["revision"]
+
+    quote(1, item_cost, "0", True)
+    if label == "PAID":
+        revision = charge(revision, "freight", 5)
+        quote(1, item_cost, "1", True)
+        quote(2, 66, "3", True)
+        revision = charge(revision, "discount", 8)
+        quote(1, item_cost, "-1", True)
+        revision = charge(revision, "fee", None)
+        quote(1, item_cost, "-1", False)
+    elif label == "UNKNOWN":
+        revision = charge(revision, "freight", 5)
+        quote(1, None, "1", True)
+    unavailable = client.call(review + "4", headers=SET_COST)
+    assert not unavailable["selectionAvailable"] and "setCost" not in unavailable
+    return revision
+
+
 def qualify_part_outs(client):
     catalog = []
     for kind, name in (("set", "Source set"), ("part", "Axle"), ("minifigure", "Driver")):
@@ -74,6 +106,7 @@ def qualify_part_outs(client):
         summary = client.call(review)
         selected = 33 if cost else cost
         assert summary["selectionAvailable"] and summary["sourceItemCostMinor"] == selected
+        rev = check_selected_set_cost(client, where, rev, label, selected)
         axle_cost = 18 if cost else cost
         driver_cost = 11 if cost else cost
         residual = 4 if cost else cost
@@ -111,6 +144,9 @@ def qualify_part_outs(client):
             assert events[0]["transformationId"] == receipt["entityId"] and events[0]["physicalDelta"] == line["quantity"]
             assert events[0]["relatedPositionId"] == where["positionId"]
             assert lot["quarantinedQuantity"] == (line["quantity"] if line["disposition"] == "retained" else 0)
+            if line["disposition"] == "stock":
+                child = client.call(f"inventory/positions/{line['positionId']}/part-out-review?quantity=1", headers=SET_COST)
+                assert child["selectionAvailable"] and "setCost" not in child
             if line["disposition"] == "retained":
                 assert not line["recordedCatalog"]["integrationEligible"] and lot["freeToBackQuantity"] == 0
                 release = dict(commandId=str(uuid4()), expectedRevision=receipt["revision"], purchaseId=where["purchaseId"],

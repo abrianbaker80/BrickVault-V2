@@ -3,14 +3,14 @@ import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue
 import type { Catalog, PartOutReview } from './api'
 import { suggestAddPartPrice } from './addPart'
 import { componentGuide } from './componentGuide'
-import { minorText } from './minorAmounts'
+import { minorText, scaledMinor } from './minorAmounts'
 import { time } from './presentation'
 import { itemLabel, money } from './receiving'
 import { contentLabel, inspectionLink } from './setContents'
 import { componentPlan, itemBasis, priceComponents, quotedPrice, type OutputPlan, type Reference } from './setEstimate'
 
 const props = defineProps<{ review: PartOutReview; workspaceId: string; source: string; catalog: Catalog[]
-  lines: OutputPlan[]; eligible: boolean; ready: boolean }>()
+  lines: OutputPlan[]; assisted: boolean; eligible: boolean; ready: boolean }>()
 const emit = defineEmits<{ failure: [unknown] }>()
 const expanded = ref(false), comparing = ref(false), busy = ref(false)
 const date = ref(''), note = ref(''), intact = ref(''), sealed = ref(false)
@@ -20,6 +20,9 @@ const layer = computed(() => props.review.position.layer)
 const set = computed(() => layer.value.currentCatalog)
 const currency = computed(() => props.review.currency)
 const basis = computed(() => itemBasis(props.review))
+const adjustment = computed(() => props.review.setCost ? scaledMinor(props.review.setCost.invoiceAdjustmentMinor) : undefined)
+const adjusted = computed(() => basis.value !== undefined && adjustment.value !== undefined && props.review.setCost?.adjustmentsComplete
+  ? basis.value + adjustment.value : undefined)
 const canQuote = computed(() => !!layer.value.setContents && set.value.revision === layer.value.catalogRevision &&
   set.value.integrationEligible && set.value.condition !== 'unknown' && ['complete', 'incomplete'].includes(set.value.completeness))
 const canSeal = computed(() => canQuote.value && set.value.condition === 'new' && set.value.completeness === 'complete' &&
@@ -45,7 +48,7 @@ watch(() => props.review.requestedQuantity, () => { sealed.value = false })
 watch(sealed, () => { intact.value = '' })
 const scope = computed(() => JSON.stringify([props.workspaceId, currency.value, props.review.purchaseRevision,
   props.review.requestedQuantity, props.lines.map(line => [line.catalog, line.revision, line.quantity, line.disposition])]))
-watch([scope, date, note, intact, sealed, quotes, guides, basis, () => props.eligible], () => { comparing.value = false },
+watch([scope, date, note, intact, sealed, quotes, guides, basis, adjustment, adjusted, () => props.eligible], () => { comparing.value = false },
   { deep: true, flush: 'sync' })
 
 const result = ref<HTMLElement>()
@@ -140,7 +143,10 @@ async function load() {
         <p v-if="!ready" role="status">Verifying input stock and costs. You can keep editing quotes.</p>
         <div v-else class="strip">
           <div><span>Receipt item cost · {{ review.requestedQuantity }} {{ review.requestedQuantity === 1 ? 'set' : 'sets' }}</span>
-            <strong>{{ basis === undefined ? 'Cost unverified' : amount(basis) }}</strong></div>
+            <strong>{{ basis === undefined ? 'Cost unverified' : amount(basis) }}</strong>
+            <small v-if="adjustment !== undefined">Known invoice adjustments · {{ amount(adjustment) }}</small>
+            <small v-if="adjusted !== undefined">Adjusted cost · {{ amount(adjusted) }}</small>
+            <small v-else>Adjusted cost incomplete</small></div>
           <div><span>{{ sealed && canSeal ? 'Sealed' : 'Intact' }} resale</span>
             <strong>{{ whole === undefined ? 'Quote needed' : amount(whole) }}</strong></div>
           <div><span>Parts · {{ prices.covered }} of {{ prices.quantity }} priced</span>
@@ -153,8 +159,8 @@ async function load() {
             <strong v-if="delta > 0n">Parts would bring {{ amount(delta) }} more.</strong>
             <strong v-else-if="delta < 0n">An intact sale would bring {{ amount(-delta) }} more.</strong>
             <strong v-else>Estimated gross sales are equal.</strong>
-            <p v-if="basis !== undefined">Gross sales less receipt item cost · Intact {{ amount(whole - basis) }} · Parts {{ amount(prices.subtotal - basis) }}</p>
-            <p v-else>Receipt cost is unverified. Only gross sales are compared.</p>
+            <p v-if="adjusted !== undefined">Gross sales less adjusted cost · Intact {{ amount(whole - adjusted) }} · Parts {{ amount(prices.subtotal - adjusted) }}</p>
+            <p v-else>Adjusted cost is incomplete. Only gross sales are compared.</p>
           </template>
         </div>
         <div>
@@ -179,7 +185,9 @@ async function load() {
         </div>
         <div>
           <h3>Expected parts and minifigures</h3>
-          <p v-if="plan.unresolved" class="warning">Under <strong>Identified outputs</strong> below, enter each part or minifigure, quantity and disposition.
+          <p v-if="assisted">Blank counts use expected quantities. Counted pieces replace those estimates.</p>
+          <p v-if="assisted && plan.unresolved" class="warning">Resolve unmatched components in the set contents review.</p>
+          <p v-else-if="plan.unresolved" class="warning">Under <strong>Identified outputs</strong> below, enter each part or minifigure, quantity and disposition.
             Keep the total within 1,000,000 pieces. Leave bin confirmations for the physical work.</p>
           <p v-if="plan.retained">{{ plan.retained }} retained in quarantine · excluded from resale</p>
           <button type="button" :disabled="!ready || busy || !prices.quantity" @click="load">Check recorded guides</button>
@@ -199,7 +207,7 @@ async function load() {
           </div>
         </div>
         <small>Review all quantities and prices, including missing and extra pieces. An estimate assumes all accepted pieces sell.
-          Receipt item cost excludes separate invoice adjustments. Fees, shipping and labor are excluded.</small>
+          Adjusted cost includes allocated invoice entries. Selling fees, outbound shipping and labor are excluded.</small>
         <button type="button" :disabled="!ready || delta === undefined || busy" @click="compare">Compare reviewed quantities</button>
       </template>
     </section>
