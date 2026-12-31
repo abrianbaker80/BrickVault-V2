@@ -147,6 +147,7 @@ SCHEMA_FACTS[67] = SCHEMA_FACTS[66] + ("project_outputs",)
 SCHEMA_FACTS[68] = SCHEMA_FACTS[67] + ("project_output_transfers",)
 SCHEMA_FACTS[69] = SCHEMA_FACTS[68] + ("project_output_inspections",)
 SCHEMA_FACTS[70] = SCHEMA_FACTS[69] + ("project_output_dispositions",)
+SCHEMA_FACTS[71] = SCHEMA_FACTS[70] + ("project_opening_links",)
 
 
 # Only the stopped-copy upgrade uses these column introductions to reconstruct

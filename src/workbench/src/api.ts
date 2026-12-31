@@ -118,6 +118,7 @@ export type ReceivingCommand = { workspaceId: string } & (
   | { kind: 'offer'; body: Schema['OfferCommand'] }
   | { kind: 'pooled-offer'; body: Schema['PooledOfferCommand'] }
   | { kind: 'set-inspection'; body: Schema['SetInspectionCommand'] }
+  | { kind: 'project-opening-link'; body: Schema['ProjectOpeningLinkCommand'] }
   | { kind: 'project-custody'; body: Schema['ProjectCustodyCommand'] }
   | { kind: 'project-use'; body: ProjectUseCommand }
   | { kind: 'finished-disposition'; body: FinishedDispositionCommand }
@@ -151,13 +152,15 @@ export function isOwnershipCommand(command: Command): command is OwnershipComman
   return command.kind === 'sim-lot-bind' || command.kind === 'sim-lot-retire' || command.kind === 'sim-order-lot-resolve'
 }
 export type Held = { workspaceId: string | null; commandId: string }
-export type Dispatch = (command: ReceivingCommand) => Promise<Schema['FinishedDispositionReceipt'] | Schema['FinishedInspectionReceipt'] | Schema['FinishedTransferReceipt'] | Schema['ProjectUseReceipt'] | Schema['ProjectCustodyReceipt'] | Schema['BuildProjectReceipt'] | Schema['SetInspectionReceipt'] | Schema['Receipt'] | Schema['ReceivingReceipt'] | Schema['TransferReceipt'] | Schema['StockCountReceipt'] | Schema['OpeningCountReceipt'] | Schema['StockHoldReceipt'] | Schema['StockLossReceipt'] | Schema['RecountReceipt'] | Schema['StockQuarantineReceipt'] | Schema['DraftBackingWithdrawalReceipt'] | Schema['StockShortageClosureReceipt'] | Schema['StockLossRecoveryReceipt'] | Schema['StockPartOutReceipt'] | Schema['LocationLabelReceipt'] | Schema['LocationArchiveReceipt'] | Schema['LocationCapacityReceipt'] | Schema['LotOwnershipReceipt'] | AddPartSaved | FigureSaved | undefined>
+export type Dispatch = (command: ReceivingCommand) => Promise<Schema['ProjectOpeningLinkReceipt'] | Schema['FinishedDispositionReceipt'] | Schema['FinishedInspectionReceipt'] | Schema['FinishedTransferReceipt'] | Schema['ProjectUseReceipt'] | Schema['ProjectCustodyReceipt'] | Schema['BuildProjectReceipt'] | Schema['SetInspectionReceipt'] | Schema['Receipt'] | Schema['ReceivingReceipt'] | Schema['TransferReceipt'] | Schema['StockCountReceipt'] | Schema['OpeningCountReceipt'] | Schema['StockHoldReceipt'] | Schema['StockLossReceipt'] | Schema['RecountReceipt'] | Schema['StockQuarantineReceipt'] | Schema['DraftBackingWithdrawalReceipt'] | Schema['StockShortageClosureReceipt'] | Schema['StockLossRecoveryReceipt'] | Schema['StockPartOutReceipt'] | Schema['LocationLabelReceipt'] | Schema['LocationArchiveReceipt'] | Schema['LocationCapacityReceipt'] | Schema['LotOwnershipReceipt'] | AddPartSaved | FigureSaved | undefined>
 
 export function commandLabel(command: Command) {
   switch (command.kind) {
     case 'project-custody': return (command.body.action === 'checkout' ? 'Project checkout of ' : 'Inspected return of ') +
       command.body.quantity + ' from ' + command.body.confirmedSourceLocationCode + ' to ' + command.body.confirmedDestinationLocationCode
     case 'project-use': return (command.body.output ? 'one finished item from ' : 'personal use of ') + command.body.inputs.reduce((n, row) => n + row.quantity, 0) + ' project pieces'
+    case 'project-opening-link': return (command.body.action === 'link' ? 'opening hold link' : 'opening hold unlink') +
+      ' for legacy project ' + command.body.confirmedProjectNumber + ' · ' + command.body.quantity + ' in ' + command.body.confirmedBinCode
     case 'build-project': return 'Build project ' + command.body.name
     case 'catalog': case 'location': return command.body.name
     case 'location-capacity': return 'Piece limit change for bin '+command.body.locationId
@@ -320,6 +323,19 @@ export async function recoverFinishedDisposition(workspaceId: string, body: Fini
   return row
 }
 
+function verifyOpeningLink(body: Schema['ProjectOpeningLinkCommand'], receipt: Schema['ProjectOpeningLinkReceipt']) {
+  if (receipt.commandId !== body.commandId || receipt.entityId !== body.claimId ||
+      receipt.revision !== body.expectedRevision + 1 || receipt.correlationId === emptyId) throw new ContractFailure()
+  return receipt
+}
+
+export async function recoverOpeningLink(workspaceId: string, body: Schema['ProjectOpeningLinkCommand']) {
+  const evidence = await read('build-projects/' + encodeURIComponent(body.projectId) + '/opening-links/' +
+    encodeURIComponent(body.commandId), valid.ProjectOpeningLinkEvidence, { headers: { 'X-Workspace-Id': workspaceId } })
+  if ((Object.keys(body) as (keyof typeof body)[]).some(k => evidence.command[k] !== body[k])) throw new ContractFailure()
+  return verifyOpeningLink(body, evidence.receipt)
+}
+
 export async function recoverCustody(workspaceId: string, body: Schema['ProjectCustodyCommand']) {
   const result = await read('build-projects/' + encodeURIComponent(body.projectId) + '/custody/' +
     encodeURIComponent(body.commandId), valid.ProjectCustodyEvidence, { headers: { 'X-Workspace-Id': workspaceId, 'X-BrickVault-Project-Use': '1' } })
@@ -400,6 +416,7 @@ function orderedUseInputs(inputs: ProjectUseCommand['inputs']) {
 
 export const addPartPath = 'receiving/intake/add-part'
 const commands = {
+  'project-opening-link': { path: 'build-projects/opening-links', valid: valid.ProjectOpeningLinkCommand },
   'project-custody': { path: 'build-projects/custody', valid: valid.ProjectCustodyCommand },
   'project-use': { path: 'build-projects/use', valid: (body: unknown) => valid.ProjectUseCommand(body) && orderedUseInputs(body.inputs) },
   'build-project': { path: 'build-projects', valid: valid.BuildProjectCommand },
@@ -1588,6 +1605,8 @@ export const api = {
         revision: command.body.expectedRevision + (repair ? 2 : 1), kind: command.kind, figure } satisfies FigureSaved
     }
     if (command.kind === 'add-part') return checkedAddPart(await read(path, valid.AddPartReceipt, options), command.body)
+    if (command.kind === 'project-opening-link')
+      return verifyOpeningLink(command.body, await read(path, valid.ProjectOpeningLinkReceipt, options))
     if (command.kind === 'opening-count') {
       const receipt = await read(path, valid.OpeningCountReceipt, options)
       const expectedKind = command.body.action === 'observe' ? 'opening-count' : 'opening-count-close'

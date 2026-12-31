@@ -35,7 +35,8 @@ const coherent = computed(() => {
   // An unpaginated result can also be cross-checked against the plan's linked quantity.
   if (!after.value && reading.nextAfter === null) {
     const linked = reading.rows.reduce((sum, row) => sum + (row.linkedProjectId === props.project.id ? row.quantity : 0), 0)
-    if (linked !== (props.line.linkedOpeningQuantity ?? 0)) return false
+    if (linked !== (props.line.linkedOpeningQuantity ?? 0) ||
+        reading.rows.reduce((sum, row) => sum + row.quantity, 0) !== props.line.openingClaimQuantity) return false
   }
   return true
 })
@@ -56,7 +57,8 @@ function verify(reading: Page, cursor: string) {
         !Number.isSafeInteger(row.quantity) || row.quantity < 1 || !Number.isSafeInteger(row.revision) || row.revision < 0 ||
         linked !== (row.linkedProjectName !== null) || linked !== (row.linkedProjectRevision !== null) ||
         (row.action === 'link' && linked) || (row.action === 'unlink' && row.linkedProjectId !== project.id) ||
-        (row.latestChange && (!row.revision || row.latestChange.commandId === emptyId))) throw new ContractFailure()
+        (!!row.latestChange !== (row.revision > 0)) || (row.latestChange?.action === 'link') !== linked ||
+        (row.latestChange && row.latestChange.commandId === emptyId)) throw new ContractFailure()
     previous = row.claimId
   }
 }
@@ -165,7 +167,7 @@ async function submit() {
 
 <template>
   <div class="opening-holds">
-    <strong v-if="line.linkedOpeningQuantity">{{ line.linkedOpeningQuantity }} linked opening pieces</strong>
+    <strong v-if="line.linkedOpeningQuantity">{{ line.linkedOpeningQuantity }} linked opening {{ line.linkedOpeningQuantity === 1 ? 'piece' : 'pieces' }}</strong>
     <button type="button" :aria-expanded="expanded" :aria-controls="expanded ? sectionId : undefined" @click="expanded = !expanded">
       {{ expanded ? 'Hide opening holds' : 'Review opening holds' }}
     </button>
@@ -182,7 +184,7 @@ async function submit() {
       <p v-else-if="!props.ready" role="status">Waiting for current project details…</p>
       <p v-else-if="loading || !page" role="status">Checking opening holds…</p>
       <p v-else-if="!coherent" role="status">The plan and opening hold records changed. Refresh to verify both.</p>
-      <template v-if="page">
+      <template v-if="page && !error && coherent">
         <p v-if="!page.rows.length">No opening holds on this page.</p>
         <ul v-else role="list">
           <li v-for="row in page.rows" :key="row.claimId">
