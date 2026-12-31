@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import FinishedInspectionSummary from './FinishedInspectionSummary.vue'
-import { computed, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, ref, shallowRef, watch } from 'vue'
 import { ContractFailure, explain, read } from './api'
 import FinancialInvoiceAllocation from './FinancialInvoiceAllocation.vue'
 import FinancialSettlement from './FinancialSettlement.vue'
@@ -27,14 +27,47 @@ const error = ref('')
 const loading = ref(false)
 const selection = ref('')
 const refresh = ref(0)
-const scope = computed(() => report.value?.orders.find(row => row.orderId === selection.value))
 const exportLink = computed(() => report.value && '/api/v1/financial-exports/orders?' + new URLSearchParams({
   workspaceId: props.workspaceId, from: report.value.from, through: report.value.through
 }))
 type Fact = Report['facts'][number]
+type Layer = Report['purchaseTotals'][number]
 type UnassignedGroup = { source: string; currency: string | null; count: number; unknown: number; amount: string | null }
-const groupFilter = ref<{ key: string; batches: boolean }>()
+type EvidenceScope =
+  | { view: 'orders'; orderId: string; currency: string | null }
+  | { view: 'purchases' | 'batches'; purchaseId: string; deliveryId: string | null; currency: string }
+  | { view: 'purchases' | 'batches'; group: string; source: string; currency: string | null }
+const evidenceScope = shallowRef<EvidenceScope>()
+const evidenceHeading = ref<HTMLHeadingElement>()
+const resultsHeading = ref<HTMLHeadingElement>()
+const currencyLabel = (currency: string | null) => currency ?? 'Currency unknown'
 const groupKey = (row: Fact) => (row.orderId === null ? 'Supplier' : 'Order') + '|' + (row.currency ?? '')
+const receipts = computed(() => new Map(report.value?.inventory.map(row => [row.deliveryId, row.reference] as const)))
+const batchLabel = (id: string) => 'Batch ' + (receipts.value.get(id) || id)
+function layerLabel(row: Pick<Layer, 'purchaseId' | 'deliveryId'>) {
+  return row.deliveryId ? batchLabel(row.deliveryId) : 'Purchase ' + row.purchaseId
+}
+const scopeLabel = computed(() => {
+  const current = evidenceScope.value
+  if (!current) return ''
+  const entity = 'orderId' in current ? 'Order ' + current.orderId
+    : 'group' in current ? current.source + ' · Unattributed amounts' : layerLabel(current)
+  return entity + ' · ' + currencyLabel(current.currency)
+})
+const selectedTotal = computed(() => {
+  const current = evidenceScope.value
+  if (!current || 'group' in current) return
+  if ('orderId' in current) return report.value?.orderTotals.find(row =>
+    row.orderId === current.orderId && row.currency === current.currency)
+  const rows = current.view === 'purchases' ? report.value?.purchaseTotals : report.value?.batchTotals
+  return rows?.find(row => row.purchaseId === current.purchaseId && row.deliveryId === current.deliveryId &&
+    row.currency === current.currency)
+})
+const settlementOrder = computed(() => {
+  const current = evidenceScope.value
+  const order = current ? ('orderId' in current ? current.orderId : '') : selection.value
+  return order ? report.value?.orders.find(row => row.orderId === order) : undefined
+})
 const openingBins = computed(() => new Map(report.value?.openingInventory.map(row => [row.positionId, row.binCode] as const)))
 function openingLine(row: Fact) {
   return row.basis === 'realized' && row.orderId !== null && row.purchaseId === null &&
@@ -46,14 +79,48 @@ function unassigned(row: Fact, batches: boolean) {
     (batches && row.basis === 'allocated' && row.deliveryId === null)
 }
 const evidence = computed(() => (report.value?.facts ?? []).filter(row => {
-  const group = groupFilter.value
-  if (group) return unassigned(row, group.batches) && groupKey(row) === group.key
-  return selection.value === '' || row.orderId === selection.value
+  const current = evidenceScope.value
+  if (!current) return selection.value === '' || row.orderId === selection.value
+  if (row.currency !== current.currency) return false
+  if ('group' in current) return unassigned(row, current.view === 'batches') && groupKey(row) === current.group
+  // Order totals use direct order facts. Shared allocations are evidence for their purchase totals.
+  if ('orderId' in current) return row.orderId === current.orderId && row.basis !== 'allocated' && row.basis !== 'unallocated'
+  if (row.purchaseId !== current.purchaseId) return false
+  // Batch totals use direct realized entries on their exact receipt; purchases also include their allocated shares.
+  return current.view === 'batches' ? row.deliveryId === current.deliveryId && row.basis === 'realized'
+    : row.basis === 'realized' || row.basis === 'allocated'
 }))
-function inspectGroup(key: string) {
-  groupFilter.value = { key, batches: panel.value === 'batches' }
+function inspect(current: EvidenceScope) {
+  evidenceScope.value = current
   selection.value = ''
   panel.value = 'evidence'
+  void nextTick(() => evidenceHeading.value?.focus())
+}
+function inspectGroup(key: string, entry: UnassignedGroup) {
+  inspect({ group: key, view: panel.value === 'batches' ? 'batches' : 'purchases', source: entry.source, currency: entry.currency })
+}
+function inspectLayer(row: Layer) {
+  inspect({ view: row.deliveryId ? 'batches' : 'purchases', purchaseId: row.purchaseId, deliveryId: row.deliveryId,
+    currency: row.currency })
+}
+function showAllEvidence() {
+  evidenceScope.value = undefined
+  selection.value = ''
+  void nextTick(() => evidenceHeading.value?.focus())
+}
+function returnToTotals() {
+  if (!evidenceScope.value) return
+  panel.value = evidenceScope.value.view
+  evidenceScope.value = undefined
+  void nextTick(() => resultsHeading.value?.focus())
+}
+function applyDates() {
+  if (range.value.from !== from.value || range.value.through !== through.value) {
+    if (evidenceScope.value && panel.value === 'evidence') panel.value = evidenceScope.value.view
+    evidenceScope.value = undefined
+    selection.value = ''
+  }
+  range.value = { from: from.value, through: through.value }
 }
 const residuals = computed(() => {
   const grouped = new Map<string, UnassignedGroup>()
@@ -72,7 +139,10 @@ const residuals = computed(() => {
 const layerRows = computed(() => panel.value === 'purchases' ? report.value?.purchaseTotals : report.value?.batchTotals)
 const word = (key: string) => key.replaceAll('-', ' ')
 const date = (value: string) => new Date(value).toISOString().replace('T',' ').slice(0,16) + ' UTC'
-const filterOrders = (orderId: string) => { groupFilter.value = undefined; selection.value = orderId; panel.value = 'evidence' }
+watch(() => props.workspaceId, () => {
+  evidenceScope.value = undefined
+  selection.value = ''
+})
 
 watch([() => props.workspaceId, () => props.refreshKey, range, refresh], async (_, __, cleanup) => {
   let active = true
@@ -97,7 +167,7 @@ watch([() => props.workspaceId, () => props.refreshKey, range, refresh], async (
   <div class="financials">
     <section class="panel">
       <header class="panel-head"><h2>Profit and cost basis</h2><a v-if="exportLink && !loading" :href="exportLink">Export period CSV</a></header>
-      <form class="finance-controls" aria-label="Financial reporting period" @submit.prevent="range = { from, through }">
+      <form class="finance-controls" aria-label="Financial reporting period" @submit.prevent="applyDates">
         <label>From <input v-model="from" type="date" required></label>
         <label>Through <input v-model="through" type="date" :min="from" required></label>
         <button type="submit" :disabled="loading">Apply dates</button>
@@ -112,7 +182,7 @@ watch([() => props.workspaceId, () => props.refreshKey, range, refresh], async (
         <button v-for="(label,key) in periods" :key="key" :aria-pressed="panel === key" @click="panel = key">{{ label }}</button>
       </nav>
       <section v-if="panel === 'orders'" class="panel">
-        <header class="panel-head"><h2>Realized order results</h2></header>
+        <header class="panel-head"><h2 ref="resultsHeading" tabindex="-1">Realized order results</h2></header>
         <div v-if="report.totals.length" class="finance-cards">
           <div v-for="total in report.totals" :key="total.currency || 'unknown'">
             <small>{{ total.currency || 'Currency unknown' }} · Known contribution</small>
@@ -126,8 +196,10 @@ watch([() => props.workspaceId, () => props.refreshKey, range, refresh], async (
             <thead><tr><th scope="col">Order</th><th scope="col">Seller revenue</th><th scope="col">Discount</th><th scope="col">Fees</th>
               <th scope="col">Postage</th><th scope="col">Refund</th><th scope="col">COGS</th><th scope="col">Pass-through</th><th scope="col">Known contribution</th><th scope="col">Coverage</th></tr></thead>
             <tbody>
-              <tr v-for="row in report.orderTotals" :key="row.orderId + row.currency">
-                <th scope="row"><button type="button" @click="filterOrders(row.orderId)">Order {{ row.orderId }}</button><small>{{ row.currency ?? 'Currency unknown' }}</small></th>
+              <tr v-for="row in report.orderTotals" :key="row.orderId + ':' + row.currency">
+                <th scope="row"><button type="button" @click="inspect({ view: 'orders', orderId: row.orderId, currency: row.currency })"
+                    :aria-describedby="'order-currency-' + row.orderId + '-' + row.currency">Order {{ row.orderId }}</button>
+                  <small :id="'order-currency-' + row.orderId + '-' + row.currency">{{ currencyLabel(row.currency) }}</small></th>
                 <td>{{ money(row.knownSellerRevenue,row.currency) }}</td><td>{{ money(row.knownDiscount,row.currency) }}</td>
                 <td>{{ money(row.knownFees,row.currency) }}</td><td>{{ money(row.knownPostage,row.currency) }}</td>
                 <td>{{ money(row.knownRefund,row.currency) }}</td><td>{{ money(row.knownCostOfGoods,row.currency) }}</td>
@@ -143,23 +215,26 @@ watch([() => props.workspaceId, () => props.refreshKey, range, refresh], async (
       </section>
 
       <section v-if="panel === 'purchases' || panel === 'batches'" class="panel">
-        <header class="panel-head"><h2>Realized {{ panel === 'purchases' ? 'purchase' : 'batch' }} results</h2></header>
-        <p class="finance-note">Order-level amounts without a qualifying allocation appear in order evidence.</p>
+        <header class="panel-head"><h2 ref="resultsHeading" tabindex="-1">Realized {{ panel === 'purchases' ? 'purchase' : 'batch' }} results</h2></header>
         <div v-if="residuals.length" class="finance-note">
           <h3>Unattributed amounts</h3>
           <p v-if="report.facts.some(openingLine)">Opening stock sales and costs have no linked purchase. These totals also include unmatched order charges.</p>
           <p v-for="[key,entry] in residuals" :key="key">
-            <button type="button" @click="inspectGroup(key)">{{ entry.source }} · {{ entry.currency || 'Currency unknown' }}</button>
+            <button type="button" @click="inspectGroup(key, entry)">{{ entry.source }} · {{ entry.currency || 'Currency unknown' }}</button>
             Known amount {{ money(entry.amount,entry.currency) }} · {{ entry.count }} entries · {{ entry.unknown }} with unknown amounts
           </p>
         </div>
         <div v-if="layerRows?.length" class="finance-table">
           <table>
+            <caption class="sr-only">Realized financial totals by {{ panel === 'purchases' ? 'purchase' : 'receipt batch' }} and currency</caption>
             <thead><tr><th scope="col">{{ panel === 'purchases' ? 'Purchase' : 'Receipt batch' }}</th>
               <th scope="col">Merchandise</th><th scope="col">Discount</th><th scope="col">Fees</th>
               <th scope="col">COGS</th><th scope="col">Known contribution</th><th scope="col">Coverage</th></tr></thead>
-            <tbody><tr v-for="row in layerRows" :key="row.purchaseId + row.deliveryId + row.currency">
-              <th scope="row">{{ row.deliveryId || row.purchaseId }}</th>
+            <tbody><tr v-for="row in layerRows" :key="row.purchaseId + ':' + row.deliveryId + ':' + row.currency">
+              <th scope="row"><button type="button" class="evidence-button" @click="inspectLayer(row)"
+                  :aria-describedby="'layer-currency-' + (row.deliveryId ?? row.purchaseId) + '-' + row.currency">{{ layerLabel(row) }}</button>
+                <small :id="'layer-currency-' + (row.deliveryId ?? row.purchaseId) + '-' + row.currency">{{ currencyLabel(row.currency) }}</small>
+                <small v-if="row.deliveryId && receipts.has(row.deliveryId)">{{ row.deliveryId }}</small></th>
               <td>{{ money(row.knownMerchandise,row.currency) }}</td><td>{{ money(row.knownDiscount,row.currency) }}</td>
               <td>{{ money(row.knownFees,row.currency) }}</td><td>{{ money(row.knownCostOfGoods,row.currency) }}</td>
               <td>{{ money(row.knownContribution,row.currency) }}</td>
@@ -236,20 +311,30 @@ watch([() => props.workspaceId, () => props.refreshKey, range, refresh], async (
         <p v-else class="finance-note">No V2 inventory receipts recorded.</p>
       </section>
 
-      <section v-if="panel === 'evidence'" class="panel">
-        <header class="panel-head"><h2>Financial evidence</h2>
-          <button v-if="groupFilter" type="button" @click="groupFilter = undefined">Show all evidence</button>
-          <label v-else>Order <select v-model="selection"><option value="">All records</option>
+      <section v-if="panel === 'evidence'" class="panel" aria-labelledby="financial-evidence-heading">
+        <header class="panel-head"><h2 ref="evidenceHeading" id="financial-evidence-heading" tabindex="-1">Financial evidence</h2>
+          <label v-if="!evidenceScope">Order <select v-model="selection"><option value="">All records</option>
             <option v-for="row in report.orders" :key="row.orderId" :value="row.orderId">{{ row.orderId }}</option></select></label>
         </header>
-        <details v-if="scope" class="finance-note">
-          <summary>Record observed settlement for order {{ scope.orderId }}</summary>
-          <FinancialSettlement :key="workspaceId + scope.orderId" :workspace-id="workspaceId" :csrf="csrf"
-            :enabled="enabled" :order-id="scope.orderId" :revision="scope.revision" :date="today"
+        <div v-if="evidenceScope" class="finance-note evidence-scope">
+          <h3>{{ scopeLabel }}</h3>
+          <p>{{ report.from }} to {{ report.through }} · Inclusive UTC dates</p>
+          <p v-if="'deliveryId' in evidenceScope && evidenceScope.deliveryId">Receipt ID {{ evidenceScope.deliveryId }}</p>
+          <p v-if="selectedTotal?.missing.length">Missing evidence · {{ selectedTotal.missing.map(word).join(', ') }}</p>
+          <div class="evidence-actions">
+            <button type="button" @click="returnToTotals">Back to {{ periods[evidenceScope.view] }}</button>
+            <button type="button" @click="showAllEvidence">Show all evidence</button>
+          </div>
+        </div>
+        <details v-if="settlementOrder" class="finance-note">
+          <summary>Record observed settlement for order {{ settlementOrder.orderId }}</summary>
+          <FinancialSettlement :key="workspaceId + settlementOrder.orderId" :workspace-id="workspaceId" :csrf="csrf"
+            :enabled="enabled" :order-id="settlementOrder.orderId" :revision="settlementOrder.revision" :date="today"
             @saved="++refresh" @failure="emit('failure',$event)" />
         </details>
         <div v-if="evidence.length" class="finance-table">
           <table>
+            <caption class="sr-only">{{ evidenceScope ? 'Evidence for ' + scopeLabel : 'Financial evidence records' }}</caption>
             <thead><tr><th scope="col">Date and basis</th><th scope="col">Entry</th><th scope="col">Amount</th>
               <th scope="col">Source evidence</th><th scope="col">Related records</th></tr></thead>
             <tbody><tr v-for="(row,index) in evidence" :key="row.evidenceId + row.kind + index">
@@ -263,8 +348,8 @@ watch([() => props.workspaceId, () => props.refreshKey, range, refresh], async (
                 {{ row.evidence }}<small>{{ row.externalReference }}</small><small>{{ row.evidenceId }}</small></td>
               <td><a v-if="row.orderId" :href="'#fulfillment/' + row.orderId">Order {{ row.orderId }}</a>
                 <small v-if="row.orderRevision">Revision {{ row.orderRevision }}</small>
-                <small v-if="row.purchaseId">Purchase {{ row.purchaseId }}</small>
-                <small v-if="row.deliveryId">Batch {{ row.deliveryId }}</small>
+                <small v-if="row.purchaseId"><a :href="'#receiving/' + row.purchaseId">Purchase {{ row.purchaseId }}</a></small>
+                <small v-if="row.deliveryId">{{ batchLabel(row.deliveryId) }}</small>
                 <a v-if="row.positionId && ['finished-loss', 'finished-recovery', 'finished-loss-adjustment'].includes(row.kind)"
                   :href="'#inventory/finished/' + row.positionId">View finished item</a>
                 <small v-if="row.parcelId">Parcel {{ row.parcelId }}</small>
@@ -273,7 +358,8 @@ watch([() => props.workspaceId, () => props.refreshKey, range, refresh], async (
             </tr></tbody>
           </table>
         </div>
-        <p v-else class="finance-note">No financial evidence in this period.</p>
+        <p v-else class="finance-note">{{ evidenceScope ? 'No matching financial evidence in this period.' :
+          'No financial evidence in this period.' }}</p>
       </section>
     </template>
   </div>
@@ -303,5 +389,8 @@ watch([() => props.workspaceId, () => props.refreshKey, range, refresh], async (
 .finished-cost + .finished-cost {margin-top:.65rem}
 .finance-table small {display:block;overflow-wrap:anywhere;font-weight:400}
 .finance-note summary {cursor:pointer}
+.evidence-scope :is(h3,p) {margin:0 0 6px;overflow-wrap:anywhere}
+.evidence-actions {display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.evidence-button {max-width:15rem;overflow-wrap:anywhere;text-align:start}
 .sr-only {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 </style>
