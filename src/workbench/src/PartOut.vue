@@ -8,6 +8,8 @@ import { itemLabel, receiptCost, fractionDigits } from './receiving'
 import { minorText, parseAllocation, scaledMinor, sumMinor } from './minorAmounts'
 import { time } from './presentation'
 import PartOutReceipt from './PartOutReceipt.vue'
+import PartOutBins from './PartOutBins.vue'
+import type { components } from './schema'
 import SetContentsReview from './SetContentsReview.vue'
 import { allocationFor, catalogIndex, receiptKey, reviewSheet, type SetSheet } from './setReview'
 import SetResale from './SetResale.vue'
@@ -17,7 +19,7 @@ import { positionContents, recordedContents, type Presence } from './setContents
 type Output = {id:string; catalog:string; revision:number; bin:string; binRevision:number; code:string; quantity:string;
   disposition:''|'stock'|'retained'; basis:''|'known'|'unassigned'; amount:string; box:Presence; instructions:Presence}
 type Residual = {id:string; disposition:''|'discarded'|'lost'; description:string; quantity:string}
-const props=defineProps<{actor:string;source:string;receiptId?:string;workspace:Workspace;connected:boolean;controls:TransferControls}>()
+const props=defineProps<{actor:string;csrf:string;source:string;receiptId?:string;workspace:Workspace;connected:boolean;controls:TransferControls}>()
 const emit=defineEmits<{failure:[reason:unknown];refresh:[]}>()
 const page=shallowRef<PartOutReview>()
 const requested=shallowRef<string[]>(['']),confirmed=shallowRef<string[]>([''])
@@ -35,8 +37,8 @@ const dirty=computed(()=>!!(input.value || code.value || reason.value || residua
 const current=computed(()=>page.value?.position.layer.currentCatalog)
 const catalog=(id:string)=>props.workspace.catalog.find(c=>c.id===id)
 const location=(id:string)=>props.workspace.locations.find(l=>l.id===id)
-const changedOutput=computed(()=>outputs.value.some(o=>(o.catalog && catalog(o.catalog)?.revision!==o.revision) ||
-  (o.bin && location(o.bin)?.revision!==o.binRevision)))
+const changedBins=computed(()=>outputs.value.filter(o=>o.bin && location(o.bin)?.revision!==o.binRevision))
+const changedOutput=computed(()=>!!changedBins.value.length || outputs.value.some(o=>o.catalog && catalog(o.catalog)?.revision!==o.revision))
 const confirmedRead=computed(()=>props.connected && props.workspace.complete && !error.value && !stale.value && !changedOutput.value)
 const live=computed(()=>confirmedRead.value && !loading.value)
 const editable=computed(()=>confirmedRead.value && props.controls.enabled && !sending.value)
@@ -141,8 +143,33 @@ function selectCatalog(o:Output,event:Event) {
   o.catalog=(event.target as HTMLSelectElement).value; o.revision=catalog(o.catalog)?.revision ?? 0;acknowledged.value=false
   o.box=''; o.instructions=''
 }
-function selectBin(o:Output,event:Event) {
-  o.bin=(event.target as HTMLSelectElement).value;o.binRevision=location(o.bin)?.revision ?? 0;o.code='';acknowledged.value=false
+const finding=ref('')
+const focusedOutput=computed(()=>visibleOutputs.value.find(o=>o.id===finding.value))
+watch(focusedOutput,o=>{ if(!o) finding.value='' })
+const focusedItem=computed(()=>catalog(focusedOutput.value?.catalog ?? ''))
+const binRequest=computed<components['schemas']['StockPartOutBinRequest'] | undefined>(()=>{
+  const o=focusedOutput.value, review=page.value
+  if(!review || !o || !selected.value || review.hasOpenShortage || !integer(o.quantity) ||
+      focusedItem.value?.revision!==o.revision || repeatsInput.value) return
+  const assigned:components['schemas']['StockPartOutBinOutput'][]=[]
+  let total=Number(o.quantity)
+  for(const line of outputs.value) {
+    if(line.id===o.id || !line.bin) continue
+    if(!integer(line.quantity) || !line.catalog || catalog(line.catalog)?.revision!==line.revision) return
+    total+=Number(line.quantity)
+    if(total>1_000_000) return
+    assigned.push({locationId:line.bin,catalogId:line.catalog,catalogRevision:line.revision,quantity:Number(line.quantity)})
+  }
+  return {sourcePositionId:props.source,expectedRevision:review.purchaseRevision,quantity:review.requestedQuantity,
+    catalogId:o.catalog,catalogRevision:o.revision,incoming:Number(o.quantity),assigned}
+})
+function selectBin(o:Output,id:string) {
+  o.bin=id;o.binRevision=location(id)?.revision ?? 0;o.code='';acknowledged.value=false
+}
+function clearChangedBins() {
+  if (sending.value || props.controls.pending || loading.value || !props.workspace.complete || !props.connected) return
+  for (const row of changedBins.value) selectBin(row,'')
+  finding.value=''
 }
 function addResidual() {physical.value.push({id:crypto.randomUUID(),disposition:'',description:'',quantity:''})}
 function changeResidualMode(mode:'none'|'record') {
@@ -226,13 +253,15 @@ async function save() {
     <p v-if="error || !connected || !workspace.complete" class="warning" role="status">{{ error || (!connected ? 'The workspace is offline.' : 'The workspace read is incomplete.') }} {{ page ? 'Showing the last confirmed position.' : '' }}
       <button v-if="connected && workspace.complete" :disabled="loading" @click="emit('refresh');retry++">Retry part-out review</button></p>
     <p v-if="stale || changedOutput" class="warning" role="alert">The stock, catalog identity or registered bin changed. Review the position and confirm the physical items again.
+      <button v-if="changedBins.length" :disabled="loading || !connected || !workspace.complete || sending || controls.pending"
+        @click="clearChangedBins">Clear changed destinations and keep counts</button>
       <template v-if="sheet">
         Keep your counts and recheck bin labels. If the input receipt changed, inspect the old count below before discarding it.
         <button :disabled="loading || !connected || sending || !!controls.pending" @click="refreshCount">Review stock and keep counts</button>
         <button :disabled="loading || !connected || sending || !!controls.pending" @click="reset">Discard unsaved count and start over</button>
       </template>
-      <button v-else :disabled="loading || !connected" @click="reset">Review updated stock</button></p>
-    <p v-else-if="loading" role="status">Reading input stock and cost…</p>
+      <button v-else :disabled="loading || !connected || sending || controls.pending" @click="reset">Review updated stock and discard draft</button></p>
+    <p v-else-if="loading && !page" role="status">Reading input stock and cost…</p>
     <template v-if="page && current">
       <SetContentsReview v-if="current.itemType === 'set'" ref="contents" :key="current.id"
         :workspace-id="controls.workspaceId" :actor="actor" :source="source" :review="page" :index="indexByItem"
@@ -262,7 +291,8 @@ async function save() {
           <div class="pair"><label>Input units consumed<input v-model="input" :disabled="!!sheet" inputmode="numeric" maxlength="7" required /></label>
             <label>Confirm input bin code<input v-model="code" :disabled="!!sheet && !staged" maxlength="48" autocomplete="off" spellcheck="false" required /></label></div>
           <small v-if="code && !bins.pending(code) && !bins.matches(page.position.location,code)" class="warning">Enter the code from the physical input bin.</small>
-          <p v-if="input && !loading && !selected" class="warning">Enter a whole quantity within the available input stock.</p>
+          <p v-if="loading" role="status">Reading input stock and cost…</p>
+          <p v-else-if="input && !selected" class="warning">Enter a whole quantity within the available input stock.</p>
         </fieldset>
         <p v-if="sheet && !staged">Review all components above and choose <strong>Use counted pieces</strong> before assigning bins and costs.</p>
         <fieldset v-else :disabled="!editable || !selected">
@@ -290,7 +320,12 @@ async function save() {
               <label>Output disposition<select v-model="o.disposition" required><option disabled value="">Choose disposition</option><option value="stock">Accepted stock</option><option value="retained">Retain in quarantine</option></select></label></div>
             <p v-if="o.catalog && o.disposition==='stock' && !catalog(o.catalog)?.integrationEligible" class="warning" role="status">This item cannot enter accepted stock. Choose Retain in quarantine or confirm an eligible item.</p>
             </template>
-            <div class="pair"><label>Output bin<select :value="o.bin" @change="selectBin(o,$event)" required><option disabled value="">Choose registered bin</option>
+            <button type="button" v-if="o.catalog && (integer(o.quantity) || finding===o.id)" :aria-expanded="finding===o.id"
+              @click="finding=finding===o.id ? '' : o.id">{{ finding===o.id ? 'Hide suggestions' : 'Find a bin' }}</button>
+            <PartOutBins v-if="finding===o.id && focusedItem" :item="focusedItem" :workspace-id="controls.workspaceId"
+              :csrf="csrf" :ready="live && editable && bins.confirmed.value" :as-of="workspace.asOf" :selected="o.bin"
+              :destinations="bins.destinations.value" :request="binRequest" @choose="selectBin(o,$event.id)" @failure="emit('failure',$event)" />
+            <div class="pair"><label>Output bin<select :value="o.bin" @change="selectBin(o,($event.target as HTMLSelectElement).value)" required><option value="">{{ o.bin ? 'Clear destination' : 'Choose registered bin' }}</option>
               <option v-for="l in bins.destinations.value" :key="l.id" :value="l.id">{{ l.code }} · {{ l.name }}</option></select></label>
               <label>Confirm output bin code<input v-model="o.code" maxlength="48" autocomplete="off" spellcheck="false" required /></label></div>
             <small v-if="o.bin && bins.rows.value.get(o.bin)?.archived" class="warning">This output bin is archived. Select an active bin.</small>

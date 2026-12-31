@@ -20,8 +20,8 @@ const bar = computed(() => {
 <template>
   <span class="evidence">
     <small v-if="locked">Matches bin lock</small>
-    <small>{{ row.matchingQuantity ? row.matchingQuantity + ' matching pieces' : 'No matching pieces' }}
-      · {{ row.remainingQuantity === null ? 'No piece limit set' : row.remainingQuantity + ' spaces' }}</small>
+    <small>{{ row.matchingQuantity ? row.matchingQuantity + (row.matchingQuantity === 1 ? ' matching piece' : ' matching pieces') : 'No matching pieces' }}
+      · {{ row.remainingQuantity === null ? 'No piece limit set' : row.remainingQuantity + (row.remainingQuantity === 1 ? ' space' : ' spaces') }}</small>
     <template v-if="fit">
       <span class="fill">
         <span v-if="bar" class="fill-bar" :role="inButton ? undefined : 'img'"

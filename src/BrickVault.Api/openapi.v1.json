@@ -5855,6 +5855,28 @@
         }
       }
     },
+    "/api/v1/receiving/part-out/bins": {
+      "post": {
+        "operationId": "suggestPartOutBins",
+        "description": "Rank storage destinations for one output against the current stock and the provisional part-out draft. The read does not move, reserve, or write stock. Requires the signed-in workspace, Origin and CSRF headers.",
+        "parameters": [
+          {"name":"X-Workspace-Id","in":"header","required":true,"schema":{"type":"string","format":"uuid"}},
+          {"name":"X-CSRF-Token","in":"header","required":true,"schema":{"type":"string"}},
+          {"name":"Origin","in":"header","required":true,"schema":{"type":"string"}}
+        ],
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/StockPartOutBinRequest"}}}},
+        "responses": {
+          "200":{"description":"Ranked feasible bins with fit evidence. Counts reflect the draft before adding the selected output.","content":{"application/json":{"schema":{"$ref":"#/components/schemas/AddPartBinSuggestions"}}}},
+          "400":{"description":"Malformed or out-of-range draft.","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "401":{"description":"Sign-in required.","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "403":{"description":"Origin or CSRF verification failed.","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "404":{"description":"Unknown source position.","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "409":{"description":"Stale workspace, purchase or output identity, or the selected source quantity is unavailable.","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "413":{"description":"Request exceeds the draft body limit.","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},
+          "415":{"description":"Send the draft as application/json.","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}}
+        }
+      }
+    },
     "/api/v1/receiving/part-outs": {
       "post": {
         "operationId": "saveStockPartOut",
@@ -24027,6 +24049,31 @@
           "quantity"
         ],
         "additionalProperties": false
+      },
+      "StockPartOutBinRequest": {
+        "type":"object",
+        "additionalProperties":false,
+        "required":["sourcePositionId","expectedRevision","quantity","catalogId","catalogRevision","incoming","assigned"],
+        "properties": {
+          "sourcePositionId":{"type":"string","format":"uuid"},
+          "expectedRevision":{"type":"integer","format":"int32","minimum":1,"description":"Current source purchase revision."},
+          "quantity":{"type":"integer","format":"int32","minimum":1,"maximum":1000000,"description":"Units consumed at the source position."},
+          "catalogId":{"type":"string","format":"uuid"},
+          "catalogRevision":{"type":"integer","format":"int32","minimum":1},
+          "incoming":{"type":"integer","format":"int32","minimum":1,"maximum":1000000,"description":"Units of the selected output to place."},
+          "assigned":{"type":"array","maxItems":1999,"items":{"$ref":"#/components/schemas/StockPartOutBinOutput"},"description":"Other outputs with assigned bins, including retained output and excluding the selected row."}
+        }
+      },
+      "StockPartOutBinOutput": {
+        "type":"object",
+        "additionalProperties":false,
+        "required":["locationId","catalogId","catalogRevision","quantity"],
+        "properties": {
+          "locationId":{"type":"string","format":"uuid"},
+          "catalogId":{"type":"string","format":"uuid"},
+          "catalogRevision":{"type":"integer","format":"int32","minimum":1},
+          "quantity":{"type":"integer","format":"int32","minimum":1,"maximum":1000000}
+        }
       },
       "StockPartOutCommand": {
         "type": "object",

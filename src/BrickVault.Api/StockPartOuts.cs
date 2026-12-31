@@ -99,7 +99,7 @@ internal sealed record StockPartOutEvidence(string Scope,DateTime AsOf,bool Comp
     IReadOnlyList<StockPartOutPhysicalResidual> PhysicalResiduals,string? NextOutputAfter,string? NextResidualAfter,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SourceItemCostPrecision = null);
 
-internal sealed class StockPartOuts(NpgsqlDataSource db)
+internal sealed partial class StockPartOuts(NpgsqlDataSource db)
 {
     private const string SetCostHeader = "X-BrickVault-Part-Out-Set-Cost";
 
@@ -212,17 +212,13 @@ internal sealed class StockPartOuts(NpgsqlDataSource db)
         await using var connection=await db.OpenConnectionAsync(token);
         await using var tx=await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead,token);
         await BeginRead(connection,tx,token);
-        var positions=await Rows(connection,tx,"SELECT "+PositionRows.RegisterSelect+",transaction_timestamp() AS read_at,"+BuyerStockProjection.Select+"\n"+
-            PositionRows.RegisterFrom+"\nWHERE p.id=$1",r=>(Position:PositionRows.ReadRegister(r,true),
-                Revision:r.GetInt32(29),Shortage:r.GetBoolean(31),Held:r.GetInt32(32),AsOf:r.GetDateTime(r.GetOrdinal("read_at")),Buyer:r.GetInt32(r.GetOrdinal("buyer_reserved_quantity"))),token,positionId);
-        if (positions.Count==0) throw new Fault(404,"unknown_position","No stock position has that identifier.");
-        var position=positions.Single();
+        var position = await ReadSource(connection, tx, positionId, token);
         var layer=position.Position.Layer;
         await using var precisionRead = Query(connection,tx,
             "SELECT item_cost_precision FROM brickvault.financial_receipt_precision WHERE delivery_id=$1",layer.DeliveryId);
         var precision = (string)(await precisionRead.ExecuteScalarAsync(token))!;
         ReceiptPrecision.RequireClient(priceScaleSupported, layer.Currency, layer.ReceiptItemCostMinor, precision);
-        var available=position.Shortage?0:layer.Quantity-position.Held-layer.BackedQuantity-layer.QuarantinedQuantity.GetValueOrDefault();
+        var available=position.Available;
         var selected=quantity<=available;
         decimal? basis=null;
         StockPartOutSetCost? setCost = null;

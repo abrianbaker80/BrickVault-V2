@@ -313,7 +313,7 @@ onBeforeUnmount(() => {
 })
 </script>
 <template>
-  <PartOut v-if="partOut" :actor="actor" :key="[controls.workspaceId,partOut.source,partOut.receipt].join('/')" :source="partOut.source" :receipt-id="partOut.receipt" :workspace="workspace" :connected="connected" :controls="controls" @failure="emit('failure',$event)" @refresh="emit('refresh')" />
+  <PartOut v-if="partOut" :csrf="csrf" :actor="actor" :key="[controls.workspaceId,partOut.source,partOut.receipt].join('/')" :source="partOut.source" :receipt-id="partOut.receipt" :workspace="workspace" :connected="connected" :controls="controls" @failure="emit('failure',$event)" @refresh="emit('refresh')" />
   <SetInspection v-else-if="setInspection" :key="[controls.workspaceId,setInspection.position,setInspection.receipt].join('/')"
     :position="setInspection.position" :receipt-id="setInspection.receipt" :workspace="workspace" :connected="connected" :controls="controls" @failure="emit('failure',$event)" />
   <RecountWork v-else-if="recountView" :key="controls.workspaceId + '/' + recountView" :route="recountView"

@@ -67,6 +67,22 @@ Use a new disposable instance. Leave the operating store, workstation and any hi
 | A color restriction is followed by a distinct-item limit | A transfer cannot bypass either one. The source stays intact until the receiving bin accepts the pieces. |
 | Operator updates an old settings page, loses a response or refreshes | Reject stale versions. Retry the original command without creating another event. Separate unknown outcomes from rejected changes. |
 
+## Find a bin for each part-out output
+
+Open **Inventory → an input position → Record a manual part-out**. Enter the input quantity. Enter an output item and its quantity, or choose **Use counted pieces** from the [set contents review](m8-5-set-resale.md#review-a-set-contents-list).
+
+1. Choose **Find a bin** on the line you are placing. Only one picker opens at a time. The shortlist uses the same storage profiles, size checks, locks, mixing limits and cabinet preferences as Add Part.
+2. Review the proposed space. The picker subtracts the consumed units once in their original location. It includes every other output that has a bin, including pieces awaiting inspection and rows on other pages. The selected line contributes only once, even if you are changing its destination. **Current fill** describes this draft before adding the selected line. **Projected fill** includes that line. Unassigned lines still need space.
+3. Select a suggestion or choose an active bin manually. Check any physical fit warnings. Scan or type the actual bin label. A new choice clears the previous scan. Use **Refresh suggestions** after another operator moves stock. An invalid assignment on any other output can prevent a recommendation. Choose **Clear destination** in that output’s bin list to remove its bin and scan while keeping its count and cost.
+4. Review combined capacity and confirm all physical labels and costs. Only **Record part-out** posts the transaction. Use **Clear changed destinations and keep counts** if updated bin details block editing. Recheck those bins before assigning them again. If stock has changed, recheck the assigned bins and the source. For a counted set, **Review stock and keep counts** retains the quantities when the source is still current. Reconfirm labels before recording.
+
+### Check the draft
+
+- Fill a source bin to its piece limit. Consuming one unit allows one replacement. In a bin already over the limit, check a net reduction.
+- With two spaces free, assign a single quarantined piece and look for room for one more. Increase the first quantity to two. The full bin disappears from the shortlist. Repeat with a forbidden color combination and a conflicting lock.
+- Save a two-piece set count and its chosen bin. Put away another receipt using one of the last two spaces. Resume the count. Verify the quantities and assigned cost, the capacity warning and a blank confirmation field. Choose an eligible bin and check that it still needs a scan.
+- Check suggestion requests leave the purchase unchanged. Concurrent edits can still take a suggested space. The final posting transaction checks the resulting contents before committing any line.
+
 ## Boundaries
 
 Schema 59 expands the permitted combinations without rewriting stored settings. Schema 58 adds three append-only setting histories and a record of superseded physical catalog identities. A display-name edit preserves the storage identity. Revisions lost before this upgrade remain unknown. Item dimensions apply to the recorded catalog revision. Bin rules stay with the stable location identity. Every successful write has an audit receipt. No existing measurements are inferred from inventory history. Editing storage policy and editing bin locks are separate operations.

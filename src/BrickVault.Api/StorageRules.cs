@@ -92,6 +92,20 @@ internal sealed record StorageCheck(bool Allowed, bool Verified, decimal? Projec
 
 internal sealed partial class StorageRules(NpgsqlDataSource db)
 {
+    internal const string RankedBinSuggestions = """
+        SELECT bin_id,bin_revision,code,name,matching,occupied,piece_limit,remaining,
+            allowed,verified,projected_fill,score,reasons,current_fill
+        FROM eligible
+        WHERE NOT oversized OR NOT EXISTS (SELECT FROM eligible WHERE NOT oversized AND verified)
+        ORDER BY verified DESC,score DESC,(matching>0) DESC,same_part DESC,cabinet_match DESC,
+            (remaining IS NOT NULL) DESC,sort_rank NULLS LAST,code,name,bin_id
+        """;
+
+    internal static AddPartBin ReadBinSuggestion(NpgsqlDataReader row, bool includeFit) => new(
+        new LocationRow(row.GetGuid(0), row.GetInt32(1), row.GetString(2), row.GetString(3)),
+        row.GetInt64(4), row.GetInt64(5), Optional<long>(row, 6), Optional<long>(row, 7),
+        includeFit ? Fit(row, 8) : null);
+
     private const string PolicyFields = "command_id,version,result_count,consolidate,mix_parts,mix_colors,mix_conditions,max_fill_percent,packing_mode";
     private const string ItemFields = "command_id,version,catalog_id,catalog_revision,length_mm,width_mm,height_mm,loose_percent,stacked_percent,keep_upright";
     private const string BinFields = "command_id,version,location_id,location_revision,cabinet,drawer,slot,sort_order,storage_type,condition,mix_parts,mix_colors,mix_conditions,separate_space,sku_limit,length_mm,width_mm,height_mm";

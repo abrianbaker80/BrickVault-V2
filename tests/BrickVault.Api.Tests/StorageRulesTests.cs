@@ -5,7 +5,7 @@ using Xunit;
 
 namespace BrickVault.Api.Tests;
 
-public sealed class StorageRulesTests
+public sealed partial class StorageRulesTests
 {
     [Fact]
     [Trait("Requires", "PostgreSQL")]

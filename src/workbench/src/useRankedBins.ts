@@ -5,23 +5,24 @@ import type { useDestinationLock } from './useDestinationLock'
 
 export function useRankedBins(workspace: () => string, catalog: () => Catalog | undefined,
   quantity: () => number | undefined, connected: () => boolean, lock: ReturnType<typeof useDestinationLock>,
-  failure: (reason: unknown) => void) {
+  failure: (reason: unknown) => void,
+  draft?: { key: () => string; load: () => Promise<AddPartBins> }) {
   const page = shallowRef<AddPartBins>()
   const busy = ref(false), error = ref('')
   const rows = computed(() => page.value?.bins ?? [])
   let retriedConflict = false
-  const scope = [workspace, () => catalog()?.id, () => catalog()?.revision, quantity, connected] as const
+  const scope = [workspace, () => catalog()?.id, () => catalog()?.revision, quantity, connected, () => draft?.key()] as const
   watch(scope, () => { retriedConflict = false })
-  watch([...scope, lock.snapshot, lock.ready], ([id, item, revision, units, online, , lockReady], _, cleanup) => {
+  watch([...scope, lock.snapshot, lock.ready], ([id, item, revision, units, online], _, cleanup) => {
     page.value = undefined
     busy.value = false
     error.value = ''
-    if (!id || !item || !revision || !units || !Number.isSafeInteger(units) || units < 1 || units > 1_000_000 || !online || !lockReady) return
+    if (!id || !item || !revision || !units || !Number.isSafeInteger(units) || units < 1 || units > 1_000_000 || !online || !lock.ready.value) return
     busy.value = true
     let current = true
     const timer = window.setTimeout(async () => {
       try {
-        const ranked = await suggestAddPartBins(id, item, revision, units)
+        const ranked = await (draft ? draft.load() : suggestAddPartBins(id, item, revision, units))
         if (!current || !lock.ready.value) return
         if (ranked.bins.some(bin => !bin.fit?.allowed)) throw new ContractFailure()
         // Ranking and lock reads can straddle another operator's edit.
