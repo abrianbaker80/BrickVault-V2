@@ -2,6 +2,8 @@
 
 ## M8.5 workflow completion
 
+- [Load and count the contents of a set](docs/verification/m8-5-set-resale.md#review-a-set-contents-list). Reuse a list for the exact edition, check variants, track missing and extra pieces, save progress and post the confirmed outputs. Resale comparisons now include allocated invoice adjustments for the selected units.
+
 - [Compare intact and part-out resale](docs/verification/m8-5-set-resale.md) for a received set. Check receipt item cost, dated quotes, local guides and unpriced pieces before confirming any physical work.
 
 - [Reopen a finished item or personal use review](docs/verification/m8-5-build-projects.md#record-a-finished-item) while the project refreshes. Keep typing bin labels and counts. Confirm only after Workbench verifies the project and materials.

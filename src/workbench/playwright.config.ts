@@ -12,7 +12,7 @@ if (!process.env.BV_LAB_CA || !process.env.NODE_EXTRA_CA_CERTS)
 process.env.BV_BROWSER_RUN_ID ??= randomUUID()
 if (!/^[a-f0-9-]{36}$/.test(process.env.BV_BROWSER_RUN_ID)) throw new Error('Invalid browser run ID.')
 
-const setStockTests = /(?:invoice-components|offer-target-preview|part-out|component-guide|set-resale|pooled-offers|pooled-offer-confirmation|set-contents-inspection|set-contents-transfer)\.spec\.ts$/
+const setStockTests = /(?:invoice-components|offer-target-preview|part-out|set-list|set-count-guards|set-review|component-guide|set-resale|pooled-offers|pooled-offer-confirmation|set-contents-inspection|set-contents-transfer)\.spec\.ts$/
 const observationTests = /market-observations\.spec\.ts$/
 const orderDiscoveryTests = /order-discovery\.spec\.ts$/
 const reconciliationTests = /inventory-reconciliation\.spec\.ts$/

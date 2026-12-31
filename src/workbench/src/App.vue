@@ -361,7 +361,7 @@ function openBenchCatalog(seed: import('./addPart').CatalogSeed) {
             <BuildProjects v-else-if="page === 'projects'" :key="session.workspaceId + hash" :workspace="workspace"
               :initial-id="projectRoute.exec(hash)?.[1]"
               :controls="commandControls" :ready="readState === 'ready'" :saved="notice?.buildProject" @failure="expired" @refresh="refresh()" />
-            <Inventory v-else-if="page === 'inventory'" :key="session.workspaceId" :workspace="workspace" :connected="readState !== 'disconnected'"
+            <Inventory v-else-if="page === 'inventory'" :key="session.workspaceId + ':' + session.actor" :actor="session.actor" :workspace="workspace" :connected="readState !== 'disconnected'"
               :csrf="session.csrfToken" :controls="{ enabled: canCreate, pending: pending.length > 0, feedback: error || journalError, workspaceId: session.workspaceId, dispatch: record }" @failure="expired" @refresh="refresh()" />
             <InventoryObservations v-else-if="page === 'observations'" :key="session.workspaceId" :workspace="workspace" :workspace-id="session.workspaceId"
               :connected="readState !== 'disconnected'" :sweep-id="hash.slice('#observations/'.length)" @failure="expired" />

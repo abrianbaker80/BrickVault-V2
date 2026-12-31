@@ -130,7 +130,7 @@ export type ReceivingCommand = { workspaceId: string } & (
   | { kind: 'opening-count'; body: OpeningCountCommand }
   | { kind: 'stock-loss'; body: StockLossCommand }
   | { kind: 'stock-loss-recovery'; body: RecoveryCommand }
-  | { kind: 'part-out'; body: PartOutCommand }
+  | { kind: 'part-out'; body: PartOutCommand; setCountId?: string }
   | { kind: 'shortage-closure'; body: Schema['StockShortageClosureCommand'] }
   | { kind: 'hold'; body: Schema['StockHoldCommand'] }
   | { kind: 'hold-release'; locationId: string; positionId: string; body: Schema['StockHoldReleaseCommand'] })
@@ -1424,15 +1424,15 @@ export const api = {
     const page=await validatedBody(response,valid.StockPartOutReview)
     const layer=page.position.layer
     const setContentsSupported=capability(response,'X-BrickVault-Set-Contents')
-    const setCostExpected=capability(response,setCostHeader) && page.complete && page.selectionAvailable &&
+    const setCostExpected=capability(response,setCostHeader) && page.selectionAvailable &&
       layer.currentCatalog.itemType==='set' && layer.currentCatalog.revision===layer.catalogRevision
     verifyPositionContents(layer,setContentsSupported)
-    if (!!page.setCost!==setCostExpected || layer.placementId!==source || layer.catalogId!==layer.currentCatalog.id || page.requestedQuantity!==quantity ||
+    if ((page.complete && !!page.setCost!==setCostExpected) || layer.placementId!==source || layer.catalogId!==layer.currentCatalog.id || page.requestedQuantity!==quantity ||
         (page.complete && (layer.quarantinedQuantity===undefined ||
          page.availableQuantity!==(page.hasOpenShortage ? 0 : layer.quantity-page.heldQuantity-(page.buyerReservedQuantity ?? 0)-layer.backedQuantity-layer.quarantinedQuantity) ||
          page.selectionAvailable!==(quantity<=page.availableQuantity) ||
          (!page.selectionAvailable && page.sourceItemCostMinor!==null)))) throw new ContractFailure()
-    return { ...page, setContentsSupported }
+    return { ...page, setCost: page.complete ? page.setCost : undefined, setContentsSupported }
   },
   async partOutReceipt(source:string,selector:{partOutId:string}|{commandId:string},outputAfter='',residualAfter='',limit=25) {
     const query=new URLSearchParams({...selector,outputLimit:String(limit),residualLimit:String(limit)})

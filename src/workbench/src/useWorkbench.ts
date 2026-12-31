@@ -2,6 +2,7 @@ import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch, type Ref 
 import { api, recoverOpeningReservation, recoverOpeningLink, recoverFinishedDisposition, recoverFinishedInspection, recoverFinishedTransfer, recoverCustody, recoverProjectUse, ApiFailure, commandLabel, ContractFailure, explain, forget, InvalidCommand, isOwnershipCommand, readJournal, remember } from './api'
 import { recoverPutaway } from './recoverPutaway'
 import { recoverTransfer } from './recoverTransfer'
+import { retireSetCount } from './setDraft'
 import { recoverPartOut } from './recoverPartOut'
 import { contentKey, inspectionLink } from './setContents'
 import {validOfferCatalog} from './pooledOffers'
@@ -426,6 +427,9 @@ export function useWorkbench(page: Ref<string>) {
         if (checking !== generation) return
         if (authenticated.workspaceId !== command.workspaceId) throw new Error('Workspace changed')
         if (committed) {
+          if (command.kind === 'part-out' && command.setCountId)
+            await retireSetCount(command.workspaceId, authenticated.actor, command.body.sourcePositionId, command.setCountId)
+          if (checking !== generation) return
           forget(command)
           loadPending()
           notice.value = { message: 'Confirmed the original ' + commandLabel(command) + '.', buildProject,
@@ -490,6 +494,9 @@ export function useWorkbench(page: Ref<string>) {
             event.witnessId !== body.witnessId || event.reason !== body.reason) throw new ContractFailure()
       }
       let cleanupIssue = ''
+      if (command.kind === 'part-out' && command.setCountId &&
+          !await retireSetCount(command.workspaceId, actor, command.body.sourcePositionId, command.setCountId))
+        cleanupIssue = ' The posted count could not be cleared from this browser. Check the saved receipt.'
       if (command.kind === 'figure-bag' || (command.kind === 'add-part' && command.body.inspection)) {
         const bench = 'bv2:add-part:' + command.workspaceId + ':' + encodeURIComponent(actor)
         try { retireInspection(inspectionStorage(bench, command.body.purchaseId, command.body.catalogId), command.body.commandId) }
