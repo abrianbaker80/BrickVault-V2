@@ -62,6 +62,18 @@ internal sealed partial class BuildProjects
             )
             """;
 
+    internal static async Task<(decimal AdjustmentMinor, bool Complete)> SelectedInvoiceAdjustments(
+        NpgsqlConnection connection, NpgsqlTransaction tx, Guid deliveryId, int quantity, CancellationToken token)
+    {
+        var rows = await Rows(connection, tx, SelectedMaterials + MaterialLayerCosts + "\n" + """
+            SELECT allocated,charges_complete AND NOT untracked,slot_count FROM priced
+            """, r => (AdjustmentMinor: r.GetDecimal(0), Complete: r.GetBoolean(1), Slots: r.GetInt64(2)),
+            token, new[] { deliveryId }, new[] { quantity });
+        if (rows.Count != 1 || rows[0].Slots != quantity)
+            throw new InvalidOperationException("Incomplete selected material cost slots.");
+        return (rows[0].AdjustmentMinor, rows[0].Complete);
+    }
+
     private sealed record LinkedHold((Guid Project, Guid Catalog, int Revision) Key, BuildProjectHold Hold, Guid DeliveryId);
 
     // Use the same current hold attribution and dispute checks as the feasibility calculation.

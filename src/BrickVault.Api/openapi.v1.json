@@ -5952,6 +5952,13 @@
           {"$ref":"#/components/parameters/OfferPriceScale"},
           {"$ref":"#/components/parameters/ReceiptPrecision"},
           {
+            "name": "X-BrickVault-Part-Out-Set-Cost",
+            "in": "header",
+            "required": false,
+            "description": "Request invoice-adjustment evidence for the selected, current set position.",
+            "schema": {"type": "string", "const": "1"}
+          },
+          {
             "name": "positionId",
             "in": "path",
             "required": true,
@@ -6009,6 +6016,7 @@
             },
             "headers": {
               "X-BrickVault-Receipt-Precision": {"description":"The server understood receipt currency precision evidence.","schema":{"type":"string","enum":["1"]}},
+              "X-BrickVault-Part-Out-Set-Cost": {"description":"The server understood the selected set cost request.","schema":{"type":"string","const":"1"}},
               "X-BrickVault-Set-Contents": {
                 "description": "Confirmed support for recorded physical set contents.",
                 "schema": {
@@ -24169,6 +24177,22 @@
         ],
         "additionalProperties": false
       },
+      "StockPartOutSetCost": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["invoiceAdjustmentMinor", "adjustmentsComplete"],
+        "properties": {
+          "invoiceAdjustmentMinor": {
+            "type": "string",
+            "pattern": "^-?[0-9]+$",
+            "description": "Known signed invoice adjustments attributed to the exact selected slots, in currency minor units."
+          },
+          "adjustmentsComplete": {
+            "type": "boolean",
+            "description": "Whether the selected slots and their source layers have complete invoice adjustments."
+          }
+        }
+      },
       "StockPartOutReview": {
         "type": "object",
         "properties": {
@@ -24215,6 +24239,9 @@
           },
           "selectionAvailable": {
             "type": "boolean"
+          },
+          "setCost": {
+            "$ref": "#/components/schemas/StockPartOutSetCost"
           },
           "sourceItemCostMinor": {
             "type": [

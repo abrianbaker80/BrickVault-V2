@@ -1418,12 +1418,16 @@ export const api = {
   async partOutReview(source:string,quantity:number,after='') {
     const query=new URLSearchParams({quantity:String(quantity),limit:'25'})
     if (after) query.set('after',after)
-    const response=await request('inventory/positions/'+encodeURIComponent(source)+'/part-out-review?'+query)
+    const setCostHeader = 'X-BrickVault-Part-Out-Set-Cost'
+    const response=await request('inventory/positions/'+encodeURIComponent(source)+'/part-out-review?'+query,
+      { headers: { [setCostHeader]: '1' } })
     const page=await validatedBody(response,valid.StockPartOutReview)
     const layer=page.position.layer
     const setContentsSupported=capability(response,'X-BrickVault-Set-Contents')
+    const setCostExpected=capability(response,setCostHeader) && page.complete && page.selectionAvailable &&
+      layer.currentCatalog.itemType==='set' && layer.currentCatalog.revision===layer.catalogRevision
     verifyPositionContents(layer,setContentsSupported)
-    if (layer.placementId!==source || layer.catalogId!==layer.currentCatalog.id || page.requestedQuantity!==quantity ||
+    if (!!page.setCost!==setCostExpected || layer.placementId!==source || layer.catalogId!==layer.currentCatalog.id || page.requestedQuantity!==quantity ||
         (page.complete && (layer.quarantinedQuantity===undefined ||
          page.availableQuantity!==(page.hasOpenShortage ? 0 : layer.quantity-page.heldQuantity-(page.buyerReservedQuantity ?? 0)-layer.backedQuantity-layer.quarantinedQuantity) ||
          page.selectionAvailable!==(quantity<=page.availableQuantity) ||
