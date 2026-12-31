@@ -175,16 +175,9 @@ internal sealed partial class Receiving
             WITH eligible AS MATERIALIZED (
                 SELECT * FROM brickvault.storage_candidates($1,$2,$3,NULL) WHERE allowed
             )
-            SELECT bin_id,bin_revision,code,name,matching,occupied,piece_limit,remaining,
-                allowed,verified,projected_fill,score,reasons,current_fill
-            FROM eligible
-            WHERE NOT oversized OR NOT EXISTS (SELECT FROM eligible WHERE NOT oversized AND verified)
-            ORDER BY verified DESC,score DESC,(matching>0) DESC,same_part DESC,cabinet_match DESC,
-                (remaining IS NOT NULL) DESC,sort_rank NULLS LAST,code,name,bin_id
+            """ + "\n" + StorageRules.RankedBinSuggestions + "\n" + """
             LIMIT least($4,coalesce((SELECT result_count FROM brickvault.storage_policies ORDER BY version DESC LIMIT 1),5))
-            """, row => new AddPartBin(new LocationRow(row.GetGuid(0), row.GetInt32(1), row.GetString(2), row.GetString(3)),
-                row.GetInt64(4), row.GetInt64(5), Optional<long>(row, 6), Optional<long>(row, 7),
-                includeFit ? StorageRules.Fit(row, 8) : null), token, catalogId, catalogRevision, quantity, limit);
+            """, row => StorageRules.ReadBinSuggestion(row, includeFit), token, catalogId, catalogRevision, quantity, limit);
         return new(asOf, bins);
     }
 }

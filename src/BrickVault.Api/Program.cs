@@ -695,6 +695,8 @@ try
                 quarantine == true, quarantineAfter, quarantineLimit ?? 25, recoveries == true, partOuts == true)).WithOfferPrices().WithBuyerStock();
     api.MapPost("/receiving/part-outs", (HttpContext c, CancellationToken ct) =>
         Save<StockPartOutCommand>(c, stockPartOuts.Save, ct, TransferCommand.MaxRequestBodyBytes));
+    api.MapPost("/receiving/part-out/bins", async (HttpContext c, CancellationToken ct) =>
+        await stockPartOuts.SuggestBins(await RequestBody<StockPartOutBinRequest>(c, ct, StockPartOutBinRequest.MaxRequestBodyBytes), ct));
     api.MapGet("/inventory/positions/{positionId:guid}/part-out-review",
         (Guid positionId, int? quantity, Guid? after, int? limit, HttpContext c, CancellationToken ct) =>
             stockPartOuts.Review(positionId, quantity ?? 1, after, limit ?? 25, ct,

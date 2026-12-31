@@ -38,6 +38,7 @@ on:
       - 'src/BrickVault.Api/Migrations/070_finished_dispositions.sql'
       - 'src/BrickVault.Api/Migrations/071_project_opening_links.sql'
       - 'src/BrickVault.Api/Migrations/072_project_opening_reservations.sql'
+      - 'src/BrickVault.Api/Migrations/073_part_out_bin_suggestions.sql'
 permissions:
   contents: read
 jobs:
