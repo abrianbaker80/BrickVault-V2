@@ -46,7 +46,10 @@ const queue = computed(() => projects.value.filter(project =>
   .map(project => ({ project, ...totals(project) }))
   .sort((a, b) => (sort.value === 'coverage' ? b.coverage - a.coverage : 0) || byPriority(a.project, b.project)))
 const busy = computed(() => saving.value || props.controls.pending || !!confirming.value)
-const enabled = computed(() => !!snapshot.value && props.ready && props.controls.enabled && !reading.value && !busy.value && !error.value)
+// A saved project can be reviewed during its own refresh. Posting still
+// requires a fresh snapshot and an unchanged set of checked-out inputs.
+const reviewable = computed(() => !!snapshot.value && props.ready && props.controls.enabled && !busy.value && !error.value)
+const enabled = computed(() => reviewable.value && !reading.value)
 const editConflict = computed(() => {
   const original = editor.value?.original, latest = current.value
   if (!original) return false
@@ -240,7 +243,7 @@ async function archiveRecorded() {
           <button v-if="openPlan(current)" type="button" :aria-pressed="picking"
             @click="pickList = !pickList">{{ picking ? 'Show requirements' : 'Pick by bin' }}</button>
           <ProjectUse :key="current.id" :project="current" :catalog="workspace.catalog" :locations="workspace.locations" :controls="controls"
-            :enabled="enabled" @failure="emit('failure', $event)" />
+            :reviewable="reviewable" :enabled="enabled" @failure="emit('failure', $event)" />
           <label v-if="!picking"><input v-model="missingOnly" type="checkbox" />Missing items only</label>
         </div>
         <ProjectMaterialCosts v-if="!current.useCommandId" :project="current" :workspace-id="controls.workspaceId" :enabled="enabled"

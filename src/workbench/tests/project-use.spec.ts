@@ -126,6 +126,41 @@ test('post checked-out personal materials, retain source costs, inspect an empty
   await expect(page.getByText('Cost consumed by part-outs, repairs or builds', { exact: true }).locator('+ dd')).toHaveText('USD 3.08')
 })
 
+test('a project edit during personal use review blocks posting and preserves typing during the read', async ({ page }) => {
+  const { f, ids, before, project, dialog, post } = await checkOut(page)
+  const label = dialog.getByLabel('Confirm bin label for ' + f.empty.code, { exact: true })
+  await expect(post).toBeEnabled()
+  const reading = (url: URL) => url.pathname === projects
+  let resume!: () => void
+  const paused = new Promise<void>(resolve => { resume = resolve })
+  await page.route(reading, async route => {
+    await paused
+    await route.continue()
+  }, { times: 1 })
+  const reloading = page.waitForRequest(r => reading(new URL(r.url())))
+  let posts = 0
+  page.on('request', request => { if (writing(new URL(request.url())) && request.method() === 'POST') posts++ })
+  await label.focus()
+  try {
+    await page.locator('button').filter({ hasText: /^Refresh$/ }).evaluate(button => (button as HTMLButtonElement).click())
+    await reloading
+    await expect(post).toBeDisabled()
+    await expect(label).toBeFocused()
+    await page.keyboard.press('End')
+    await page.keyboard.type('X')
+    await expect(label).toHaveValue(f.empty.code.toLowerCase() + 'X')
+    await label.fill(f.empty.code)
+    await f.write('build-projects', 1, { ...project, notes: 'Reviewed in another session' })
+  } finally { resume() }
+  await expect(dialog).toContainText('Close this review and refresh the project')
+  await expect(post).toBeDisabled()
+  await expect(label).toHaveCount(0)
+  expect(posts).toBe(0)
+  expect(await purchases(page, ids)).toEqual(before)
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Review personal use' })).toBeFocused()
+})
+
 test('lost personal use reply survives reload and size-limited retry until every input matches', async ({ page }) => {
   const { f, ids, post, project } = await checkOut(page)
   const pending = page.getByRole('region', { name: 'Pending confirmations', exact: true })
