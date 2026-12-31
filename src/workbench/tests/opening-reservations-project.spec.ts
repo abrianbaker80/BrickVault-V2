@@ -1,10 +1,10 @@
-import { expect } from '@playwright/test'
+import { expect, type Locator } from '@playwright/test'
 import { audit, signIn } from './bin-fixture'
 import { test } from './trusted'
 
 const endpoint = '/api/v1/build-projects/opening-reservations'
 
-test('reserve verified opening stock, retry a lost reply and release in two steps', async ({ page }) => {
+test('reserve verified opening stock, retry a lost reply and release in two steps', async ({ page }, info) => {
   await page.goto('/#projects')
   await signIn(page)
   const select = page.getByRole('button', { name: 'Open Training tower', exact: true })
@@ -13,6 +13,28 @@ test('reserve verified opening stock, retry a lost reply and release in two step
   const reservations = details.getByRole('region', { name: 'Opening reservations for Fiction-1', exact: true })
   const row = (bin: string) => opening.getByRole('listitem').filter({ has: page.getByRole('link', { name: bin, exact: true }) })
   const write = (url: URL) => url.pathname === endpoint
+  async function typeWhileRefreshing(dialog: Locator, save: Locator) {
+    const reason = dialog.getByRole('textbox', { name: 'Reason', exact: true })
+    const value = await reason.inputValue()
+    const poll = (url: URL) => url.pathname.endsWith(dialog === form ? '/opening-stock' : '/build-projects')
+    let resume!: () => void
+    const wait = new Promise<void>(resolve => { resume = resolve })
+    await page.route(poll, async route => { await wait; await route.continue() }, { times: 1 })
+    await reason.focus()
+    const pending = page.waitForRequest(request => poll(new URL(request.url())))
+    try {
+      await page.locator('button').filter({ hasText: /^Refresh$/ }).evaluate(button => (button as HTMLButtonElement).click())
+      await pending
+      await expect(save).toBeDisabled()
+      await expect(reason).toBeFocused()
+      await page.keyboard.press('End')
+      await page.keyboard.type(' now')
+      await expect(reason).toHaveValue(value + ' now')
+      await reason.fill(value)
+    } finally { resume() }
+    await expect(save).toBeEnabled()
+    await expect(reason).toBeFocused()
+  }
   await select.click()
   await expect(details).toContainText('0 of 3 pieces covered')
   await details.getByRole('button', { name: 'Check opening stock', exact: true }).click()
@@ -36,6 +58,30 @@ test('reserve verified opening stock, retry a lost reply and release in two step
   await quantity.fill('3')
   await expect(confirm).toBeDisabled()
   await quantity.fill('2')
+  await typeWhileRefreshing(form, confirm)
+  // Even if every quantity is unchanged, a different proof requires a new decision.
+  const lookup = (url: URL) => url.pathname.endsWith('/opening-stock')
+  await page.route(lookup, async route => {
+    const response = await route.fetch()
+    const content = await response.json()
+    const row = content.rows.find((candidate: { reservationProof?: unknown }) => candidate.reservationProof)
+    row.reservationProof.reviewToken = 'a'.repeat(64)
+    await route.fulfill({ response, json: content })
+    await response.dispose()
+  }, { times: 1 })
+  await page.locator('button').filter({ hasText: /^Refresh$/ }).evaluate(button => (button as HTMLButtonElement).click())
+  await expect(form).toContainText('The project or opening stock changed.')
+  await expect(confirm).toBeDisabled()
+  await form.getByRole('button', { name: 'Cancel' }).click()
+  const refreshed = page.waitForResponse(response => lookup(new URL(response.url())))
+  await opening.getByRole('button', { name: 'Refresh opening stock', exact: true }).click()
+  await refreshed
+  await reserve.click()
+  await quantity.fill('2')
+  await label.fill('A-02')
+  await form.getByLabel('Reason').fill('Reserve verified parts for this build')
+  await expect(confirm).toBeEnabled()
+  await form.screenshot({ path: info.outputPath('reserve-opening.png') })
   await page.setViewportSize({ width: 320, height: 780 })
   expect(await form.evaluate(dialog => dialog.scrollWidth <= dialog.clientWidth + 1)).toBe(true)
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320)
@@ -72,6 +118,12 @@ test('reserve verified opening stock, retry a lost reply and release in two step
   await expect(reservations.getByRole('listitem')).toHaveCount(1)
   await expect(reservations).toContainText('A-02 · 2 reserved')
 
+  await details.getByRole('button', { name: 'Review material costs', exact: true }).click()
+  const costs = details.getByRole('region', { name: 'Material costs', exact: true })
+  await expect(costs.getByRole('region', { name: 'Opening stock basis' })).toContainText('Owner-declared basis · USD 0.002')
+  await expect(costs).not.toContainText('No pieces reserved')
+  await costs.getByRole('button', { name: 'Close costs' }).click()
+  await reservations.screenshot({ path: info.outputPath('reserved-opening.png') })
   async function wanted(name: string) {
     await page.getByRole('button', { name, exact: true }).click()
     const list = page.getByRole('region', { name: 'Wanted list', exact: true })
@@ -94,6 +146,7 @@ test('reserve verified opening stock, retry a lost reply and release in two step
     await releaseForm.getByRole('spinbutton', { name: 'Quantity to release' }).fill('1')
     await releaseForm.getByRole('textbox', { name: 'Confirm bin code' }).fill('A-02')
     await releaseForm.getByRole('textbox', { name: 'Reason', exact: true }).fill('Reduce the opening stock allocation')
+    if (expectedRevision === 1) await typeWhileRefreshing(releaseForm, releaseForm.getByRole('button', { name: 'Confirm release' }))
     const receiving = page.waitForResponse(response => write(new URL(response.url())))
     await releaseForm.getByRole('button', { name: 'Confirm release', exact: true }).press('Enter')
     const response = await receiving

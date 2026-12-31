@@ -637,6 +637,7 @@
         "operationId": "readProjectMaterialCosts",
         "description": "Estimate held material cost for the current project revision if consumed next. For an open resale plan, supply saleMinor and saleCurrency together to calculate purchase shares. No stock, sale or cost is posted.",
         "parameters": [
+          {"name":"X-BrickVault-Project-Opening-Reservations","in":"header","schema":{"type":"string","enum":["1"]},"description":"Include declared opening basis separately from receipt costs."},
           {"name":"X-Workspace-Id","in":"header","required":true,"schema":{"type":"string","format":"uuid"}},
           {"name":"X-BrickVault-Project-Custody","in":"header","schema":{"type":"string","enum":["1"]},"description":"Include purchase revision and checkout state. Required for checked-out stock."},
           {"name":"X-BrickVault-Project-Sources","in":"header","description":"Accept tracked-only costs when a source has untracked materials. Sale estimates include this coverage automatically.","schema":{"type":"string","enum":["1"]}},
@@ -11020,6 +11021,17 @@
           "demandReview":{"type":"boolean","description":"A recorded customer demand for this listing still requires review against its opening claims."}
         }
       },
+      "ProjectOpeningMaterial": {
+        "type":"object","additionalProperties":false,"required":["holdId","revision","quantity","credited","currency","itemCostMinor"],
+        "properties":{
+          "holdId":{"type":"string","format":"uuid"},
+          "revision":{"type":"integer","minimum":1,"format":"int32"},
+          "quantity":{"type":"integer","minimum":1,"maximum":1000000},
+          "credited":{"type":"boolean"},
+          "currency":{"type":"string","enum":["USD"]},
+          "itemCostMinor":{"type":"string","pattern":"^[0-9]+([.][0-9])?$"}
+        }
+      },
       "ProjectMaterialCosts": {
         "type":"object",
         "additionalProperties":false,
@@ -11028,6 +11040,7 @@
           "projectId":{"type":"string","format":"uuid"},
           "revision":{"type":"integer","minimum":1},
           "asOf":{"type":"string","format":"date-time"},
+          "openingMaterials":{"type":"array","minItems":1,"items":{"$ref":"#/components/schemas/ProjectOpeningMaterial"}},
           "receipts":{"type":"array","items":{"$ref":"#/components/schemas/ProjectMaterialReceipt"}},
           "resale":{"$ref":"#/components/schemas/ProjectResaleAllocation"}
         }

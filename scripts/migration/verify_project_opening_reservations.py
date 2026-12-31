@@ -228,7 +228,8 @@ def verify(lab, workbench):
     command = dict(commandId=unique_id(), purchaseId=purchase, expectedRevision=receipt["purchaseRevision"],
                    positionId=receipt["placementId"], locationId=bin_id, confirmedLocationCode="A-03",
                    quantity=2, purpose="Training tower", reason="Reserve receipt pieces", project=dict(id=tower, revision=1))
-    require(owner.call("receiving/holds", "POST", command, expected=409)["code"] == "project_hold_limit")
+    conflict = owner.call("receiving/holds", "POST", command, expected=409)
+    require(conflict["code"] == "revision_conflict" and "remaining project requirement" in conflict["message"])
     owner.call("receiving/holds", "POST", dict(command, quantity=1))
     second = hold(read(), tower, part, 1)
     require(owner.call(COMMAND, "POST", second, expected=409)["code"] == "project_hold_limit")

@@ -34,7 +34,9 @@ const current = computed(() => {
       reviewed.line.catalog.id !== props.line.catalog.id || reviewed.line.catalog.revision !== props.line.catalog.revision ||
       reviewed.maximum > room.value) return false
   const p = reviewed.position
-  return verifiedRows.value.some(({ position }) => position.positionId === p.positionId && position.runId === p.runId &&
+  return verifiedRows.value.some(({ position, reservationProof }) =>
+    reservationProof?.reviewToken === reviewed.proof.reviewToken && reservationProof.expiresAt === reviewed.proof.expiresAt &&
+    position.positionId === p.positionId && position.runId === p.runId &&
     position.locationId === p.locationId && position.binCode === p.binCode && position.inventoryId === p.inventoryId &&
     position.unclaimedQuantity === p.unclaimedQuantity && position.buildQuantity === p.buildQuantity &&
     position.customerQuantity === p.customerQuantity && position.binQuantity === p.binQuantity)

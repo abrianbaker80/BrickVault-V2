@@ -55,6 +55,7 @@ function awaiting() {
       <li v-for="hold in holds" :key="hold.holdId">
         <div>
           <strong>{{ hold.binCode }} · {{ hold.remainingQuantity }} reserved</strong>
+          <small v-if="holds.length > 1">Reservation {{ hold.holdId }}</small>
           <small>Listing {{ hold.inventoryId }} · {{ hold.credited ? 'Counted toward coverage' : 'Review required' }}</small>
         </div>
         <button type="button" :disabled="!enabled" @click="open(hold, $event)">Release opening pieces</button>

@@ -441,6 +441,8 @@ try
     {
         ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
         var result = await buildProjects.MaterialCosts(projectId, revision, ct, saleMinor, saleCurrency);
+        if (result.OpeningMaterials is not null && c.Request.Headers["X-BrickVault-Project-Opening-Reservations"] != "1")
+            throw new Fault(426, "project_opening_upgrade_required", "Update Workbench to review the declared cost of reserved opening stock.");
         // Requesting a resale allocation also opts into source coverage on its receipts.
         if (saleMinor is null && c.Request.Headers["X-BrickVault-Project-Sources"] != "1" &&
             result.Receipts.Any(receipt => receipt.UntrackedMaterials))

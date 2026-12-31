@@ -31,8 +31,10 @@ onBeforeUnmount(() => { if (timeout !== undefined) window.clearTimeout(timeout) 
 
 const label = computed(() => binCode.value.trim())
 const explanation = computed(() => reason.value.trim())
-const disabled = computed(() => saving.value || rejected.value || expired.value || !props.current ||
-  !props.controls.enabled || props.controls.pending)
+// Retiring a snapshot must gate the write without dropping keyboard input.
+const fieldsLocked = computed(() => saving.value || rejected.value || expired.value ||
+  props.controls.pending || (!props.reading && !props.current))
+const disabled = computed(() => fieldsLocked.value || props.reading || !props.current || !props.controls.enabled)
 const canSave = computed(() => !disabled.value && props.maximum > 0 &&
   typeof quantity.value === 'number' && Number.isSafeInteger(quantity.value) && quantity.value >= 1 && quantity.value <= props.maximum &&
   sameLabel(label.value, position.binCode) && !!explanation.value && explanation.value.length <= 200 && !/\p{Cc}/u.test(explanation.value))
@@ -68,13 +70,15 @@ async function submit() {
         <p>{{ project.name }} · {{ position.binCode }} · Listing {{ position.inventoryId }}</p>
       </div>
       <p v-if="action === 'hold'">Reserve up to {{ maximum }} verified off-sale pieces for this project. They stay in this bin.</p>
-      <p v-else>Release up to {{ maximum }} pieces from this project. They stay in this bin.</p>
+      <p v-else>Release up to {{ maximum }} pieces from this project. They stay in this bin.
+        <small v-if="hold">Reservation {{ hold.holdId }}</small>
+      </p>
       <p v-if="rejected" class="warning" role="alert">{{ controls.feedback || 'This change could not be confirmed.' }} Close this form and review the current stock.</p>
       <p v-else-if="expired" class="warning" role="alert">The off-sale review expired. Close this form and refresh opening stock.</p>
       <p v-else-if="controls.pending && !saving" role="status">Close this form and resolve Pending confirmations before continuing.</p>
       <p v-else-if="reading" role="status">Checking the current project and opening stock…</p>
       <p v-else-if="!current" class="warning" role="alert">The project or opening stock changed. Close this form and review the latest version.</p>
-      <fieldset :disabled="disabled">
+      <fieldset :disabled="fieldsLocked">
         <label>{{ action === 'hold' ? 'Quantity to reserve' : 'Quantity to release' }}
           <input v-model.number="quantity" required type="number" inputmode="numeric" min="1" :max="maximum" step="1" />
         </label>

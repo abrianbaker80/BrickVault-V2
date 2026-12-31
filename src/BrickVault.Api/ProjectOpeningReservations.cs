@@ -69,7 +69,6 @@ internal sealed partial class BuildProjects
         await using var tx = await connection.BeginTransactionAsync(token);
         await Migration.CheckWithin(connection, tx, token);
         if (await CommandJournal.Replay(connection, tx, command.CommandId, digest, token) is { } replay) return replay;
-        await LockProject(connection, tx, command.ProjectId, token);
         // Serialize with admission, order scans, order reads, customer claims and inventory sweeps.
         // The database repeats these guards and re-evaluates the proof at insertion time.
         foreach (var sql in new[] { "SELECT pg_advisory_xact_lock_shared(471139,145)",
@@ -79,6 +78,8 @@ internal sealed partial class BuildProjects
             await using var guard = Query(connection, tx, sql);
             await guard.ExecuteNonQueryAsync(token);
         }
+        // Buyer releases acquire the order and allocation locks before the project lock.
+        await LockProject(connection, tx, command.ProjectId, token);
         var receipt = new Receipt(command.CommandId, command.HoldId, command.ExpectedRevision + 1, OpeningReservationKind, correlationId);
         try
         {

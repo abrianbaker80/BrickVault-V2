@@ -138,13 +138,14 @@ internal sealed partial class BuildProjects
         await using var tx = await connection.BeginTransactionAsync(token);
         await Migration.CheckWithin(connection, tx, token);
         if (await CommandJournal.Replay(connection, tx, command.CommandId, digest, token) is { } replay) return replay;
-        await LockProject(connection, tx, command.ProjectId, token);
         foreach (var sql in new[] { "SELECT pg_advisory_xact_lock_shared(471139,145)",
             "SELECT pg_advisory_xact_lock(471139,65)", "SELECT pg_advisory_xact_lock(471139,66)" })
         {
             await using var guard = Query(connection, tx, sql);
             await guard.ExecuteNonQueryAsync(token);
         }
+        // Buyer releases acquire the order and allocation locks before the project lock.
+        await LockProject(connection, tx, command.ProjectId, token);
         var receipt = new Receipt(command.CommandId, command.ClaimId, command.ExpectedRevision + 1, OpeningLinkKind, correlationId);
         try
         {

@@ -36,6 +36,7 @@ const summary = computed(() => {
       openingByBin.set(group.id, group)
       group.reservations.push({ line, hold })
       openingReserved += hold.remainingQuantity
+      if (!hold.credited) review += hold.remainingQuantity
     }
     for (const hold of line.holds) {
       let group = byBin.get(hold.locationId)

@@ -11,8 +11,11 @@ namespace BrickVault.Api;
 internal sealed record ProjectMaterialReceipt(Guid DeliveryId, string Currency, int Quantity, int ReviewQuantity,
     string? ItemCostMinor, string AdjustmentMinor, bool AdjustmentsComplete, IReadOnlyList<BuildProjectHold> Holds,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool UntrackedMaterials = false);
+internal sealed record ProjectOpeningMaterial(Guid HoldId, int Revision, int Quantity, bool Credited,
+    string Currency, string ItemCostMinor);
 internal sealed record ProjectMaterialCosts(Guid ProjectId, int Revision, DateTime AsOf, IReadOnlyList<ProjectMaterialReceipt> Receipts,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ProjectResaleAllocation? Resale = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ProjectResaleAllocation? Resale = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<ProjectOpeningMaterial>? OpeningMaterials = null);
 
 internal sealed partial class BuildProjects
 {
@@ -82,6 +85,37 @@ internal sealed partial class BuildProjects
                 new BuildProjectHold(r.GetGuid(3),r.GetGuid(4),r.GetGuid(5),r.GetString(6),r.GetGuid(7),r.GetString(8),
                     r.GetString(9),r.GetInt32(10),r.GetInt32(11),r.GetBoolean(12),r.GetInt32(14),r.GetBoolean(15),Optional<Guid>(r,16)),r.GetGuid(13)), token, Nullable(NpgsqlDbType.Uuid, projectId));
 
+    // The opening declaration values pieces but supplies no purchase to
+    // receive resale proceeds. Keep that basis distinct from receipt costs.
+    private static async Task<IReadOnlyList<ProjectOpeningMaterial>?> OpeningMaterials(
+        NpgsqlConnection connection, NpgsqlTransaction tx, Guid projectId, CancellationToken token)
+    {
+        var holds = await Rows(connection, tx, """
+            SELECT hold_id,revision,remaining_quantity,credited,run_id,position_id,location_id,listing
+            FROM brickvault.current_project_opening_reservations WHERE project_id=$1 ORDER BY hold_id
+            """, r => (Id: r.GetGuid(0), Revision: r.GetInt32(1), Quantity: r.GetInt32(2), Credited: r.GetBoolean(3),
+                Run: r.GetGuid(4), Position: r.GetGuid(5), Location: r.GetGuid(6), Listing: r.GetString(7)), token, projectId);
+        if (holds.Count == 0) return null;
+        var requested = holds.Select(h => h.Position).ToHashSet();
+        Dictionary<Guid, FinancialOpeningPosition> stock = [];
+        await foreach (var item in OpeningValuation.Read(connection, tx, token,
+            positionId: requested.Count == 1 ? requested.Single() : null))
+        {
+            var position = item.Position;
+            if (requested.Contains(position.PositionId) && !stock.TryAdd(position.PositionId, position))
+                throw OpeningValuation.Incomplete();
+        }
+        return holds.Select(h =>
+        {
+            if (!stock.TryGetValue(h.Position, out var p) || p.RunId != h.Run || p.LocationId != h.Location ||
+                p.InventoryId != h.Listing || p.BuildQuantity < h.Quantity || p.Currency != "USD")
+                throw OpeningValuation.Incomplete();
+            var minor = p.UnitCost * h.Quantity * 100m;
+            return new ProjectOpeningMaterial(h.Id, h.Revision, h.Quantity, h.Credited, p.Currency,
+                minor.ToString("0.#", CultureInfo.InvariantCulture));
+        }).ToArray();
+    }
+
     public async Task<ProjectMaterialCosts> MaterialCosts(Guid id, int revision, CancellationToken token,
         int? saleMinor = null, string? saleCurrency = null)
     {
@@ -110,9 +144,10 @@ internal sealed partial class BuildProjects
                 requirements = JsonSerializer.Deserialize<SavedLine[]>(reader.GetString(2), Wire.Json) ?? throw new InvalidOperationException();
             }
         }
+        var opening = await OpeningMaterials(connection, tx, id, token);
         var linked = await LinkedHolds(connection, tx, id, token);
         if (linked.Count == 0)
-            return new(id, revision, asOf, [], saleMinor is { } sale ? BuildRevenue.Split(sale, saleCurrency!, [], [], false) : null);
+            return new(id, revision, asOf, [], saleMinor is { } sale ? BuildRevenue.Split(sale, saleCurrency!, [], [], false) : null, opening);
         var receipts = linked.ToLookup(row => row.DeliveryId, row => row.Hold);
         var ids = receipts.Select(group => group.Key).ToArray();
         var amounts = ids.Select(key => receipts[key].Where(h => h.Credited).Sum(h => h.RemainingQuantity)).ToArray();
@@ -138,12 +173,12 @@ internal sealed partial class BuildProjects
         if (saleMinor is { } price)
         {
             var held = linked.ToLookup(row => (row.Key.Catalog, row.Key.Revision));
-            bool fullyHeld = held.Count == requirements.Length && requirements.All(line =>
+            bool fullyHeld = opening is null && held.Count == requirements.Length && requirements.All(line =>
                 held[(line.Catalog.Id, line.Catalog.Revision)].Sum(row => row.Hold.RemainingQuantity) == line.Quantity);
             var origins = await MaterialSources(connection, tx, ids, amounts, token);
             resale = BuildRevenue.Split(price, saleCurrency!, rows, origins, fullyHeld);
         }
         await tx.CommitAsync(token);
-        return new(id, revision, asOf, rows, resale);
+        return new(id, revision, asOf, rows, resale, opening);
     }
 }
