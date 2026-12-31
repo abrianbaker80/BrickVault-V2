@@ -24,7 +24,7 @@ For a supplier charge covering several receipts, open **Profitability → Purcha
 
 In **Profitability**, apply the dates first. Choose a row in **Orders**, **Purchases** or **Batches**. The evidence view uses the exact reporting period, identity and currency of that total.
 
-- An order shows the direct entries once. A shared fee appears on the order and its shares can be inspected from the contributing purchases.
+- An order shows the direct entries once. A review confirming no refund appears separately for the whole order when it falls within the report dates. Its timestamp distinguishes that observation from a later refund. A shared fee appears on the order and its shares can be inspected from the contributing purchases.
 - A purchase shows its direct entries and its share of allocated amounts. Follow its ID to the purchase in Receiving.
 - A batch shows the direct realized entries for the selected receipt. Check the receipt ID if two references have the same name.
 - Open **Unattributed amounts** separately for charges without an assignment at that level. Check missing evidence before interpreting the result. A zero with incomplete cost coverage cannot establish a zero cost.

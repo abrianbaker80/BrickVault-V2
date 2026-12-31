@@ -100,6 +100,7 @@ test('opens exact dated evidence for an order currency, a purchase and a receipt
   await expect(order).toHaveCount(2)
   await expect(cadOrder).toHaveAccessibleDescription('CAD')
   await cadOrder.press('Enter')
+  await expect(page.getByRole('region', { name: 'Order refund reviews' })).toHaveCount(0)
   await expect(evidence.getByRole('heading', { name: 'Financial evidence' })).toBeFocused()
   const cad = evidence.getByRole('table', { name: 'Evidence for Order 71180 · CAD' })
   await expect(cad.locator('tbody > tr')).toHaveCount(1)

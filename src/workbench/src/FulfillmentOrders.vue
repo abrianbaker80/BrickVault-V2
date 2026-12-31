@@ -40,6 +40,7 @@ watch([() => props.workspaceId, () => props.orderId, () => props.refreshKey, fil
   if (props.orderId) return
   let active = true
   cleanup(() => { active = false })
+  result.value = undefined
   error.value = ''
   loading.value = true
   try {

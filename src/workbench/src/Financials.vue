@@ -78,13 +78,20 @@ function unassigned(row: Fact, batches: boolean) {
   return openingLine(row) || row.basis === 'unallocated' ||
     (batches && row.basis === 'allocated' && row.deliveryId === null)
 }
+const isRefundReview = (row: Fact) => row.kind === 'refund' && row.basis === 'coverage' &&
+  row.currency === null && row.amount === null
+const refundReviews = computed(() => {
+  const current = evidenceScope.value
+  if (!current || !('orderId' in current)) return []
+  return report.value?.facts.filter(row => row.orderId === current.orderId && isRefundReview(row)) ?? []
+})
 const evidence = computed(() => (report.value?.facts ?? []).filter(row => {
   const current = evidenceScope.value
   if (!current) return selection.value === '' || row.orderId === selection.value
   if (row.currency !== current.currency) return false
   if ('group' in current) return unassigned(row, current.view === 'batches') && groupKey(row) === current.group
   // Order totals use direct order facts. Shared allocations are evidence for their purchase totals.
-  if ('orderId' in current) return row.orderId === current.orderId && row.basis !== 'allocated' && row.basis !== 'unallocated'
+  if ('orderId' in current) return row.orderId === current.orderId && !isRefundReview(row) && row.basis !== 'allocated' && row.basis !== 'unallocated'
   if (row.purchaseId !== current.purchaseId) return false
   // Batch totals use direct realized entries on their exact receipt; purchases also include their allocated shares.
   return current.view === 'batches' ? row.deliveryId === current.deliveryId && row.basis === 'realized'
@@ -326,6 +333,16 @@ watch([() => props.workspaceId, () => props.refreshKey, range, refresh], async (
             <button type="button" @click="showAllEvidence">Show all evidence</button>
           </div>
         </div>
+        <section v-if="refundReviews.length" class="finance-note" aria-label="Order refund reviews">
+          <h3>Order refund reviews</h3>
+          <p>These reviews apply to the whole order across currencies. They do not add a monetary entry.</p>
+          <ul>
+            <li v-for="row in refundReviews" :key="row.evidenceId">
+              <strong>No refund recorded at {{ date(row.occurredAt) }}</strong> · Order {{ row.orderId }} · Revision {{ row.orderRevision }}
+              <div>{{ row.evidence }}</div><small>{{ row.evidenceId }}</small>
+            </li>
+          </ul>
+        </section>
         <details v-if="settlementOrder" class="finance-note">
           <summary>Record observed settlement for order {{ settlementOrder.orderId }}</summary>
           <FinancialSettlement :key="workspaceId + settlementOrder.orderId" :workspace-id="workspaceId" :csrf="csrf"
