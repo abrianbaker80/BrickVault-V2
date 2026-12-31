@@ -71,7 +71,7 @@ SELECT s.*,c.revision AS count_revision,c.location_revision,c.ledger_quantity,c.
        (c.open_shortage_id IS NULL
         AND ((c.revision=0 AND c.movement_version=movement.events) OR
              (w.location_revision=c.location_revision AND w.movement_version+movement.events=c.movement_version
-              AND w.ledger_quantity-movement.outside_bin=c.ledger_quantity AND (w.action='close' OR w.counted_quantity=c.ledger_quantity)))
+              AND w.ledger_quantity-movement.outside_bin=c.ledger_quantity AND (w.action='close' OR w.counted_quantity=w.ledger_quantity)))
         AND NOT EXISTS (
             SELECT FROM brickvault.opening_recount_targets t
             JOIN brickvault.recount_results r ON (r.batch_id,r.position_id)=(t.preview_id,t.position_id)
