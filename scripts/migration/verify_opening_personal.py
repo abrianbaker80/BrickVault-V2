@@ -35,8 +35,10 @@ def setup(lab, mixed, *, resale=False, receipt_currency="USD", receipt_cost=300)
         purchase = links.write(owner, "receiving/purchases", 0, reference="Training receipt",
                                source="Fictional intake purchase", currency=receipt_currency,
                                orderedQuantity=3, pendingChargeMinor=None)
-        added = links.save(owner, dict(links.base_request(part, purchase, source, "A-03"),
-                                       itemCostMinor=receipt_cost, amountScaleVersion=1))
+        request = links.base_request(part, purchase, source, "A-03")
+        if receipt_cost is not None:
+            request.update(itemCostMinor=receipt_cost, amountScaleVersion=1)
+        added = links.save(owner, request)
         placement = added["placementId"]
         revision = added["purchaseRevision"]
         receipt_hold = links.write(owner, "receiving/holds", revision, purchaseId=purchase, positionId=placement,
