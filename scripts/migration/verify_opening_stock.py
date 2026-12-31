@@ -288,10 +288,9 @@ def verify(lab, *, workbench=False):
     require(owner.call(csv_path, expected=409)["code"] == "opening_valuation_incomplete")
     require(owner.call(REGISTER + "&q=absent", expected=409)["code"] == "opening_valuation_incomplete")
     sql("""CREATE OR REPLACE VIEW brickvault.financial_opening_inventory AS
-           SELECT run_id,position_id,location_id,code,listing,item_number,color_id,condition_code,currency,
-                  quantity,on_hand,shipped,build_units,customer_units,unclaimed_units,unit_cost,recorded_cost,
-                  on_hand_cost+0.001 AS on_hand_cost,shipped_cost
-           FROM brickvault.complete_inventory""")
+           SELECT edited.* FROM brickvault.complete_inventory v
+           CROSS JOIN LATERAL jsonb_populate_record(v, jsonb_build_object(
+               'on_hand_cost',v.on_hand_cost+0.001)) edited""")
     require(owner.call(report_path, expected=409)["code"] == "opening_valuation_incomplete")
     require(owner.call(csv_path, expected=409)["code"] == "opening_valuation_incomplete")
     require(owner.call(REGISTER + "&limit=1", expected=409)["code"] == "opening_valuation_incomplete")
@@ -326,10 +325,9 @@ def project_pages(lab):
     # Keep every valid valuation and add a mismatched twin of one selected position.
     lab.sql("""CREATE OR REPLACE VIEW brickvault.financial_opening_inventory AS
                SELECT * FROM brickvault.complete_inventory UNION ALL
-               (SELECT run_id,position_id,location_id,code,listing,item_number,color_id+1,condition_code,currency,
-                       quantity,on_hand,shipped,build_units,customer_units,unclaimed_units,unit_cost,recorded_cost,
-                       on_hand_cost,shipped_cost
-                FROM brickvault.complete_inventory ORDER BY position_id LIMIT 1)""", lab.database, "bv_migrator")
+               (SELECT edited.* FROM brickvault.complete_inventory v
+                CROSS JOIN LATERAL jsonb_populate_record(v, jsonb_build_object('color_id',v.color_id+1)) edited
+                ORDER BY v.position_id LIMIT 1)""", lab.database, "bv_migrator")
     require(owner.call(route, expected=409)["code"] == "opening_valuation_incomplete")
 
 

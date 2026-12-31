@@ -40,6 +40,7 @@ on:
       - 'src/BrickVault.Api/Migrations/072_project_opening_reservations.sql'
       - 'src/BrickVault.Api/Migrations/073_part_out_bin_suggestions.sql'
       - 'src/BrickVault.Api/Migrations/074_project_opening_custody.sql'
+      - 'src/BrickVault.Api/Migrations/075_opening_personal_use.sql'
 permissions:
   contents: read
 jobs:
@@ -66,10 +67,6 @@ jobs:
         run: python -B scripts/migration/verify_ledger.py
       - name: Verify opening stock
         run: python -B scripts/migration/verify_opening_stock.py
-      - name: Verify protected opening project associations
-        run: python -B scripts/migration/verify_project_opening_links.py
-      - name: Reserve and release off-sale opening stock for a project
-        run: python -B scripts/migration/verify_project_opening_reservations.py
       - name: Verify witnessed opening counts and guarded picks
         run: python -B scripts/migration/verify_opening_counts.py
       - name: Verify mixed recount queues and witnessed task completion
@@ -80,6 +77,28 @@ jobs:
         run: python -B scripts/migration/verify_batch.py
       - name: Rehearse exclusive simulator writes and recovery after a lost reply
         run: python -B scripts/migration/verify_fence.py
+
+  projects:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Install pinned foundation tools and build the embedded database migrations
+        run: |
+          python -B scripts/foundation/setup.py
+          .tools/dotnet/dotnet restore src/BrickVault.Api --locked-mode
+          .tools/dotnet/dotnet publish src/BrickVault.Api -c Release --no-restore -o .tools/foundation/release
+      - name: Verify protected opening project associations
+        run: python -B scripts/migration/verify_project_opening_links.py
+      - name: Reserve and release off-sale opening stock for a project
+        run: python -B scripts/migration/verify_project_opening_reservations.py
+      - name: Record mixed and opening-only personal builds once
+        run: python -B scripts/migration/verify_opening_personal.py
 
   fulfillment:
     runs-on: ubuntu-24.04
@@ -115,13 +134,14 @@ jobs:
 
   # Keep the existing check dependent on every rehearsal, including failures and skips.
   offline:
-    needs: [ledgers, fulfillment]
+    needs: [ledgers, projects, fulfillment]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 1
     steps:
-      - name: Require both migration jobs
+      - name: Require all migration jobs
         env:
           LEDGERS: ${{ needs.ledgers.result }}
+          PROJECTS: ${{ needs.projects.result }}
           FULFILLMENT: ${{ needs.fulfillment.result }}
-        run: test "$LEDGERS" = success && test "$FULFILLMENT" = success
+        run: test "$LEDGERS" = success && test "$PROJECTS" = success && test "$FULFILLMENT" = success

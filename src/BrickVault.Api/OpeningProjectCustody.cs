@@ -19,6 +19,7 @@ internal sealed record OpeningProjectCustody(Guid RunId, Guid SourceId, OpeningP
     internal static void Check(HttpContext context, IEnumerable<FinancialOpeningPosition>? rows)
     {
         if (rows?.Any(p => p.ProjectBins is not null || p.ProjectId.HasValue) == true) Require(context);
+        if (rows?.Any(p => p.ConsumedQuantity > 0) == true) BuildProjects.RequireOpeningUse(context);
     }
 
     internal static async Task<ILookup<Guid, OpeningProjectCustody>> Read(NpgsqlConnection connection,
@@ -68,7 +69,8 @@ internal sealed record OpeningProjectCustody(Guid RunId, Guid SourceId, OpeningP
                 LocationId = Bin.LocationId, BinCode = Bin.BinCode, ProjectBins = null,
                 BinQuantity = Bin.Quantity, OriginalQuantity = Bin.Quantity, OpenQuantity = Bin.Quantity,
                 BuildQuantity = Bin.Quantity, ShippedQuantity = 0, CustomerQuantity = 0, UnclaimedQuantity = 0,
-                OriginalItemCost = basis, RemainingItemCost = basis, ShippedItemCost = 0, CountShortageOpen = false
+                OriginalItemCost = basis, RemainingItemCost = basis, ShippedItemCost = 0, CountShortageOpen = false,
+                ConsumedQuantity = 0, ConsumedItemCost = 0
             }
         };
     }

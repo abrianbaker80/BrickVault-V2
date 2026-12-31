@@ -151,6 +151,7 @@ SCHEMA_FACTS[71] = SCHEMA_FACTS[70] + ("project_opening_links",)
 SCHEMA_FACTS[72] = SCHEMA_FACTS[71] + ("project_opening_reservations",)
 SCHEMA_FACTS[73] = SCHEMA_FACTS[72]  # Draft bin ranking reads current stock without creating a ledger.
 SCHEMA_FACTS[74] = SCHEMA_FACTS[73]  # Custody changes extend the existing opening reservation journal.
+SCHEMA_FACTS[75] = SCHEMA_FACTS[74] + ("project_opening_consumption_inputs",)
 
 
 # Only the stopped-copy upgrade uses these column introductions to reconstruct

@@ -192,10 +192,10 @@ def verify(lab, *, complete_terms, workbench=None):
     # are still in tote custody. The original handoff lines contradict this.
     lab.sql("""ALTER VIEW brickvault.financial_opening_inventory RENAME TO real_valuation;
                CREATE VIEW brickvault.financial_opening_inventory AS
-               SELECT run_id,position_id,location_id,code,listing,item_number,color_id,condition_code,currency,
-                      quantity,quantity AS on_hand,0 AS shipped,build_units,customer_units+shipped AS customer_units,
-                      unclaimed_units,unit_cost,recorded_cost,recorded_cost AS on_hand_cost,0::numeric AS shipped_cost
-               FROM brickvault.real_valuation;
+               SELECT edited.* FROM brickvault.real_valuation v
+               CROSS JOIN LATERAL jsonb_populate_record(v, jsonb_build_object(
+                   'on_hand',v.on_hand+v.shipped,'shipped',0,'customer_units',v.customer_units+v.shipped,
+                   'on_hand_cost',v.on_hand_cost+v.shipped_cost,'shipped_cost',0)) edited;
                GRANT SELECT ON brickvault.financial_opening_inventory TO bv_api""", lab.database, "bv_migrator")
     for path in (f"financials?from={since}&through={day()}", f"financial-exports/positions?workspaceId={owner.lineage}"):
         require(owner.call(path, expected=409)["code"] == "opening_valuation_incomplete")

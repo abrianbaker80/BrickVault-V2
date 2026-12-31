@@ -19,12 +19,15 @@ internal sealed record ProjectOutput([property: JsonRequired] Guid CatalogId, [p
 
 internal sealed record ProjectUseCommand([property: JsonRequired] Guid CommandId, [property: JsonRequired] Guid ProjectId,
     [property: JsonRequired] int ProjectRevision, [property: JsonRequired] bool Confirmed, [property: JsonRequired] ProjectUseInput[] Inputs,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ProjectOutput? Output = null)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ProjectOutput? Output = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ProjectOpeningUseInput[]? OpeningInputs = null)
 {
     public void Validate()
     {
         if (CommandId == Guid.Empty || ProjectId == Guid.Empty || ProjectRevision is < 1 or int.MaxValue ||
-            !Confirmed || Inputs is not { Length: >= 1 and <= 2000 }) throw Fault.Invalid();
+            !Confirmed || Inputs is null || OpeningInputs is { Length: 0 } ||
+            (Inputs.Length + (OpeningInputs?.Length ?? 0)) is < 1 or > 2000 ||
+            (Output is not null && OpeningInputs is not null)) throw Fault.Invalid();
         if (Output is { } target && (target.CatalogId == Guid.Empty || target.CatalogRevision < 1 ||
             target.LocationId == Guid.Empty || target.ConfirmedLocationCode is not { Length: >= 1 and <= 48 })) throw Fault.Invalid();
         var previous = Guid.Empty;
@@ -36,6 +39,17 @@ internal sealed record ProjectUseCommand([property: JsonRequired] Guid CommandId
                 throw Fault.Invalid();
             previous = row.HoldId;
         }
+        if (OpeningInputs is null) return;
+        var purchases = Inputs.Select(i => i.HoldId).ToHashSet();
+        previous = Guid.Empty;
+        foreach (var input in OpeningInputs)
+        {
+            if (input is null || input.HoldId.CompareTo(previous) <= 0 || purchases.Contains(input.HoldId) ||
+                input.ExpectedRevision < 1 || input.RunId == Guid.Empty || input.PositionId == Guid.Empty ||
+                input.LocationId == Guid.Empty || input.LocationRevision < 1 || input.Quantity is < 1 or > 1_000_000 ||
+                !OpeningPickCommand.Label(input.ConfirmedLocationCode, 48)) throw Fault.Invalid();
+            previous = input.HoldId;
+        }
     }
 }
 
@@ -46,7 +60,8 @@ internal sealed record ProjectUsedMaterial(Guid HoldId, Guid DeliveryId, string 
 internal sealed record ProjectUseEvidence(ProjectUseCommand Command, Receipt Receipt, DateTime RecordedAt,
     IReadOnlyList<ProjectUsedMaterial> Materials,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<ProjectSourceGroup>? Sources = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CatalogRow? OutputCatalog = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CatalogRow? OutputCatalog = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<ProjectUsedOpeningMaterial>? OpeningMaterials = null);
 
 internal sealed record ProjectSourceGroup(string Currency, string Reason, IReadOnlyList<ProjectSourcePurchase> Purchases);
 internal sealed record ProjectSourcePurchase(Guid PurchaseId, string PurchaseReference, string ItemCostMinor, string AdjustmentMinor);
@@ -66,6 +81,7 @@ internal sealed partial class BuildProjects
         await Migration.CheckWithin(connection, tx, token);
         if (await CommandJournal.Replay(connection, tx, command.CommandId, digest, token) is { } replay) return replay;
 
+        if (command.OpeningInputs is not null) await LockOpeningWriters(connection, tx, token);
         var purchases = command.Inputs.Select(i => i.PurchaseId).Distinct().ToArray();
         var locks = await Rows(connection, tx, """
             SELECT id,revision FROM brickvault.purchases WHERE id=ANY($1) ORDER BY id FOR UPDATE
@@ -91,6 +107,8 @@ internal sealed partial class BuildProjects
                 release.Validate();
                 releases[i] = (await BuildHolds.Append(connection, tx, release, release.Digest(), Guid.NewGuid(), token)).EntityId;
             }
+
+            await ConsumeOpening(connection, tx, command, token);
 
             // A normal completion revision preserves all existing project history and status rules.
             var closed = new Receipt(completion.CommandId, command.ProjectId, command.ProjectRevision + 1, Kind, Guid.NewGuid());
@@ -136,7 +154,8 @@ internal sealed partial class BuildProjects
         catch (PostgresException ex) when (Transfers.Rejection(ex) is { } rejection) { throw rejection; }
         catch (PostgresException ex) when (ex.ConstraintName is "project_use_invalid" or "project_output_invalid" or "build_project_catalog_stale"
             or "project_holds_outstanding" or "build_project_revision_conflict" or "commands_kind_entity_id_revision_key"
-            or "build_project_revisions_pkey" || BuildHolds.Rejection(ex) is not null)
+            or "build_project_revisions_pkey" || BuildHolds.Rejection(ex) is not null ||
+            ex.ConstraintName?.StartsWith("project_opening_use_", StringComparison.Ordinal) == true)
         {
             throw UseConflict();
         }
@@ -168,8 +187,10 @@ internal sealed partial class BuildProjects
         }
         var linked = await LinkedHolds(connection, tx, command.ProjectId, token);
         var required = linked.ToLookup(row => (row.Key.Catalog, row.Key.Revision));
-        if (required.Count != plan.Lines.Length || plan.Lines.Any(line =>
-            required[(line.Catalog.Id, line.Catalog.Revision)].Sum(row => row.Hold.RemainingQuantity) != line.Quantity))
+        var opening = await ConfirmOpeningUse(connection, tx, command, token);
+        if (required.Select(group => group.Key).Union(opening.Keys).Count() != plan.Lines.Length || plan.Lines.Any(line =>
+            required[(line.Catalog.Id, line.Catalog.Revision)].Sum(row => (long)row.Hold.RemainingQuantity) +
+            opening.GetValueOrDefault((line.Catalog.Id, line.Catalog.Revision)) != line.Quantity))
             throw UseConflict();
 
         // Resolve the scanned spelling against the registered bin in the physical
@@ -242,12 +263,15 @@ internal sealed partial class BuildProjects
                         r.GetString(11), Optional<decimal>(r, 12)?.ToString("0.###", CultureInfo.InvariantCulture),
                         r.GetDecimal(13).ToString("0", CultureInfo.InvariantCulture), r.GetBoolean(14), r.GetString(15), r.GetBoolean(16)));
             }, token, projectId, commandId, posting.Revision);
-        if (rows.Count == 0) throw new InvalidOperationException("Missing build materials.");
+        var opening = await UsedOpening(connection, tx, commandId, token);
+        if (rows.Count == 0 && opening.Count == 0) throw new InvalidOperationException("Missing build materials.");
         var materials = rows.Select(x => x.Material).ToArray();
-        var sources = includeSources ? await PostedSources(connection, tx, commandId, materials, token) : null;
+        var sources = includeSources && materials.Length > 0 ? await PostedSources(connection, tx, commandId, materials, token) : null;
         await tx.CommitAsync(token);
-        return new(new(commandId, projectId, posting.Revision, true, rows.Select(x => x.Input).ToArray(), posting.Output),
-            posting.Receipt, posting.RecordedAt, materials, sources, posting.Catalog);
+        return new(new(commandId, projectId, posting.Revision, true, rows.Select(x => x.Input).ToArray(), posting.Output,
+                opening.Count == 0 ? null : opening.Select(x => x.Input).ToArray()),
+            posting.Receipt, posting.RecordedAt, materials, sources, posting.Catalog,
+            opening.Count == 0 ? null : opening.Select(x => x.Material).ToArray());
     }
 
     private static async Task<ProjectSourceGroup[]> PostedSources(NpgsqlConnection connection, NpgsqlTransaction tx,

@@ -350,11 +350,16 @@ try
         return history;
     });
     api.MapPost("/build-projects/use", (HttpContext c, CancellationToken ct) =>
-        Save<ProjectUseCommand>(c, buildProjects.RecordUse, ct, 1024 * 1024));
+        Save<ProjectUseCommand>(c, (input, correlation, token) =>
+        {
+            if (input.OpeningInputs is not null) BuildProjects.RequireOpeningUse(c);
+            return buildProjects.RecordUse(input, correlation, token);
+        }, ct, 1024 * 1024));
     api.MapGet("/build-projects/{projectId:guid}/use/{commandId:guid}", async (Guid projectId, Guid commandId, HttpContext c, CancellationToken ct) =>
     {
         ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
         var evidence = await buildProjects.UseEvidence(projectId, commandId, ct, c.Request.Headers["X-BrickVault-Project-Sources"] == "1");
+        if (evidence.OpeningMaterials is not null) BuildProjects.RequireOpeningUse(c);
         if (evidence.Command.Output is not null) FinishedStock.Require(c);
         return evidence;
     });
@@ -385,6 +390,7 @@ try
         if (snapshot.Projects.Any(p => p.Lines.Any(l => l.OpeningReservations?.Any(h => h.CheckedOut > 0) == true)))
             OpeningProjectCustody.Require(c);
         c.Response.Headers[OpeningProjectCustody.Header] = "1";
+        c.Response.Headers[BuildProjects.OpeningUseHeader] = "1";
         if ((c.Request.Headers["X-BrickVault-Project-Opening-Reservations"] != "1" ||
              c.Request.Headers["X-BrickVault-Project-Holds"] != "1") &&
             snapshot.Projects.Any(p => p.Lines.Any(l => l.OpeningReservations is not null)))

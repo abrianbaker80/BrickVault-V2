@@ -1,4 +1,4 @@
-import { ContractFailure, readWithCapability, type Catalog, type ProjectCommand, type TransferControls } from './api'
+import { ContractFailure, readWithCapabilities, type Catalog, type ProjectCommand, type TransferControls } from './api'
 import type { components } from './schema'
 import * as valid from './validators.cjs'
 import { sameIdentity } from './catalogEntry'
@@ -17,7 +17,7 @@ export const useLabels: Record<Workflow['permanentUse'], string> = {
 export const openPlan = (plan: Project) => !plan.archived && plan.workflow?.status !== 'completed'
 export const combinedPlan = (plan: Project) => openPlan(plan) && plan.workflow?.status !== 'paused'
 export const listPlan = (plan: Project, id?: string) => id ? openPlan(plan) && plan.id === id : combinedPlan(plan)
-export type Projects = Schema['BuildProjectWorkspace'] & { openingCustodySupported?: boolean }
+export type Projects = Schema['BuildProjectWorkspace'] & { openingCustodySupported?: boolean; openingUseSupported?: boolean }
 export type ProjectControls = TransferControls & {
   dispatch: (command: ProjectCommand) => Promise<{ entityId: string; revision: number } | undefined>
 }
@@ -112,8 +112,9 @@ export function sharedShortages(projects: Project[]) {
 }
 
 export async function getProjects(workspaceId: string) {
-  const { value: result, supported } = await readWithCapability('build-projects', valid.BuildProjectWorkspace,
-    'X-BrickVault-Project-Opening-Custody', { headers: { 'X-BrickVault-Project-Custody': '1', 'X-Workspace-Id': workspaceId, 'X-BrickVault-Project-Holds': '1', 'X-BrickVault-Project-Putaway': '1', 'X-BrickVault-Project-Workflow': '1', 'X-BrickVault-Project-Use': '1', 'X-BrickVault-Project-Opening-Links': '1', 'X-BrickVault-Project-Opening-Reservations': '1' } })
+  const { value: result, supports } = await readWithCapabilities('build-projects', valid.BuildProjectWorkspace,
+    { headers: { 'X-BrickVault-Project-Custody': '1', 'X-Workspace-Id': workspaceId, 'X-BrickVault-Project-Holds': '1', 'X-BrickVault-Project-Putaway': '1', 'X-BrickVault-Project-Workflow': '1', 'X-BrickVault-Project-Use': '1', 'X-BrickVault-Project-Opening-Links': '1', 'X-BrickVault-Project-Opening-Reservations': '1' } })
+  const supported = supports('X-BrickVault-Project-Opening-Custody')
   const projects = new Set<string>()
   const holdIds = new Set<string>()
   const emptyId = '00000000-0000-0000-0000-000000000000'
@@ -185,7 +186,7 @@ export async function getProjects(workspaceId: string) {
       items.add(catalog.id)
     }
   }
-  return { ...result, openingCustodySupported: supported }
+  return { ...result, openingCustodySupported: supported, openingUseSupported: supports('X-BrickVault-Project-Opening-Use') }
 }
 
 // A changed name can be reviewed during inspection. All physical and

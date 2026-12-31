@@ -63,6 +63,7 @@ internal sealed record OpeningValuation(FinancialOpeningPosition Position, Guid 
                    (s.currency,s.unit_cost,s.recorded_cost,s.build_units,s.unclaimed_units,s.shipped)=
                        (v.currency,v.unit_cost,v.recorded_cost,v.build_units,v.unclaimed_units,v.shipped) AND
                    s.shipped_minor=v.shipped_cost*100 AND s.customer_units-s.shipped=v.customer_units AND
+                   (s.consumed_units,s.consumed_cost)=(v.consumed_units,v.consumed_cost) AND
                    v.on_hand-s.in_custody-s.project_checked_out=coalesce(b.quantity,0) AND
                    (b.position_id IS NULL OR (b.location_id,b.catalog_id,b.catalog_revision)=
                        (s.location_id,s.catalog_id,s.catalog_revision)) AS matched,
@@ -73,7 +74,8 @@ internal sealed record OpeningValuation(FinancialOpeningPosition Position, Guid 
                             OR strpos(s.listing,$3)>0 OR l.id=(
                                 SELECT location_id FROM brickvault.location_labels
                                 WHERE label_key=upper($3 COLLATE "C") COLLATE "default")))) IS TRUE AS matches_search,
-                   shortage.open_shortage_id IS NOT NULL AS count_shortage_open,s.project_checked_out::integer
+                   shortage.open_shortage_id IS NOT NULL AS count_shortage_open,s.project_checked_out::integer,
+                   v.consumed_units::integer,v.consumed_cost
             FROM scope s FULL JOIN stock v
                 USING (run_id,position_id,location_id,listing,quantity,item_number,color_id,condition_code)
             FULL JOIN bins b ON b.position_id=s.position_id
@@ -100,7 +102,8 @@ internal sealed record OpeningValuation(FinancialOpeningPosition Position, Guid 
             var p = new FinancialOpeningPosition(r.GetGuid(0),r.GetGuid(1),r.GetGuid(2),r.GetString(3),
                 r.GetString(4),r.GetString(5),r.GetInt32(6),r.GetString(7),r.GetString(8),r.GetInt32(9),
                 r.GetInt32(10),r.GetInt32(11),r.GetInt32(12),r.GetInt32(13),r.GetInt32(14),r.GetDecimal(15),
-                r.GetDecimal(16),r.GetDecimal(17),r.GetDecimal(18),r.GetInt32(19),r.GetBoolean(25));
+                r.GetDecimal(16),r.GetDecimal(17),r.GetDecimal(18),r.GetInt32(19),r.GetBoolean(25),
+                ConsumedQuantity: r.GetInt32(27), ConsumedItemCost: r.GetDecimal(28));
             var moves = custody[p.PositionId];
             if (custody.Contains(p.PositionId))
             {
@@ -111,7 +114,8 @@ internal sealed record OpeningValuation(FinancialOpeningPosition Position, Guid 
                 p.OriginalQuantity <= 0 || p.BinQuantity < 0 || p.ShippedQuantity < 0 || p.BuildQuantity < 0 ||
                 p.CustomerQuantity < 0 || p.UnclaimedQuantity < 0 || p.UnitCost < 0 ||
                 (long)p.BinQuantity + p.CheckedOut > p.OpenQuantity || p.ReservedInBin < 0 ||
-                p.OriginalQuantity != (long)p.OpenQuantity + p.ShippedQuantity ||
+                p.ConsumedQuantity < 0 || p.ConsumedItemCost != p.ConsumedQuantity * p.UnitCost ||
+                p.OriginalQuantity != (long)p.OpenQuantity + p.ShippedQuantity + p.ConsumedQuantity ||
                 p.OpenQuantity != (long)p.BuildQuantity + p.CustomerQuantity + p.UnclaimedQuantity ||
                 p.OriginalItemCost != p.OriginalQuantity * p.UnitCost ||
                 p.RemainingItemCost != p.OpenQuantity * p.UnitCost ||
