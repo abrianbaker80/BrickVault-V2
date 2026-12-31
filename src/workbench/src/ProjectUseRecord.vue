@@ -66,7 +66,7 @@ watch(() => props.ready, ready => { if (ready && !evidence.value) void refresh()
 <template>
   <section class="recorded" :aria-label="title">
     <header>
-      <h3>{{ title }}</h3>
+      <h3 :id="'project-use-' + project.id" tabindex="-1">{{ title }}</h3>
       <button type="button" :aria-disabled="!ready || loading" @click="refresh">Refresh recorded costs</button>
     </header>
     <p v-if="loading" role="status">Checking posted materials and costs…</p>
@@ -90,7 +90,7 @@ watch(() => props.ready, ready => { if (ready && !evidence.value) void refresh()
           <small>{{ partDescription(row.catalog) }} · Catalog revision {{ row.catalog.revision }}</small>
           <p>{{ row.input.quantity }} used from {{ row.input.confirmedLocationCode }} · Opening listing {{ row.inventoryId }}</p>
           <p>Owner-declared opening basis · {{ money(row.itemCostMinor, row.currency) }}</p>
-          <a :href="'#inventory/' + row.input.positionId">Inspect original opening position</a>
+          <a :href="'#inventory/opening-count/' + row.input.positionId">Inspect original opening position</a>
           <small>Reservation {{ row.holdId }} · Revision {{ row.input.expectedRevision }}</small>
         </li></ul>
       </section>

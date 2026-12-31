@@ -55,6 +55,9 @@ async function load(earlier = false) {
     if (request === generation) reading.value = false
   }
 }
+function showUse() {
+  document.getElementById('project-use-' + props.project.id)?.focus()
+}
 onBeforeUnmount(() => { ++generation })
 watch(opened, visible => {
   if (visible) void load()
@@ -70,7 +73,11 @@ watch(opened, visible => {
       <p v-if="error" role="alert">{{ error }}</p>
       <p v-if="reading" role="status">Reading movements…</p>
       <small v-if="asOf">Read {{ time(asOf) }} · Through revision {{ project.revision }}</small>
-      <p v-if="!rows.length && !reading && !error && asOf">No checkout, return, quarantine or loss recorded for this build.</p>
+      <p v-if="project.useCommandId && project.workflow?.permanentUse === 'personal'">
+        These movements cover purchased pieces. <button type="button" @click="showUse">View all materials used</button>
+        Opening reservation history lists opening checkouts and returns.
+      </p>
+      <p v-if="!rows.length && !reading && !error && asOf">{{ project.useCommandId ? 'No receipt movements recorded for this build.' : 'No checkout, return, quarantine or loss recorded for this build.' }}</p>
       <ol v-if="rows.length">
         <li v-for="row in rows" :key="row.commandId">
           <strong>{{ labels[row.kind] }} · {{ row.quantity }} × {{ row.catalog.itemNumber }} · {{ row.catalog.name }}</strong>

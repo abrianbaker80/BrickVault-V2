@@ -120,6 +120,20 @@ internal sealed partial class FinancialReports
                 r.IsDBNull(8) ? "Completed figure from inspected bag" : "Receipt slots used in figure repair",
                 r.GetGuid(10).ToString(),PurchaseId:r.GetGuid(1),DeliveryId:r.GetGuid(2),Quantity:r.GetInt32(3),
                 Slots:String(r,8),RecordedMinor:Optional<decimal>(r,4),AmountPrecision:r.GetString(7)),token,start,end));
+        // The opening declaration moves to the personal build on its posting
+        // date. It has neither a supplier invoice nor an order allocation.
+        facts.AddRange(await Rows(c, tx, """
+            SELECT i.command_id,i.project_id,i.position_id,i.listing,i.quantity,i.item_cost,i.currency,
+                   a.occurred_at,i.hold_id,i.location_code
+            FROM brickvault.project_opening_consumption_inputs i JOIN brickvault.audit a USING(command_id)
+            WHERE a.occurred_at >= $1 AND a.occurred_at < $2
+            ORDER BY i.command_id,i.ordinal
+            """, r => new FinancialFact("personal-opening-material","basis-transfer",r.GetDateTime(7),
+                "transformation-recorded",r.GetString(6),r.GetDecimal(5),r.GetGuid(0),
+                $"Opening pieces used from {r.GetString(9)} · Reservation {r.GetGuid(8)}",r.GetGuid(1).ToString(),
+                PositionId:r.GetGuid(2),InventoryId:r.GetString(3),Quantity:r.GetInt32(4),
+                RecordedMinor:r.GetDecimal(5)*FinancialMoney.Unit(r.GetString(6)),AmountPrecision:"opening-declaration"),
+            token,start,end));
         // Later supplier adjustments follow the consumed slots into the personal build or its resale output.
         facts.AddRange(await Rows(c, tx, """
             SELECT i.release_id,u.project_id,d.purchase_id,d.id,i.position_id,i.quantity,
