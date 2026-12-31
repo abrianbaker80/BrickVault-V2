@@ -57,7 +57,7 @@ async function download() {
       <strong v-else>All active projects ({{ preview.count }})</strong>
       <p v-if="!projectId && projects.some(plan => !plan.archived && plan.workflow?.status === 'paused')">Paused builds are excluded. Their holds stay reserved.</p>
       <p v-if="projectId && plans[0]?.workflow?.status === 'paused'">This paused build has its own list and stays out of the combined list until resumed.</p>
-      <p>Available pieces count once across the selected plans. Only received stock is included. Opening inventory is excluded.</p>
+      <p>Available pieces count once across the selected plans. Credited opening reservations count only for the plan that reserved them.</p>
       <p>Check each BrickLink part number, color and condition. The file omits source, variant and project details. Nothing is sent to BrickLink.</p>
       <p v-if="!preview.rows.length && !preview.issues.length && plans.length">No pieces missing.</p>
       <p v-if="!projectId && !plans.length">No active projects.</p>

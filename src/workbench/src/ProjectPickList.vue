@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, shallowRef } from 'vue'
 import type { Location, TransferControls } from './api'
-import { protectedFor, partDescription, type Project, type Requirement } from './buildProjects'
+import { protectedFor, partDescription, type OpeningReservation, type Project, type Requirement } from './buildProjects'
 import ProjectCustody from './ProjectCustody.vue'
 
 const props = defineProps<{
@@ -11,6 +11,7 @@ const emit = defineEmits<{ review: [string]; failure: [unknown]; refresh: [] }>(
 type Hold = Requirement['holds'][number]
 type Pick = { line: Requirement; hold: Hold }
 type Bin = { id: string; code: string; picks: Pick[]; remaining: number }
+type OpeningBin = { id: string; code: string; reservations: { line: Requirement; hold: OpeningReservation }[] }
 const natural = new Intl.Collator('en', { numeric: true, sensitivity: 'base' })
 const bins = computed(() => new Map(props.locations.map(bin => [bin.id, bin])))
 const heading = ref<HTMLElement>()
@@ -18,7 +19,8 @@ const pickingOnly = ref(false)
 
 const summary = computed(() => {
   const byBin = new Map<string, Bin>()
-  let required = 0, toPick = 0, checkedOut = 0, review = 0, linked = 0, reserve = 0
+  const openingByBin = new Map<string, OpeningBin>()
+  let required = 0, toPick = 0, checkedOut = 0, review = 0, linked = 0, reserve = 0, openingReserved = 0
   const outstanding: { line: Requirement; count: number }[] = []
   const opening: { line: Requirement; count: number }[] = []
   for (const line of props.project.lines) {
@@ -28,6 +30,12 @@ const summary = computed(() => {
     if (line.linkedOpeningQuantity) {
       opening.push({ line, count: line.linkedOpeningQuantity })
       linked += line.linkedOpeningQuantity
+    }
+    for (const hold of line.openingReservations ?? []) {
+      const group: OpeningBin = openingByBin.get(hold.locationId) ?? { id: hold.locationId, code: hold.binCode, reservations: [] }
+      openingByBin.set(group.id, group)
+      group.reservations.push({ line, hold })
+      openingReserved += hold.remainingQuantity
     }
     for (const hold of line.holds) {
       let group = byBin.get(hold.locationId)
@@ -47,7 +55,8 @@ const summary = computed(() => {
   const groups = Array.from(byBin.values()).sort((a, b) => natural.compare(a.code, b.code) || a.id.localeCompare(b.id))
   for (const group of groups) group.picks.sort((a, b) => natural.compare(a.line.catalog.itemNumber, b.line.catalog.itemNumber) ||
     natural.compare(a.hold.purchaseReference, b.hold.purchaseReference) || a.hold.holdId.localeCompare(b.hold.holdId))
-  return { groups, outstanding, required, checkedOut, toPick, review, reserve, linked, opening }
+  const openingGroups = [...openingByBin.values()].sort((a, b) => natural.compare(a.code, b.code) || a.id.localeCompare(b.id))
+  return { groups, outstanding, required, checkedOut, toPick, review, reserve, linked, opening, openingReserved, openingGroups }
 })
 const visible = computed(() => pickingOnly.value
   ? summary.value.groups.filter(group => group.remaining).map(group => ({ ...group,
@@ -75,6 +84,7 @@ function close() {
       <span>{{ summary.toPick }} to pick</span>
       <span>{{ summary.reserve }} to reserve</span>
       <span>{{ summary.review }} to review</span>
+      <span v-if="summary.openingReserved">{{ summary.openingReserved }} reserved from opening stock</span>
       <span v-if="summary.linked">{{ summary.linked }} linked opening pieces</span>
     </div>
     <p v-if="summary.checkedOut === summary.required">All required pieces are checked out. They remain reserved until you record their disposition.</p>
@@ -109,6 +119,22 @@ function close() {
           <button type="button" @click="emit('review', line.catalog.id)">Review requirement</button>
         </li>
       </ul>
+    </section>
+    <section v-if="summary.openingReserved && !pickingOnly" class="bin" aria-label="Opening stock reserved for this project">
+      <h4>Opening stock reservations</h4>
+      <p>These pieces remain in their opening bins. Review the requirement to manage its reservation.</p>
+      <section v-for="bin in summary.openingGroups" :key="bin.id" :aria-label="'Opening reservations in ' + bin.code">
+        <h5>{{ bin.code }}</h5>
+        <ul role="list">
+          <li v-for="{ line, hold } in bin.reservations" :key="hold.holdId">
+            <div>
+              <strong>{{ hold.remainingQuantity }} × {{ line.catalog.itemNumber }} · {{ line.catalog.name }}</strong>
+              <small>Listing {{ hold.inventoryId }} · {{ hold.credited ? 'Counted toward coverage' : 'Review required' }}</small>
+            </div>
+            <button type="button" @click="emit('review', line.catalog.id)">Review requirement</button>
+          </li>
+        </ul>
+      </section>
     </section>
     <section v-if="summary.reserve && !pickingOnly" class="bin">
       <h4>Still to reserve</h4>
