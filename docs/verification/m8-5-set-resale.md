@@ -12,6 +12,7 @@ Choose **Inventory → a received set → Record a manual part-out → Set conte
 4. Compare resale before dismantling. Blank counts use expected quantities. Once counting starts, actual quantities replace the estimates. A blank count can never become a posted output.
 5. Check each physical line. Enter a count, including **0** for a missing item, or use the expected quantity after counting it. Record extra matching pieces in the same count. Use **Add extra item** for a different catalog entry. Quarantine a line when the pieces need inspection. The missing and extra totals remain separate even when the same number of pieces is missing and extra.
 6. Choose **Use counted pieces**. Only positive reviewed quantities enter the output form. Check all output pages and confirm every bin. Use **Edit counts** to change identities or quantities. This clears the physical confirmations. Complete the cost and any discarded or lost material checks before **Record part-out**.
+7. After a rejected post or changed destination, choose **Review stock and keep counts**. Recheck the quantities and labels. If the input receipt changed, the old count stays visible for inspection. Choose **Discard unsaved count and start over** only when ready to start a fresh count.
 
 ### Save and resume
 

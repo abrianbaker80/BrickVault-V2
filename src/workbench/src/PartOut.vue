@@ -9,7 +9,7 @@ import { minorText, parseAllocation, scaledMinor, sumMinor } from './minorAmount
 import { time } from './presentation'
 import PartOutReceipt from './PartOutReceipt.vue'
 import SetContentsReview from './SetContentsReview.vue'
-import { allocationFor, catalogIndex, reviewSheet, type SetSheet } from './setReview'
+import { allocationFor, catalogIndex, receiptKey, reviewSheet, type SetSheet } from './setReview'
 import SetResale from './SetResale.vue'
 import SetContentsFields from './SetContentsFields.vue'
 import { positionContents, recordedContents, type Presence } from './setContents'
@@ -150,7 +150,15 @@ function changeResidualMode(mode:'none'|'record') {
   if (mode==='none') physical.value=[]
   else if (!physical.value.length) addResidual()
 }
+const recheckingCount=ref(false)
+function refreshCount() {
+  if (!sheet.value || sending.value || props.controls.pending) return
+  editReview()
+  stale.value=true;recheckingCount.value=true;feedback.value=''
+  requested.value=[''];emit('refresh');retry.value++
+}
 function reset() {
+  recheckingCount.value=false
   sheet.value=undefined;staged.value=false;outputPage.value=0
   input.value='';code.value='';reason.value='';acknowledged.value=false;residualCost.value=''
   outputs.value=[makeOutput()];physical.value=[];residualMode.value='';feedback.value=''
@@ -174,9 +182,15 @@ watch(()=>[props.receiptId,props.workspace.asOf,props.workspace.complete,props.c
       else error.value='The catalog or bin register needs refreshing to match this position.'
       return
     }
+    if (previous && sheet.value && receiptKey(previous)!==receiptKey(result)) {
+      stale.value=true;recheckingCount.value=false;return
+    }
     if (previous && dirty.value && (previous.purchaseRevision!==result.purchaseRevision ||
         previous.position.layer.currentCatalog.revision!==layer.currentCatalog.revision || previous.position.location.revision!==bin.revision)) {
       stale.value=true;return
+    }
+    if (sheet.value && recheckingCount.value) {
+      stale.value=false;recheckingCount.value=false
     }
     const moved=pages.at(-1)!==confirmed.value.at(-1)
     page.value=result;confirmed.value=pages
@@ -212,7 +226,12 @@ async function save() {
     <p v-if="error || !connected || !workspace.complete" class="warning" role="status">{{ error || (!connected ? 'The workspace is offline.' : 'The workspace read is incomplete.') }} {{ page ? 'Showing the last confirmed position.' : '' }}
       <button v-if="connected && workspace.complete" :disabled="loading" @click="emit('refresh');retry++">Retry part-out review</button></p>
     <p v-if="stale || changedOutput" class="warning" role="alert">The stock, catalog identity or registered bin changed. Review the position and confirm the physical items again.
-      <button :disabled="loading || !connected" @click="reset">Review updated stock</button></p>
+      <template v-if="sheet">
+        Keep your counts and recheck bin labels. If the input receipt changed, inspect the old count below before discarding it.
+        <button :disabled="loading || !connected || sending || !!controls.pending" @click="refreshCount">Review stock and keep counts</button>
+        <button :disabled="loading || !connected || sending || !!controls.pending" @click="reset">Discard unsaved count and start over</button>
+      </template>
+      <button v-else :disabled="loading || !connected" @click="reset">Review updated stock</button></p>
     <p v-else-if="loading" role="status">Reading input stock and cost…</p>
     <template v-if="page && current">
       <SetContentsReview v-if="current.itemType === 'set'" ref="contents" :key="current.id"

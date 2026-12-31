@@ -109,13 +109,13 @@ export function reviewSheet(sheet: SetSheet, index: Index) {
     const item = chosen && chosen.revision === row.match?.revision && (!spec || setMatches(chosen, spec)) ? chosen : undefined
     const valid = /^\d{1,7}$/.test(row.found) && Number(row.found) <= 1_000_000
     const actual = valid ? Number(row.found) : undefined
-    const duplicate = !!item && actual !== 0 && ids.has(item.id)
-    if (item && actual !== 0) ids.add(item.id)
+    const duplicate = !!item && ids.has(item.id)
+    if (item) ids.add(item.id)
     const matched = !!item && !duplicate
     const verified = (spec && actual === 0) || (matched && actual !== undefined && actual > 0)
     if (!verified) pending++
     expected += target
-    if (actual !== undefined) {
+    if (!duplicate && actual !== undefined) {
       found += actual
       missing += Math.max(0, target - actual)
       extra += Math.max(0, actual - target)

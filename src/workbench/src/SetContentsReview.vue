@@ -64,6 +64,7 @@ const matches = computed(() => {
   return term ? [...props.index.byId.values()].filter(c =>
     c.itemNumber.toLowerCase().includes(term) || c.name.toLowerCase().includes(term)).slice(0, 40) : []
 })
+const existingLine = computed(() => props.report?.rows.find(r => r.item?.id === extraChoice.value))
 const filtered = computed(() => {
   const term = search.value.trim().toLowerCase()
   const rows = props.report?.rows ?? []
@@ -83,7 +84,7 @@ function choose(row: Count, value: string) {
 }
 function addExtra() {
   const item = matches.value.find(c => c.id === extraChoice.value)
-  if (!props.sheet || !props.report || !item || props.report.rows.length >= 2000) return
+  if (!props.sheet || !props.report || !item || existingLine.value || props.report.rows.length >= 2000) return
   props.sheet.extra.push({ match: pin(item), found: '', held: false })
   search.value = ''
   page.value = Math.floor((props.sheet.counts.length + props.sheet.extra.length - 1) / pageSize)
@@ -232,19 +233,22 @@ defineExpose({ conflict: changed, draftId, busy })
         <div class="totals" role="status">
           <strong>{{ report.found }} counted of {{ report.expected }} expected</strong>
           <span>{{ report.pending }} lines to check</span>
-          <span>{{ report.missing }} missing</span>
-          <span>{{ report.extra }} extra</span>
+          <span :class="{ difference: report.missing }">{{ report.missing }} missing</span>
+          <span :class="{ difference: report.extra }">{{ report.extra }} extra</span>
         </div>
         <p v-if="report.found > 1000000" class="warning">The counted total exceeds 1,000,000 pieces.</p>
+        <p v-else-if="!report.pending && !report.found" class="warning">No pieces found. A part-out needs at least one physical output.</p>
         <p v-else-if="staged">Check the bins and assign costs under <strong>Identified outputs</strong>. Editing counts clears bin scans and final confirmation.</p>
         <template v-else>
           <small>Choose a variant when needed. Enter zero for a missing item. Use the expected quantity only after counting it.
             Until then the resale estimate assumes the listed number of pieces.</small>
           <div class="bar">
             <label>Find a component<input type="search" v-model="search" /></label>
+            <template v-if="lastPage">
             <button type="button" @click="page--" :disabled="!page">Previous components</button>
             <span>{{ page+1 }} / {{ lastPage+1 }}</span>
             <button type="button" @click="page++" :disabled="page === lastPage">Next components</button>
+            </template>
           </div>
           <p v-if="!visible.length">No components match this search.</p>
           <fieldset :disabled="!editable || changed || busy">
@@ -279,8 +283,9 @@ defineExpose({ conflict: changed, draftId, busy })
               <label>Extra catalog item<select v-model="extraChoice"><option value="">Choose an exact item</option>
                 <option v-for="c in matches" :key="c.id" :value="c.id">{{ label(c) }}</option>
               </select></label>
-              <button type="button" @click="addExtra" :disabled="!extraChoice || report.rows.length >= 2000">Add extra item</button>
+              <button type="button" @click="addExtra" :disabled="!extraChoice || !!existingLine || report.rows.length >= 2000">Add extra item</button>
             </div>
+            <small v-if="existingLine" role="status">Already on line {{ existingLine.index+1 }}. Enter the full count there, including any extras.</small>
           </fieldset>
         </template>
         <small>Save progress on this browser to resume counts, chosen bins and assigned amounts. Recheck physical labels, any losses and final cost balance after resuming.</small>
@@ -307,6 +312,7 @@ fieldset{padding:0;border:0}
 legend{font-weight:600;padding:0;margin-bottom:6px}
 .bar,.totals,.tick{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
 .totals{padding:12px;background:var(--surface);border:1px solid var(--line);border-radius:6px}
+.totals .difference{font-weight:700;border-bottom:2px solid currentColor}
 .bar strong{margin-right:auto}
 .fields{grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr));align-items:end}
 .piece{grid-template-columns:minmax(0,1fr) 110px 160px 134px;align-items:center;padding-top:4px;border-bottom:1px solid var(--line);padding-bottom:10px}
