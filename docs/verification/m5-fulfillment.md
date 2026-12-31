@@ -2,6 +2,14 @@
 
 Open **Orders** in Workbench. Select a queue, then open an order to see its accepted lines, quantities, original destination, payment and shipping terms, and audit history. A changed or incomplete address requires an operator decision before shipping. Record the verified destination and the reason. Pickup orders appear in their own queue for review.
 
+## Find an order by number
+
+Enter an exact number in **Orders → Order number** and choose **Find order** or press Enter. This reads a single recorded order across queues and pages. It does not import an order from the store. A missing record and a failed read have different messages. Retry a failed read before making a fulfillment decision.
+
+Open **Pick and pack** to review confirmed movements and the remaining pick, or check **Shipping** for existing parcels. Follow **All fulfillment orders** to return to the same filter and page. Workbench refreshes those rows. Leaving Orders, reloading the application or signing out clears the queue navigation. Confirmed work remains on the order.
+
+To verify, open a filtered queue, move to another page and look up a number outside the page. Return after a split-bin partial pick and verify the same queue and remaining pieces. Compare an unknown number with an interrupted read. Check that neither leaves another order's address or controls on the screen.
+
 ## Pick and pack
 
 1. Open **Pick and pack** or issue a pick list from **Shipping**. The list orders reserved positions by bin and identifies the required item, color, condition and buyer-visible set details.
