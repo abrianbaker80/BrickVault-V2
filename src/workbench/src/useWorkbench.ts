@@ -1,5 +1,5 @@
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch, type Ref } from 'vue'
-import { api, recoverOpeningLink, recoverFinishedDisposition, recoverFinishedInspection, recoverFinishedTransfer, recoverCustody, recoverProjectUse, ApiFailure, commandLabel, ContractFailure, explain, forget, InvalidCommand, isOwnershipCommand, readJournal, remember } from './api'
+import { api, recoverOpeningReservation, recoverOpeningLink, recoverFinishedDisposition, recoverFinishedInspection, recoverFinishedTransfer, recoverCustody, recoverProjectUse, ApiFailure, commandLabel, ContractFailure, explain, forget, InvalidCommand, isOwnershipCommand, readJournal, remember } from './api'
 import { recoverPutaway } from './recoverPutaway'
 import { recoverTransfer } from './recoverTransfer'
 import { recoverPartOut } from './recoverPartOut'
@@ -211,7 +211,9 @@ export function useWorkbench(page: Ref<string>) {
         let withdrawalLink: string | undefined
         let quarantineReceipt: string | undefined
         let buildProject: NonNullable<typeof notice.value>['buildProject']
-        if (command.kind === 'project-opening-link') {
+        if (command.kind === 'project-opening-reservation') {
+          committed = await recoverOpeningReservation(command.workspaceId, command.body)
+        } else if (command.kind === 'project-opening-link') {
           committed = await recoverOpeningLink(command.workspaceId, command.body)
         } else if (command.kind === 'finished-disposition') {
           committed = await recoverFinishedDisposition(command.workspaceId, command.body)
@@ -461,6 +463,10 @@ export function useWorkbench(page: Ref<string>) {
             return api.save(command, csrf)
           throw reason
         }) : await api.save(command, csrf)
+      if (command.kind === 'project-opening-reservation' && !firstAttempt) {
+        const original = await recoverOpeningReservation(command.workspaceId, command.body)
+        if (receipt.correlationId !== original.correlationId) throw new ContractFailure()
+      }
       if (command.kind === 'project-opening-link' && !firstAttempt) {
         const original = await recoverOpeningLink(command.workspaceId, command.body)
         if (receipt.correlationId !== original.correlationId) throw new ContractFailure()
@@ -593,14 +599,14 @@ export function useWorkbench(page: Ref<string>) {
         loadPending()
         await refresh()
         error.value = explain(reason) + ' Review current lot ownership before confirming again.'
-      } else if ((command.kind === 'finished-transfer' || command.kind === 'finished-inspection' || command.kind === 'finished-disposition' || command.kind === 'project-opening-link' || command.kind === 'build-project' || command.kind === 'project-use' || command.kind === 'project-custody' ||
+      } else if ((command.kind === 'finished-transfer' || command.kind === 'finished-inspection' || command.kind === 'finished-disposition' || command.kind === 'project-opening-reservation' || command.kind === 'project-opening-link' || command.kind === 'build-project' || command.kind === 'project-use' || command.kind === 'project-custody' ||
           ((command.kind === 'stock-loss' || command.kind === 'quarantine') && command.body.projectRelease) || command.kind === 'hold' || command.kind === 'hold-release') &&
           reason instanceof ApiFailure && reason.detail?.code === 'command_mismatch') {
         const original = command.kind === 'finished-disposition' ? 'finished item' : 'project or hold'
         error.value = 'Confirmation is still pending. The recorded command differs from this ' + original + ' command. Review the original command. Reference ' +
           reason.detail.correlationId + '.'
         readState.value = 'disconnected'
-      } else if (command.kind === 'project-opening-link' && reason instanceof ApiFailure && reason.detail &&
+      } else if ((command.kind === 'project-opening-link' || command.kind === 'project-opening-reservation') && reason instanceof ApiFailure && reason.detail &&
           ['project_opening_stale', 'project_opening_confirmation', 'project_hold_limit', 'opening_valuation_incomplete'].includes(reason.detail.code)) {
         forget(command)
         loadPending()

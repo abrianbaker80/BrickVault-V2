@@ -88,7 +88,8 @@ internal sealed record BuildProjectLine(CatalogRow Catalog, int CurrentRevision,
     IReadOnlyList<BuildProjectHold> Holds,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<ProjectPutawayReceipt>? AwaitingPutaway,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? OpeningClaimQuantity = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? LinkedOpeningQuantity = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? LinkedOpeningQuantity = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<ProjectOpeningReservation>? OpeningReservations = null);
 internal sealed record BuildProjectRow(Guid Id, Guid CommandId, int Revision, string Name, int Priority, string Notes,
     bool Archived, IReadOnlyList<BuildProjectLine> Lines,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ProjectWorkflow? Workflow,
@@ -276,6 +277,7 @@ internal sealed partial class BuildProjects(NpgsqlDataSource db)
         var unplaced = includePutaway ? await UnplacedReceipts(connection, tx, ids, token) : null;
         var holds = (await LinkedHolds(connection, tx, null, token)).ToLookup(row => row.Key, row => row.Hold);
 
+        var reservations = await OpeningReservations(connection, tx, ids, token);
         // Opening pieces remain protected by the original claims. A project
         // association limits duplicate holds without granting pick or coverage credit.
         var opening = (await Rows(connection, tx, """
@@ -291,11 +293,13 @@ internal sealed partial class BuildProjects(NpgsqlDataSource db)
         {
             var positions = stock[(line.Catalog.Id, line.Catalog.Revision)].ToArray();
             var linked = holds[(projectId, line.Catalog.Id, line.Catalog.Revision)].ToArray();
-            var covered = linked.Where(h => h.Credited).Sum(h => h.RemainingQuantity);
+            var reserved = reservations[(projectId, line.Catalog.Id, line.Catalog.Revision)].ToArray();
+            var covered = linked.Where(h => h.Credited).Sum(h => (long)h.RemainingQuantity) +
+                reserved.Where(h => h.Credited).Sum(h => (long)h.RemainingQuantity);
             var original = opening[(line.Catalog.Id, line.Catalog.Revision)];
             var totalClaims = original.Sum(c => c.Quantity);
             var associated = original.Where(c => c.Project == projectId).Sum(c => c.Quantity);
-            if (associated + linked.Sum(h => (long)h.RemainingQuantity) > line.Quantity)
+            if (associated + reserved.Sum(h => (long)h.RemainingQuantity) + linked.Sum(h => (long)h.RemainingQuantity) > line.Quantity)
                 throw OpeningValuation.Incomplete();
             var bins = positions.GroupBy(p => (p.LocationId, p.Code))
                 .Select(g => new BuildProjectBin(g.Key.LocationId, g.Key.Code, g.Sum(p => p.AvailableQuantity))).ToArray();
@@ -303,7 +307,8 @@ internal sealed partial class BuildProjects(NpgsqlDataSource db)
             return new(line.Catalog, current.GetValueOrDefault(line.Catalog.Id), available,
                 (int)Math.Max(0, line.Quantity - available - covered), line.Quantity, bins, positions, linked,
                 unplaced?[(line.Catalog.Id, line.Catalog.Revision)].ToArray(),
-                totalClaims > 0 ? totalClaims : null, associated > 0 ? (int)associated : null);
+                totalClaims > 0 ? totalClaims : null, associated > 0 ? (int)associated : null,
+                reserved.Length == 0 ? null : reserved);
         }
 
         var projects = saved.Select(project => new BuildProjectRow(project.Id, project.CommandId, project.Revision, project.Name,

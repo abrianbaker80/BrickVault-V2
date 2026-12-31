@@ -70,9 +70,15 @@ internal sealed partial class BuildProjects
         await foreach (var row in OpeningValuation.Read(connection, tx, token, catalogId: catalogId, catalogRevision: catalogRevision))
             if (row.Position.BuildQuantity > 0) stock.Add(row.Position.PositionId, row.Position);
         var totals = await Rows(connection, tx, """
-            SELECT c.position_id,sum(c.quantity)::bigint,coalesce(sum(c.quantity) FILTER (WHERE l.project_id=$3),0)::bigint
-            FROM brickvault.project_opening_claims c LEFT JOIN brickvault.current_project_opening_links l USING(run_id,claim_id)
-            WHERE c.catalog_id=$1 AND c.catalog_revision=$2 GROUP BY c.position_id
+            SELECT c.position_id,sum(c.quantity)::bigint,coalesce(sum(c.quantity) FILTER (WHERE c.project_id=$3),0)::bigint
+            FROM (
+                SELECT c.position_id,c.quantity,l.project_id
+                FROM brickvault.project_opening_claims c LEFT JOIN brickvault.current_project_opening_links l USING(run_id,claim_id)
+                WHERE c.catalog_id=$1 AND c.catalog_revision=$2
+                UNION ALL
+                SELECT position_id,remaining_quantity,project_id FROM brickvault.current_project_opening_reservations
+                WHERE catalog_id=$1 AND catalog_revision=$2
+            ) c GROUP BY c.position_id
             """, r => (Position: r.GetGuid(0), Total: r.GetInt64(1), Linked: r.GetInt64(2)), token, catalogId, catalogRevision, projectId);
         if (totals.Count != stock.Count || totals.Any(t => !stock.TryGetValue(t.Position, out var p) || t.Total != p.BuildQuantity))
             throw OpeningValuation.Incomplete();
@@ -132,13 +138,14 @@ internal sealed partial class BuildProjects
         await using var tx = await connection.BeginTransactionAsync(token);
         await Migration.CheckWithin(connection, tx, token);
         if (await CommandJournal.Replay(connection, tx, command.CommandId, digest, token) is { } replay) return replay;
-        await LockProject(connection, tx, command.ProjectId, token);
         foreach (var sql in new[] { "SELECT pg_advisory_xact_lock_shared(471139,145)",
             "SELECT pg_advisory_xact_lock(471139,65)", "SELECT pg_advisory_xact_lock(471139,66)" })
         {
             await using var guard = Query(connection, tx, sql);
             await guard.ExecuteNonQueryAsync(token);
         }
+        // Buyer releases acquire the order and allocation locks before the project lock.
+        await LockProject(connection, tx, command.ProjectId, token);
         var receipt = new Receipt(command.CommandId, command.ClaimId, command.ExpectedRevision + 1, OpeningLinkKind, correlationId);
         try
         {

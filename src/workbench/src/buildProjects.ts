@@ -3,6 +3,7 @@ import type { components } from './schema'
 import * as valid from './validators.cjs'
 import { sameIdentity } from './catalogEntry'
 import { sourceLabel } from './catalogVisuals'
+import { validLabel } from './binLabels'
 
 type Schema = components['schemas']
 export type Project = Schema['BuildProjectRow']
@@ -22,14 +23,18 @@ export type ProjectControls = TransferControls & {
 }
 
 export type Requirement = Project['lines'][number]
+export type OpeningReservation = Schema['ProjectOpeningReservation']
 export type ProjectTarget = {
   id: string; revision: number; name: string; catalogId: string; catalogRevision: number
   purchaseId: string; remaining: number; stale: boolean
 }
 
 export const heldFor = (line: Requirement) => line.holds.reduce((n, hold) => n + hold.remainingQuantity, 0)
-export const protectedFor = (line: Requirement) => heldFor(line) + (line.linkedOpeningQuantity ?? 0)
-export const credited = (line: Requirement) => line.holds.reduce((n, hold) => n + (hold.credited ? hold.remainingQuantity : 0), 0)
+export const openingReservedFor = (line: Requirement) => (line.openingReservations ?? []).reduce((n, hold) => n + hold.remainingQuantity, 0)
+export const protectedFor = (line: Requirement) => heldFor(line) + openingReservedFor(line) + (line.linkedOpeningQuantity ?? 0)
+export const creditedReceipt = (line: Requirement) => line.holds.reduce((n, hold) => n + (hold.credited ? hold.remainingQuantity : 0), 0)
+export const credited = (line: Requirement) => creditedReceipt(line) +
+  (line.openingReservations ?? []).reduce((n, hold) => n + (hold.credited ? hold.remainingQuantity : 0), 0)
 
 export function receiptPositions(line: Requirement) {
   const entries = new Map(line.positions.map(position => [position.positionId, position]))
@@ -53,7 +58,7 @@ export function totals(project: Project) {
   for (const line of project.lines) {
     required += line.quantity
     missing += line.missingQuantity
-    if (line.currentRevision !== line.catalog.revision || heldFor(line) !== credited(line)) reviews++
+    if (line.currentRevision !== line.catalog.revision || heldFor(line) + openingReservedFor(line) !== credited(line)) reviews++
   }
   const coverage = (required - missing) / required
   return { required, missing, reviews, coverage, score: Math.floor((required - missing) * 100 / required) }
@@ -107,9 +112,10 @@ export function sharedShortages(projects: Project[]) {
 }
 
 export async function getProjects(workspaceId: string) {
-  const result = await read('build-projects', valid.BuildProjectWorkspace, { headers: { 'X-BrickVault-Project-Custody': '1', 'X-Workspace-Id': workspaceId, 'X-BrickVault-Project-Holds': '1', 'X-BrickVault-Project-Putaway': '1', 'X-BrickVault-Project-Workflow': '1', 'X-BrickVault-Project-Use': '1', 'X-BrickVault-Project-Opening-Links': '1' } })
+  const result = await read('build-projects', valid.BuildProjectWorkspace, { headers: { 'X-BrickVault-Project-Custody': '1', 'X-Workspace-Id': workspaceId, 'X-BrickVault-Project-Holds': '1', 'X-BrickVault-Project-Putaway': '1', 'X-BrickVault-Project-Workflow': '1', 'X-BrickVault-Project-Use': '1', 'X-BrickVault-Project-Opening-Links': '1', 'X-BrickVault-Project-Opening-Reservations': '1' } })
   const projects = new Set<string>()
   const holdIds = new Set<string>()
+  const emptyId = '00000000-0000-0000-0000-000000000000'
   const revisions = new Map<string, number>()
   const current = new Map<string, Project['lines'][number]>()
   if (!result.complete || result.scope !== 'build-projects') throw new ContractFailure()
@@ -135,6 +141,15 @@ export async function getProjects(workspaceId: string) {
       }
       for (const hold of line.holds) {
         if (hold.purchaseRevision === undefined || hold.checkedOut === undefined || !openPlan(project) || holdIds.has(hold.holdId) || hold.projectRevision > project.revision ||
+            (hold.credited && currentRevision !== catalog.revision)) throw new ContractFailure()
+        holdIds.add(hold.holdId)
+      }
+      for (const hold of line.openingReservations ?? []) {
+        if (!openPlan(project) || holdIds.has(hold.holdId) ||
+            [hold.holdId, hold.runId, hold.positionId, hold.locationId].includes(emptyId) ||
+            !validLabel(hold.binCode) || !Number.isSafeInteger(hold.remainingQuantity) || hold.remainingQuantity < 1 ||
+            !Number.isSafeInteger(hold.revision) || hold.revision < 1 || !Number.isSafeInteger(hold.projectRevision) ||
+            hold.projectRevision < 1 || hold.projectRevision > project.revision ||
             (hold.credited && currentRevision !== catalog.revision)) throw new ContractFailure()
         holdIds.add(hold.holdId)
       }

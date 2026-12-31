@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import ProjectOpeningStock from './ProjectOpeningStock.vue'
 import ProjectOpeningHolds from './ProjectOpeningHolds.vue'
+import ProjectOpeningReservations from './ProjectOpeningReservations.vue'
 import ProjectPutaway from './ProjectPutaway.vue'
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { explain, type ProjectCommand, type Workspace } from './api'
@@ -281,11 +282,15 @@ async function archiveRecorded() {
             <strong v-if="line.missingQuantity">{{ line.missingQuantity }} missing</strong>
           </div>
           <ProjectPutaway v-if="openPlan(current) && line.missingQuantity" :receipts="line.awaitingPutaway" />
-          <ProjectOpeningStock v-if="openPlan(current) && snapshot && line.missingQuantity && line.catalog.itemType === 'part' &&
+          <ProjectOpeningStock v-if="openPlan(current) && snapshot && line.catalog.itemType === 'part' &&
             line.catalog.colorState === 'known' && line.catalog.revision === line.currentRevision"
-            :key="[controls.workspaceId, current.id, current.revision, line.catalog.id, line.catalog.revision].join(':')"
-            :project="current" :line="line" :workspace-id="controls.workspaceId" :as-of="snapshot.asOf"
-            :ready="ready && !reading && !error && !busy" @failure="emit('failure', $event)" />
+            :key="controls.workspaceId + ':opening-stock:' + current.id + ':' + line.catalog.id"
+            :project="current" :line="line" :controls="controls" :as-of="snapshot.asOf"
+            :ready="ready && !reading && !error && !busy" @failure="emit('failure', $event)" @refresh="refresh" />
+          <ProjectOpeningReservations v-if="openPlan(current) && snapshot"
+            :key="controls.workspaceId + ':reservations:' + current.id + ':' + line.catalog.id"
+            :project="current" :line="line" :controls="controls" :ready="ready && !reading && !error && !busy"
+            @refresh="refresh" />
           <ProjectOpeningHolds v-if="openPlan(current) && snapshot && line.openingClaimQuantity"
             :key="controls.workspaceId + ':' + current.id + ':' + line.catalog.id"
             :project="current" :line="line" :controls="controls" :as-of="snapshot.asOf"
@@ -315,9 +320,9 @@ async function archiveRecorded() {
         <p>Choose a project or start a new one. Add the exact items and quantities to see which bins have pieces available.</p>
       </section>
       <aside class="scope" aria-label="Availability scope">
-        <strong v-if="snapshot">{{ error || !ready ? 'Last confirmed' : 'Checked' }} {{ time(snapshot.asOf) }} · Received stock only</strong>
+        <strong v-if="snapshot">{{ error || !ready ? 'Last confirmed' : 'Checked' }} {{ time(snapshot.asOf) }}</strong>
         <p>Coverage is shown for each plan on its own. Shared shortages compare all active plans with current catalog entries. Saving a plan does not hold stock.</p>
-        <p>Opening stock is reviewed separately and stays outside coverage. Available counts exclude holds, orders, offers, quarantine and unresolved shortages. Coverage adds this project’s confirmed receipt holds once.</p>
+        <p>Available counts show free received stock. Coverage also includes this project’s credited receipt holds and verified opening reservations. Historical opening links stay outside coverage.</p>
       </aside>
     </div>
   </div>

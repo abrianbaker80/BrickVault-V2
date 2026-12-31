@@ -113,6 +113,7 @@ def run_project(lab, project, port, browser, run_tests, *, include_recovery=Fals
         qualify_custody_workbench(lab, port, browser, run_tests)
         opening_workbench("verify_opening_stock.py", "--workbench")
         opening_workbench("verify_project_opening_links.py", "--workbench")
+        opening_workbench("verify_project_opening_reservations.py", "--workbench")
         opening_workbench("verify_opening_counts.py", "--workbench")
         opening_workbench("verify_opening_recounts.py", "--workbench")
         opening_workbench("verify_opening_picks.py", "--workbench")

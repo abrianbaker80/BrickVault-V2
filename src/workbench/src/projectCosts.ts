@@ -15,8 +15,15 @@ export async function readProjectMaterialCosts(workspaceId: string, id: string, 
     query.set('saleCurrency', sale.currency)
   }
   const result = await read('build-projects/' + encodeURIComponent(id) + '/material-costs?' + query,
-    valid.ProjectMaterialCosts, { headers: { 'X-BrickVault-Project-Custody': '1', 'X-Workspace-Id': workspaceId, 'X-BrickVault-Project-Sources': '1' } })
+    valid.ProjectMaterialCosts, { headers: { 'X-BrickVault-Project-Custody': '1', 'X-Workspace-Id': workspaceId,
+      'X-BrickVault-Project-Sources': '1', 'X-BrickVault-Project-Opening-Reservations': '1' } })
   if (result.projectId !== id || result.revision !== revision) throw new ContractFailure()
+  for (const material of result.openingMaterials ?? []) {
+    let amount: bigint
+    try { amount = scaledMinor(material.itemCostMinor) }
+    catch { throw new ContractFailure() }
+    if (amount < 0n) throw new ContractFailure()
+  }
   return result
 }
 
@@ -38,7 +45,14 @@ export function materialHoldsMatch(project: Project, result: Preview, exactPurch
     if (units !== row.quantity || review !== row.reviewQuantity ||
         (!units && (row.itemCostMinor !== null || row.adjustmentMinor !== '0'))) throw new ContractFailure()
   }
-  return remaining.size === 0
+  const opening = new Map(project.lines.flatMap(line => (line.openingReservations ?? []).map(hold => [hold.holdId, hold] as const)))
+  for (const material of result.openingMaterials ?? []) {
+    const hold = opening.get(material.holdId)
+    if (!hold || hold.revision !== material.revision || hold.remainingQuantity !== material.quantity || hold.credited !== material.credited)
+      return false
+    opening.delete(material.holdId)
+  }
+  return remaining.size === 0 && opening.size === 0
 }
 
 export function materialTotals(receipts: readonly ProjectCost[]) {

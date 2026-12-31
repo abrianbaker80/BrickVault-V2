@@ -4,7 +4,7 @@ import { money, parseMoney } from './receiving'
 import type { components } from './schema'
 
 type Allocation = components['schemas']['ProjectResaleAllocation']
-const props = defineProps<{ defaultCurrency: string; result?: Allocation; enabled: boolean }>()
+const props = defineProps<{ defaultCurrency: string; result?: Allocation; enabled: boolean; openingMaterials?: boolean }>()
 const emit = defineEmits<{ calculate: [amount: number, currency: string]; clear: [] }>()
 const code = ref(props.defaultCurrency)
 const currency = computed(() => code.value.toUpperCase())
@@ -37,7 +37,8 @@ function calculate() {
 <template>
   <section class="sale" aria-label="Sale by purchase">
     <h4>Sale by purchase</h4>
-    <p>Estimate each purchase’s share of the item price using its material cost, including allocated freight and discounts. No sale is recorded.</p>
+    <p v-if="openingMaterials">Opening reservations have no purchase reference. The sale amount stays unallocated while they are part of this build.</p>
+    <p v-else>Estimate each purchase’s share of the item price using its material cost, including allocated freight and discounts. No sale is recorded.</p>
     <form @submit.prevent="calculate">
       <label>Sale currency
         <input v-model="code" class="currency" maxlength="3" required pattern="[A-Za-z]{3}" autocomplete="off"
@@ -63,7 +64,7 @@ function calculate() {
       </template>
       <template v-else>
         <strong>Unallocated sale · {{ money(result.unallocatedMinor, result.currency) }}</strong>
-        <p>{{ reasons[result.reason] }}</p>
+        <p>{{ openingMaterials && result.reason === 'missing-materials' ? 'Opening materials cannot be assigned to a purchase.' : reasons[result.reason] }}</p>
       </template>
     </div>
   </section>

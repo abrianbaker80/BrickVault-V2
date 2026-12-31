@@ -37,6 +37,7 @@ on:
       - 'src/BrickVault.Api/Migrations/069_finished_inspections.sql'
       - 'src/BrickVault.Api/Migrations/070_finished_dispositions.sql'
       - 'src/BrickVault.Api/Migrations/071_project_opening_links.sql'
+      - 'src/BrickVault.Api/Migrations/072_project_opening_reservations.sql'
 permissions:
   contents: read
 jobs:
@@ -65,6 +66,8 @@ jobs:
         run: python -B scripts/migration/verify_opening_stock.py
       - name: Verify protected opening project associations
         run: python -B scripts/migration/verify_project_opening_links.py
+      - name: Reserve and release off-sale opening stock for a project
+        run: python -B scripts/migration/verify_project_opening_reservations.py
       - name: Verify witnessed opening counts and guarded picks
         run: python -B scripts/migration/verify_opening_counts.py
       - name: Verify mixed recount queues and witnessed task completion

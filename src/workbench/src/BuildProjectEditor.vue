@@ -3,7 +3,7 @@ import { computed, nextTick, ref } from 'vue'
 import type { Catalog, ProjectCommand } from './api'
 import { sameIdentity } from './catalogEntry'
 import WantedListImport from './WantedListImport.vue'
-import { protectedFor, partDescription, statusLabels, useLabels, type Project, type Workflow } from './buildProjects'
+import { protectedFor, openingReservedFor, partDescription, statusLabels, useLabels, type Project, type Workflow } from './buildProjects'
 
 const props = defineProps<{
   original?: Project; catalog: Catalog[]; stale: boolean; enabled: boolean; locked: boolean
@@ -79,6 +79,7 @@ const issue = computed(() => {
     if (archived.value || !line || line.catalog.revision !== original.catalog.revision || Number(line.quantity) < reserved) {
       if (original.linkedOpeningQuantity) return 'Review the ' + original.linkedOpeningQuantity + ' linked opening pieces for ' +
         original.catalog.itemNumber + ' before making this change. Unlinking leaves the historical holds protected.'
+      if (openingReservedFor(original)) return 'Review or release the opening reservations for ' + original.catalog.itemNumber + ' before making this change.'
       return 'Release or review the ' + reserved + ' held for ' + original.catalog.itemNumber + ' before making this change.'
     }
   }

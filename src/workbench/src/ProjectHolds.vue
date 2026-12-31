@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, shallowRef } from 'vue'
 import type { Catalog, Location, TransferControls } from './api'
-import { heldFor, protectedFor, credited, receiptPositions, type Project, type Requirement, type ProjectTarget } from './buildProjects'
+import { heldFor, protectedFor, creditedReceipt, receiptPositions, type Project, type Requirement, type ProjectTarget } from './buildProjects'
 import ProjectQuarantine from './ProjectQuarantine.vue'
 import { lossCaseLink } from './countLinks'
 import ProjectCustody from './ProjectCustody.vue'
@@ -67,7 +67,7 @@ function close() {
 <template>
   <section v-if="positions.length || target || moving" class="receipts" :aria-label="'Project holds for ' + line.catalog.itemNumber">
     <strong v-if="reserved">{{ reserved }} held for this project</strong>
-    <p v-if="reserved !== credited(line)" class="changed">Review protected pieces before relying on coverage. Check the catalog, counts and buyer obligations.</p>
+    <p v-if="reserved !== creditedReceipt(line)" class="changed">Review protected pieces before relying on coverage. Check the catalog, counts and buyer obligations.</p>
     <div v-for="position in positions" :key="position.positionId" class="receipt">
       <div>
         <b>{{ position.code }}</b> · {{ position.purchaseReference }} · {{ position.deliveryReference }}
