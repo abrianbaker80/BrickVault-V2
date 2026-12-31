@@ -68,15 +68,14 @@ SELECT s.*,c.revision AS count_revision,c.location_revision,c.ledger_quantity,c.
 FROM brickvault.opening_stock_scopes s JOIN brickvault.opening_count_state c USING(run_id,position_id,location_id)
 LEFT JOIN brickvault.opening_count_history w ON (w.run_id,w.position_id,w.revision)=(c.run_id,c.position_id,c.revision);
 
-CREATE VIEW brickvault.current_project_opening_reservations AS
+CREATE VIEW brickvault.project_opening_balances AS
 WITH balances AS (
     SELECT hold_id,max(revision) AS revision,sum(CASE action WHEN 'hold' THEN quantity ELSE -quantity END)::integer AS remaining_quantity
     FROM brickvault.project_opening_reservations GROUP BY hold_id
 )
 SELECT b.hold_id,b.revision,b.remaining_quantity,h.project_id,h.project_revision,h.catalog_id,h.catalog_revision,
-       h.run_id,h.position_id,h.location_id,h.listing,(s.current_identity AND s.count_ok AND s.movement_version=0) IS TRUE AS credited
+       h.run_id,h.position_id,h.location_id,h.listing,h.sweep_id
 FROM balances b JOIN brickvault.project_opening_reservations h ON h.command_id=b.hold_id
-LEFT JOIN brickvault.project_opening_local_state s USING(run_id,position_id,location_id)
 WHERE b.remaining_quantity>0;
 
 -- Use signed journal deltas for stock, and a separate reconciliation for the
@@ -259,21 +258,20 @@ WHERE lot.sweep_id=p.sweep_id AND lot.scope='Y' AND r.revision=1 AND r.status='P
 
 -- Every retained customer claim must match one current buyer. A removed line
 -- still names the old listing in its historical revision and cannot disappear.
-CREATE VIEW brickvault.project_opening_reservation_proof WITH (security_barrier=true) AS
-WITH observations AS MATERIALIZED (
-    SELECT * FROM brickvault.opening_verified_passes
-), scopes AS MATERIALIZED (
-    SELECT * FROM brickvault.project_opening_local_state
-), listings AS (
-    SELECT DISTINCT run_id,listing FROM scopes
-), claims AS MATERIALIZED (
-    SELECT p.run_id,p.listing,p.position_id,p.remote_order,p.order_revision,p.reserved AS quantity,
+CREATE VIEW brickvault.project_opening_customer_claims AS
+SELECT p.run_id,p.listing,p.position_id,p.remote_order,p.order_revision,p.reserved AS quantity,
            (p.ready AND proof.matched AND NOT proof.prior_attempt AND p.in_bin=p.reserved
             AND p.loose=0 AND p.packed=0 AND p.shipped=0) IS TRUE AS valid
     FROM brickvault.opening_pack_sources p
     LEFT JOIN brickvault.opening_demand_proof proof USING(run_id,claim_id,position_id,order_id)
     UNION ALL
-    SELECT run_id,listing,position_id,remote_order,order_revision,quantity,true FROM brickvault.opening_reservations
+    SELECT run_id,listing,position_id,remote_order,order_revision,quantity,true FROM brickvault.opening_reservations;
+
+CREATE VIEW brickvault.project_opening_customers AS
+WITH claims AS MATERIALIZED (
+    SELECT * FROM brickvault.project_opening_customer_claims
+), listings AS (
+    SELECT DISTINCT run_id,listing FROM brickvault.opening_stock_scopes
 ), known AS MATERIALIZED (
     SELECT DISTINCT l.run_id,l.listing,h.order_id
     FROM listings l JOIN brickvault.sim_order_revisions h
@@ -286,9 +284,12 @@ WITH observations AS MATERIALIZED (
     SELECT run_id,listing,remote_order AS order_id,sum(quantity) AS units,min(order_revision) AS revision,
            bool_and(valid) AND min(order_revision)=max(order_revision) AS valid
     FROM claims GROUP BY run_id,listing,remote_order
-), buyers AS MATERIALIZED (
-    SELECT k.run_id,k.listing,k.order_id,
-           (p.valid AND r.status='PAID' AND v.revision=p.revision AND r.unique_count=1 AND r.total_count=p.units
+)
+SELECT k.run_id,k.listing,k.order_id,v.revision,req.id AS request_id,
+           (p.valid AND a.status IN ('accepted','unchanged') AND a.revision=v.revision
+            AND a.header_simulator_revision=a.items_simulator_revision AND a.simulator_revision=v.simulator_revision
+            AND NOT EXISTS (SELECT FROM brickvault.sim_order_collection_hints h WHERE h.order_id=k.order_id AND h.recorded_at>=req.started_at)
+            AND r.status='PAID' AND v.revision=p.revision AND r.unique_count=1 AND r.total_count=p.units
             AND r.evidence#>>'{lines,0,inventoryId}'=k.listing AND r.evidence#>>'{lines,0,quantity}'=p.units::text
             AND d.state='review' AND d.reason='no_historical_binding' AND d.binding_id IS NULL
             AND d.protected_quantity=0 AND d.required_quantity=p.units AND d.revision=v.revision
@@ -305,12 +306,26 @@ WITH observations AS MATERIALIZED (
             AND NOT EXISTS (SELECT FROM brickvault.fulfillment_command_closures e WHERE e.order_id=k.order_id)
             AND NOT EXISTS (SELECT FROM brickvault.fulfillment_refund_reviews e WHERE e.order_id=k.order_id)) IS TRUE AS valid,
            r.evidence#>'{lines,0}' AS line
-    FROM known k JOIN observations passes ON passes.run_id=k.run_id
-    LEFT JOIN LATERAL jsonb_to_recordset(passes.verified) v(order_id bigint,revision integer) ON v.order_id=k.order_id
+    FROM known k
+    LEFT JOIN LATERAL (SELECT revision,simulator_revision FROM brickvault.sim_order_revisions
+        WHERE order_id=k.order_id ORDER BY revision DESC LIMIT 1) v ON true
+    LEFT JOIN LATERAL (SELECT id,started_at FROM brickvault.sim_order_read_requests
+        WHERE order_id=k.order_id ORDER BY sequence_no DESC LIMIT 1) req ON true
+    LEFT JOIN brickvault.sim_order_read_attempts a ON a.request_id=req.id
     LEFT JOIN protected p ON (p.run_id,p.listing,p.order_id)=(k.run_id,k.listing,k.order_id)
     LEFT JOIN brickvault.sim_order_revisions r ON (r.order_id,r.revision)=(k.order_id,v.revision)
     LEFT JOIN brickvault.fulfillment_work_queue q ON (q.order_id,q.revision)=(k.order_id,v.revision)
-    LEFT JOIN brickvault.current_customer_demands d ON d.order_id=k.order_id AND d.inventory_id::text=k.listing
+    LEFT JOIN brickvault.current_customer_demands d ON d.order_id=k.order_id AND d.inventory_id::text=k.listing;
+
+CREATE VIEW brickvault.project_opening_reservation_proof WITH (security_barrier=true) AS
+WITH observations AS MATERIALIZED (
+    SELECT * FROM brickvault.opening_verified_passes
+), scopes AS MATERIALIZED (
+    SELECT * FROM brickvault.project_opening_local_state
+), claims AS MATERIALIZED (
+    SELECT * FROM brickvault.project_opening_customer_claims
+), buyers AS MATERIALIZED (
+    SELECT * FROM brickvault.project_opening_customers
 ), physical AS MATERIALIZED (
     SELECT s.*,stock.on_hand,stock.unclaimed_units,stock.customer_units,stock.build_units,
            (s.count_ok AND s.current_identity AND s.movement_version=0 AND s.ledger_quantity=s.quantity
@@ -348,13 +363,60 @@ WHERE s.unclaimed_units>0 AND all_bins.reconciled AND lot.scope='S' AND lot.stoc
   AND NOT EXISTS (SELECT FROM scopes p WHERE (p.run_id,p.listing)=(s.run_id,s.listing)
                   AND (p.item_number,p.color_id,p.condition_code) IS DISTINCT FROM (lot.item_number,lot.color_id,lot.condition))
   AND NOT EXISTS (SELECT FROM buyers b WHERE (b.run_id,b.listing)=(s.run_id,s.listing)
-      AND (b.valid AND (b.line->>'itemType',b.line->>'itemNumber',b.line->>'colorId',b.line->>'condition',b.line->>'description')=
+      AND (b.valid AND obs.verified @> jsonb_build_array(jsonb_build_object('order_id',b.order_id,
+               'revision',b.revision,'request_id',b.request_id)) AND (b.line->>'itemType',b.line->>'itemNumber',b.line->>'colorId',b.line->>'condition',b.line->>'description')=
                 (lot.item_type,lot.item_number,lot.color_id::text,lot.condition,lot.description)
            AND b.line->>'completeness' IS NULL AND (b.line->>'unitPrice')::numeric=lot.unit_price::numeric) IS NOT TRUE)
   AND NOT EXISTS (SELECT FROM brickvault.sim_lot_bindings b WHERE b.inventory_id=lot.inventory_id)
   AND NOT EXISTS (SELECT FROM brickvault.opening_sources step LEFT JOIN brickvault.opening_orders o
                   ON o.run_id=step.run_id AND o.order_id::text=step.fact->>'target'
                   WHERE step.run_id=s.run_id AND step.stream='order_fulfillment_steps' AND o.order_id IS NULL);
+
+-- A posted hold survives the observation window. For planning credit compare
+-- its original lot with the latest observed lot and current protected buyers.
+-- An unread hint can introduce an order on any listing until its contents arrive.
+CREATE VIEW brickvault.current_project_opening_reservations AS
+WITH market AS MATERIALIZED (
+    SELECT w.id FROM (SELECT id FROM brickvault.sim_inventory_sweeps ORDER BY sequence_no DESC LIMIT 1) w
+    JOIN brickvault.sim_inventory_scopes y ON y.sweep_id=w.id AND y.scope='Y' AND y.status='read'
+    JOIN brickvault.sim_inventory_scopes z ON z.sweep_id=w.id AND z.scope='S' AND z.status='read'
+), discovery AS MATERIALIZED (
+    SELECT u.order_ids||f.order_ids AS orders FROM (SELECT id FROM brickvault.sim_order_scans ORDER BY sequence_no DESC LIMIT 1) s
+    JOIN brickvault.sim_order_scan_scopes u ON u.scan_id=s.id AND NOT u.filed AND u.status='read'
+    JOIN brickvault.sim_order_scan_scopes f ON f.scan_id=s.id AND f.filed AND f.status='read'
+), uncertain AS MATERIALIZED (
+    SELECT EXISTS (SELECT FROM brickvault.fulfillment_order_queue q WHERE q.revision IS NULL)
+        OR EXISTS (
+            SELECT FROM (SELECT order_id,max(recorded_at) AS hinted FROM brickvault.sim_order_collection_hints GROUP BY order_id) h
+            LEFT JOIN LATERAL (SELECT id,started_at FROM brickvault.sim_order_read_requests
+                               WHERE order_id=h.order_id ORDER BY sequence_no DESC LIMIT 1) req ON true
+            LEFT JOIN brickvault.sim_order_read_attempts a ON a.request_id=req.id
+            WHERE (h.hinted<req.started_at AND a.status IN ('accepted','unchanged')
+                   AND a.header_simulator_revision=a.items_simulator_revision) IS NOT TRUE)
+        OR EXISTS (SELECT FROM brickvault.sim_order_read_requests req
+                   WHERE NOT EXISTS (SELECT FROM brickvault.sim_order_revisions r WHERE r.order_id=req.order_id)) AS pending
+), buyers AS MATERIALIZED (
+    SELECT * FROM brickvault.project_opening_customers
+)
+SELECT h.hold_id,h.revision,h.remaining_quantity,h.project_id,h.project_revision,h.catalog_id,h.catalog_revision,
+       h.run_id,h.position_id,h.location_id,h.listing,
+       (s.current_identity AND s.count_ok AND s.movement_version=0 AND NOT hints.pending AND discovery.orders IS NOT NULL
+        AND lot.inventory_id IS NOT NULL AND lot.scope='S' AND lot.stock_room_id='A'
+        AND (lot.scope,lot.item_number,lot.item_type,lot.condition,lot.completeness,lot.color_id,
+             lot.quantity,lot.description,lot.stock_room_id,lot.unit_price) IS NOT DISTINCT FROM
+            (original.scope,original.item_number,original.item_type,original.condition,original.completeness,original.color_id,
+             original.quantity,original.description,original.stock_room_id,original.unit_price)
+        AND NOT EXISTS (SELECT FROM buyers b WHERE (b.run_id,b.listing)=(h.run_id,h.listing)
+            AND (b.valid AND discovery.orders ? b.order_id::text
+                 AND (b.line->>'itemType',b.line->>'itemNumber',b.line->>'colorId',b.line->>'condition',b.line->>'description')=
+                     (lot.item_type,lot.item_number,lot.color_id::text,lot.condition,lot.description)
+                 AND b.line->>'completeness' IS NULL AND (b.line->>'unitPrice')::numeric=lot.unit_price::numeric) IS NOT TRUE)
+        ) IS TRUE AS credited
+FROM brickvault.project_opening_balances h
+LEFT JOIN brickvault.project_opening_local_state s USING(run_id,position_id,location_id)
+CROSS JOIN uncertain hints LEFT JOIN discovery ON true LEFT JOIN market ON true
+LEFT JOIN brickvault.sim_inventory_lots lot ON lot.sweep_id=market.id AND lot.inventory_id::text=h.listing
+LEFT JOIN brickvault.sim_inventory_lots original ON original.sweep_id=h.sweep_id AND original.inventory_id::text=h.listing;
 
 CREATE VIEW brickvault.project_opening_eligibility WITH (security_barrier=true) AS
 SELECT run_id,position_id,review_token,expires_at FROM brickvault.project_opening_reservation_proof;
@@ -422,12 +484,73 @@ BEGIN
     RETURN NULL;
 END $$;
 
+-- Customer-driven hold release already holds 65 and 66 before the project lock.
+CREATE OR REPLACE FUNCTION brickvault.guard_project_opening_link() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+DECLARE
+    witness brickvault.project_opening_claims%ROWTYPE;
+    prior brickvault.project_opening_links%ROWTYPE;
+    plan brickvault.build_project_revisions%ROWTYPE;
+    required_units integer;
+BEGIN
+    IF current_setting('transaction_isolation') NOT IN ('read committed','read uncommitted') THEN
+        RAISE check_violation USING CONSTRAINT='project_opening_stale';
+    END IF;
+    -- 65 serializes opening writers across distinct destination plans. Counts
+    -- and recounts use 65 then 66; archives and label edits lock the bin row.
+    PERFORM pg_advisory_xact_lock_shared(471139,145);
+    PERFORM pg_advisory_xact_lock(471139,65);
+    PERFORM pg_advisory_xact_lock(471139,66);
+    PERFORM pg_advisory_xact_lock(8503,hashtext(NEW.project_id::text));
+    PERFORM brickvault.confirm_location_label(NEW.location_id,NEW.confirmed_bin_code,false,'project_opening_confirmation');
+    PERFORM 1 FROM brickvault.catalog WHERE id=NEW.catalog_id FOR SHARE;
+    SELECT * INTO witness FROM brickvault.project_opening_claims WHERE run_id=NEW.run_id AND claim_id=NEW.claim_id;
+    IF NOT FOUND OR (witness.position_id,witness.location_id,witness.catalog_id,witness.catalog_revision,
+                     witness.source_project_id,witness.quantity) IS DISTINCT FROM
+                    (NEW.position_id,NEW.location_id,NEW.catalog_id,NEW.catalog_revision,NEW.source_project_id,NEW.quantity) THEN
+        RAISE check_violation USING CONSTRAINT='project_opening_ineligible';
+    END IF;
+    IF witness.project_number IS DISTINCT FROM NEW.confirmed_project_number THEN
+        RAISE check_violation USING CONSTRAINT='project_opening_confirmation';
+    END IF;
+    SELECT * INTO prior FROM brickvault.project_opening_links WHERE run_id=NEW.run_id AND claim_id=NEW.claim_id
+        ORDER BY revision DESC LIMIT 1;
+    SELECT * INTO plan FROM brickvault.build_project_revisions WHERE project_id=NEW.project_id ORDER BY revision DESC LIMIT 1;
+    IF NOT FOUND OR NEW.project_revision IS DISTINCT FROM plan.revision
+       OR NEW.revision::bigint IS DISTINCT FROM coalesce(prior.revision,0)::bigint+1 THEN
+        RAISE check_violation USING CONSTRAINT='project_opening_stale';
+    END IF;
+    IF NEW.action='unlink' THEN
+        IF prior.action IS DISTINCT FROM 'link' OR prior.project_id IS DISTINCT FROM NEW.project_id THEN
+            RAISE check_violation USING CONSTRAINT='project_opening_conflict';
+        END IF;
+    ELSIF NEW.action='link' THEN
+        IF NOT witness.eligible OR plan.archived OR plan.build_status='completed' THEN
+            RAISE check_violation USING CONSTRAINT='project_opening_ineligible';
+        END IF;
+        IF prior.action='link' OR EXISTS (
+            SELECT FROM brickvault.current_project_opening_links
+            WHERE run_id=NEW.run_id AND source_project_id=NEW.source_project_id AND project_id<>NEW.project_id
+        ) THEN RAISE check_violation USING CONSTRAINT='project_opening_conflict'; END IF;
+        SELECT (v->>'quantity')::integer INTO required_units FROM jsonb_array_elements(plan.lines) v
+            WHERE (v#>>'{catalog,id}')::uuid=NEW.catalog_id AND (v#>>'{catalog,revision}')::integer=NEW.catalog_revision;
+        IF NOT FOUND THEN RAISE check_violation USING CONSTRAINT='project_opening_ineligible'; END IF;
+        IF brickvault.project_opening_held(NEW.project_id,NEW.catalog_id,NEW.catalog_revision)+NEW.quantity>required_units THEN
+            RAISE check_violation USING CONSTRAINT='project_hold_limit';
+        END IF;
+    ELSE
+        RAISE check_violation USING CONSTRAINT='project_opening_invalid';
+    END IF;
+    NEW.recorded_at:=clock_timestamp();
+    RETURN NEW;
+END $$;
+
 CREATE FUNCTION brickvault.guard_project_opening_reservation() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
 DECLARE
     plan brickvault.build_project_revisions%ROWTYPE;
     origin brickvault.project_opening_local_state%ROWTYPE;
-    active brickvault.current_project_opening_reservations%ROWTYPE;
+    active brickvault.project_opening_balances%ROWTYPE;
     proof brickvault.project_opening_reservation_proof%ROWTYPE;
     required_units integer;
     available integer;
@@ -435,12 +558,12 @@ BEGIN
     IF current_setting('transaction_isolation') NOT IN ('read committed','read uncommitted') THEN
         RAISE check_violation USING CONSTRAINT='project_reservation_stale';
     END IF;
-    PERFORM pg_advisory_xact_lock(8503,hashtext(NEW.project_id::text));
     PERFORM pg_advisory_xact_lock_shared(471139,145);
     PERFORM pg_advisory_xact_lock(471139,64);
     PERFORM pg_advisory_xact_lock(471139,65);
     PERFORM pg_advisory_xact_lock(471139,66);
     PERFORM pg_advisory_xact_lock(471139,63);
+    PERFORM pg_advisory_xact_lock(8503,hashtext(NEW.project_id::text));
 
     -- An archived sibling or concurrent catalog amendment matters across the
     -- whole listing. Use deterministic row order before reading the proof.
@@ -484,7 +607,7 @@ BEGIN
         NEW.first_sweep_id:=proof.first_sweep_id;
         NEW.sweep_id:=proof.sweep_id;
     ELSIF NEW.action='release' THEN
-        SELECT * INTO active FROM brickvault.current_project_opening_reservations WHERE hold_id=NEW.hold_id;
+        SELECT * INTO active FROM brickvault.project_opening_balances WHERE hold_id=NEW.hold_id;
         IF NOT FOUND OR active.revision::bigint+1<>NEW.revision OR
            (active.project_id,active.catalog_id,active.catalog_revision,active.run_id,active.position_id,active.location_id,active.listing)
             IS DISTINCT FROM (NEW.project_id,NEW.catalog_id,NEW.catalog_revision,NEW.run_id,NEW.position_id,NEW.location_id,NEW.listing)
@@ -558,6 +681,7 @@ CREATE TRIGGER protect_project_opening_reservation_audit BEFORE UPDATE ON brickv
     FOR EACH ROW EXECUTE FUNCTION brickvault.protect_project_opening_reservation();
 
 REVOKE ALL ON brickvault.project_opening_reservations,brickvault.current_project_opening_reservations,
+    brickvault.project_opening_balances,brickvault.project_opening_customer_claims,brickvault.project_opening_customers,
     brickvault.project_opening_local_state,brickvault.project_opening_protected_lines,brickvault.opening_verified_passes,
     brickvault.project_opening_reservation_proof,brickvault.project_opening_eligibility FROM PUBLIC,bv_api,bv_worker;
 GRANT SELECT ON brickvault.project_opening_reservations,brickvault.current_project_opening_reservations,
