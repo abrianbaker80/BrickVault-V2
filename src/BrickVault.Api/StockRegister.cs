@@ -30,7 +30,9 @@ internal sealed class StockRegister(NpgsqlDataSource db)
         await using var command = Query(connection, tx, """
             SELECT 1 FROM brickvault.opening_stock_scopes
             WHERE ($1::uuid IS NULL OR location_id=$1)
-              AND ($2::uuid IS NULL OR position_id=$2) LIMIT 1
+              AND ($2::uuid IS NULL OR position_id=$2)
+            UNION ALL SELECT 1 FROM brickvault.project_opening_custody
+            WHERE ($1 IS NULL OR project_location_id=$1) AND ($2 IS NULL OR hold_id=$2) LIMIT 1
             """, Nullable(NpgsqlDbType.Uuid, locationId), Nullable(NpgsqlDbType.Uuid, positionId));
         if (await command.ExecuteScalarAsync(ct) is not null)
             throw new Fault(409, "opening_stock_in_scope",

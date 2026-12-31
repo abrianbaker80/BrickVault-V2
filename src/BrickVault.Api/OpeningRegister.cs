@@ -5,6 +5,9 @@ namespace BrickVault.Api;
 internal sealed record OpeningRegisterPage(long MatchingPositions, long MatchingUnits,
     IReadOnlyList<FinancialOpeningPosition> Rows)
 {
+    private static readonly IComparer<FinancialOpeningPosition> ByPosition =
+        Comparer<FinancialOpeningPosition>.Create((x,y) => x.PositionId.CompareTo(y.PositionId));
+
     private const long MaxExactCount = 9_007_199_254_740_991;
 
     internal static async Task<OpeningRegisterPage?> Read(NpgsqlConnection connection, NpgsqlTransaction tx,
@@ -15,7 +18,7 @@ internal sealed record OpeningRegisterPage(long MatchingPositions, long Matching
         var admitted = false;
         long positions = 0, units = 0;
         List<FinancialOpeningPosition> rows = [];
-        await foreach (var entry in OpeningValuation.Read(connection, tx, ct, locationId, positionId, term))
+        await foreach (var entry in OpeningValuation.Read(connection, tx, ct, locationId, positionId, term, storage: true))
         {
             admitted = true;
             if (!entry.MatchesSearch) continue;
@@ -23,8 +26,13 @@ internal sealed record OpeningRegisterPage(long MatchingPositions, long Matching
             positions++;
             units += p.BinQuantity;
             if (units > MaxExactCount || positions > MaxExactCount) throw OpeningValuation.Incomplete();
-            if (rows.Count <= limit && (!after.HasValue || p.PositionId.CompareTo(after.Value) > 0))
-                rows.Add(p);
+            // Project rows arrive with their source, not in hold ID order.
+            if (after.HasValue && p.PositionId.CompareTo(after.Value) <= 0) continue;
+            if (rows.Count > limit && p.PositionId.CompareTo(rows[^1].PositionId) > 0) continue;
+            var at = rows.BinarySearch(p, ByPosition);
+            if (at >= 0) throw OpeningValuation.Incomplete();
+            rows.Insert(~at, p);
+            if (rows.Count > limit + 1) rows.RemoveAt(limit + 1);
         }
         return admitted ? new(positions, units, rows) : null;
     }

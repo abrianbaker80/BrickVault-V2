@@ -183,7 +183,7 @@ internal sealed class ManagementExports(NpgsqlDataSource db)
         }
         if (scope == "positions")
         {
-            await foreach (var row in OpeningValuation.Read(conn, tx, token))
+            await foreach (var row in OpeningValuation.Read(conn, tx, token, storage: true))
                 await row.WriteBin(csv, token);
             await BuildProjects.ExportFinishedPositions(conn, tx, csv, token);
         }

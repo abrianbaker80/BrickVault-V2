@@ -224,6 +224,8 @@ try
                 BadHttpRequestException { StatusCode: StatusCodes.Status413PayloadTooLarge } => new Fault(413,
                     "request_too_large", "This request exceeds the allowed size. Reduce the payload and submit it again."),
                 BadHttpRequestException bad => new Fault(bad.StatusCode, "invalid_request", "The request could not be read."),
+                PostgresException { ConstraintName: "opening_project_stock_in_scope" } =>
+                    new Fault(409, "opening_project_stock_in_scope", "Choose individual stock positions. Inspect checked-out pieces in Projects."),
                 PostgresException { ConstraintName: "figure_pending" } => new Fault(409, "figure_pending",
                     "Complete this bag in Add Part → Awaiting Parts before putting it away."),
                 PostgresException { ConstraintName: "figure_destination" } => new Fault(409,"bin_confirmation_mismatch","Check the destination bin."),
