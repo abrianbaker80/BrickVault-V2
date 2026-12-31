@@ -71,6 +71,8 @@ jobs:
         run: python -B scripts/migration/verify_project_opening_links.py
       - name: Reserve and release off-sale opening stock for a project
         run: python -B scripts/migration/verify_project_opening_reservations.py
+      - name: Record mixed and opening-only personal builds once
+        run: python -B scripts/migration/verify_opening_personal.py
       - name: Verify witnessed opening counts and guarded picks
         run: python -B scripts/migration/verify_opening_counts.py
       - name: Verify mixed recount queues and witnessed task completion
