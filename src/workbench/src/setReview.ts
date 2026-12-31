@@ -111,6 +111,7 @@ export function reviewSheet(sheet: SetSheet, index: Index) {
     const actual = valid ? Number(row.found) : undefined
     const duplicate = !!item && ids.has(item.id)
     if (item) ids.add(item.id)
+    else if (spec) for (const candidate of choices) ids.add(candidate.id)
     const matched = !!item && !duplicate
     const verified = (spec && actual === 0) || (matched && actual !== undefined && actual > 0)
     if (!verified) pending++

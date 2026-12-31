@@ -64,7 +64,8 @@ const matches = computed(() => {
   return term ? [...props.index.byId.values()].filter(c =>
     c.itemNumber.toLowerCase().includes(term) || c.name.toLowerCase().includes(term)).slice(0, 40) : []
 })
-const existingLine = computed(() => props.report?.rows.find(r => r.item?.id === extraChoice.value))
+const existingLine = computed(() => props.report?.rows.find(r => r.item?.id === extraChoice.value ||
+  (!r.item && r.choices.some(candidate => candidate.id === extraChoice.value))))
 const filtered = computed(() => {
   const term = search.value.trim().toLowerCase()
   const rows = props.report?.rows ?? []
@@ -267,7 +268,7 @@ defineExpose({ conflict: changed, draftId, busy })
                 <span v-else-if="r.item">{{ r.spec ? [r.item.name, r.item.source, 'rev '+r.item.revision].join(' · ') : label(r.item) }}</span>
                 <small class="warning" v-if="r.row.match && !r.item">Catalog record changed. Verify this item again.</small>
                 <small class="warning" v-if="r.spec && !r.choices.length">No eligible match. Check the catalog before recording any pieces.</small>
-                <small class="warning" v-if="r.duplicate">Enter all matching pieces on one line.</small>
+                <small class="warning" v-if="r.duplicate">Choose the listed variant first. Enter all matching pieces on one line.</small>
               </div>
               <div>
                 <label>Counted<input v-model="r.row.found" inputmode="numeric" maxlength="7" /></label>
@@ -285,7 +286,8 @@ defineExpose({ conflict: changed, draftId, busy })
               </select></label>
               <button type="button" @click="addExtra" :disabled="!extraChoice || !!existingLine || report.rows.length >= 2000">Add extra item</button>
             </div>
-            <small v-if="existingLine" role="status">Already on line {{ existingLine.index+1 }}. Enter the full count there, including any extras.</small>
+            <small v-if="existingLine" role="status"><template v-if="existingLine.item">Already on line {{ existingLine.index+1 }}. Enter the full count there, including any extras.</template>
+              <template v-else>Choose the exact variant on line {{ existingLine.index+1 }} before adding this item.</template></small>
           </fieldset>
         </template>
         <small>Save progress on this browser to resume counts, chosen bins and assigned amounts. Recheck physical labels, any losses and final cost balance after resuming.</small>
