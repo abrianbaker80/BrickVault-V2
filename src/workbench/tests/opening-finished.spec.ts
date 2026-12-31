@@ -1,5 +1,5 @@
 import { expect } from '@playwright/test'
-import { signIn } from './bin-fixture'
+import { duringBackgroundRead, signIn } from './bin-fixture'
 import { test } from './trusted'
 
 test('finish a mixed-origin resale set, replay a lost reply and trace its declared basis', async ({ page }) => {
@@ -39,7 +39,9 @@ test('finish a mixed-origin resale set, replay a lost reply and trace its declar
   await dialog.getByRole('spinbutton', { name: /Count used from P-01 · Training receipt/ }).fill('1')
   await dialog.getByLabel('Find finished item').fill('TRAIN-100')
   await dialog.getByRole('button', { name: 'Select finished item TRAIN-100 · Training hall' }).click()
-  const destination = dialog.getByLabel('Finished item bin', { exact: true })
+  await expect(dialog.getByRole('region', { name: 'Selected finished item' })).toContainText('Training hall')
+  const destination = dialog.getByRole('combobox', { name: 'Finished item bin', exact: true })
+  await expect(destination).toBeVisible()
   const bin = await destination.getByRole('option', { name: /^OUT-01 ·/ }).getAttribute('value')
   expect(bin).toBeTruthy()
   await destination.selectOption(bin!)
@@ -48,6 +50,14 @@ test('finish a mixed-origin resale set, replay a lost reply and trace its declar
   await dialog.getByLabel('Confirm finished item bin label').fill('OUT-01')
   await expect(confirm).toBeDisabled()
   await dialog.getByLabel('Printed instructions').selectOption('no')
+  await expect(confirm).toBeEnabled()
+  await duringBackgroundRead(page, url => url.pathname.endsWith('/locations/registry'), async () => {
+    await expect(confirm).toBeDisabled()
+    await expect(destination).toHaveValue(bin!)
+    await expect(dialog.getByLabel('Printed instructions')).toHaveValue('no')
+    await expect(dialog.getByLabel('Confirm finished item bin label')).toHaveValue('OUT-01')
+  })
+  await expect(destination).toHaveValue(bin!)
   await confirm.check()
 
   const post = (url: URL) => url.pathname === '/api/v1/build-projects/use'
@@ -85,6 +95,10 @@ test('finish a mixed-origin resale set, replay a lost reply and trace its declar
   await expect(record.getByRole('region', { name: 'Recorded opening materials' })).toContainText(/USD\s*0\.002/)
   await expect(record.getByRole('list', { name: 'Material receipt costs' })).toContainText('Training receipt')
   await expect(record.getByRole('link', { name: 'Inspect finished item' })).toHaveAttribute('href', '#inventory/finished/' + body.commandId)
+
+  await details.getByRole('button', { name: 'Project movements', exact: true }).click()
+  await details.getByRole('button', { name: 'View all materials used' }).click()
+  await expect(record.getByRole('heading', { name: 'Recorded finished item', exact: true })).toBeFocused()
 
   await page.goto('/#financials')
   await page.getByRole('button', { name: 'Inventory', exact: true }).click()

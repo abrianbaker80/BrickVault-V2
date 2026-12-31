@@ -8,7 +8,7 @@ using static BrickVault.Api.Database;
 namespace BrickVault.Api;
 
 internal sealed record FinishedValueCost(string Currency, string? KnownItemMinor, string? AdjustmentMinor, bool Complete,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? OpeningItemMinor);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? OpeningItemMinor = null);
 internal sealed record FinishedValue(Guid PositionId, Guid ProjectId, string ProjectName, string BinCode,
     CatalogRow Catalog, IReadOnlyList<FinishedValueCost> Costs,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] FinishedInspectionStatus? Inspection,

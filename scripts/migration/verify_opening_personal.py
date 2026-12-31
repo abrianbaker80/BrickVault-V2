@@ -24,7 +24,7 @@ def snapshot(owner, project):
     return plan
 
 
-def setup(lab, mixed, *, resale=False):
+def setup(lab, mixed, *, resale=False, receipt_currency="USD", receipt_cost=300):
     owner, _, _, part, _ = market.setup(lab, second_bin_units=2)
     project = links.write(owner, "build-projects", 0, id=unique_id(), name="Training tower", priority=5,
                           notes="", archived=False, workflow=dict(status="in-progress", permanentUse="resale" if resale else "personal"),
@@ -32,9 +32,11 @@ def setup(lab, mixed, *, resale=False):
     tray = links.bin_with_capacity(owner, "P-01", (3 if mixed else 2) if resale else 4)
     if mixed:
         source = links.bin_with_capacity(owner, "A-03", 4)
-        purchase = links.purchase(owner, "Training receipt", 3)
+        purchase = links.write(owner, "receiving/purchases", 0, reference="Training receipt",
+                               source="Fictional intake purchase", currency=receipt_currency,
+                               orderedQuantity=3, pendingChargeMinor=None)
         added = links.save(owner, dict(links.base_request(part, purchase, source, "A-03"),
-                                       itemCostMinor=300, amountScaleVersion=1))
+                                       itemCostMinor=receipt_cost, amountScaleVersion=1))
         placement = added["placementId"]
         revision = added["purchaseRevision"]
         receipt_hold = links.write(owner, "receiving/holds", revision, purchaseId=purchase, positionId=placement,

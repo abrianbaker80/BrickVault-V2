@@ -45,7 +45,7 @@ const candidate = computed(() => {
     for (const hold of opening) {
       const location = hold.projectLocationId && locations.get(hold.projectLocationId)
       if (!location || location.code !== hold.projectBinCode || !hold.credited ||
-          hold.checkedOut !== hold.remainingQuantity || !bins.isActive(location.id)) return
+          hold.checkedOut !== hold.remainingQuantity || bins.rows.value.get(location.id)?.archived !== false) return
       inputs.push({ hold, location, item: line.catalog, revision: hold.revision, source: 'Opening listing ' + hold.inventoryId })
     }
   }
@@ -80,6 +80,9 @@ const groups = computed(() => {
 })
 const total = computed(() => draft.value?.inputs.reduce((sum, row) => sum + row.hold.remainingQuantity, 0) ?? 0)
 const stale = computed(() => draft.value?.key !== candidate.value?.key)
+// Refreshing the registry temporarily suspends confirmation. Keep the draft and
+// destination mounted until a changed identity, revision or archive is confirmed.
+const canReview = computed(() => props.reviewable && (!hasOpening.value || bins.confirmed.value))
 const physicalConfirmed = computed(() => !!draft.value && bins.confirmed.value && groups.value.every(({ location, inputs }) => {
   const label = labels.value[location.id] ?? ''
   return bins.rows.value.get(location.id)?.location.revision === location.revision &&
@@ -102,7 +105,7 @@ async function close(restoreFocus = true) {
 }
 
 async function open() {
-  if (!props.reviewable || !candidate.value || draft.value) return
+  if (!canReview.value || !candidate.value || draft.value) return
   const selected = candidate.value, reading = ++request
   const workspace = props.controls.workspaceId
   labels.value = {}; counts.value = {}; confirmed.value = false; output.value = undefined
@@ -150,7 +153,7 @@ async function submit() {
 </script>
 
 <template>
-  <button v-if="candidate" ref="reviewButton" type="button" :disabled="!reviewable || !!draft" @click="open">
+  <button v-if="candidate" ref="reviewButton" type="button" :disabled="!canReview || !!draft" @click="open">
     {{ purpose === 'resale' ? 'Review finished item' : 'Review personal use' }}
   </button>
   <small v-else-if="purpose === 'resale' && hasOpening && (!openingUse || !openingFinished) && !draft">Recording a finished resale item with opening stock is unavailable.</small>

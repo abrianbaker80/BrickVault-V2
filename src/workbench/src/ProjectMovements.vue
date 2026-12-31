@@ -73,7 +73,7 @@ watch(opened, visible => {
       <p v-if="error" role="alert">{{ error }}</p>
       <p v-if="reading" role="status">Reading movements…</p>
       <small v-if="asOf">Read {{ time(asOf) }} · Through revision {{ project.revision }}</small>
-      <p v-if="project.useCommandId && project.workflow?.permanentUse === 'personal'">
+      <p v-if="project.useCommandId">
         These movements cover purchased pieces. <button type="button" @click="showUse">View all materials used</button>
         Opening reservation history lists opening checkouts and returns.
       </p>

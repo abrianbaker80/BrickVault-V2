@@ -41,6 +41,7 @@ on:
       - 'src/BrickVault.Api/Migrations/073_part_out_bin_suggestions.sql'
       - 'src/BrickVault.Api/Migrations/074_project_opening_custody.sql'
       - 'src/BrickVault.Api/Migrations/075_opening_personal_use.sql'
+      - 'src/BrickVault.Api/Migrations/076_opening_finished_builds.sql'
 permissions:
   contents: read
 jobs:
@@ -99,6 +100,8 @@ jobs:
         run: python -B scripts/migration/verify_project_opening_reservations.py
       - name: Record mixed and opening-only personal builds once
         run: python -B scripts/migration/verify_opening_personal.py
+      - name: Reconcile finished resale items, opening cost, loss and inspected recovery
+        run: python -B scripts/migration/verify_opening_finished.py
 
   fulfillment:
     runs-on: ubuntu-24.04
