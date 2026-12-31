@@ -1,12 +1,21 @@
 import { expect, type Locator } from '@playwright/test'
+import { randomUUID } from 'node:crypto'
 import { audit, signIn } from './bin-fixture'
 import { test } from './trusted'
 
 const endpoint = '/api/v1/build-projects/opening-reservations'
 
-test('reserve verified opening stock, retry a lost reply and release in two steps', async ({ page }, info) => {
+test('reserve verified opening stock, check out to a project bin and inspect the return', async ({ page }, info) => {
   await page.goto('/#projects')
   await signIn(page)
+  const session = await (await page.request.get('/api/v1/session')).json()
+  const projectBin = await page.request.post('/api/v1/locations', { headers: { Origin: new URL(page.url()).origin,
+    'X-CSRF-Token': session.csrfToken, 'X-Workspace-Id': session.workspaceId }, data: {
+    commandId: randomUUID(), expectedRevision: 0, code: 'P-01', name: 'Training project tray'
+  } })
+  expect(projectBin.status(), await projectBin.text()).toBe(200)
+  const destination = await projectBin.json()
+  await page.reload()
   const select = page.getByRole('button', { name: 'Open Training tower', exact: true })
   const details = page.getByRole('region', { name: 'Project details', exact: true })
   const opening = details.getByRole('region', { name: /^Opening stock for Fiction-1/ })
@@ -140,13 +149,41 @@ test('reserve verified opening stock, retry a lost reply and release in two step
   await expect(pick.getByRole('button', { name: 'Check out', exact: true })).toHaveCount(0)
   await details.getByRole('button', { name: 'Show requirements', exact: true }).click()
 
+  const checkout = reservations.getByRole('button', { name: 'Check out opening pieces', exact: true })
+  await checkout.click()
+  const move = page.getByRole('dialog', { name: 'Check out opening pieces', exact: true })
+  await move.getByLabel('Project bin', { exact: true }).selectOption(destination.entityId)
+  await move.getByLabel('Quantity to check out').fill('1')
+  await move.getByLabel('Confirm original bin label').fill('A-02')
+  await move.getByLabel('Confirm project bin label').fill('A-01')
+  await move.getByLabel('Reason').fill('Use the training project tray')
+  await expect(move.getByRole('button', { name: 'Confirm checkout' })).toBeDisabled()
+  await move.getByLabel('Confirm project bin label').fill('P-01')
+  const checking = page.waitForResponse(response => write(new URL(response.url())))
+  await move.getByRole('button', { name: 'Confirm checkout' }).click()
+  const checked = await checking
+  expect(checked.status(), await checked.text()).toBe(200)
+  const checkoutBody = checked.request().postDataJSON()
+  expect(checkoutBody).toMatchObject({ action: 'checkout', expectedRevision: 1, holdId: posted.holdId,
+    locationId: posted.locationId, locationRevision: expect.any(Number), confirmedBinCode: 'A-02', projectLocationId: destination.entityId,
+    projectLocationRevision: destination.revision, confirmedProjectBinCode: 'P-01', quantity: 1, inspected: false, reviewToken: null })
+  await expect(reservations).toContainText('P-01 · 1 checked out')
+  await expect(reservations).toContainText('A-02 · 1 reserved')
+  await details.getByRole('button', { name: 'Pick by bin', exact: true }).click()
+  await expect(pick).toContainText('1 of 3 checked out')
+  await expect(pick.getByRole('region', { name: 'Opening reservations in P-01' })).toContainText('1 × Fiction-1')
+  await details.getByRole('button', { name: 'Show requirements', exact: true }).click()
+
   async function release(expectedRevision: number) {
     await reservations.getByRole('button', { name: 'Release opening pieces', exact: true }).click()
     const releaseForm = page.getByRole('dialog', { name: 'Release opening pieces', exact: true })
     await releaseForm.getByRole('spinbutton', { name: 'Quantity to release' }).fill('1')
     await releaseForm.getByRole('textbox', { name: 'Confirm bin code' }).fill('A-02')
     await releaseForm.getByRole('textbox', { name: 'Reason', exact: true }).fill('Reduce the opening stock allocation')
-    if (expectedRevision === 1) await typeWhileRefreshing(releaseForm, releaseForm.getByRole('button', { name: 'Confirm release' }))
+    await releaseForm.getByRole('spinbutton', { name: 'Quantity to release' }).fill('2')
+    await expect(releaseForm.getByRole('button', { name: 'Confirm release' })).toBeDisabled()
+    await releaseForm.getByRole('spinbutton', { name: 'Quantity to release' }).fill('1')
+    await typeWhileRefreshing(releaseForm, releaseForm.getByRole('button', { name: 'Confirm release' }))
     const receiving = page.waitForResponse(response => write(new URL(response.url())))
     await releaseForm.getByRole('button', { name: 'Confirm release', exact: true }).press('Enter')
     const response = await receiving
@@ -154,13 +191,49 @@ test('reserve verified opening stock, retry a lost reply and release in two step
     expect(response.request().postDataJSON()).toMatchObject({ action: 'release', holdId: posted.holdId,
       expectedRevision, quantity: 1, confirmedBinCode: 'A-02', reviewToken: null })
   }
-  await release(1)
-  await expect(reservations).toContainText('A-02 · 1 reserved')
-  await expect(details).toContainText('1 of 3 pieces covered')
   await release(2)
+  await expect(reservations).toContainText('A-02 · 0 reserved')
+  await expect(reservations.getByRole('button', { name: 'Release opening pieces' })).toHaveCount(0)
+  await reservations.getByRole('button', { name: 'Return opening pieces' }).click()
+  const returning = page.getByRole('dialog', { name: 'Return opening pieces' })
+  await returning.getByLabel('Confirm original bin label').fill('A-02')
+  await returning.getByLabel('Confirm project bin label').fill('P-01')
+  await returning.getByLabel('Reason').fill('Inspected the piece and returned it to its opening bin')
+  const returnButton = returning.getByRole('button', { name: 'Confirm return' })
+  await expect(returnButton).toBeDisabled()
+  await returning.getByRole('checkbox').check()
+  await page.route(write, async route => {
+    const response = await route.fetch()
+    expect(response.status(), await response.text()).toBe(200)
+    await response.dispose()
+    await route.abort('connectionreset')
+  }, { times: 1 })
+  const sent = page.waitForRequest(request => write(new URL(request.url())))
+  await returnButton.click()
+  const returned = (await sent).postDataJSON()
+  expect(returned).toMatchObject({ action: 'return', expectedRevision: 3, holdId: posted.holdId,
+    locationId: posted.locationId, confirmedBinCode: 'A-02', projectLocationId: destination.entityId,
+    confirmedProjectBinCode: 'P-01', inspected: true, quantity: 1, reviewToken: null })
+  await expect(pending).toContainText(returned.commandId)
+  await page.reload()
+  const readback = page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/opening-reservations/' + returned.commandId))
+  const retried = page.waitForResponse(response => write(new URL(response.url())))
+  await pending.getByRole('button', { name: 'Retry command', exact: true }).click()
+  expect((await retried).request().postDataJSON()).toEqual(returned)
+  expect((await (await readback).json()).command).toMatchObject(returned)
+  await expect(pending).toHaveCount(0)
+  await select.click()
   await expect(reservations.getByRole('listitem')).toHaveCount(0)
   await expect(details).toContainText('0 of 3 pieces covered')
   await details.getByRole('button', { name: 'Check opening stock', exact: true }).click()
   await expect(row('A-02')).toContainText('2 unclaimed')
   await expect(row('A-01')).toContainText('1 held for builds · 3 reserved for customers')
+  const history = details.getByRole('region', { name: 'Opening reservation history' })
+  await history.getByRole('button', { name: 'Opening reservation history' }).click()
+  const entries = history.getByRole('listitem').filter({ hasText: posted.holdId })
+  await expect(entries).toHaveCount(4)
+  await expect(entries.nth(0)).toContainText('Inspected return')
+  await expect(entries.nth(0)).toContainText('P-01 → A-02')
+  await expect(entries.nth(2)).toContainText('A-02 → P-01')
+  await expect(entries.nth(2)).toContainText(checkoutBody.commandId)
 })

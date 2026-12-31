@@ -160,8 +160,15 @@ export function commandLabel(command: Command) {
     case 'project-custody': return (command.body.action === 'checkout' ? 'Project checkout of ' : 'Inspected return of ') +
       command.body.quantity + ' from ' + command.body.confirmedSourceLocationCode + ' to ' + command.body.confirmedDestinationLocationCode
     case 'project-use': return (command.body.output ? 'one finished item from ' : 'personal use of ') + command.body.inputs.reduce((n, row) => n + row.quantity, 0) + ' project pieces'
-    case 'project-opening-reservation': return (command.body.action === 'hold' ? 'Reserve ' : 'Release ') +
-      command.body.quantity + ' opening pieces in ' + command.body.confirmedBinCode + ' · listing ' + command.body.inventoryId
+    case 'project-opening-reservation': {
+      const b = command.body
+      if (b.action === 'checkout' || b.action === 'return') {
+        const returning = b.action === 'return'
+        return (returning ? 'Inspected return of ' : 'Check out ') + b.quantity + ' opening pieces from ' +
+          (returning ? b.confirmedProjectBinCode : b.confirmedBinCode) + ' to ' + (returning ? b.confirmedBinCode : b.confirmedProjectBinCode)
+      }
+      return (b.action === 'hold' ? 'Reserve ' : 'Release ') + b.quantity + ' opening pieces in ' + b.confirmedBinCode + ' · listing ' + b.inventoryId
+    }
     case 'project-opening-link': return (command.body.action === 'link' ? 'opening hold link' : 'opening hold unlink') +
       ' for legacy project ' + command.body.confirmedProjectNumber + ' · ' + command.body.quantity + ' in ' + command.body.confirmedBinCode
     case 'build-project': return 'Build project ' + command.body.name
@@ -326,7 +333,7 @@ export async function recoverFinishedDisposition(workspaceId: string, body: Fini
   return row
 }
 
-function verifyOpeningReservation(body: Schema['ProjectOpeningReservationCommand'], receipt: Schema['ProjectOpeningReservationReceipt']) {
+export function verifyOpeningReservation(body: Schema['ProjectOpeningReservationCommand'], receipt: Schema['ProjectOpeningReservationReceipt']) {
   if (receipt.commandId !== body.commandId || receipt.entityId !== body.holdId ||
       receipt.revision !== body.expectedRevision + 1 || receipt.correlationId === emptyId) throw new ContractFailure()
   return receipt
@@ -336,6 +343,8 @@ export async function recoverOpeningReservation(workspaceId: string, body: Schem
   const evidence = await read('build-projects/' + encodeURIComponent(body.projectId) + '/opening-reservations/' +
     encodeURIComponent(body.commandId), valid.ProjectOpeningReservationEvidence, { headers: { 'X-Workspace-Id': workspaceId } })
   if ((Object.keys(body) as (keyof typeof body)[]).some(k => evidence.command[k] !== body[k])) throw new ContractFailure()
+  for (const key of ['locationRevision', 'projectLocationId', 'projectLocationRevision', 'confirmedProjectBinCode', 'inspected'] as const)
+    if ((body[key] ?? null) !== (evidence.command[key] ?? null)) throw new ContractFailure()
   return verifyOpeningReservation(body, evidence.receipt)
 }
 
@@ -511,7 +520,7 @@ async function request(path: string, options: RequestInit = {}) {
     headers: { Accept: 'application/json', ...options.headers, 'X-BV-Bin-Locks': '1', 'X-BV-Storage-Rules': '1',
       'X-BrickVault-Price-Scale': '1', 'X-BrickVault-Receipt-Precision': '1',
       'X-BrickVault-Set-Contents': '1', 'X-BrickVault-Finished-Stock': '1', 'X-BrickVault-Finished-Inspections': '1',
-      'X-BrickVault-Finished-Dispositions': '1',
+      'X-BrickVault-Finished-Dispositions': '1', 'X-BrickVault-Project-Opening-Custody': '1',
       'X-BrickVault-Invoice-Components': '1', 'X-BrickVault-Invoice-Allocation': '1',
       'X-BrickVault-Buyer-Demand': '1', 'X-BrickVault-Fulfillment-Stock': '1' }
   })
@@ -530,6 +539,11 @@ async function validatedBody<T>(response: Response, guard: (value: unknown) => v
 
 export async function read<T>(path: string, guard: (value: unknown) => value is T, options?: RequestInit) {
   return validatedBody(await request(path, options), guard)
+}
+
+export async function readWithCapability<T>(path: string, guard: (value: unknown) => value is T, name: string, options: RequestInit) {
+  const response = await request(path, options)
+  return { value: await validatedBody(response, guard), supported: capability(response, name) }
 }
 
 async function readWithOfferSources<T>(path: string, guard: (value: unknown) => value is T) {

@@ -9,6 +9,7 @@ import * as valid from './validators.cjs'
 
 type Page = components['schemas']['ProjectOpeningStock']
 type Row = Page['rows'][number]
+const inProject = (p: Row['position']) => (p.projectBins ?? []).reduce((n, bin) => n + bin.quantity, 0)
 type Proof = components['schemas']['ProjectOpeningReservationProof']
 const props = defineProps<{
   project: Project; line: Requirement; controls: ProjectControls; asOf: string; ready: boolean
@@ -69,7 +70,7 @@ function verify(result: Page, { after, offset, total }: typeof request.value) {
   verifyOpeningRows(rows.map(row => row.position), new Set())
   let previous = after
   for (const { position, archived, demandReview, reservationProof } of rows) {
-    if (position.positionId <= previous || !position.binQuantity ||
+    if (position.positionId <= previous || !(position.binQuantity || inProject(position)) ||
         position.itemNumber !== catalog.itemNumber || position.colorId !== catalog.colorId ||
         (position.condition === 'N' ? 'new' : 'used') !== catalog.condition ||
         (reservationProof && (archived || demandReview || position.countShortageOpen || position.unclaimedQuantity < 1 ||
@@ -180,8 +181,9 @@ watch([expanded, request, () => props.ready, () => props.asOf, () => props.proje
           <ul role="list">
             <li v-for="{ position: p, archived, demandReview, reservationProof } in page.rows" :key="p.positionId">
               <div><a :data-control="p.positionId" :href="'#locations/' + p.locationId">{{ p.binCode }}</a> · {{ p.binQuantity }} in bin · Listing {{ p.inventoryId }}</div>
-              <div><b>{{ p.unclaimedQuantity }} unclaimed</b> · {{ p.buildQuantity }} held for builds · {{ p.customerQuantity }} reserved for customers</div>
-              <div v-if="p.openQuantity > p.binQuantity">{{ p.openQuantity - p.binQuantity }} of the reserved pieces already picked or packed</div>
+              <div><b>{{ p.unclaimedQuantity }} unclaimed</b> · {{ p.buildQuantity - inProject(p) }} held for builds · {{ p.customerQuantity }} reserved for customers</div>
+              <div v-for="bin in p.projectBins" :key="bin.holdId">{{ bin.quantity }} checked out to <a :href="'#locations/' + bin.locationId">{{ bin.binCode }}</a></div>
+              <div v-if="p.openQuantity > p.binQuantity + inProject(p)">{{ p.openQuantity - p.binQuantity - inProject(p) }} of the reserved pieces already picked or packed</div>
               <strong v-if="p.countShortageOpen">Count shortage under review</strong>
               <strong v-if="archived">Archived bin</strong>
               <strong v-if="demandReview">Customer demand needs review</strong>
