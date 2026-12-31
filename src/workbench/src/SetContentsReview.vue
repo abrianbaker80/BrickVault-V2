@@ -238,7 +238,7 @@ defineExpose({ conflict: changed, draftId, busy })
         </div>
         <p v-if="report.found > 1000000" class="warning">The counted total exceeds 1,000,000 pieces.</p>
         <p v-else-if="!report.pending && !report.found" class="warning">No pieces found. A part-out needs at least one physical output.</p>
-        <p v-else-if="staged">Check the bins and assign costs under <strong>Identified outputs</strong>. Editing counts clears bin scans and final confirmation.</p>
+        <p v-if="staged">Check the bins and assign costs under <strong>Identified outputs</strong>. Editing counts clears bin scans and final confirmation.</p>
         <template v-else>
           <small>Choose a variant when needed. Enter zero for a missing item. Use the expected quantity only after counting it.
             Until then the resale estimate assumes the listed number of pieces.</small>
