@@ -380,6 +380,10 @@ try
     {
         ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
         var snapshot = await buildProjects.Snapshot(ct, c.Request.Headers["X-BrickVault-Project-Putaway"] == "1");
+        if ((c.Request.Headers["X-BrickVault-Project-Opening-Reservations"] != "1" ||
+             c.Request.Headers["X-BrickVault-Project-Holds"] != "1") &&
+            snapshot.Projects.Any(p => p.Lines.Any(l => l.OpeningReservations is not null)))
+            throw new Fault(426, "project_opening_upgrade_required", "Update Workbench to see reserved opening pieces.");
         if (c.Request.Headers["X-BrickVault-Project-Opening-Links"] != "1")
         {
             if (snapshot.Projects.Any(p => p.Lines.Any(l => l.LinkedOpeningQuantity.HasValue)))
@@ -409,6 +413,14 @@ try
         ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
         return buildProjects.OpeningHolds(projectId, projectRevision, catalogId, catalogRevision, after, ct);
     });
+    api.MapGet("/build-projects/{projectId:guid}/opening-reservations/{commandId:guid}", (Guid projectId,
+        Guid commandId, HttpContext c, CancellationToken ct) =>
+    {
+        ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
+        return buildProjects.OpeningReservation(projectId, commandId, ct);
+    });
+    api.MapPost("/build-projects/opening-reservations", (HttpContext c, CancellationToken ct) =>
+        Save<ProjectOpeningReservationCommand>(c, buildProjects.SaveOpeningReservation, ct));
     api.MapGet("/build-projects/{projectId:guid}/opening-links/{commandId:guid}", (Guid projectId,
         Guid commandId, HttpContext c, CancellationToken ct) =>
     {
@@ -421,7 +433,8 @@ try
         Guid catalogId, int catalogRevision, Guid? after, HttpContext c, CancellationToken ct) =>
     {
         ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
-        return buildProjects.OpeningStock(projectId, projectRevision, catalogId, catalogRevision, after, ct);
+        return buildProjects.OpeningStock(projectId, projectRevision, catalogId, catalogRevision, after, ct,
+            c.Request.Headers["X-BrickVault-Project-Opening-Reservations"] == "1");
     });
     api.MapGet("/build-projects/{projectId:guid}/material-costs", async (Guid projectId, int revision,
         int? saleMinor, string? saleCurrency, HttpContext c, CancellationToken ct) =>

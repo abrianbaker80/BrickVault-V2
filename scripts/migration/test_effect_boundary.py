@@ -8,7 +8,7 @@ from snapshot import encode
 
 
 def sample(timestamp):
-    counts = {"schema_version": 71, "fulfillment_bin_revisions": 0, "purchases": 2,
+    counts = {"schema_version": 72, "fulfillment_bin_revisions": 0, "purchases": 2,
               "opening_stock_admissions": 0, "opening_pick_events": 0, "opening_handoffs": 0,
               "opening_count_events": 0, "opening_recount_targets": 0, "opening_recount_resolutions": 0,
               "opening_reservations": 0}
@@ -50,6 +50,7 @@ class EffectBoundaryTests(TestCase):
         for table in ("storage_policies", "storage_bins", "storage_items", "storage_catalog_history", "build_project_revisions", "project_custody", "project_custody_exceptions",
                       "project_consumptions", "project_consumption_inputs", "project_outputs", "project_output_transfers",
                       "project_output_inspections", "project_output_dispositions", "project_opening_links",
+                      "project_opening_reservations",
                       "stock_build_holds", "stock_build_hold_releases", "sim_customer_demand_events"):
             with self.subTest(table=table):
                 before, after = sample(1), sample(2)
@@ -199,12 +200,13 @@ class EffectBoundaryTests(TestCase):
         lab.sql.assert_called_once()
         self.assertEqual(lab.sql.call_args.kwargs, {"role": "bv_migrator"})
         self.assertIn("REPEATABLE READ READ ONLY", lab.sql.call_args.args[0])
-        self.assertIn("generate_series(1,71)", lab.sql.call_args.args[0])
+        self.assertIn("generate_series(1,72)", lab.sql.call_args.args[0])
         self.assertIn("FROM brickvault.project_outputs t", lab.sql.call_args.args[0])
         self.assertIn("FROM brickvault.project_output_transfers t", lab.sql.call_args.args[0])
         self.assertIn("FROM brickvault.project_output_inspections t", lab.sql.call_args.args[0])
         self.assertIn("FROM brickvault.project_output_dispositions t", lab.sql.call_args.args[0])
         self.assertIn("FROM brickvault.project_opening_links t", lab.sql.call_args.args[0])
+        self.assertIn("FROM brickvault.project_opening_reservations t", lab.sql.call_args.args[0])
         self.assertIn("FROM brickvault.sim_customer_demand_events t", lab.sql.call_args.args[0])
         self.assertIn("FROM brickvault.opening_cost_declarations t", lab.sql.call_args.args[0])
         self.assertNotIn("opening_cost_layers", TABLES)

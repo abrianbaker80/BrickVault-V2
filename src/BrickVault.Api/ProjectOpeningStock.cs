@@ -1,17 +1,19 @@
 using System.Data;
+using System.Text.Json.Serialization;
 using Npgsql;
 using static BrickVault.Api.Database;
 
 namespace BrickVault.Api;
 
-internal sealed record ProjectOpeningStockRow(FinancialOpeningPosition Position, bool Archived, bool DemandReview);
+internal sealed record ProjectOpeningStockRow(FinancialOpeningPosition Position, bool Archived, bool DemandReview,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ProjectOpeningReservationProof? ReservationProof = null);
 internal sealed record ProjectOpeningStock(Guid ProjectId, int ProjectRevision, Guid CatalogId, int CatalogRevision,
     DateTime AsOf, bool Complete, long MatchingPositions, IReadOnlyList<ProjectOpeningStockRow> Rows, Guid? NextAfter);
 
 internal sealed partial class BuildProjects
 {
     public async Task<ProjectOpeningStock> OpeningStock(Guid projectId, int projectRevision, Guid catalogId,
-        int catalogRevision, Guid? after, CancellationToken token)
+        int catalogRevision, Guid? after, CancellationToken token, bool includeReservations = false)
     {
         if (projectId == Guid.Empty || catalogId == Guid.Empty || projectRevision < 1 || catalogRevision < 1 || after == Guid.Empty)
             throw Fault.Invalid();
@@ -49,8 +51,23 @@ internal sealed partial class BuildProjects
         if (positions.Count > 0)
         {
             var flags = await OpeningReviewFlags(connection, tx, positions, token);
+            var candidates = positions.Where(p => includeReservations && p.UnclaimedQuantity > 0 && !p.CountShortageOpen &&
+                !flags.ArchivedBins.Contains(p.LocationId) && !flags.DemandListings.Contains(p.InventoryId))
+                .Select(p => p.PositionId).ToArray();
+            Dictionary<(Guid, Guid), ProjectOpeningReservationProof> proofs = [];
+            if (candidates.Length > 0)
+            {
+                var eligible = await Rows(connection, tx, """
+                    SELECT run_id,position_id,review_token,expires_at FROM brickvault.project_opening_eligibility
+                    WHERE position_id=ANY($1) AND expires_at>statement_timestamp()
+                    """, r => (Key: (r.GetGuid(0),r.GetGuid(1)), Proof: new ProjectOpeningReservationProof(
+                        r.GetString(2), r.GetDateTime(3))), token, candidates);
+                foreach (var proof in eligible)
+                    if (!proofs.TryAdd(proof.Key, proof.Proof)) throw OpeningValuation.Incomplete();
+            }
             foreach (var position in positions)
-                result.Add(new(position, flags.ArchivedBins.Contains(position.LocationId), flags.DemandListings.Contains(position.InventoryId)));
+                result.Add(new(position, flags.ArchivedBins.Contains(position.LocationId), flags.DemandListings.Contains(position.InventoryId),
+                    proofs.GetValueOrDefault((position.RunId, position.PositionId))));
         }
         await tx.CommitAsync(token);
         return new(projectId, projectRevision, catalogId, catalogRevision, asOf, true, matching, result,

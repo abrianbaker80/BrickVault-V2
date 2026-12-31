@@ -565,6 +565,30 @@
         "responses": {"200":{"description":"Review exact opening build holds and explicit operator associations.","content":{"application/json":{"schema":{"$ref":"#/components/schemas/ProjectOpeningHolds"}}}},"default":{"description":"Application error","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}}}
       }
     },
+    "/api/v1/build-projects/opening-reservations": {
+      "post": {
+        "operationId": "saveProjectOpeningReservation",
+        "description": "Reserve verified off-sale opening units or release a specified quantity from one project hold.",
+        "parameters": [
+          {"name":"X-Workspace-Id","in":"header","required":true,"schema":{"type":"string","format":"uuid"}},
+          {"name":"X-CSRF-Token","in":"header","required":true,"schema":{"type":"string"}}
+        ],
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ProjectOpeningReservationCommand"}}}},
+        "responses": {"200":{"description":"Reserve verified off-sale opening units or release a specified quantity from one project hold.","content":{"application/json":{"schema":{"$ref":"#/components/schemas/ProjectOpeningReservationReceipt"}}}},"default":{"description":"Application error","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}}}
+      }
+    },
+    "/api/v1/build-projects/{projectId}/opening-reservations/{commandId}": {
+      "get": {
+        "operationId": "readProjectOpeningReservation",
+        "parameters": [
+          {"name":"X-Workspace-Id","in":"header","required":true,"schema":{"type":"string","format":"uuid"}},
+          {"name":"projectId","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},
+          {"name":"commandId","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}
+        ],
+        "responses": {"200":{"description":"Read the immutable project reservation command and receipt.","content":{"application/json":{"schema":{"$ref":"#/components/schemas/ProjectOpeningReservationEvidence"}}}},"default":{"description":"Application error","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}}},
+        "description": "Read the immutable project reservation command and receipt."
+      }
+    },
     "/api/v1/build-projects/opening-links": {
       "post": {
         "operationId": "saveProjectOpeningLink",
@@ -594,6 +618,7 @@
         "operationId": "readProjectOpeningStock",
         "description": "Inspect physically present opening positions for the exact current saved project requirement. These observations do not reserve stock or change project coverage or wanted lists.",
         "parameters": [
+          {"name":"X-BrickVault-Project-Opening-Reservations","in":"header","schema":{"type":"string","enum":["1"]},"description":"Request off-sale eligibility and understand opening stock reserved for a build."},
           {"name":"projectId","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},
           {"name":"projectRevision","in":"query","required":true,"schema":{"type":"integer","minimum":1}},
           {"name":"catalogId","in":"query","required":true,"schema":{"type":"string","format":"uuid"}},
@@ -665,6 +690,7 @@
         "parameters": [
           {"name":"X-BrickVault-Finished-Stock","in":"header","description":"Accept one unlisted position per finished resale build.","schema":{"type":"string","enum":["1"]}},
           {"name":"X-Workspace-Id","in":"header","required":true,"schema":{"type":"string","format":"uuid"}},
+          {"name":"X-BrickVault-Project-Opening-Reservations","in":"header","schema":{"type":"string","enum":["1"]},"description":"Request off-sale eligibility and understand opening stock reserved for a build."},
           {"name":"X-BrickVault-Project-Opening-Links","in":"header","schema":{"type":"string","enum":["1"]},"description":"Include existing opening hold totals and attribution. Older clients must upgrade if any hold is linked."},
           {"name":"X-BrickVault-Project-Holds","in":"header","schema":{"type":"string","enum":["1"]},"description":"Include receipt positions and linked holds. Earlier clients receive the prior shape or 426 when active links affect coverage."},
           {"name":"X-BrickVault-Project-Custody","in":"header","schema":{"type":"string","enum":["1"]},"description":"Include purchase revision and checkout state. Required for checked-out stock."},
@@ -10820,6 +10846,71 @@
           "quantity": {"type":"integer","minimum":1,"maximum":9007199254740991}
         }
       },
+      "ProjectOpeningReservationCommand": {
+        "type":"object","additionalProperties":false,
+        "required":["commandId","expectedRevision","action","projectId","projectRevision","catalogId","catalogRevision","runId","holdId","positionId","locationId","quantity","confirmedBinCode","inventoryId","reason","reviewToken"],
+        "properties": {
+          "commandId":{"type":"string","format":"uuid"},
+          "expectedRevision":{"type":"integer","minimum":0,"format":"int32"},
+          "action":{"type":"string","enum":["hold","release"]},
+          "projectId":{"type":"string","format":"uuid"},
+          "projectRevision":{"type":"integer","minimum":1,"format":"int32"},
+          "catalogId":{"type":"string","format":"uuid"},
+          "catalogRevision":{"type":"integer","minimum":1,"format":"int32"},
+          "runId":{"type":"string","format":"uuid"},
+          "holdId":{"type":"string","format":"uuid"},
+          "positionId":{"type":"string","format":"uuid"},
+          "locationId":{"type":"string","format":"uuid"},
+          "quantity":{"type":"integer","minimum":1,"format":"int32","maximum":1000000},
+          "confirmedBinCode":{"type":"string","minLength":1,"maxLength":48},
+          "inventoryId":{"type":"string","pattern":"^[1-9][0-9]{0,18}$"},
+          "reviewToken":{"type":["string","null"],"pattern":"^[a-f0-9]{64}$"},
+          "reason":{"type":"string","minLength":1,"maxLength":200}
+        }
+      },
+      "ProjectOpeningReservationReceipt": {
+        "type":"object","additionalProperties":false,
+        "required":["commandId","entityId","revision","kind","correlationId"],
+        "properties": {
+          "commandId":{"type":"string","format":"uuid"},
+          "entityId":{"type":"string","format":"uuid"},
+          "revision":{"type":"integer","minimum":1,"format":"int32"},
+          "kind":{"type":"string","enum":["project-opening-reservation"]},
+          "correlationId":{"type":"string","format":"uuid"}
+        }
+      },
+      "ProjectOpeningReservationEvidence": {
+        "type":"object","additionalProperties":false,
+        "required":["command","receipt","recordedAt"],
+        "properties": {
+          "command":{"$ref":"#/components/schemas/ProjectOpeningReservationCommand"},
+          "receipt":{"$ref":"#/components/schemas/ProjectOpeningReservationReceipt"},
+          "recordedAt":{"type":"string","format":"date-time"}
+        }
+      },
+      "ProjectOpeningReservationProof": {
+        "type":"object","additionalProperties":false,"required":["reviewToken","expiresAt"],
+        "properties":{
+          "reviewToken":{"type":"string","pattern":"^[a-f0-9]{64}$"},
+          "expiresAt":{"type":"string","format":"date-time"}
+        }
+      },
+      "ProjectOpeningReservation": {
+        "type":"object","additionalProperties":false,
+        "required":["holdId","revision","projectRevision","runId","positionId","locationId","binCode","inventoryId","remainingQuantity","credited"],
+        "properties":{
+          "holdId":{"type":"string","format":"uuid"},
+          "revision":{"type":"integer","minimum":1,"format":"int32"},
+          "projectRevision":{"type":"integer","minimum":1,"format":"int32"},
+          "runId":{"type":"string","format":"uuid"},
+          "positionId":{"type":"string","format":"uuid"},
+          "locationId":{"type":"string","format":"uuid"},
+          "binCode":{"type":"string","minLength":1,"maxLength":48},
+          "inventoryId":{"type":"string","pattern":"^[1-9][0-9]{0,18}$"},
+          "remainingQuantity":{"type":"integer","minimum":1,"maximum":1000000},
+          "credited":{"type":"boolean"}
+        }
+      },
       "ProjectOpeningLinkCommand": {
         "type":"object","additionalProperties":false,
         "required":["commandId","expectedRevision","action","projectId","projectRevision","catalogId","catalogRevision","runId","claimId","sourceProjectId","positionId","locationId","quantity","confirmedBinCode","confirmedProjectNumber","reason"],
@@ -10925,6 +11016,7 @@
         "type":"object","additionalProperties":false,"required":["position","archived","demandReview"],
         "properties":{
           "position":{"$ref":"#/components/schemas/FinancialOpeningPosition"},"archived":{"type":"boolean"},
+          "reservationProof":{"$ref":"#/components/schemas/ProjectOpeningReservationProof"},
           "demandReview":{"type":"boolean","description":"A recorded customer demand for this listing still requires review against its opening claims."}
         }
       },
@@ -11049,6 +11141,7 @@
         "required":["catalog","currentRevision","availableQuantity","missingQuantity","quantity","bins","positions","holds"],
         "properties": {
           "openingClaimQuantity":{"type":"integer","minimum":1,"format":"int64","description":"Original build claims on this opening identity. No availability credit."},
+          "openingReservations":{"type":"array","minItems":1,"items":{"$ref":"#/components/schemas/ProjectOpeningReservation"}},
           "linkedOpeningQuantity":{"type":"integer","minimum":1,"maximum":1000000,"description":"Opening pieces associated with this plan. These count against the hold limit only."},
           "awaitingPutaway":{"type":"array","items":{"$ref":"#/components/schemas/ProjectPutawayReceipt"}},
           "catalog":{"$ref":"#/components/schemas/CatalogRow","description":"Exact identity recorded when the project revision was saved."},

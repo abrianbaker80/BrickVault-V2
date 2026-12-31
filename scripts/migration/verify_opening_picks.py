@@ -59,7 +59,7 @@ def sale(lab, version=1, *, status="PAID", color=2, method="Sample parcel", quan
     return header, lines
 
 
-def setup(lab, *, hold=True, split=False, prior_attempt=False, admit_stock=admit):
+def setup(lab, *, hold=True, split=False, prior_attempt=False, admit_stock=admit, second_bin_units=1):
     bundle = example()
     s = bundle["sources"]
     if prior_attempt:
@@ -67,7 +67,8 @@ def setup(lab, *, hold=True, split=False, prior_attempt=False, admit_stock=admit
         s["order_fulfillment_steps"]["rows"].append(dict(step, order_id=15))
     if not hold:
         s["reserved_inventory"]["rows"].clear()
-    s["inventory_items"]["rows"][0]["quantity"] = 4 + int(hold)
+    s["inventory_items"]["rows"][0]["quantity"] = 3 + int(hold) + second_bin_units
+    s["inventory_locations"]["rows"][1]["quantity"] = second_bin_units
     s["inventory_locations"]["rows"][0]["quantity"] = 3 + int(hold)
     s["orders"]["rows"][0]["total_amount"] = "12.00"
     s["order_items"]["rows"][0].update(quantity=3, quantity_reserved=3)
@@ -94,7 +95,7 @@ def setup(lab, *, hold=True, split=False, prior_attempt=False, admit_stock=admit
     _apply_with_custody(lab, lab.database, plan, opening_cost=_terms(plan, "parts", "0.001"))
     owner = signed_in(Browser, lab)
     a = bin_with_capacity(owner, "A-01", 4)
-    bin_with_capacity(owner, "A-02", 1)
+    bin_with_capacity(owner, "A-02", second_bin_units)
     part = item(owner, "part", "Fiction-1", "Training plate", 2)
     path = f"{ROUTE}/{run}/{order}"
     owner.call(path, expected=404)
