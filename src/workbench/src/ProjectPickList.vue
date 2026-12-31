@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, shallowRef } from 'vue'
 import type { Location, TransferControls } from './api'
-import { heldFor, partDescription, type Project, type Requirement } from './buildProjects'
+import { protectedFor, partDescription, type Project, type Requirement } from './buildProjects'
 import ProjectCustody from './ProjectCustody.vue'
 
 const props = defineProps<{
@@ -18,12 +18,17 @@ const pickingOnly = ref(false)
 
 const summary = computed(() => {
   const byBin = new Map<string, Bin>()
-  let required = 0, toPick = 0, checkedOut = 0, review = 0
+  let required = 0, toPick = 0, checkedOut = 0, review = 0, linked = 0, reserve = 0
   const outstanding: { line: Requirement; count: number }[] = []
+  const opening: { line: Requirement; count: number }[] = []
   for (const line of props.project.lines) {
     required += line.quantity
-    const count = line.quantity - heldFor(line)
-    if (count > 0) outstanding.push({ line, count })
+    const count = line.quantity - protectedFor(line)
+    if (count > 0) { outstanding.push({ line, count }); reserve += count }
+    if (line.linkedOpeningQuantity) {
+      opening.push({ line, count: line.linkedOpeningQuantity })
+      linked += line.linkedOpeningQuantity
+    }
     for (const hold of line.holds) {
       let group = byBin.get(hold.locationId)
       if (!group) {
@@ -42,7 +47,7 @@ const summary = computed(() => {
   const groups = Array.from(byBin.values()).sort((a, b) => natural.compare(a.code, b.code) || a.id.localeCompare(b.id))
   for (const group of groups) group.picks.sort((a, b) => natural.compare(a.line.catalog.itemNumber, b.line.catalog.itemNumber) ||
     natural.compare(a.hold.purchaseReference, b.hold.purchaseReference) || a.hold.holdId.localeCompare(b.hold.holdId))
-  return { groups, outstanding, required, checkedOut, toPick, review, reserve: required - checkedOut - toPick - review }
+  return { groups, outstanding, required, checkedOut, toPick, review, reserve, linked, opening }
 })
 const visible = computed(() => pickingOnly.value
   ? summary.value.groups.filter(group => group.remaining).map(group => ({ ...group,
@@ -70,6 +75,7 @@ function close() {
       <span>{{ summary.toPick }} to pick</span>
       <span>{{ summary.reserve }} to reserve</span>
       <span>{{ summary.review }} to review</span>
+      <span v-if="summary.linked">{{ summary.linked }} linked opening pieces</span>
     </div>
     <p v-if="summary.checkedOut === summary.required">All required pieces are checked out. They remain reserved until you record their disposition.</p>
     <label><input type="checkbox" v-model="pickingOnly" /> Show only pieces to pick</label>
@@ -91,6 +97,16 @@ function close() {
             {{ row.hold.checkedOut ? 'Return pieces' : 'Check out' }}
           </button>
           <button v-else type="button" @click="emit('review', row.line.catalog.id)">Review hold</button>
+        </li>
+      </ul>
+    </section>
+    <section v-if="summary.linked && !pickingOnly" class="bin" aria-label="Linked opening holds">
+      <h4>Linked opening holds</h4>
+      <p>These pieces stay protected in opening stock. They are unavailable for checkout or coverage.</p>
+      <ul>
+        <li v-for="{ line, count } in summary.opening" :key="line.catalog.id">
+          <div><strong>{{ count }} × {{ line.catalog.itemNumber }} · {{ line.catalog.name }}</strong></div>
+          <button type="button" @click="emit('review', line.catalog.id)">Review requirement</button>
         </li>
       </ul>
     </section>

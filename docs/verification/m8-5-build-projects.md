@@ -186,6 +186,19 @@ On an open or paused plan, find a missing part with a current catalog entry and 
 
 In the fictional mixed-bin exercise, require nine plates. Two received plates count toward this project and seven remain missing. The three opening positions contain another five plates. One is held for a build and one is reserved for a customer. Reopen the wanted list and confirm that it still requests seven. Check narrow screens, wrong-color rejection, customer demand and its resolution, count review, archived bins and stale references. Across 27 positions, a dropped valuation on the second page must also block the first page.
 
+## Link an existing opening hold
+
+Choose **Review opening holds** on a saved requirement. This control appears for parts with matched opening build claims, even when the plan has sufficient received stock. A legacy project number identifies an original project. A reservation number identifies one of its holds. The same project can have several reservations, including reservations in different bins.
+
+1. Check the original project number and reservation against the legacy record, then confirm the V2 project, exact part, color, quantity and bin. The capture supplies a number only. Keep the reservation unlinked if you cannot establish which build it belongs to.
+2. Choose **Link opening hold**. Enter the original project number, bin code and reason. Verify the entire reservation before confirming. Every linked reservation from that original project must point to the same V2 build. Review each one individually.
+3. Open **Last decision** to inspect the saved evidence. After a lost response use **Pending confirmations**. The identical command returns the original receipt, even after a later correction.
+4. To correct a mistake, choose **Unlink opening hold** and confirm the original project and bin again. The original reservation stays in place. If transferring the association to another project, unlink any other reservations from that same original build first.
+
+Linked quantities limit additional receipt holds and prevent edits that would strand a hold. A plan requiring three pieces can link two existing pieces and reserve at most one more. A count discrepancy or archived bin prevents a new association. An existing link can still be corrected. Review linked pieces separately in **Pick by bin**. The association alone grants no pick, checkout, material cost or wanted-list credit. These pieces may still be represented in an active listing. No stock is moved or released and no marketplace action is queued.
+
+Verify with the [fictional opening exercise](../../scripts/migration/verify_project_opening_links.py). Compare independent receipt holds before and after an association, simultaneous conflicting project decisions, an exact retry after restart and an unlink after archiving the bin. Check the read-only project list on earlier clients before linking and the upgrade prompt afterward. The matching Workbench exercise covers a lost reply and a mismatched confirmation, the unchanged shortage and correction at 320 pixels.
+
 ## Receive missing pieces
 
 Check the shortage for one plan or open the combined wanted list. **Awaiting putaway** shows matching deliveries still at intake. Review those pieces before ordering more. A single receipt can help several builds. The combined view shows each delivery once. Downloaded quantities still reflect the confirmed bin shortage. Place the pieces first and review the updated list if they are suitable for the build.
@@ -266,4 +279,4 @@ The supported format is the V1 parts wanted list in UTF-8 XML, up to 512 KiB and
 
 ## Remaining W03 work
 
-Qualify holds, checkout and coverage for eligible opening stock after protecting customer claims and active listings. Repeat the finished loss and inspected recovery checks with the integrated inventory and order workflows. Carry the verified finished position through offer backing, picking, handoff and return. Reconcile the shipped output with D28 purchase revenue, D17 fee shares and a dated correction without rewriting earlier facts. Supplier orders and unplaced receipts stay out of coverage. Pick a Brick sourcing remains a separate X10 decision. Repeat the wanted-list checks with opening inventory in the integrated workflow. Keep customer priority and explicit choices about existing holds throughout.
+Qualify new holds, checkout and coverage for eligible opening stock after protecting customer claims and active listings. Repeat the finished loss and inspected recovery checks with the integrated inventory and order workflows. Carry the verified finished position through offer backing, picking, handoff and return. Reconcile the shipped output with D28 purchase revenue, D17 fee shares and a dated correction without rewriting earlier facts. Supplier orders and unplaced receipts stay out of coverage. Pick a Brick sourcing remains a separate X10 decision. Repeat the wanted-list checks with opening inventory in the integrated workflow. Keep customer priority and explicit choices about existing holds throughout.

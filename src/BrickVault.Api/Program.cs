@@ -380,6 +380,15 @@ try
     {
         ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
         var snapshot = await buildProjects.Snapshot(ct, c.Request.Headers["X-BrickVault-Project-Putaway"] == "1");
+        if (c.Request.Headers["X-BrickVault-Project-Opening-Links"] != "1")
+        {
+            if (snapshot.Projects.Any(p => p.Lines.Any(l => l.LinkedOpeningQuantity.HasValue)))
+                throw new Fault(426, "project_opening_upgrade_required", "Update Workbench to review linked opening holds.");
+            snapshot = snapshot with { Projects = snapshot.Projects.Select(p => p with
+            {
+                Lines = p.Lines.Select(l => l with { OpeningClaimQuantity = null }).ToArray()
+            }).ToArray() };
+        }
         var hasFinished = snapshot.Projects.Any(p => p.UseCommandId is not null && p.Workflow?.PermanentUse == "resale");
         if (c.Request.Headers["X-BrickVault-Project-Use"] != "1" && snapshot.Projects.Any(p => p.UseCommandId is not null))
             throw new Fault(426, "project_use_upgrade_required", "Update Workbench to see the pieces already used in a build.");
@@ -394,6 +403,20 @@ try
         if (c.Request.Headers["X-BrickVault-Project-Holds"] == "1") return Results.Ok(snapshot);
         return Results.Ok(snapshot.WithoutProjectHolds());
     });
+    api.MapGet("/build-projects/{projectId:guid}/opening-holds", (Guid projectId, int projectRevision,
+        Guid catalogId, int catalogRevision, Guid? after, HttpContext c, CancellationToken ct) =>
+    {
+        ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
+        return buildProjects.OpeningHolds(projectId, projectRevision, catalogId, catalogRevision, after, ct);
+    });
+    api.MapGet("/build-projects/{projectId:guid}/opening-links/{commandId:guid}", (Guid projectId,
+        Guid commandId, HttpContext c, CancellationToken ct) =>
+    {
+        ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
+        return buildProjects.OpeningLink(projectId, commandId, ct);
+    });
+    api.MapPost("/build-projects/opening-links", (HttpContext c, CancellationToken ct) =>
+        Save<ProjectOpeningLinkCommand>(c, buildProjects.SaveOpeningLink, ct));
     api.MapGet("/build-projects/{projectId:guid}/opening-stock", (Guid projectId, int projectRevision,
         Guid catalogId, int catalogRevision, Guid? after, HttpContext c, CancellationToken ct) =>
     {

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import type { Catalog, ProjectCommand } from './api'
-import { heldFor, partDescription, type Project, type Requirement } from './buildProjects'
+import { heldFor, protectedFor, partDescription, type Project, type Requirement } from './buildProjects'
 import { alternateColor } from './projectColors'
 
 const props = defineProps<{
@@ -14,7 +14,9 @@ const pickedRevision = ref<number>()
 const quantity = ref<number | ''>('')
 const source = computed(() => props.original.catalog)
 const current = computed(() => props.project.lines.find(line => line.catalog.id === source.value.id))
-const reserved = computed(() => current.value ? heldFor(current.value) : 0)
+const receiptHolds = computed(() => current.value ? heldFor(current.value) : 0)
+const linked = computed(() => current.value?.linkedOpeningQuantity ?? 0)
+const reserved = computed(() => current.value ? protectedFor(current.value) : 0)
 const options = computed(() => props.catalog.filter(item => alternateColor(source.value, item))
   .sort((a, b) => a.colorId! - b.colorId!))
 const target = computed(() => options.value.find(item => item.id === selected.value))
@@ -63,7 +65,7 @@ function save() {
     <form @submit.prevent="save">
       <strong>{{ project.name }} · {{ source.itemNumber }} · {{ source.name }}</strong>
       <small>{{ partDescription(source) }}</small>
-      <p>{{ original.quantity }} required · {{ reserved }} held in this color · {{ original.quantity - reserved }} can change</p>
+      <p>{{ original.quantity }} required · {{ receiptHolds }} held in this color<span v-if="linked"> · {{ linked }} linked opening pieces</span> · {{ original.quantity - reserved }} can change</p>
       <label>Replacement color
         <select v-model="selected" @change="pickedRevision = target?.revision" required :disabled="!enabled || stale || !options.length">
           <option disabled value="">Choose a matching part</option>
