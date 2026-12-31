@@ -38,8 +38,6 @@ const LotOwnership = defineAsyncComponent(() => import('./LotOwnership.vue'))
 const OrderLotOwnership = defineAsyncComponent(() => import('./OrderLotOwnership.vue'))
 const CustomerDemand = defineAsyncComponent(() => import('./CustomerDemand.vue'))
 const FulfillmentOrders = defineAsyncComponent(() => import('./FulfillmentOrders.vue'))
-const FulfillmentCustody = defineAsyncComponent(() => import('./FulfillmentCustody.vue'))
-const FulfillmentShipping = defineAsyncComponent(() => import('./FulfillmentShipping.vue'))
 const Pricing = defineAsyncComponent(() => import('./Pricing.vue'))
 const Financials = defineAsyncComponent(() => import('./Financials.vue'))
 const ManagementExports = defineAsyncComponent(() => import('./ManagementExports.vue'))
@@ -311,14 +309,9 @@ function openBenchCatalog(seed: import('./addPart').CatalogSeed) {
             :csrf="session.csrfToken" :enabled="canCreate" :refresh-key="ownershipRefresh" @failure="expired" />
           <ManagementExports v-else-if="page === 'exports'" :key="session.workspaceId" :workspace-id="session.workspaceId" />
           <template v-else-if="page === 'fulfillment'">
-            <FulfillmentCustody v-if="fulfillmentRoute?.[2] === 'custody'" :key="session.workspaceId + hash"
-              :workspace-id="session.workspaceId" :order-id="fulfillmentRoute[1]" :connected="readState === 'ready'"
-              :enabled="canCreate" :refresh-key="ownershipRefresh" :csrf="session.csrfToken" @failure="expired" />
-            <FulfillmentShipping v-else-if="fulfillmentRoute?.[2] === 'shipping'" :key="session.workspaceId + ':' + session.actor + hash"
-              :workspace-id="session.workspaceId" :actor="session.actor" :order-id="fulfillmentRoute[1]" :connected="readState === 'ready'"
-              :enabled="canCreate" :refresh-key="ownershipRefresh" :csrf="session.csrfToken" @failure="expired" />
-            <FulfillmentOrders v-else-if="fulfillmentRoute" :key="session.workspaceId" :workspace-id="session.workspaceId"
-              :order-id="fulfillmentRoute[1]" :enabled="canCreate" :refresh-key="ownershipRefresh" :csrf="session.csrfToken" @failure="expired" />
+            <FulfillmentOrders v-if="fulfillmentRoute" :key="session.workspaceId + ':' + session.actor"
+              :workspace-id="session.workspaceId" :actor="session.actor" :order-id="fulfillmentRoute[1]" :task="fulfillmentRoute[2]"
+              :connected="readState === 'ready'" :enabled="canCreate" :refresh-key="ownershipRefresh" :csrf="session.csrfToken" @failure="expired" />
             <p v-else class="warning" role="alert">Invalid order link. <a href="#fulfillment">Open the order queue</a></p>
           </template>
           <CustomerDemand v-else-if="demandRoute" :key="session.workspaceId + hash" :workspace-id="session.workspaceId"

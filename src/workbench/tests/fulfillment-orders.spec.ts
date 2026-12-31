@@ -2,6 +2,71 @@ import { expect } from '@playwright/test'
 import { signIn, audit } from './bin-fixture'
 import { test } from './trusted'
 
+test('opens an exact order outside the current page and returns to the same filtered queue after picking review', async ({ page }) => {
+  // Use the real queue's page-size option to exercise multiple pages in the four-order fixture.
+  await page.route(/\/api\/v1\/fulfillment\/orders\?/, route => {
+    const url = new URL(route.request().url())
+    url.searchParams.set('limit', '1')
+    return route.continue({ url: url.href })
+  })
+  await page.goto('/#fulfillment')
+  await signIn(page)
+  const queues = page.getByRole('navigation', { name: 'Fulfillment queues' })
+  const queue = page.getByRole('region', { name: 'Orders in queue' })
+  await queues.getByRole('button', { name: /Needs review/ }).click()
+  await expect(queue.getByRole('heading', { name: 'Needs review' })).toBeVisible()
+  await expect(queue.getByRole('link')).toHaveCount(1)
+  const firstPage = await queue.getByRole('link').innerText()
+  await queue.getByRole('button', { name: 'More orders' }).click()
+  await expect(queue.getByRole('link')).toHaveCount(1)
+  await expect(queue.getByRole('link')).not.toHaveText(firstPage)
+  const secondPage = await queue.getByRole('link').innerText()
+  const wanted = secondPage === 'Order 71061' ? '71062' : '71061'
+  const lookup = page.getByRole('search', { name: 'Find fulfillment order' })
+  await lookup.getByLabel('Order number').fill(wanted)
+  await lookup.getByRole('button', { name: 'Find order' }).click()
+  await expect(page.getByRole('region', { name: 'Order overview' })).toContainText('Order ' + wanted)
+  await page.getByRole('link', { name: 'Picking, packing and recovery' }).click()
+  await expect(page.getByRole('heading', { name: 'Order ' + wanted + ' custody' })).toBeVisible()
+  await page.getByRole('link', { name: 'Order ' + wanted, exact: true }).click()
+  await page.getByRole('link', { name: 'All fulfillment orders' }).click()
+  await expect(queues.getByRole('button', { name: /Needs review/ })).toHaveAttribute('aria-pressed', 'true')
+  await expect(queue.getByRole('link')).toHaveText(secondPage)
+  await queue.getByRole('button', { name: 'Previous orders' }).click()
+  await expect(queue.getByRole('link')).toHaveText(firstPage)
+  await page.getByRole('button', { name: 'Sign out' }).click()
+  await signIn(page)
+  await expect(queues.getByRole('button', { name: /All orders/ })).toHaveAttribute('aria-pressed', 'true')
+  await expect(lookup.getByLabel('Order number')).toHaveValue('')
+})
+
+test('rejects invalid numbers locally and distinguishes an unavailable read from an unknown order', async ({ page }) => {
+  await page.goto('/#fulfillment')
+  await signIn(page)
+  const lookup = page.getByRole('search', { name: 'Find fulfillment order' })
+  const number = lookup.getByLabel('Order number')
+  let detailReads = 0
+  page.on('request', request => {
+    if (/\/fulfillment\/orders\/\d+$/.test(request.url())) ++detailReads
+  })
+  for (const invalid of ['71061.5', '0', '9223372036854775808', '71061000000000000000']) {
+    await number.fill(invalid)
+    await lookup.getByRole('button', { name: 'Find order' }).click()
+    await expect(number).toHaveAttribute('aria-invalid', 'true')
+    await expect(lookup.getByRole('alert')).toBeVisible()
+  }
+  expect(detailReads).toBe(0)
+  const unknown = '9223372036854775807'
+  await page.route('**/api/v1/fulfillment/orders/' + unknown, route => route.fulfill({ status: 503, body: '' }), { times: 1 })
+  await number.fill(unknown)
+  await number.press('Enter')
+  await expect(page.getByRole('alert')).toContainText('Could not read order ' + unknown)
+  await expect(page.getByRole('region', { name: 'Order overview' })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Refresh order' }).click()
+  await expect(page.getByRole('alert')).toContainText('Order ' + unknown + ' has not been recorded in this workspace.')
+  expect(detailReads).toBe(2)
+})
+
 test('finds a pickup and confirms a corrected destination across a lost response and reload', async ({ page }) => {
   await page.goto('/#fulfillment')
   await signIn(page)
