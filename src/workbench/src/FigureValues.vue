@@ -1,16 +1,15 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import type { Catalog } from './api'
-import { suggestAddPartPrice, type AddPartGuide } from './addPart'
+import { suggestAddPartPrice } from './addPart'
+import { componentGuide, type ComponentGuideResult } from './componentGuide'
 import type { PieceCheck } from './figureInspection'
-import { pricingGuideName, pricingReason } from './pricingPresentation'
-import { fractionDigits, money } from './receiving'
+import { money } from './receiving'
 import { time } from './presentation'
 
 const props = defineProps<{ workspaceId: string; checks: PieceCheck[]; catalog: Catalog[]; currency: string }>()
 const emit = defineEmits<{ failure: [unknown] }>()
-type Value = { minor: number; rule: string; source: string; until: string }
-type Result = { item?: Catalog; required: number; value?: Value; reason?: string }
+type Result = ComponentGuideResult & { item?: Catalog; required: number }
 const rows = computed(() => {
   const catalog = new Map(props.catalog.map(item => [item.id, item]))
   return props.checks.map(check => {
@@ -34,22 +33,6 @@ const scopeKey = computed(() => JSON.stringify([props.workspaceId, props.currenc
   rows.value.map(row => row.item?.revision)]))
 watch(scopeKey, invalidate, { flush: 'sync' })
 onBeforeUnmount(invalidate)
-
-function reference(item: Catalog, guide: AddPartGuide, currency: string): Pick<Result, 'value' | 'reason'> {
-  const { recommendation, rule, observation } = guide
-  if (guide.reason) return { reason: pricingReason(guide.reason) }
-  const scope = observation?.scope
-  if (!rule || !scope || !observation?.evidence || observation.status !== 'observed' || !observation.finishedAt ||
-      !recommendation?.validUntil || recommendation.source !== 'guide-rule' || recommendation.decisionId !== rule.id ||
-      recommendation.guideAttemptId !== observation.id || scope.source !== 'bricklink-simulator' ||
-      scope.itemType !== 'PART' || scope.itemNumber !== item.itemNumber || scope.coverage !== 'item-condition-color' ||
-      scope.condition !== (item.condition === 'new' ? 'N' : 'U') || scope.colorId !== item.colorId || scope.guideType !== rule.guideType ||
-      scope.currency !== currency || rule.currency !== currency || recommendation.price.currency !== currency ||
-      recommendation.price.scale !== fractionDigits(currency)) return { reason: 'No verified matching guide.' }
-  if (!(Date.parse(recommendation.validUntil) > Date.parse(guide.asOf))) return { reason: 'Guide expired.' }
-  return { value: { minor: recommendation.price.minor, rule: rule.id, until: recommendation.validUntil,
-    source: 'BrickLink simulator · ' + pricingGuideName(scope.guideType) + ' · Recorded ' + time(observation.finishedAt) } }
-}
 
 // Remove expired references even when the inspection stays open between checks.
 function showCurrent(values: Result[]) {
@@ -93,7 +76,7 @@ async function load() {
       }
       try {
         const guide = await suggestAddPartPrice(workspaceId, item.id, item.revision, currency)
-        if (request === generation) Object.assign(row, reference(item, guide, currency))
+        if (request === generation) Object.assign(row, componentGuide(item, guide, currency))
       } catch (reason) {
         if (request !== generation) return
         row.reason = 'Could not read the recorded guide.'
