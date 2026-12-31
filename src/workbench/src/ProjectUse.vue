@@ -9,7 +9,7 @@ import { useBinRegistry } from './useBinRegistry'
 import ProjectUseCosts from './ProjectUseCosts.vue'
 import ProjectOutputFields from './ProjectOutputFields.vue'
 
-const props = defineProps<{ project: Project; catalog: Catalog[]; locations: Location[]; controls: TransferControls; reviewable: boolean; enabled: boolean; openingUse: boolean }>()
+const props = defineProps<{ project: Project; catalog: Catalog[]; locations: Location[]; controls: TransferControls; reviewable: boolean; enabled: boolean; openingUse: boolean; openingFinished: boolean }>()
 const emit = defineEmits<{ failure: [unknown] }>()
 const dialog = ref<HTMLDialogElement>(), reviewButton = ref<HTMLButtonElement>(), title = ref<HTMLElement>()
 const labels = ref<Record<string, string>>({}), counts = ref<Record<string, number | ''>>({})
@@ -29,7 +29,7 @@ const overPositionLimit = computed(() => props.project.lines.reduce((count, line
 const candidate = computed(() => {
   const project = props.project
   const use = purpose.value
-  if (!use || overPositionLimit.value || !project.lines.length || (hasOpening.value && (!props.openingUse || use === 'resale'))) return
+  if (!use || overPositionLimit.value || !project.lines.length || (hasOpening.value && (!props.openingUse || (use === 'resale' && !props.openingFinished)))) return
   const locations = new Map(props.locations.map(location => [location.id, location]))
   const inputs = []
   for (const line of project.lines) {
@@ -45,7 +45,7 @@ const candidate = computed(() => {
     for (const hold of opening) {
       const location = hold.projectLocationId && locations.get(hold.projectLocationId)
       if (!location || location.code !== hold.projectBinCode || !hold.credited ||
-          hold.checkedOut !== hold.remainingQuantity || !bins.isActive(location.id)) return
+          hold.checkedOut !== hold.remainingQuantity || bins.rows.value.get(location.id)?.archived !== false) return
       inputs.push({ hold, location, item: line.catalog, revision: hold.revision, source: 'Opening listing ' + hold.inventoryId })
     }
   }
@@ -80,6 +80,9 @@ const groups = computed(() => {
 })
 const total = computed(() => draft.value?.inputs.reduce((sum, row) => sum + row.hold.remainingQuantity, 0) ?? 0)
 const stale = computed(() => draft.value?.key !== candidate.value?.key)
+// Refreshing the registry temporarily suspends confirmation. Keep the draft and
+// destination mounted until a changed identity, revision or archive is confirmed.
+const canReview = computed(() => props.reviewable && (!hasOpening.value || bins.confirmed.value))
 const physicalConfirmed = computed(() => !!draft.value && bins.confirmed.value && groups.value.every(({ location, inputs }) => {
   const label = labels.value[location.id] ?? ''
   return bins.rows.value.get(location.id)?.location.revision === location.revision &&
@@ -102,7 +105,7 @@ async function close(restoreFocus = true) {
 }
 
 async function open() {
-  if (!props.reviewable || !candidate.value || draft.value) return
+  if (!canReview.value || !candidate.value || draft.value) return
   const selected = candidate.value, reading = ++request
   const workspace = props.controls.workspaceId
   labels.value = {}; counts.value = {}; confirmed.value = false; output.value = undefined
@@ -150,12 +153,12 @@ async function submit() {
 </script>
 
 <template>
-  <button v-if="candidate" ref="reviewButton" type="button" :disabled="!reviewable || !!draft" @click="open">
+  <button v-if="candidate" ref="reviewButton" type="button" :disabled="!canReview || !!draft" @click="open">
     {{ purpose === 'resale' ? 'Review finished item' : 'Review personal use' }}
   </button>
-  <small v-else-if="purpose === 'resale' && hasOpening && !draft">Recording a finished resale item with opening stock is unavailable.</small>
+  <small v-else-if="purpose === 'resale' && hasOpening && (!openingUse || !openingFinished) && !draft">Recording a finished resale item with opening stock is unavailable.</small>
   <small v-else-if="purpose === 'personal' && hasOpening && !openingUse && !draft">This server does not support recording personal use of opening stock.</small>
-  <small v-else-if="purpose === 'personal' && archivedOpeningBin && !draft">Opening pieces are in an archived project bin. Inspect and return them before checking them out to an active bin.</small>
+  <small v-else-if="purpose && archivedOpeningBin && !draft">Opening pieces are in an archived project bin. Inspect and return them before checking them out to an active bin.</small>
   <small v-else-if="purpose && !draft && overPositionLimit">{{ purpose === 'resale' ? 'Recording a finished item' : 'Recording personal use' }} supports up to 2,000 checked-out positions per build.</small>
   <small v-else-if="purpose && !draft">Check out every required piece before {{ purpose === 'resale' ? 'recording the finished item' : 'recording personal use' }}.</small>
   <dialog v-if="draft" ref="dialog" aria-labelledby="project-use-title" @cancel.prevent="!sending && close()" @keydown.esc.stop>
@@ -167,6 +170,7 @@ async function submit() {
       <p><strong>{{ draft.project.name }}</strong> · {{ total }} checked-out {{ total === 1 ? 'piece' : 'pieces' }}</p>
       <p>Confirm each bin label and count the pieces from each source. Posting completes this build and permanently records these pieces as used.</p>
       <p v-if="finishing">One finished item will be recorded as an unlisted unit in the bin you confirm.</p>
+      <p v-if="finishing && hasOpening">The finished item keeps the declared opening cost. Its sale amount stays unallocated because opening materials have no source purchase.</p>
       <p v-if="stale || rejected" role="alert" class="warning">{{ controls.feedback }} Close this review and refresh the project before confirming again.</p>
       <p v-else-if="loading" role="status">Reading current material costs…</p>
       <p v-else-if="error" role="alert" class="warning">{{ error }}</p>

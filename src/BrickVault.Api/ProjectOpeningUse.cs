@@ -19,10 +19,18 @@ internal sealed partial class BuildProjects
 {
     internal const string OpeningUseHeader = "X-BrickVault-Project-Opening-Use";
 
+    internal const string OpeningFinishedHeader = "X-BrickVault-Project-Opening-Finished";
+
+    internal static void RequireOpeningFinished(HttpContext context)
+    {
+        if (context.Request.Headers[OpeningFinishedHeader] != "1")
+            throw new Fault(426, "project_opening_upgrade_required", "Refresh Workbench to review opening pieces transferred to resale stock.");
+    }
+
     internal static void RequireOpeningUse(HttpContext context)
     {
         if (context.Request.Headers[OpeningUseHeader] != "1")
-            throw new Fault(426, "project_opening_upgrade_required", "Refresh Workbench to review opening pieces used in personal builds.");
+            throw new Fault(426, "project_opening_upgrade_required", "Refresh Workbench to review opening pieces used in builds.");
     }
 
     private static async Task LockOpeningWriters(NpgsqlConnection connection, NpgsqlTransaction tx, CancellationToken token)
@@ -77,11 +85,11 @@ internal sealed partial class BuildProjects
             await using var insert = Query(connection, tx, """
                 INSERT INTO brickvault.project_opening_consumption_inputs(command_id,ordinal,project_id,
                     project_revision,hold_id,expected_revision,run_id,position_id,location_id,location_revision,
-                    location_code,quantity)
-                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+                    location_code,quantity,output_location_id)
+                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
                 """, command.CommandId, index + 1, command.ProjectId, command.ProjectRevision, item.HoldId,
                 item.ExpectedRevision, item.RunId, item.PositionId, item.LocationId, item.LocationRevision,
-                item.ConfirmedLocationCode, item.Quantity);
+                item.ConfirmedLocationCode, item.Quantity, Nullable(NpgsqlTypes.NpgsqlDbType.Uuid, command.Output?.LocationId));
             if (await insert.ExecuteNonQueryAsync(token) != 1) throw UseConflict();
         }
     }

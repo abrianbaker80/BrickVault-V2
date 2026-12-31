@@ -7,6 +7,7 @@ import FinancialSettlement from './FinancialSettlement.vue'
 import OpeningValuation from './OpeningValuation.vue'
 import { partDescription } from './buildProjects'
 import { money as minorMoney } from './receiving'
+import { scaledMinor } from './minorAmounts'
 import { addFinancialAmounts, displayFinancialAmount as money } from './financialAmounts'
 import type { components } from './schema'
 import * as valid from './validators.cjs'
@@ -160,6 +161,11 @@ watch([() => props.workspaceId, () => props.refreshKey, range, refresh], async (
     const next = await read('financials?' + new URLSearchParams(requested), valid.FinancialReport,
       { headers: { 'X-Workspace-Id': props.workspaceId } })
     if (next.from !== requested.from || next.through !== requested.through) throw new ContractFailure()
+    for (const item of next.finishedInventory ?? []) {
+      if (item.costs.some(cost => cost.openingItemMinor !== undefined &&
+          (cost.currency !== 'USD' || cost.knownItemMinor === null ||
+            scaledMinor(cost.openingItemMinor) > scaledMinor(cost.knownItemMinor)))) throw new ContractFailure()
+    }
     if (active) {
       report.value = next
       if (selection.value && !next.orders.some(item => item.orderId === selection.value)) selection.value = ''
@@ -279,6 +285,7 @@ watch([() => props.workspaceId, () => props.refreshKey, range, refresh], async (
                 </strong>
                 <strong v-else>{{ cost.currency }} · Incomplete cost</strong>
                 <small>Known item cost · {{ minorMoney(cost.knownItemMinor, cost.currency) }}</small>
+                <small v-if="cost.openingItemMinor != null">Includes owner-declared opening basis · {{ minorMoney(cost.openingItemMinor, cost.currency) }}</small>
                 <small>Known adjustments · {{ minorMoney(cost.adjustmentMinor, cost.currency) }}</small>
                 <small v-if="cost.complete">Complete cost coverage</small>
               </div></td>
@@ -359,9 +366,10 @@ watch([() => props.workspaceId, () => props.refreshKey, range, refresh], async (
               <th scope="row">{{ word(row.kind) }}<small>{{ word(row.basis) }}</small></th>
               <td>{{ money(row.amount,row.currency) }}
                 <small v-if="row.amountPrecision === 'precision-unknown'">{{ row.recordedMinor }} recorded units · precision unknown</small></td>
-              <td><template v-if="openingLine(row)">
+              <td><template v-if="openingLine(row) || row.kind === 'finished-opening-material' || row.kind === 'personal-opening-material'">
                   <strong>Opening stock</strong><span v-if="row.positionId && openingBins.has(row.positionId)"> · {{ openingBins.get(row.positionId) }}</span><br>
                 </template>
+                <small v-if="row.amountPrecision === 'opening-declaration'">Owner-declared opening basis</small>
                 {{ row.evidence }}<small>{{ row.externalReference }}</small><small>{{ row.evidenceId }}</small></td>
               <td><a v-if="row.orderId" :href="'#fulfillment/' + row.orderId">Order {{ row.orderId }}</a>
                 <small v-if="row.orderRevision">Revision {{ row.orderRevision }}</small>
@@ -371,6 +379,11 @@ watch([() => props.workspaceId, () => props.refreshKey, range, refresh], async (
                   :href="'#inventory/finished/' + row.positionId">View finished item</a>
                 <a v-if="row.kind === 'personal-opening-material' && row.externalReference"
                   :href="'#projects/' + row.externalReference">View personal build</a>
+                <template v-if="row.kind === 'finished-opening-material'">
+                  <a :href="'#inventory/finished/' + row.evidenceId">View finished item</a>
+                  <a v-if="row.externalReference" :href="'#projects/' + row.externalReference">View resale build</a>
+                  <a v-if="row.positionId" :href="'#inventory/opening-count/' + row.positionId">Inspect original opening position</a>
+                </template>
                 <small v-if="row.parcelId">Parcel {{ row.parcelId }}</small>
                 <small v-if="row.inventoryId">Lot {{ row.inventoryId }}</small>
                 <small v-if="row.quantity !== null">{{ row.quantity }} units</small><small v-if="row.slots">Slots {{ row.slots }}</small></td>

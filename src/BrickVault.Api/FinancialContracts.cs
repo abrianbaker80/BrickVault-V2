@@ -52,6 +52,7 @@ internal sealed record FinancialOpeningPosition(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     [property: JsonNumberHandling(JsonNumberHandling.WriteAsString)] decimal ConsumedItemCost = 0)
 {
+    internal bool IncludesFinishedMaterials { get; init; }
     internal int CheckedOut => ProjectBins?.Sum(b => b.Quantity) ?? 0;
     internal long ReservedInBin => (long)BinQuantity - BuildQuantity + CheckedOut - UnclaimedQuantity;
 }

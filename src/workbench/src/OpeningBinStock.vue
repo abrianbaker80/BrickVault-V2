@@ -30,7 +30,7 @@ const units = computed(() => props.positions.reduce((total, row) => total + row.
         <p v-if="row.countShortageOpen"><span class="tag held">Count shortage</span> New picks paused for this position.</p>
         <p>{{ buildInBin(row) }} on build hold · {{ reservedInBin(row) }} reserved in bin · {{ row.unclaimedQuantity }} unclaimed</p>
         <small>{{ inTransit(row) }} in totes or parcels · {{ row.shippedQuantity }} shipped</small>
-        <small v-if="row.consumedQuantity">{{ row.consumedQuantity }} used in personal builds</small>
+        <small v-if="row.consumedQuantity">{{ row.consumedQuantity }} used in builds</small>
         <OpeningProjectBins :row="row" />
         <small>Declared unit cost {{ displayFinancialAmount(row.unitCost, row.currency) }}</small>
         <details>

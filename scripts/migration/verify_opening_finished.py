@@ -1,0 +1,168 @@
+"""Check one unlisted finished item with opening materials on isolated fictional inventory."""
+
+import argparse
+from decimal import Decimal
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from verify_opening_personal import (Browser, CURRENT, USE, isolated_instance, links, local_port, probe_listener,
+                                     require, setup, signed_in, start, stop, unique_id)
+from verify_management_exports import download
+
+FEATURE = "X-BrickVault-Project-Opening-Finished"
+PRIOR = {**CURRENT, "X-BrickVault-Finished-Stock": "1", "X-BrickVault-Finished-Inspections": "1",
+         "X-BrickVault-Finished-Dispositions": "1", "X-BrickVault-Set-Contents": "1"}
+HEADERS = {**PRIOR, FEATURE: "1"}
+CONTENTS = dict(includesBox=True, includesInstructions=False)
+
+
+def check_disposition(owner, position, tray, destination, report):
+    missing = dict(commandId=unique_id(), positionId=position, locationId=tray, confirmedLocationCode="P-01",
+                   expectedRevision=1, expectedInspectionVersion=0, countedQuantity=0,
+                   assessment="missing", reason="Witnessed empty training tray", closeReview=False)
+    owner.call("finished-inspections", "POST", missing, headers=HEADERS)
+
+    def post(action, revision, reference, source, target, assessment, **extra):
+        command = dict(commandId=unique_id(), positionId=position, expectedRevision=revision, expectedInspectionVersion=1,
+                       action=action, referenceId=reference, sourceLocationId=source[0], confirmedSourceLocationCode=source[1],
+                       destinationLocationId=target[0], confirmedDestinationLocationCode=target[1], assessment=assessment,
+                       reason="Reviewed training set and destination", confirmed=True, **extra)
+        saved = owner.call("finished-dispositions", "POST", command, headers=HEADERS)
+        require(saved["revision"] == revision + 1)
+        require(owner.call("finished-dispositions", "POST", command, headers=HEADERS) == saved)
+        return command["commandId"]
+
+    old, new = (tray, "P-01"), (destination, "OUT-01")
+    loss = post("loss", 1, missing["commandId"], old, old, "missing")
+    require(not report().get("finishedInventory"))
+    require(not [r for r in download(owner, "positions") if r["position_id"] == position])
+    recovered = post("recover", 2, loss, old, new, "uncertain")
+    held, = report()["finishedInventory"]
+    require(held["disposition"]["state"] == "quarantined" and held["binCode"] == "OUT-01")
+    post("release", 3, recovered, new, new, "match", observedContents=CONTENTS)
+    final = report()
+    restored, = final["finishedInventory"]
+    require(restored["disposition"]["state"] == "available" and restored["costs"] == held["costs"])
+    facts = [r for r in final["facts"] if r.get("externalReference") == loss
+             and r.get("amountPrecision") == "opening-declaration"]
+    require(len(facts) == 2 and all(r["positionId"] == position and not r.get("purchaseId") for r in facts))
+    require({f["kind"]: Decimal(f["amount"]) for f in facts} ==
+            {"finished-loss": Decimal("0.002"), "finished-recovery": Decimal("-0.002")})
+    return restored
+
+
+def verify(lab, mixed, workbench=False):
+    args, command, _, _ = setup(lab, mixed, resale=True)
+    _, owner, _, _ = args
+    project = command["projectId"]
+    tray = command["openingInputs"][0]["locationId"]
+    catalog = links.item(owner, "set", "TRAIN-100", "Training hall")
+    destination = links.bin_with_capacity(owner, "OUT-01", 1)
+    code, location = ("OUT-01", destination) if workbench else ("P-01", tray)
+    output = dict(catalogId=catalog, catalogRevision=1, locationId=location, confirmedLocationCode=code,
+                  setContents=CONTENTS)
+    command["output"] = output
+    before = owner.call(links.REPORT, headers=HEADERS)["openingInventory"]
+    if workbench:
+        from verify import run_workbench_tests
+        run_workbench_tests(lab, "opening-finished")
+        plan, = owner.call("build-projects", headers=HEADERS)["projects"]
+        position = plan["useCommandId"]
+    else:
+        position = command["commandId"]
+        owner.call(USE, "POST", command, headers=PRIOR, expected=426)
+        for change in (dict(confirmedLocationCode="OUT-01"), dict(catalogRevision=2)):
+            owner.call(USE, "POST", dict(command, output=dict(output, **change)), headers=HEADERS, expected=409)
+        # A rejected output after input retirement must roll back both material journals.
+        require(owner.call(links.REPORT, headers=HEADERS)["openingInventory"] == before)
+        saved = owner.call(USE, "POST", command, headers=HEADERS)
+        stop(lab)
+        start(lab)
+        owner = signed_in(Browser, lab)
+        require(owner.call(USE, "POST", command, headers=HEADERS) == saved)
+        owner.call(USE, "POST", dict(command, commandId=unique_id()), headers=HEADERS, expected=409)
+
+    path = f"build-projects/{project}/use/{position}"
+    owner.call(path, headers=PRIOR, expected=426)
+    owner.call(links.REPORT, headers=PRIOR, expected=426)
+    proof = owner.call(path, headers=HEADERS)
+    require(proof["command"] == dict(command, commandId=position))
+    require(len(proof["openingMaterials"]) == 1 and len(proof["materials"]) == int(mixed))
+    date = proof["recordedAt"][:10]
+
+    def report():
+        return owner.call(f"financials?from={date}&through={date}", headers=HEADERS, parse_float=Decimal)
+
+    page = report()
+    require(not page["orderTotals"] and not page["totals"])
+    require(not any(r["kind"] == "personal-opening-material" for r in page["facts"]))
+    transfer, = [r for r in page["facts"] if r["kind"] == "finished-opening-material"]
+    require(transfer["evidenceId"] == position and transfer["externalReference"] == project)
+    require(transfer["positionId"] == command["openingInputs"][0]["positionId"])
+    require(Decimal(transfer["amount"]) == Decimal("0.002") and not transfer.get("purchaseId"))
+    bins = {row["binCode"]: row for row in page["openingInventory"]}
+    require(bins["A-01"] == next(r for r in before if r["binCode"] == "A-01"))
+    require(bins["A-01"]["customerQuantity"] == 3 and bins["A-02"]["consumedQuantity"] == 2)
+    require(not bins["A-02"]["openQuantity"] and not bins["A-02"].get("projectBins"))
+    item, = page["finishedInventory"]
+    require(item["positionId"] == position and item["binCode"] == code and item["projectId"] == project)
+    price = "100.2" if mixed else "0.2"
+    require(item["costs"] == [dict(currency="USD", knownItemMinor=price, adjustmentMinor="0",
+                                   complete=True, openingItemMinor="0.2")])
+    row, = [r for r in download(owner, "positions") if r["position_id"] == position]
+    require(row["bin_units"] == "1" and row["origin"] == "project-output" and row["offer_backed_units"] == "0")
+    require(row["item_cost_precision"] == "includes-opening-declaration" and Decimal(row["known_item_basis_minor"]) == Decimal(price))
+    if not workbench:
+        if mixed:
+            purchase, = command["inputs"]
+            links.write(owner, "receiving/invoice-components", purchase["expectedRevision"] + 1,
+                        purchaseId=purchase["purchaseId"], currency="USD", componentKind="freight",
+                        amountMinor=30, source="Training freight")
+            changed, = report()["finishedInventory"]
+            require(changed["costs"] == [dict(item["costs"][0], adjustmentMinor="10")])
+            item = changed
+        restored = check_disposition(owner, position, tray, destination, report)
+        require(restored["costs"] == item["costs"] and report()["openingInventory"] == page["openingInventory"])
+    print("Verified one finished unit and declared basis.", "Mixed receipt." if mixed else "Opening only.", flush=True)
+
+
+def check_partial_cost(lab, currency):
+    args, command, _, _ = setup(lab, True, resale=True, receipt_currency=currency, receipt_cost=None)
+    owner = args[1]
+    tray = command["openingInputs"][0]["locationId"]
+    set_id = links.item(owner, "set", "TRAIN-100", "Training hall")
+    command["output"] = dict(catalogId=set_id, catalogRevision=1, locationId=tray,
+                             confirmedLocationCode="P-01", setContents=CONTENTS)
+    owner.call(USE, "POST", command, headers=HEADERS)
+    item, = owner.call(links.REPORT, headers=HEADERS)["finishedInventory"]
+    costs = {cost["currency"]: cost for cost in item["costs"]}
+    require(set(costs) == {currency, "USD"})
+    require(costs["USD"]["openingItemMinor"] == costs["USD"]["knownItemMinor"] == "0.2")
+    require(not costs[currency]["complete"])
+    rows = [r for r in download(owner, "positions") if r["position_id"] == command["commandId"]]
+    require(sum(int(row["bin_units"]) for row in rows) == 1)
+    if currency == "USD":
+        row, = rows
+        require(row["item_cost_precision"] == "partial-material-cost" and row["known_basis_units"] == "0")
+    else:
+        require(costs["USD"]["complete"] and costs[currency]["knownItemMinor"] is None)
+        physical, = [r for r in rows if r["origin"] == "project-output"]
+        require(physical["item_cost_precision"] == "mixed-currencies" and physical["bin_units"] == "1")
+        parts = {r["currency"]: r for r in rows if r["origin"] == "project-output-cost"}
+        require(set(parts) == {currency, "USD"} and parts[currency]["known_item_basis_minor"] == "")
+        require(Decimal(parts["USD"]["known_item_basis_minor"]) == Decimal("0.2"))
+    print("Verified incomplete receipt coverage and a single physical unit.", currency, flush=True)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--workbench", action="store_true")
+    args = parser.parse_args()
+    with TemporaryDirectory(prefix="bv-opening-finished-") as root:
+        for mixed in ((True,) if args.workbench else (False, True)):
+            with isolated_instance(Path(root), "mixed" if mixed else "opening", local_port(probe_listener)) as lab:
+                verify(lab, mixed, args.workbench)
+        if not args.workbench:
+            for currency in ("USD", "EUR"):
+                with isolated_instance(Path(root), currency, local_port(probe_listener)) as lab:
+                    check_partial_cost(lab, currency)

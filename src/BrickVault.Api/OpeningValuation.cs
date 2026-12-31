@@ -75,7 +75,9 @@ internal sealed record OpeningValuation(FinancialOpeningPosition Position, Guid 
                                 SELECT location_id FROM brickvault.location_labels
                                 WHERE label_key=upper($3 COLLATE "C") COLLATE "default")))) IS TRUE AS matches_search,
                    shortage.open_shortage_id IS NOT NULL AS count_shortage_open,s.project_checked_out::integer,
-                   v.consumed_units::integer,v.consumed_cost
+                   v.consumed_units::integer,v.consumed_cost,
+                   EXISTS (SELECT FROM brickvault.project_opening_consumption_inputs i
+                           WHERE i.run_id=v.run_id AND i.position_id=v.position_id AND i.output_location_id IS NOT NULL)
             FROM scope s FULL JOIN stock v
                 USING (run_id,position_id,location_id,listing,quantity,item_number,color_id,condition_code)
             FULL JOIN bins b ON b.position_id=s.position_id
@@ -103,7 +105,8 @@ internal sealed record OpeningValuation(FinancialOpeningPosition Position, Guid 
                 r.GetString(4),r.GetString(5),r.GetInt32(6),r.GetString(7),r.GetString(8),r.GetInt32(9),
                 r.GetInt32(10),r.GetInt32(11),r.GetInt32(12),r.GetInt32(13),r.GetInt32(14),r.GetDecimal(15),
                 r.GetDecimal(16),r.GetDecimal(17),r.GetDecimal(18),r.GetInt32(19),r.GetBoolean(25),
-                ConsumedQuantity: r.GetInt32(27), ConsumedItemCost: r.GetDecimal(28));
+                ConsumedQuantity: r.GetInt32(27), ConsumedItemCost: r.GetDecimal(28))
+                { IncludesFinishedMaterials = r.GetBoolean(29) };
             var moves = custody[p.PositionId];
             if (custody.Contains(p.PositionId))
             {

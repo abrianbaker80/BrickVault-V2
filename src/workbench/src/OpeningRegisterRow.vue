@@ -29,7 +29,7 @@ defineEmits<{ count: []; select: [] }>()
         <p>{{ inTransit(row) }} in totes or parcels · {{ row.shippedQuantity }} shipped</p>
         <small v-if="row.sourcePositionId">Source position {{ row.sourcePositionId }}</small>
         <small v-else>Original quantity {{ row.originalQuantity }}</small>
-        <small v-if="row.consumedQuantity">{{ row.consumedQuantity }} used in personal builds</small>
+        <small v-if="row.consumedQuantity">{{ row.consumedQuantity }} used in builds</small>
         <small>Position {{ row.positionId }}</small>
         <small>Run {{ row.runId }}</small>
         <a :href="'#locations/' + row.locationId">Inspect bin {{ row.binCode }}</a>

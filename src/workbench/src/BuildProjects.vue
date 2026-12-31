@@ -244,7 +244,8 @@ async function archiveRecorded() {
           <button v-if="openPlan(current)" type="button" :aria-pressed="picking"
             @click="pickList = !pickList">{{ picking ? 'Show requirements' : 'Pick by bin' }}</button>
           <ProjectUse :key="current.id" :project="current" :catalog="workspace.catalog" :locations="workspace.locations" :controls="controls"
-            :reviewable="reviewable" :enabled="enabled" :opening-use="snapshot?.openingUseSupported === true" @failure="emit('failure', $event)" />
+            :reviewable="reviewable" :enabled="enabled" :opening-use="snapshot?.openingUseSupported === true"
+            :opening-finished="snapshot?.openingFinishedSupported === true" @failure="emit('failure', $event)" />
           <label v-if="!picking"><input v-model="missingOnly" type="checkbox" />Missing items only</label>
         </div>
         <ProjectMaterialCosts v-if="!current.useCommandId" :project="current" :workspace-id="controls.workspaceId" :enabled="enabled"

@@ -152,11 +152,13 @@ SCHEMA_FACTS[72] = SCHEMA_FACTS[71] + ("project_opening_reservations",)
 SCHEMA_FACTS[73] = SCHEMA_FACTS[72]  # Draft bin ranking reads current stock without creating a ledger.
 SCHEMA_FACTS[74] = SCHEMA_FACTS[73]  # Custody changes extend the existing opening reservation journal.
 SCHEMA_FACTS[75] = SCHEMA_FACTS[74] + ("project_opening_consumption_inputs",)
+SCHEMA_FACTS[76] = SCHEMA_FACTS[75]  # Resale binds an output bin on the existing material journal.
 
 
 # Only the stopped-copy upgrade uses these column introductions to reconstruct
 # the historical row shape. Backups and restores sign every current column.
 ADDED_COLUMNS = {
+    76: {"project_opening_consumption_inputs": ("output_location_id",)},
     69: {"project_output_transfers": ("inspection_version",)},
     66: {"project_custody": ("reviewed_catalog_revision",)},
     64: {"build_project_revisions": ("build_status", "permanent_use")},

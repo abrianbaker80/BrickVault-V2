@@ -79,6 +79,7 @@ watch(() => props.ready, ready => { if (ready && !evidence.value) void refresh()
         <p v-if="evidence.command.output.setContents">{{ contentLabel(evidence.command.output.setContents) }}</p>
         <p>One unlisted unit was recorded in {{ evidence.command.output.confirmedLocationCode }}.</p>
         <a :href="'#inventory/finished/' + evidence.receipt.commandId">Inspect finished item</a>
+        <p v-if="opening.length">Opening materials have no source purchase. The finished item carries their declared basis and its sale amount stays unallocated.</p>
       </section>
       <p>{{ total }} {{ total === 1 ? 'piece' : 'pieces' }} used · Posted {{ time(evidence.recordedAt) }} · Revision {{ evidence.receipt.revision }}</p>
       <small v-if="materials.length">Supplier costs checked {{ time(checkedAt) }}. Later charges and credits appear here after refresh.</small>
