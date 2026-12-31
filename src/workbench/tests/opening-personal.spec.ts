@@ -84,6 +84,6 @@ test('complete personal use with checked-out opening and receipt pieces and reco
   await recordedOpening.getByRole('link', { name: 'Inspect original opening position' }).click()
   const original = page.getByRole('dialog', { name: 'Count opening stock' })
   await expect(original).toContainText('0 in bin')
-  await expect(original).toContainText('2 used in personal builds')
+  await expect(original).toContainText('2 used in builds')
   await expect(original).toContainText(body.openingInputs[0].positionId)
 })

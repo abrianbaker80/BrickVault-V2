@@ -457,7 +457,7 @@ function validUseInputs(body: ProjectUseCommand) {
   const opening = body.openingInputs ?? []
   const ids = [...body.inputs, ...opening].map(input => input.holdId.toLowerCase())
   return ids.length >= 1 && ids.length <= 2000 && new Set(ids).size === ids.length &&
-    (!body.openingInputs || (opening.length > 0 && !body.output)) &&
+    (!body.openingInputs || opening.length > 0) &&
     orderedUseInputs(body.inputs) && orderedUseInputs(opening)
 }
 
@@ -543,7 +543,7 @@ async function request(path: string, options: RequestInit = {}) {
       'X-BrickVault-Price-Scale': '1', 'X-BrickVault-Receipt-Precision': '1',
       'X-BrickVault-Set-Contents': '1', 'X-BrickVault-Finished-Stock': '1', 'X-BrickVault-Finished-Inspections': '1',
       'X-BrickVault-Finished-Dispositions': '1', 'X-BrickVault-Project-Opening-Custody': '1',
-      'X-BrickVault-Project-Opening-Use': '1',
+      'X-BrickVault-Project-Opening-Use': '1', 'X-BrickVault-Project-Opening-Finished': '1',
       'X-BrickVault-Invoice-Components': '1', 'X-BrickVault-Invoice-Allocation': '1',
       'X-BrickVault-Buyer-Demand': '1', 'X-BrickVault-Fulfillment-Stock': '1' }
   })

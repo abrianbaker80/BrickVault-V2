@@ -17,7 +17,7 @@ export const useLabels: Record<Workflow['permanentUse'], string> = {
 export const openPlan = (plan: Project) => !plan.archived && plan.workflow?.status !== 'completed'
 export const combinedPlan = (plan: Project) => openPlan(plan) && plan.workflow?.status !== 'paused'
 export const listPlan = (plan: Project, id?: string) => id ? openPlan(plan) && plan.id === id : combinedPlan(plan)
-export type Projects = Schema['BuildProjectWorkspace'] & { openingCustodySupported?: boolean; openingUseSupported?: boolean }
+export type Projects = Schema['BuildProjectWorkspace'] & { openingCustodySupported?: boolean; openingUseSupported?: boolean; openingFinishedSupported?: boolean }
 export type ProjectControls = TransferControls & {
   dispatch: (command: ProjectCommand) => Promise<{ entityId: string; revision: number } | undefined>
 }
@@ -190,7 +190,8 @@ export async function getProjects(workspaceId: string) {
       items.add(catalog.id)
     }
   }
-  return { ...result, openingCustodySupported: supported, openingUseSupported: supports('X-BrickVault-Project-Opening-Use') }
+  return { ...result, openingCustodySupported: supported, openingUseSupported: supports('X-BrickVault-Project-Opening-Use'),
+    openingFinishedSupported: supports('X-BrickVault-Project-Opening-Finished') }
 }
 
 // A changed name can be reviewed during inspection. All physical and
