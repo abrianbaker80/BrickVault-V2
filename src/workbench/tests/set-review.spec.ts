@@ -4,7 +4,7 @@ import { test } from './trusted'
 import { partOutLink } from '../src/countLinks'
 import type { PartOutCommand } from '../src/api'
 
-async function train(page: Page) {
+async function train(page: Page, paged = false) {
   const f = await fixture(page)
   const create = (number: string, name: string, itemType: string, colorId: number | null) => f.write('catalog', 0, {
     itemType, itemNumber: number + f.a.code, name, variant: null,
@@ -24,7 +24,23 @@ async function train(page: Page) {
   const charge = (componentKind: string, amountMinor: number | null, revision: number) =>
     f.write('receiving/invoice-components', revision, { purchaseId, componentKind, amountMinor, currency: 'USD', source: 'Training invoice' })
   await charge('freight', 11, 3)
-  const before = await purchases(page, [purchaseId])
+  const components = paged ? await Promise.all(Array.from({ length: 11 }, async (_, i) => {
+    const prefix = 'COMP-' + (i + 1) + '-'
+    return { itemNumber: prefix + f.a.code, catalogId: await create(prefix, 'Training component ' + (i + 1), 'part', 7) }
+  })) : []
+  let matchingPurchaseId: string | undefined
+  if (paged) {
+    const { catalogId } = components[6]
+    matchingPurchaseId = await f.write('receiving/purchases', 0, { reference: 'COMP-STOCK-' + f.b.code,
+      source: 'Fictional supplier', currency: 'USD', orderedQuantity: 1, pendingChargeMinor: null })
+    const deliveryId = await f.write('receiving/deliveries', 1, { purchaseId: matchingPurchaseId, catalogId,
+      reference: 'Matching training component', quantity: 1, itemCostMinor: 45 })
+    await f.write('receiving/putaway', 2, { purchaseId: matchingPurchaseId, deliveryId, catalogId,
+      quantity: 1, locationId: f.b.id, confirmedLocationCode: f.b.code })
+    await f.write('locations/capacities', 1, { locationId: f.b.id, pieceLimit: 7, reason: 'Training drawer capacity' })
+  }
+  const purchaseIds = matchingPurchaseId ? [purchaseId, matchingPurchaseId] : [purchaseId]
+  const before = await purchases(page, purchaseIds)
   const url = '/' + partOutLink(position)
   const panel = page.getByRole('region', { name: 'Set contents review' })
   const resale = page.getByRole('region', { name: 'Set resale comparison' })
@@ -33,9 +49,11 @@ async function train(page: Page) {
   const button = (name: string) => panel.getByRole('button', { name, exact: true })
   const line = (n: number) => panel.getByRole('group', { name: new RegExp('^Line ' + n + ' ·') })
   const output = (n: number) => page.getByRole('group', { name: 'Output ' + n, exact: true })
-  const xml = '<INVENTORY><ITEM><ITEMTYPE>P</ITEMTYPE><ITEMID>W-' + f.a.code +
-    '</ITEMID><COLOR>7</COLOR><MINQTY>3</MINQTY><CONDITION>N</CONDITION></ITEM>' +
-    '<ITEM><ITEMTYPE>M</ITEMTYPE><ITEMID>D-' + f.a.code + '</ITEMID><QTY>1</QTY><CONDITION>N</CONDITION></ITEM></INVENTORY>'
+  const partRow = (itemNumber: string, quantity: number) => '<ITEM><ITEMTYPE>P</ITEMTYPE><ITEMID>' + itemNumber +
+    '</ITEMID><COLOR>7</COLOR><MINQTY>' + quantity + '</MINQTY><CONDITION>N</CONDITION></ITEM>'
+  const xml = '<INVENTORY>' + partRow('W-' + f.a.code, paged ? 1 : 3) +
+    '<ITEM><ITEMTYPE>M</ITEMTYPE><ITEMID>D-' + f.a.code + '</ITEMID><QTY>1</QTY><CONDITION>N</CONDITION></ITEM>' +
+    components.map(({ itemNumber }) => partRow(itemNumber, 1)).join('') + '</INVENTORY>'
   await page.getByRole('button', { name: 'Refresh', exact: true }).click()
   await page.goto(url)
   await page.locator('summary').filter({ hasText: /^Set contents/ }).press('Enter')
@@ -47,9 +65,10 @@ async function train(page: Page) {
   await expect(load).toBeDisabled()
   await panel.getByRole('checkbox', { name: /This file describes/ }).check()
   await load.click()
-  await expect(panel).toContainText('0 counted of 4 expected')
+  await expect(panel).toContainText('0 counted of ' + (paged ? 13 : 4) + ' expected')
   await expect(apply).toBeDisabled()
-  return { f, before, url, wheels, driver, spare, purchaseId, panel, resale, submit, apply, button, line, output, charge }
+  return { f, before, url, wheels, driver, spare, purchaseId, purchaseIds, position, components,
+    panel, resale, submit, apply, button, line, output, charge }
 }
 
 test('review expected items, resume actual counts and bin choices, post exactly once and reuse the list', async ({ page }, info) => {
@@ -232,4 +251,70 @@ test('a changed purchase leaves the unsaved count readable until explicit discar
   await discard.click()
   await expect(panel.getByRole('group', { name: 'Physical count' })).toHaveCount(0)
   await expect(page.getByLabel('Input units consumed')).toHaveValue('')
+})
+
+test('count and output review keeps unfinished lines and assigned bins across pages', async ({ page }) => {
+  const { f, before, position, purchaseIds, components, wheels, panel, submit, apply, button, line, output } = await train(page, true)
+  for (let n = 2; n <= 12; n++) await line(n).getByLabel('Counted').fill('1')
+  await button('Next components').press('Enter')
+  await line(13).getByLabel('Counted').fill('1')
+  await expect(line(1)).toHaveCount(0)
+  await expect(panel).toContainText('12 counted of 13 expected')
+  await expect(apply).toBeDisabled()
+
+  await button('Go to line 1').press('Enter')
+  const firstCount = line(1).getByLabel('Counted')
+  await expect(firstCount).toBeFocused()
+  await expect(firstCount).toHaveValue('')
+  await firstCount.fill('1')
+  await line(12).getByLabel('Counted').fill('0')
+  await expect(panel).toContainText('1 missing')
+  await expect(panel).toContainText('0 lines to check')
+  await apply.press('Enter')
+
+  const ready = (n: number) => page.getByText(n + ' of 12 outputs ready', { exact: true })
+  const first = output(1)
+  await first.getByRole('combobox', { name: 'Output bin', exact: true }).selectOption(f.b.id)
+  await expect(ready(0)).toBeVisible()
+  const next = page.getByRole('button', { name: 'Next outputs', exact: true })
+  await next.press('Enter')
+  await expect(first).toHaveCount(0)
+
+  const ninth = output(9)
+  const item = components[6]
+  await expect(ninth).toContainText('1 × ' + item.itemNumber)
+  const request = page.waitForRequest(r => r.method() === 'POST' && r.url().endsWith('/receiving/part-out/bins'))
+  await ninth.getByRole('button', { name: 'Find a bin', exact: true }).press('Enter')
+  expect((await request).postDataJSON()).toEqual({
+    sourcePositionId: position, expectedRevision: 4, quantity: 1, catalogId: item.catalogId, catalogRevision: 1, incoming: 1,
+    assigned: [{ locationId: f.b.id, catalogId: wheels, catalogRevision: 1, quantity: 1 }]
+  })
+  const suggestions = ninth.getByRole('region', { name: 'Suggested output bins' })
+  const bin = suggestions.getByRole('button', { name: new RegExp('^' + f.b.code) })
+  await expect(bin).toContainText('1 matching piece · 3 spaces')
+  await bin.press('Enter')
+  const ninthLabel = ninth.getByLabel('Confirm output bin code')
+  await expect(ninthLabel).toHaveValue('')
+  await ninth.getByLabel('Output cost basis').selectOption('known')
+  await ninth.getByLabel('Assigned cost').fill('0.50')
+  await expect(ready(0)).toBeVisible()
+  await ninthLabel.fill(f.b.code)
+  await expect(ready(1)).toBeVisible()
+
+  await page.getByRole('button', { name: 'Go to output 1', exact: true }).press('Enter')
+  const firstLabel = first.getByLabel('Confirm output bin code')
+  await expect(firstLabel).toBeFocused()
+  await expect(firstLabel).toHaveValue('')
+  await expect(first.getByRole('combobox', { name: 'Output bin', exact: true })).toHaveValue(f.b.id)
+  await firstLabel.fill(f.b.code)
+  await expect(ready(1)).toBeVisible()
+  await first.getByLabel('Output cost basis').selectOption('known')
+  await first.getByLabel('Assigned cost').fill('1')
+  await expect(ready(2)).toBeVisible()
+  await next.press('Enter')
+  await expect(ready(2)).toBeVisible()
+  await expect(ninthLabel).toHaveValue(f.b.code)
+  await expect(ninth.getByLabel('Assigned cost')).toHaveValue('0.50')
+  await expect(submit).toBeDisabled()
+  expect(await purchases(page, purchaseIds)).toEqual(before)
 })
