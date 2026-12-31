@@ -8,6 +8,7 @@ import { itemLabel, receiptCost, fractionDigits } from './receiving'
 import { minorText, parseAllocation, scaledMinor, sumMinor } from './minorAmounts'
 import { time } from './presentation'
 import PartOutReceipt from './PartOutReceipt.vue'
+import SetResale from './SetResale.vue'
 import SetContentsFields from './SetContentsFields.vue'
 import { positionContents, recordedContents, type Presence } from './setContents'
 
@@ -37,7 +38,7 @@ const changedOutput=computed(()=>outputs.value.some(o=>(o.catalog && catalog(o.c
 const confirmedRead=computed(()=>props.connected && props.workspace.complete && !error.value && !stale.value && !changedOutput.value)
 const live=computed(()=>confirmedRead.value && !loading.value)
 const editable=computed(()=>confirmedRead.value && props.controls.enabled && !sending.value)
-const selected=computed(()=>page.value?.selectionAvailable && integer(input.value) && Number(input.value)===page.value.requestedQuantity)
+const selected=computed(()=>!!page.value?.selectionAvailable && integer(input.value) && Number(input.value)===page.value.requestedQuantity)
 const rawPrecision=computed(()=>page.value?.sourceItemCostPrecision === 'precision-unknown')
 const known=computed(()=>selected.value && page.value!.sourceItemCostMinor!==null)
 function amount(text:string) {
@@ -154,6 +155,9 @@ async function save() {
       <button :disabled="loading || !connected" @click="reset">Review updated stock</button></p>
     <p v-else-if="loading" role="status">Reading input stock and cost…</p>
     <template v-if="page && current">
+      <SetResale v-if="current.itemType === 'set'" :key="JSON.stringify([controls.workspaceId, source, page.purchaseRevision, current.revision, page.currency])"
+        :review="page" :workspace-id="controls.workspaceId" :source="source" :catalog="workspace.catalog" :lines="outputs"
+        :ready="live && editable && selected && !page.hasOpenShortage && !repeatsInput" @failure="emit('failure', $event)" />
       <div class="layout"><aside class="panel context" aria-label="Input receipt and commitments">
         <h3>Input receipt</h3><p><strong>{{ itemLabel([current],current.id) }}</strong><small>Current catalog revision {{ current.revision }} · Placed at revision {{ page.position.layer.catalogRevision }}</small></p>
         <p v-if="positionContents(page.position.layer)">{{ positionContents(page.position.layer) }}</p>
