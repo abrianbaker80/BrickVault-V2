@@ -291,6 +291,14 @@ For each exact catalog identity, count confirmed holds toward their own requirem
 
 **Download wanted list** rechecks the projects and availability. Change backing between review and download to check that the quantities update and confirmations clear. Stale identities, unsupported shortages or two different records that would have the same XML identity block the entire file. No partial download, order, reservation, provider request or inventory edit occurs.
 
+### Check reservations before downloading
+
+A hold marked **Review required** still protects the pieces. Its quantity stays outside the available count while you investigate. Resolve the disputed purchase hold or opening reservation before downloading any list that includes its project. A historical link alone never blocks a download.
+
+1. Reserve two verified opening pieces for a project needing three. Confirm the BrickLink match. In a separate session count only one of the two pieces in the bin.
+2. Try the download. Check that the confirmation clears, the disputed hold is identified and neither the individual nor the combined list can download. A new confirmation alone cannot clear the discrepancy.
+3. Recount both pieces, confirm closure and refresh. Check the match again. Verify both XML files request one piece. Check one piece out and release the remaining reservation in the original bin. The combined file now requests two. Inspect and return the checked-out piece. The individual file requests three. The customer's quantity and historical hold remain unchanged.
+
 ### Round-trip a local file
 
 1. Use a fictional plan needing ten with eight available. Confirm the part and download a file. Check for one ITEM with MINQTY 2. Only the missing quantity is exported.
@@ -313,4 +321,4 @@ The supported format is the V1 parts wanted list in UTF-8 XML, up to 512 KiB and
 
 ## Remaining W03 work
 
-Qualify opening materials for a finished resale item and keep their declared basis separate from purchase revenue. Keep customer claims and active listings protected. Carry the owner-declared basis through project custody separately from receipt costs. Repeat the finished loss and inspected recovery checks with the integrated inventory and order workflows. Carry the verified finished position through offer backing, picking, handoff and return. Reconcile the shipped output with D28 purchase revenue, D17 fee shares and a dated correction without rewriting earlier facts. Supplier orders and unplaced receipts stay out of coverage. Pick a Brick sourcing remains a separate X10 decision. Repeat the wanted-list checks with opening inventory in the integrated workflow. Keep customer priority and explicit choices about existing holds throughout.
+Qualify opening materials for a finished resale item and keep their declared basis separate from purchase revenue. Keep customer claims and active listings protected. Carry the owner-declared basis through project custody separately from receipt costs. Repeat the finished loss and inspected recovery checks with the integrated inventory and order workflows. Carry the verified finished position through offer backing, picking, handoff and return. Reconcile the shipped output with D28 purchase revenue, D17 fee shares and a dated correction without rewriting earlier facts. Supplier orders and unplaced receipts stay out of coverage. Pick a Brick sourcing remains a separate X10 decision. Keep customer priority and explicit choices about existing holds throughout.

@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises'
 import { expect, type Locator } from '@playwright/test'
 import { randomUUID } from 'node:crypto'
 import { audit, signIn } from './bin-fixture'
@@ -133,14 +134,75 @@ test('reserve verified opening stock, check out to a project bin and inspect the
   await expect(costs).not.toContainText('No pieces reserved')
   await costs.getByRole('button', { name: 'Close costs' }).click()
   await reservations.screenshot({ path: info.outputPath('reserved-opening.png') })
-  async function wanted(name: string) {
+  const list = page.getByRole('region', { name: 'Wanted list', exact: true })
+  const confirmMatch = list.getByRole('checkbox', { name: /^Confirm BrickLink match/ })
+  const download = list.getByRole('button', { name: 'Download wanted list', exact: true })
+  const closeList = list.getByRole('button', { name: 'Close list', exact: true })
+  const individual = 'Review wanted list'
+  const combined = 'All active projects · Wanted list'
+  async function reviewList(name: string, missing: number) {
     await page.getByRole('button', { name, exact: true }).click()
-    const list = page.getByRole('region', { name: 'Wanted list', exact: true })
-    await expect(list).toContainText('3 required · 2 available · 1 missing')
-    await list.getByRole('button', { name: 'Close list', exact: true }).click()
+    await expect(list).toContainText(`3 required · ${3 - missing} available · ${missing} missing`)
+    await expect(confirmMatch).not.toBeChecked()
+    await expect(download).toBeDisabled()
   }
-  await wanted('Review wanted list')
-  await wanted('All active projects · Wanted list')
+  async function exportList(name: string, missing: number) {
+    await reviewList(name, missing)
+    await confirmMatch.check()
+    const started = page.waitForEvent('download')
+    await download.click()
+    const file = await started
+    expect(file.suggestedFilename()).toBe(name === individual ? 'brickvault-project.xml' : 'brickvault-active-projects.xml')
+    const xml = await readFile(await file.path(), 'utf8')
+    expect(xml.match(/<ITEM>/g)).toHaveLength(1)
+    expect(xml).toContain(`<ITEM><ITEMTYPE>P</ITEMTYPE><ITEMID>Fiction-1</ITEMID><COLOR>2</COLOR><MINQTY>${missing}</MINQTY><CONDITION>U</CONDITION></ITEM>`)
+    await closeList.click()
+  }
+
+  // Change the count after the match was confirmed. Keep the original hold
+  // protected and require an explicit recount and closure before either export.
+  async function count(quantity: number | null) {
+    const path = '/api/v1/inventory/opening-positions/' + posted.positionId + '/counts'
+    const headers = { Origin: new URL(page.url()).origin, 'X-CSRF-Token': session.csrfToken, 'X-Workspace-Id': session.workspaceId }
+    const current = await page.request.get(path, { headers })
+    expect(current.status(), await current.text()).toBe(200)
+    const snapshot = await current.json()
+    const p = snapshot.position
+    expect(p).toMatchObject({ positionId: posted.positionId, binCode: 'A-02', binQuantity: 2 })
+    const closing = quantity === null
+    const result = await page.request.post('/api/v1/inventory/opening-counts', { headers, data: {
+      commandId: randomUUID(), runId: p.runId, positionId: p.positionId, locationId: p.locationId,
+      expectedRevision: snapshot.revision, expectedMovementVersion: snapshot.movementVersion,
+      expectedLocationRevision: snapshot.locationRevision, expectedQuantity: p.binQuantity,
+      action: closing ? 'close' : 'observe', confirmedLocationCode: p.binCode, countedQuantity: quantity,
+      reason: 'Check the training bin before ordering', shortageId: closing ? snapshot.openShortageId : null,
+      witnessId: closing ? snapshot.events[0].id : null
+    } })
+    expect(result.status(), await result.text()).toBe(200)
+  }
+  await reviewList(individual, 1)
+  await confirmMatch.check()
+  await expect(download).toBeEnabled()
+  const files: string[] = []
+  page.on('download', file => files.push(file.suggestedFilename()))
+  await count(1)
+  await download.click()
+  await expect(list).toContainText('Review the protected hold for Fiction-1')
+  await expect(confirmMatch).not.toBeChecked()
+  await expect(confirmMatch).toBeDisabled()
+  await expect(download).toBeDisabled()
+  await closeList.click()
+  await reviewList(combined, 3)
+  await expect(list).toContainText('Review the protected hold for Fiction-1')
+  await expect(confirmMatch).toBeDisabled()
+  await closeList.click()
+  expect(files).toEqual([])
+  await count(2)
+  await count(null)
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click()
+  await expect(details).toContainText('2 of 3 pieces covered')
+  await exportList(individual, 1)
+  await exportList(combined, 1)
   await details.getByRole('button', { name: 'Pick by bin', exact: true }).click()
   const pick = details.getByRole('region', { name: 'Project pick list', exact: true })
   await expect(pick).toContainText('0 of 3 checked out')
@@ -194,6 +256,7 @@ test('reserve verified opening stock, check out to a project bin and inspect the
   await release(2)
   await expect(reservations).toContainText('A-02 · 0 reserved')
   await expect(reservations.getByRole('button', { name: 'Release opening pieces' })).toHaveCount(0)
+  await exportList(combined, 2)
   // An occupied tray may be retired before the pieces are due back.
   const retired = await page.request.post('/api/v1/locations/archives', { headers: { Origin: new URL(page.url()).origin,
     'X-CSRF-Token': session.csrfToken, 'X-Workspace-Id': session.workspaceId }, data: {
@@ -237,6 +300,8 @@ test('reserve verified opening stock, check out to a project bin and inspect the
   await details.getByRole('button', { name: 'Check opening stock', exact: true }).click()
   await expect(row('A-02')).toContainText('2 unclaimed')
   await expect(row('A-01')).toContainText('1 held for builds · 3 reserved for customers')
+  await exportList(individual, 3)
+  expect(files).toHaveLength(4)
   const history = details.getByRole('region', { name: 'Opening reservation history' })
   await history.getByRole('button', { name: 'Opening reservation history' }).click()
   const entries = history.getByRole('listitem').filter({ hasText: posted.holdId })
