@@ -12,20 +12,22 @@ const measures = [
   { label: 'Shipped', units: 'shippedQuantity', cost: 'shippedItemCost' },
   { label: 'Original', units: 'originalQuantity', cost: 'originalItemCost' }
 ] as const
-type Total = Pick<Position, 'currency' | 'buildQuantity' | 'customerQuantity' | 'unclaimedQuantity' |
+type Total = { consumedQuantity: number; consumedItemCost: string } & Pick<Position, 'currency' | 'buildQuantity' | 'customerQuantity' | 'unclaimedQuantity' |
   (typeof measures)[number]['units' | 'cost']>
 const totals = computed(() => {
   const groups = new Map<string, Total>()
   for (const row of props.positions) {
     const total = groups.get(row.currency) ?? {
       currency: row.currency, buildQuantity: 0, customerQuantity: 0, unclaimedQuantity: 0,
-      openQuantity: 0, shippedQuantity: 0, originalQuantity: 0,
+      openQuantity: 0, shippedQuantity: 0, originalQuantity: 0, consumedQuantity: 0, consumedItemCost: '0',
       remainingItemCost: '0', shippedItemCost: '0', originalItemCost: '0'
     }
     for (const { units, cost } of measures) {
       total[units] += row[units]
       total[cost] = addFinancialAmounts(total[cost], row[cost])
     }
+    total.consumedQuantity += row.consumedQuantity ?? 0
+    total.consumedItemCost = addFinancialAmounts(total.consumedItemCost, row.consumedItemCost ?? '0')
     total.buildQuantity += row.buildQuantity
     total.customerQuantity += row.customerQuantity
     total.unclaimedQuantity += row.unclaimedQuantity
@@ -70,6 +72,7 @@ const count = new Intl.NumberFormat('en-US').format
           <dd>{{ money(total[m.cost], total.currency) }}</dd>
         </div>
       </dl>
+      <p v-if="total.consumedQuantity">Used in personal builds · {{ count(total.consumedQuantity) }} · {{ money(total.consumedItemCost, total.currency) }}</p>
       <p><span class="balance">Build holds {{ count(total.buildQuantity) }}</span> · <span class="balance">Customer reservations {{ count(total.customerQuantity) }}</span> · <span class="balance">Unclaimed {{ count(total.unclaimedQuantity) }}</span></p>
     </div>
     <div class="tools">
@@ -105,6 +108,7 @@ const count = new Intl.NumberFormat('en-US').format
             </div>
           </dl>
           <p v-if="row.binQuantity !== row.openQuantity">In bin {{ count(row.binQuantity) }} · In totes or parcels {{ count(inTransit(row)) }}</p>
+          <p v-if="row.consumedQuantity && row.consumedItemCost">Used in personal builds · {{ count(row.consumedQuantity) }} · {{ money(row.consumedItemCost, row.currency) }}</p>
           <OpeningProjectBins :row="row" />
           <p><span class="balance">Build holds {{ count(row.buildQuantity) }}</span> · <span class="balance">Customer reservations {{ count(row.customerQuantity) }}</span> · <span class="balance">Unclaimed {{ count(row.unclaimedQuantity) }}</span></p>
         </div>

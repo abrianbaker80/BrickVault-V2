@@ -211,6 +211,7 @@ async function submit() {
         <small>Position {{ position.positionId }}</small>
         <small>{{ buildInBin(position) }} on build hold · {{ reservedInBin(position) }} reserved in bin · {{ position.unclaimedQuantity }} unclaimed</small>
         <small>{{ inTransit(position) }} in totes or parcels · {{ position.shippedQuantity }} shipped · {{ displayFinancialAmount(position.unitCost, position.currency) }} per unit</small>
+        <small v-if="position.consumedQuantity">{{ position.consumedQuantity }} used in personal builds</small>
         <OpeningProjectBins :row="position" />
         <small>Count read {{ time(page.asOf) }} · Revision {{ page.revision }}</small>
         <p v-if="saved" class="success" role="status">{{ saved }}</p>

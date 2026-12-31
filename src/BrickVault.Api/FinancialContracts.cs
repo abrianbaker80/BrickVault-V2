@@ -47,7 +47,10 @@ internal sealed record FinancialOpeningPosition(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool CountShortageOpen = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<OpeningProjectBin>? ProjectBins = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? ProjectId = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? SourcePositionId = null)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? SourcePositionId = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] int ConsumedQuantity = 0,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    [property: JsonNumberHandling(JsonNumberHandling.WriteAsString)] decimal ConsumedItemCost = 0)
 {
     internal int CheckedOut => ProjectBins?.Sum(b => b.Quantity) ?? 0;
     internal long ReservedInBin => (long)BinQuantity - BuildQuantity + CheckedOut - UnclaimedQuantity;
