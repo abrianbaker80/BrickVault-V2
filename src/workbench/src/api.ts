@@ -633,6 +633,10 @@ export function verifyOpeningRows(opening: Schema['FinancialOpeningPosition'][],
   for (const row of opening) {
     checkPosition(positions, row.positionId)
     const { originalQuantity, openQuantity, binQuantity, shippedQuantity, buildQuantity, customerQuantity, unclaimedQuantity } = row
+    const used = row.consumedQuantity ?? 0
+    if ((row.consumedQuantity !== undefined) !== (row.consumedItemCost !== undefined) ||
+        !Number.isSafeInteger(used) || used < 0 || (row.projectId && used > 0) ||
+        openingMills(row.consumedItemCost ?? '0') !== rate * BigInt(used)) throw new ContractFailure()
     const validId = (id: string) => uuid.test(id) && id !== emptyId
     const bins = row.projectBins ?? []
     const away = bins.reduce((total, b) => total + b.quantity, 0)
@@ -652,7 +656,7 @@ export function verifyOpeningRows(opening: Schema['FinancialOpeningPosition'][],
         !/^[1-9]\d{0,18}$/.test(row.inventoryId) || BigInt(row.inventoryId) > 9223372036854775807n ||
         [row.colorId, originalQuantity, openQuantity, binQuantity, shippedQuantity, buildQuantity, customerQuantity, unclaimedQuantity]
           .some(n => !Number.isInteger(n) || n < 0 || n > 2147483647) ||
-        originalQuantity < 1 || originalQuantity !== openQuantity + shippedQuantity ||
+        originalQuantity < 1 || originalQuantity !== openQuantity + shippedQuantity + used ||
         openQuantity !== buildQuantity + customerQuantity + unclaimedQuantity ||
         away > buildQuantity || binQuantity + away > openQuantity || binQuantity + away < buildQuantity + unclaimedQuantity ||
         row.currency !== 'USD' || rate < 1n || rate >= 1000000000n || openingMills(row.unitCost) !== rate ||
