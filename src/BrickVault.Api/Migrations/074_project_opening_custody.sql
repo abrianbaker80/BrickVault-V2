@@ -455,6 +455,22 @@ BEGIN
     END IF;
     RETURN NEW;
 END $$;
+
+-- The fit preview and the return command must agree on the current
+-- physical identity. Keep a historical witness after the last piece has
+-- returned so the deferred storage check can verify the same revision.
+CREATE VIEW brickvault.opening_return_identities AS
+SELECT e.hold_id,e.location_id,e.catalog_id,e.catalog_revision,c.revision AS current_revision
+FROM brickvault.project_opening_reservations e
+JOIN brickvault.catalog c ON c.id=e.catalog_id AND c.integration_eligible
+JOIN brickvault.build_project_revisions h ON (h.project_id,h.revision)=(e.project_id,e.project_revision)
+CROSS JOIN LATERAL jsonb_array_elements(h.lines) line
+WHERE e.action='hold' AND (line#>>'{catalog,id}')::uuid=e.catalog_id
+    AND (line#>>'{catalog,revision}')::integer=e.catalog_revision
+    AND (brickvault.part_out_catalog_snapshot(c) - ARRAY['name','revision']) =
+        ((line->'catalog') - ARRAY['name','revision']);
+REVOKE ALL ON brickvault.opening_return_identities FROM PUBLIC,bv_api,bv_worker;
+GRANT SELECT ON brickvault.opening_return_identities TO bv_api;
 -- Keep the established storage solver and its public signatures. An inspected
 -- name-only return uses the current verified identity for bin locks and its
 -- recorded catalog revision for dimensions, condition and historic stock.
@@ -482,7 +498,10 @@ WITH policy AS (
     FROM brickvault.catalog parent
     LEFT JOIN brickvault.storage_identities c ON c.id=parent.id AND c.revision=recorded
     LEFT JOIN measures m ON m.catalog_id=c.id AND m.catalog_revision=recorded
-    WHERE parent.id=wanted
+    WHERE parent.id=wanted AND (lock_revision=recorded OR (lock_revision>recorded AND EXISTS (
+        SELECT FROM brickvault.opening_return_identities proof
+        WHERE (proof.catalog_id,proof.catalog_revision,proof.current_revision,proof.location_id)
+            =(wanted,recorded,lock_revision,target))))
 ), profile AS MATERIALIZED (
     SELECT DISTINCT ON (b.location_id) b.* FROM brickvault.storage_bins b
     WHERE target IS NULL OR b.location_id=target ORDER BY b.location_id,b.version DESC
@@ -823,15 +842,10 @@ BEGIN
         ELSIF NEW.action='return' THEN
             IF NEW.quantity>active.checked_out OR active.project_location_id IS DISTINCT FROM NEW.project_location_id
                OR NOT EXISTS (
-                   SELECT FROM brickvault.catalog c
-                   JOIN brickvault.build_project_revisions h ON (h.project_id,h.revision)=(active.project_id,active.project_revision)
-                   CROSS JOIN LATERAL jsonb_array_elements(h.lines) line
-                   WHERE c.id=NEW.catalog_id AND c.integration_eligible
-                     AND c.revision=coalesce(NEW.reviewed_catalog_revision,NEW.catalog_revision)
-                     AND (line#>>'{catalog,id}')::uuid=NEW.catalog_id
-                     AND (line#>>'{catalog,revision}')::integer=NEW.catalog_revision
-                     AND (brickvault.part_out_catalog_snapshot(c) - ARRAY['name','revision']) =
-                         ((line->'catalog') - ARRAY['name','revision']))
+                   SELECT FROM brickvault.opening_return_identities proof
+                   WHERE (proof.hold_id,proof.location_id,proof.catalog_id,proof.catalog_revision,proof.current_revision)
+                       =(NEW.hold_id,NEW.location_id,NEW.catalog_id,NEW.catalog_revision,
+                         coalesce(NEW.reviewed_catalog_revision,NEW.catalog_revision)))
             THEN RAISE check_violation USING CONSTRAINT='project_reservation_ineligible'; END IF;
             destination:=NEW.location_id;
         END IF;

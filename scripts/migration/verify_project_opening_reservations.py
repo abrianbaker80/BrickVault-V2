@@ -465,9 +465,51 @@ def verify_custody(lab):
             market.listing(lab, owner, store, inventory_port, 1)
     buyer, = owner.call(ORDER)["reservationChoices"]
     require(buyer["positionId"] == choice["positionId"] and buyer["quantity"] == 1)
-    send(owner, buyer)
+    send(owner, dict(buyer, commandId=unique_id()))
     require(book()["A-02"]["customerQuantity"] == 1 and book()["A-01"] == buyer_stock)
     print("Opening checkout, source count, inspected returns, replay and fresh project and buyer reservations verified.")
+
+
+def verify_name_review(lab):
+    from verify_bin_locks import LOCKS, lock
+
+    owner, tower, _, part, orders, store = fixture(lab)
+    destination = links.bin_with_capacity(owner, "P-01", 2)
+    observe(lab, owner, orders, store, "S", first=True)
+    observe(lab, owner, orders, store, "S")
+    choice = hold(stock(owner, tower, part), tower, part)
+    source = choice["locationId"]
+    headers = {**HEADERS, "X-BrickVault-Project-Opening-Custody": "1"}
+
+    def revision(location):
+        return owner.call(f"locations/{location}/registry")["bin"]["location"]["revision"]
+
+    owner.call(LOCKS, "POST", lock(source, 0, part))
+    owner.call(COMMAND, "POST", choice, headers=headers)
+    checkout = dict(release(choice, 2, 1), action="checkout", locationRevision=revision(source),
+                    projectLocationId=destination, projectLocationRevision=revision(destination),
+                    confirmedProjectBinCode="P-01", inspected=False)
+    owner.call(COMMAND, "POST", checkout, headers=headers)
+    item = dict(id=part, itemType="part", itemNumber="Fiction-1", variant=None, name="Reidentified plate",
+                colorId=2, colorState="known", condition="used", completeness="complete",
+                source="Fictional intake catalog", license="operator-owned", mapping="confirmed")
+    links.write(owner, "catalog", 1, **item)
+    path = (f"storage-rules/check?locationId={source}&catalogId={part}&quantity=1"
+            "&catalogRevision=1&reviewedCatalogRevision=")
+    require(owner.call(path + "2", headers=headers)["allowed"])
+    owner.call(path + "3", headers=headers, expected=409)
+    returning = dict(checkout, commandId=unique_id(), expectedRevision=2, inspected=True, action="return", quantity=1)
+    owner.call(COMMAND, "POST", returning, headers=headers, expected=409)
+    reviewed = dict(returning, reviewedCatalogRevision=2)
+    owner.call(COMMAND, "POST", reviewed, headers=headers)
+    proof = owner.call(f"build-projects/{tower}/opening-reservations/{reviewed['commandId']}", headers=headers)
+    require(proof["command"] == reviewed)
+    links.write(owner, "catalog", 2, **dict(item, colorId=3))
+    for version in ("2", "3"):
+        owner.call(path + version, headers=headers, expected=409)
+    owner.call(COMMAND, "POST", dict(returning, commandId=unique_id(), expectedRevision=3,
+                                    reviewedCatalogRevision=3), headers=headers, expected=409)
+    print("Reviewed name-only return, locked bin preview and conflicting color rejection verified.")
 
 
 if __name__ == "__main__":
@@ -480,3 +522,5 @@ if __name__ == "__main__":
         if not args.workbench:
             with isolated_instance(Path(root), "custody", local_port(probe_listener)) as instance:
                 verify_custody(instance)
+            with isolated_instance(Path(root), "rename", local_port(probe_listener)) as instance:
+                verify_name_review(instance)
