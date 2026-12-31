@@ -145,11 +145,11 @@ def verify(lab):
     current = claims(owner, target, part)[key]
     owner.call(COMMAND, "POST", decision(current, target, part, "unlink"))
     require(owner.call(REPORT)["openingInventory"] == financials)
-    mixed_limits(owner, part, tower, bridge)
+    mixed_limits(owner, peer, part, tower, bridge)
     print("Opening claims, exact association, replay, competing plans, combined ceilings and correction verified.", flush=True)
 
 
-def mixed_limits(owner, part, tower, bridge):
+def mixed_limits(owner, peer, part, tower, bridge):
     from verify_opening_counts import closure, history, observation, post
     bin_id = bin_with_capacity(owner, "A-03", 10)
     lot = purchase(owner, "Separate training purchase", 3)
@@ -186,6 +186,33 @@ def mixed_limits(owner, part, tower, bridge):
     require(retired["action"] == "review")
     owner.call(COMMAND, "POST", decision(retired, bridge, part), expected=409)
     require("linkedOpeningQuantity" not in requirement(owner, bridge))
+
+    # An independent receipt and an existing reservation compete for the
+    # same final requirement. Each is sufficient, only one may succeed.
+    last = decision(claims(owner, tower, part)["42"], tower, part)
+    final_receipt = dict(command, commandId=unique_id(), quantity=1, expectedRevision=receipt_hold["revision"])
+    with ThreadPoolExecutor(2) as pool:
+        associating = pool.submit(owner.call, COMMAND, "POST", last, expected=(200, 409))
+        reserving = pool.submit(peer.call, "receiving/holds", "POST", final_receipt, expected=(200, 409))
+        results = [associating.result(), reserving.result()]
+    require(sum("commandId" in result for result in results) == 1)
+    require(sum(result.get("code") in ("project_hold_limit", "revision_conflict") for result in results) == 1)
+    line = requirement(owner, tower)
+    require(sum(h["remainingQuantity"] for h in line["holds"]) + line.get("linkedOpeningQuantity", 0) == 3)
+
+    # A later catalog revision cannot strand an existing association.
+    plan_id = tower
+    if "commandId" not in results[0]:
+        plan_id = project(owner, part, "Training frame", 1)
+        owner.call(COMMAND, "POST", decision(claims(owner, plan_id, part)["42"], plan_id, part))
+    owner.call("catalog", "POST", dict(commandId=unique_id(), id=part, expectedRevision=1, itemType="part",
+               itemNumber="Fiction-1", variant=None, name="Revised training plate", colorId=2, colorState="known",
+               condition="used", completeness="complete", source="Fictional intake catalog",
+               license="operator-owned", mapping="confirmed"), expected=(200, 201))
+    stale = claims(owner, plan_id, part)["42"]
+    require(stale["action"] == "unlink")
+    owner.call(COMMAND, "POST", decision(stale, plan_id, part, "unlink"))
+    require(claims(owner, plan_id, part)["42"]["action"] == "review")
 
 
 if __name__ == "__main__":

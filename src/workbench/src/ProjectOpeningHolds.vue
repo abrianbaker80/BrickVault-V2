@@ -118,8 +118,10 @@ const confirmedBin = computed(() => binCode.value.trim())
 const explanation = computed(() => reason.value.trim())
 const correctProject = computed(() => confirmedNumber.value === review.value?.row.projectNumber && confirmedNumber.value.length <= 40)
 const correctBin = computed(() => !!review.value && sameLabel(confirmedBin.value, review.value.row.binCode))
-const locked = computed(() => !enabled.value || !relevant.value || saving.value || rejected.value)
-const canSave = computed(() => !locked.value && checked.value && correctProject.value && correctBin.value &&
+// Polling may interrupt a scan or keystroke. Keep the draft editable while
+// reads are pending and require current matching evidence at submission.
+const locked = computed(() => saving.value || rejected.value || props.controls.pending || (ready.value && !relevant.value))
+const canSave = computed(() => enabled.value && relevant.value && !locked.value && checked.value && correctProject.value && correctBin.value &&
   !!explanation.value && explanation.value.length <= 200 && !/\p{Cc}/u.test(explanation.value))
 watch([projectNumber, binCode, reason], () => { checked.value = false }, { flush: 'sync' })
 

@@ -39,6 +39,30 @@ test('associate a protected opening reservation, recover lost confirmation and c
   await show(page)
   await expect(details(page)).toContainText('3 missing')
   const link = await prepare(page, true)
+  // Simulate the normal workspace poll while a keyboard user finishes a reason.
+  let resume!: () => void
+  const held = new Promise<void>(resolve => { resume = resolve })
+  const polling = (url: URL) => url.pathname.endsWith('/opening-holds')
+  await page.route(polling, async route => {
+    await held
+    await route.continue()
+  }, { times: 1 })
+  const reason = page.getByRole('dialog').getByLabel('Reason')
+  await reason.focus()
+  const rechecking = page.waitForRequest(req => polling(new URL(req.url())))
+  try {
+    await page.locator('button').filter({ hasText: /^Refresh$/ }).evaluate(button => (button as HTMLButtonElement).click())
+    await rechecking
+    await expect(link).toBeDisabled()
+    await expect(reason).toBeFocused()
+    await page.keyboard.press('End')
+    await page.keyboard.type(' and number')
+    await expect(reason).toHaveValue('Matched the project worksheet and number')
+  } finally { resume() }
+  await expect(reason).toBeFocused()
+  await expect(link).toBeDisabled()
+  await page.getByRole('dialog').getByRole('checkbox').check()
+  await expect(link).toBeEnabled()
   await audit(page)
   await page.getByRole('dialog').screenshot({ path: info.outputPath('confirm-opening-link.png') })
   await page.route(write, async route => {
@@ -77,7 +101,7 @@ test('associate a protected opening reservation, recover lost confirmation and c
   await show(page)
   await expect(reservation(page)).toContainText('Linked to Training tower')
   await reservation(page).locator('summary').click()
-  await expect(reservation(page)).toContainText('Matched the project worksheet')
+  await expect(reservation(page)).toContainText('Matched the project worksheet and number')
   await expect(details(page)).toContainText('2 linked opening pieces')
   await expect(details(page)).toContainText('3 missing')
   await panel(page).screenshot({ path: info.outputPath('linked-opening-holds.png') })
