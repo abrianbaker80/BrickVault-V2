@@ -5,9 +5,11 @@ from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from time import monotonic, sleep
 
 import verify_opening_freeze as market
 import verify_project_opening_links as links
+from verify_opening_reservations import session
 from values import require
 from verify_opening_counts import closure, history, observation, post
 from verify_opening_stock import (Browser, assess, capture, isolated_instance, local_port, probe_listener,
@@ -19,7 +21,9 @@ HEADERS = {**links.HEADERS, "X-BrickVault-Project-Opening-Reservations": "1"}
 
 def fixture(lab, *, workbench=False):
     owner, _, _, part, _ = market.setup(lab, second_bin_units=2)
-    tower = links.project(owner, part, "Training tower", 3)
+    tower = links.write(owner, "build-projects", 0, id=unique_id(), name="Training tower", priority=5,
+                        notes="", archived=False, workflow=dict(status="planned", permanentUse="resale"),
+                        lines=[dict(catalogId=part, catalogRevision=1, quantity=3)])
     bridge = None if workbench else links.project(owner, part, "Training bridge", 2)
     settle_setup(owner)
     orders = market.SimulatedOrders()
@@ -101,6 +105,45 @@ def proof(owner, body, saved):
     require(owner.call(COMMAND, "POST", body) == saved)
 
 
+def under_buyer_lock(lab, owner, route, body):
+    # A buyer release already owns the order/allocation locks when it asks for
+    # the same project. An opening writer waiting for that buyer cannot own it.
+    with session(lab, "bv_cluster_admin") as sql, ThreadPoolExecutor(1) as pool:
+        sql.stdin.write("BEGIN; SELECT pg_advisory_xact_lock(471139,65); SELECT pg_backend_pid();\n")
+        sql.stdin.flush()
+        sql.stdout.readline()
+        pid = int(sql.stdout.readline())
+        try:
+            posting = pool.submit(owner.call, route, "POST", body)
+            end = monotonic() + 7
+            while lab.sql(f"""SELECT EXISTS(SELECT FROM pg_locks WHERE locktype='advisory'
+                          AND classid=471139 AND objid=65 AND NOT granted AND {pid}=ANY(pg_blocking_pids(pid)))""",
+                          lab.database) != "t":
+                require(not posting.done() and monotonic() < end)
+                sleep(.04)
+            sql.stdin.write(f"SELECT pg_try_advisory_xact_lock(8503,hashtext('{body['projectId']}'));\n")
+            sql.stdin.flush()
+            require(sql.stdout.readline().strip() == "t")
+        finally:
+            sql.stdin.write("ROLLBACK;\n")
+            sql.stdin.close()
+            require(sql.wait(timeout=5) == 0)
+        return posting.result(timeout=10)
+
+
+def material_basis(owner, project, quantity, *, mixed=False, credited=True):
+    path = f"build-projects/{project}/material-costs?revision=1"
+    owner.call(path, expected=426)
+    costs = owner.call(path + "&saleCurrency=USD&saleMinor=1000", headers=HEADERS)
+    require(len(costs["receipts"]) == int(mixed))
+    declared, = costs["openingMaterials"]
+    hold, = requirement(owner, project)["openingReservations"]
+    require(declared == dict(holdId=hold["holdId"], revision=hold["revision"], quantity=quantity,
+                             currency="USD", credited=credited, itemCostMinor=f"0.{quantity}"))
+    split = costs["resale"]
+    require(split["unallocatedMinor"] == 1000 and split["purchases"] == [] and split["reason"] != "allocated")
+
+
 def verify(lab, workbench):
     owner, tower, bridge, part, orders, store = fixture(lab, workbench=workbench)
     args = lab, owner, orders, store
@@ -165,6 +208,7 @@ def verify(lab, workbench):
     require(reservation["remainingQuantity"] == 2 and reservation["credited"] and reservation["holdId"] == a["entityId"])
     require(requirement(peer, bridge)["missingQuantity"] == 2)
     assert_ledger(owner, 2)
+    material_basis(owner, tower, 2)
     read(False)
     for change in (dict(projectId=bridge), dict(quantity=3), dict(expectedRevision=2), dict(confirmedBinCode="A-01")):
         owner.call(COMMAND, "POST", dict(release(choice, 1, 1), **change), expected=409)
@@ -175,10 +219,10 @@ def verify(lab, workbench):
         owner.call("build-projects", "POST", edit, expected=409)
 
     # The original protected claim and the new hold coexist and share the plan ceiling.
-    owner.call(links.COMMAND, "POST", links.decision(legacy, tower, part))
+    under_buyer_lock(lab, owner, links.COMMAND, links.decision(legacy, tower, part))
     require(requirement(owner, tower)["linkedOpeningQuantity"] == 1)
     partial = release(choice, 1, 1)
-    part_receipt = owner.call(COMMAND, "POST", partial)
+    part_receipt = under_buyer_lock(lab, owner, COMMAND, partial)
     require(requirement(owner, tower)["missingQuantity"] == 2)
     assert_ledger(owner, 1)
     stop(lab)
@@ -192,6 +236,7 @@ def verify(lab, workbench):
     post(owner, observation(owner.call(target), 1))
     require(not requirement(owner, tower)["openingReservations"][0]["credited"])
     require(requirement(owner, tower)["missingQuantity"] == 3)
+    material_basis(owner, tower, 1, credited=False)
     owner.call(COMMAND, "POST", release(choice, 1, 2), expected=409)
     post(owner, observation(owner.call(target), 2))
     post(owner, closure(owner.call(target)))
@@ -201,7 +246,7 @@ def verify(lab, workbench):
     assert_ledger(owner, 0)
     require("openingReservations" not in requirement(owner, tower))
     stale = hold(read(), tower, part, 1)
-    proof(owner, stale, owner.call(COMMAND, "POST", stale))
+    proof(owner, stale, under_buyer_lock(lab, owner, COMMAND, stale))
     undo = release(stale, 1, 1)
     proof(owner, undo, owner.call(COMMAND, "POST", undo))
     same = unique_id()
@@ -233,16 +278,31 @@ def verify(lab, workbench):
     owner.call("receiving/holds", "POST", dict(command, quantity=1))
     second = hold(read(), tower, part, 1)
     require(owner.call(COMMAND, "POST", second, expected=409)["code"] == "project_hold_limit")
-    owner.call(COMMAND, "POST", release(one, 1, 1))
-    selected = hold(read(), tower, part, 1)
+    material_basis(owner, tower, 1, mixed=True)
+    # A relisted or disputed piece remains physically protected. Only the
+    # feasibility credit is removed. The owner must still choose the release.
+    selected = hold(read(), bridge, part, 1)
+    observe(*args, "Y")
+    read(False)
+    require(not requirement(owner, tower)["openingReservations"][0]["credited"])
+    owner.call(COMMAND, "POST", selected, expected=409)
+    assert_ledger(owner, 1)
+    observe(*args, "S")
+    observe(*args, "S")
+    require(requirement(owner, tower)["openingReservations"][0]["credited"])
+    selected = hold(read(), bridge, part, 1)
     lab.sql(f"INSERT INTO brickvault.sim_order_collection_hints(id,order_id) VALUES ('{unique_id()}',501)",
             lab.database, "bv_worker")
     read(False)
     owner.call(COMMAND, "POST", selected, expected=409)
+    require(not requirement(owner, tower)["openingReservations"][0]["credited"])
     market.record(orders, 501, 2, 4, filed=False)
     observe(*args, "S", first=True, units=4, revision=2)
     observe(*args, "S", units=4, revision=2)
     read(False)
+    material_basis(owner, tower, 1, mixed=True, credited=False)
+    assert_ledger(owner, 1)
+    owner.call(COMMAND, "POST", release(one, 1, 1))
     assert_ledger(owner, 0)
     print("Off-sale proof, buyer priority, count and journal conflicts, project limits, replay and release verified.")
 
