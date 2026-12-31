@@ -756,6 +756,10 @@ function verifyRegister(page: StockPage, query: StockQuery) {
   }
   const count = page.opening?.matchingPositions ?? 0, units = page.opening?.matchingUnits ?? 0
   checkTotals(count, units, opening.length, openingUnits)
+  const projectPositions = page.opening?.matchingProjectPositions ?? 0
+  const checkedOutHere = opening.filter(row => row.projectId).length
+  if (!Number.isSafeInteger(projectPositions) || projectPositions < checkedOutHere ||
+      projectPositions > count - opening.length + checkedOutHere) throw new ContractFailure()
   const built = page.finished?.matchingPositions ?? 0
   if (!Number.isSafeInteger(lost) || lost < shownLost || lost > built) throw new ContractFailure()
   checkTotals(built, built - lost, finished.length, finished.length - shownLost)

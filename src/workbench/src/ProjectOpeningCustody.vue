@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, shallowRef, useId, watch } from 'vue'
-import type { Location, TransferControls } from './api'
+import type { Catalog, Location, TransferControls } from './api'
 import { capacityPreview, exceedsCapacity } from './binCapacity'
 import { partDescription, type OpeningReservation, type Project, type Requirement } from './buildProjects'
 import { useBinRegistry } from './useBinRegistry'
@@ -9,11 +9,11 @@ import { useStoragePlacement } from './useStoragePlacement'
 import StoragePlacementStatus from './StoragePlacementStatus.vue'
 
 const props = defineProps<{
-  action: 'checkout' | 'return'; hold: OpeningReservation; project: Project; line: Requirement
+  reviewedCatalog?: Catalog; action: 'checkout' | 'return'; hold: OpeningReservation; project: Project; line: Requirement
   controls: TransferControls; current: boolean; reading: boolean
 }>()
 const emit = defineEmits<{ close: []; saved: []; pending: []; failure: [unknown] }>()
-const { hold, project, line, action } = props
+const { hold, project, line, action, reviewedCatalog } = props
 const returning = action === 'return'
 const checkedOut = hold.checkedOut ?? 0
 const maximum = returning ? checkedOut : hold.remainingQuantity - checkedOut
@@ -27,14 +27,14 @@ const destination = computed(() => returning ? origin : projectBin.value)
 const destinationRow = computed(() => bins.rows.value.get(destination.value?.id ?? ''))
 const titleId = useId(), dialog = ref<HTMLDialogElement>()
 const sending = ref(false), rejected = ref(false)
-const live = (bin?: Location) => !!bin && bins.isActive(bin.id) && bins.rows.value.get(bin.id)?.location.revision === bin.revision
-const stale = computed(() => !props.current || (bins.confirmed.value && (!live(origin) || (projectBin.value && !live(projectBin.value)))))
+const live = (bin?: Location, source = false) => !!bin && (source || bins.isActive(bin.id)) && bins.rows.value.get(bin.id)?.location.revision === bin.revision
+const stale = computed(() => !props.current || (bins.confirmed.value && (!live(origin) || (projectBin.value && !live(projectBin.value, returning)))))
 const ready = () => props.current && !props.reading && bins.confirmed.value
 const failure = (e: unknown) => emit('failure', e)
 const lock = useDestinationLock(() => props.controls.workspaceId, ready, failure, () => destination.value?.id ?? '',
-  () => line.catalog, () => hold.revision)
+  () => reviewedCatalog ?? line.catalog, () => hold.revision, () => line.catalog.revision)
 const fit = useStoragePlacement(() => props.controls.workspaceId, ready, () => destination.value?.id ?? '', () => line.catalog.id,
-  () => line.catalog.revision, () => quantity.value || undefined, () => destinationRow.value, failure)
+  () => line.catalog.revision, () => quantity.value || undefined, () => destinationRow.value, failure, reviewedCatalog?.revision)
 const canSave = computed(() => ready() && !stale.value && props.controls.enabled && !props.controls.pending && !sending.value && !rejected.value &&
   !!origin && !!projectBin.value && projectBin.value.id !== origin.id && (!hold.projectLocationId || projectBin.value.id === hold.projectLocationId) &&
   bins.matches(origin, originLabel.value.trim()) && bins.matches(projectBin.value, projectLabel.value.trim()) &&
@@ -55,6 +55,7 @@ async function submit() {
       workspaceId: props.controls.workspaceId, kind: 'project-opening-reservation', body: {
         commandId: crypto.randomUUID(), action, holdId: hold.holdId, expectedRevision: hold.revision,
         projectId: project.id, projectRevision: project.revision, catalogId: line.catalog.id, catalogRevision: line.catalog.revision,
+        ...(reviewedCatalog ? { reviewedCatalogRevision: reviewedCatalog.revision } : {}),
         runId: hold.runId, positionId: hold.positionId, inventoryId: hold.inventoryId, quantity: quantity.value,
         locationId: origin.id, locationRevision: origin.revision, confirmedBinCode: originLabel.value.trim(),
         projectLocationId: projectBin.value.id, projectLocationRevision: projectBin.value.revision,
@@ -95,6 +96,11 @@ async function submit() {
         <p v-if="destination && bins.confirmed.value">{{ capacityPreview(destinationRow, quantity || 0) }}</p>
         <p v-if="lock.description.value || lock.error.value" role="status">{{ lock.description.value || lock.error.value }}</p>
         <StoragePlacementStatus :placement="fit" />
+        <section v-if="reviewedCatalog" aria-label="Catalog name review">
+          <p>Recorded name · {{ line.catalog.name }} (revision {{ line.catalog.revision }})</p>
+          <p>Current name · {{ reviewedCatalog.name }} (revision {{ reviewedCatalog.revision }})</p>
+          <p>Check the physical pieces against the original requirement. The return keeps the original lot and revision.</p>
+        </section>
         <label v-if="returning" class="inspection"><input v-model="inspected" type="checkbox" required />I checked the item, color and condition</label>
         <label>Reason<input v-model="reason" required maxlength="200" /></label>
       </fieldset>

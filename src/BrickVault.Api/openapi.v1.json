@@ -792,7 +792,7 @@
       "get": {
         "operationId": "checkStoragePlacement",
         "description": "Check the exact destination, current catalog revision and quantity against workspace and bin rules. This read does not save or reserve stock.",
-        "parameters": [{"name":"X-Workspace-Id","in":"header","required":true,"schema":{"type":"string","format":"uuid"}},{"name":"locationId","in":"query","required":true,"schema":{"type":"string","format":"uuid"}},{"name":"catalogId","in":"query","required":true,"schema":{"type":"string","format":"uuid"}},{"name":"catalogRevision","in":"query","required":true,"schema":{"type":"integer","minimum":1}},{"name":"quantity","in":"query","required":true,"schema":{"type":"integer","minimum":1,"maximum":1000000}}],
+        "parameters": [{"name":"reviewedCatalogRevision","in":"query","description":"Current identity for a reviewed opening return after a name change.","schema":{"type":"integer","minimum":1}},{"name":"X-Workspace-Id","in":"header","required":true,"schema":{"type":"string","format":"uuid"}},{"name":"locationId","in":"query","required":true,"schema":{"type":"string","format":"uuid"}},{"name":"catalogId","in":"query","required":true,"schema":{"type":"string","format":"uuid"}},{"name":"catalogRevision","in":"query","required":true,"schema":{"type":"integer","minimum":1}},{"name":"quantity","in":"query","required":true,"schema":{"type":"integer","minimum":1,"maximum":1000000}}],
         "responses": {"200":{"description":"Success","content":{"application/json":{"schema":{"$ref":"#/components/schemas/StorageCheck"}}}},"default":{"description":"Application error","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}}}
       }
     },
@@ -10904,6 +10904,7 @@
         "type":"object","additionalProperties":false,
         "required":["commandId","expectedRevision","action","projectId","projectRevision","catalogId","catalogRevision","runId","holdId","positionId","locationId","quantity","confirmedBinCode","inventoryId","reason","reviewToken"],
         "properties": {
+          "reviewedCatalogRevision":{"type":"integer","minimum":1,"format":"int32"},
           "locationRevision":{"type":"integer","minimum":1,"format":"int32"},
           "projectLocationId":{"type":"string","format":"uuid"},
           "projectLocationRevision":{"type":"integer","minimum":1,"format":"int32"},
@@ -18196,6 +18197,7 @@
         "additionalProperties": false,
         "required": ["matchingPositions", "matchingUnits", "rows"],
         "properties": {
+          "matchingProjectPositions": {"type":"integer","minimum":1,"maximum":9007199254740991,"description":"Checked-out project positions across the full search. Select individual non-project positions for recount."},
           "matchingPositions": {
             "type": "integer",
             "minimum": 0,

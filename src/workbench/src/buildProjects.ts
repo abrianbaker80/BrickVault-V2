@@ -187,3 +187,15 @@ export async function getProjects(workspaceId: string) {
   }
   return { ...result, openingCustodySupported: supported }
 }
+
+// A changed name can be reviewed during inspection. All physical and
+// integration fields must still match the original requirement.
+export function reviewedName(line: Requirement, current?: Catalog) {
+  const recorded = line.catalog
+  if (!recorded.integrationEligible || !current?.integrationEligible || current.revision <= recorded.revision ||
+      current.revision !== line.currentRevision) return
+  const fields = new Set<keyof Catalog>([...Object.keys(recorded), ...Object.keys(current)] as (keyof Catalog)[])
+  fields.delete('name')
+  fields.delete('revision')
+  if ([...fields].every(field => recorded[field] === current[field])) return current
+}

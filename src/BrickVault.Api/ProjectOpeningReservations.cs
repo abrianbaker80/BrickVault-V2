@@ -23,7 +23,8 @@ internal sealed record ProjectOpeningReservationCommand(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? ProjectLocationId = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? ProjectLocationRevision = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ConfirmedProjectBinCode = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Inspected = null)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Inspected = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? ReviewedCatalogRevision = null)
 {
     internal void Validate()
     {
@@ -39,11 +40,13 @@ internal sealed record ProjectOpeningReservationCommand(
                 LocationRevision is not > 0 || ProjectLocationRevision is not > 0 ||
                 ProjectLocationId is not Guid projectBin || projectBin == Guid.Empty || projectBin == LocationId ||
                 ConfirmedProjectBinCode is null || !OpeningPickCommand.Label(ConfirmedProjectBinCode, 48) ||
-                Inspected != (Action == "return")) throw Fault.Invalid();
+                Inspected != (Action == "return") ||
+                (ReviewedCatalogRevision is int reviewed && (Action != "return" || reviewed <= CatalogRevision)))
+                throw Fault.Invalid();
             return;
         }
         if (LocationRevision.HasValue || ProjectLocationId.HasValue || ProjectLocationRevision.HasValue ||
-            ConfirmedProjectBinCode is not null || Inspected.HasValue) throw Fault.Invalid();
+            ConfirmedProjectBinCode is not null || Inspected.HasValue || ReviewedCatalogRevision.HasValue) throw Fault.Invalid();
         if (Action == "hold")
         {
             if (CommandId != HoldId || ExpectedRevision != 0 || ReviewToken is not { Length: 64 } ||
@@ -128,14 +131,15 @@ internal sealed partial class BuildProjects
                 INSERT INTO brickvault.project_opening_reservations(command_id,hold_id,revision,action,project_id,
                     project_revision,catalog_id,catalog_revision,run_id,position_id,location_id,listing,
                     quantity,confirmed_bin_code,reason,review_token,location_revision,project_location_id,
-                    project_location_revision,confirmed_project_bin_code,inspected)
-                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)
+                    project_location_revision,confirmed_project_bin_code,inspected,reviewed_catalog_revision)
+                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)
                 """, command.CommandId, command.HoldId, receipt.Revision, command.Action, command.ProjectId,
                 command.ProjectRevision, command.CatalogId, command.CatalogRevision, command.RunId, command.PositionId,
                 command.LocationId, command.InventoryId, command.Quantity, command.ConfirmedBinCode, command.Reason,
                 Nullable(NpgsqlDbType.Text, command.ReviewToken), Nullable(NpgsqlDbType.Integer, command.LocationRevision),
                 Nullable(NpgsqlDbType.Uuid, command.ProjectLocationId), Nullable(NpgsqlDbType.Integer, command.ProjectLocationRevision),
-                Nullable(NpgsqlDbType.Text, command.ConfirmedProjectBinCode), Nullable(NpgsqlDbType.Boolean, command.Inspected));
+                Nullable(NpgsqlDbType.Text, command.ConfirmedProjectBinCode), Nullable(NpgsqlDbType.Boolean, command.Inspected),
+                Nullable(NpgsqlDbType.Integer, command.ReviewedCatalogRevision));
             await insert.ExecuteNonQueryAsync(token);
             await tx.CommitAsync(token);
             return receipt;
@@ -159,7 +163,8 @@ internal sealed partial class BuildProjects
     private const string OpeningDecisionSql = """
         SELECT e.hold_id,e.revision,e.action,e.project_revision,e.catalog_id,e.catalog_revision,e.run_id,e.position_id,
                e.location_id,e.listing,e.quantity,e.confirmed_bin_code,e.reason,e.review_token,e.recorded_at,c.correlation_id,
-               e.command_id,e.location_revision,e.project_location_id,e.project_location_revision,e.confirmed_project_bin_code,e.inspected
+               e.command_id,e.location_revision,e.project_location_id,e.project_location_revision,e.confirmed_project_bin_code,e.inspected,
+               e.reviewed_catalog_revision
         FROM brickvault.project_opening_reservations e JOIN brickvault.commands c USING(command_id)
         WHERE e.project_id=$1 AND c.kind='project-opening-reservation'
           AND (c.entity_id,c.revision)=(e.hold_id,e.revision)
@@ -174,7 +179,7 @@ internal sealed partial class BuildProjects
             r.GetGuid(4), r.GetInt32(5), r.GetGuid(6), r.GetGuid(7), r.GetGuid(8), r.GetString(9),
             r.GetInt32(10), r.GetString(11), r.GetString(12), r.IsDBNull(13) ? null : r.GetString(13),
             move ? r.GetInt32(17) : null, Optional<Guid>(r,18), Optional<int>(r,19),
-            move ? r.GetString(20) : null, Optional<bool>(r,21));
+            move ? r.GetString(20) : null, Optional<bool>(r,21), Optional<int>(r,22));
         return new(command, new(commandId, r.GetGuid(0), r.GetInt32(1), OpeningReservationKind, r.GetGuid(15)), r.GetDateTime(14));
     }
 

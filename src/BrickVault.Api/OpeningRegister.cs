@@ -1,9 +1,11 @@
+using System.Text.Json.Serialization;
 using Npgsql;
 
 namespace BrickVault.Api;
 
 internal sealed record OpeningRegisterPage(long MatchingPositions, long MatchingUnits,
-    IReadOnlyList<FinancialOpeningPosition> Rows)
+    IReadOnlyList<FinancialOpeningPosition> Rows,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] long MatchingProjectPositions = 0)
 {
     private static readonly IComparer<FinancialOpeningPosition> ByPosition =
         Comparer<FinancialOpeningPosition>.Create((x,y) => x.PositionId.CompareTo(y.PositionId));
@@ -16,7 +18,7 @@ internal sealed record OpeningRegisterPage(long MatchingPositions, long Matching
         // Keep only one page and a lookahead, but reconcile the entire requested
         // location/position scope, even if the search matches none of its rows.
         var admitted = false;
-        long positions = 0, units = 0;
+        long positions = 0, units = 0, projects = 0;
         List<FinancialOpeningPosition> rows = [];
         await foreach (var entry in OpeningValuation.Read(connection, tx, ct, locationId, positionId, term, storage: true))
         {
@@ -24,6 +26,7 @@ internal sealed record OpeningRegisterPage(long MatchingPositions, long Matching
             if (!entry.MatchesSearch) continue;
             var p = entry.Position;
             positions++;
+            if (p.ProjectId.HasValue) projects++;
             units += p.BinQuantity;
             if (units > MaxExactCount || positions > MaxExactCount) throw OpeningValuation.Incomplete();
             // Project rows arrive with their source, not in hold ID order.
@@ -34,7 +37,7 @@ internal sealed record OpeningRegisterPage(long MatchingPositions, long Matching
             rows.Insert(~at, p);
             if (rows.Count > limit + 1) rows.RemoveAt(limit + 1);
         }
-        return admitted ? new(positions, units, rows) : null;
+        return admitted ? new(positions, units, rows, projects) : null;
     }
 
     internal static StockRegisterPage Merge(DateTime asOf, long receiptPositions, long receiptUnits,

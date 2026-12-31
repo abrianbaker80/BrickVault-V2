@@ -293,7 +293,7 @@ async function archiveRecorded() {
             :ready="ready && !reading && !error && !busy" @failure="emit('failure', $event)" @refresh="refresh" />
           <ProjectOpeningReservations v-if="openPlan(current) && snapshot"
             :key="controls.workspaceId + ':reservations:' + current.id + ':' + line.catalog.id"
-            :project="current" :line="line" :controls="controls" :custody="snapshot.openingCustodySupported === true"
+            :project="current" :line="line" :controls="controls" :custody="snapshot.openingCustodySupported === true" :catalog="workspace.catalog"
             :ready="ready && !reading && !error && !busy" @failure="emit('failure', $event)"
             @refresh="refresh" />
           <ProjectOpeningHolds v-if="openPlan(current) && snapshot && line.openingClaimQuantity"

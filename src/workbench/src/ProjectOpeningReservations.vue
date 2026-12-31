@@ -1,24 +1,28 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, shallowRef } from 'vue'
-import type { TransferControls } from './api'
-import { openPlan, openingReservedFor, type OpeningReservation, type Project, type Requirement } from './buildProjects'
+import type { Catalog, TransferControls } from './api'
+import { reviewedName, openPlan, openingReservedFor, type OpeningReservation, type Project, type Requirement } from './buildProjects'
 import ProjectOpeningReservationForm from './ProjectOpeningReservationForm.vue'
 import ProjectOpeningCustody from './ProjectOpeningCustody.vue'
 import { useBinRegistry } from './useBinRegistry'
 
-const props = defineProps<{ project: Project; line: Requirement; controls: TransferControls; ready: boolean; custody: boolean }>()
+const props = defineProps<{ project: Project; line: Requirement; controls: TransferControls; ready: boolean; custody: boolean; catalog: Catalog[] }>()
 const emit = defineEmits<{ refresh: []; failure: [unknown] }>()
 type Action = 'checkout' | 'return' | 'release'
-const draft = shallowRef<{ project: Project; line: Requirement; hold: OpeningReservation; action: Action }>()
+const draft = shallowRef<{ project: Project; line: Requirement; hold: OpeningReservation; action: Action; reviewedCatalog?: Catalog }>()
 const bins = useBinRegistry()
 const panel = ref<HTMLElement>(), opener = ref<HTMLButtonElement>()
 const saved = ref(''), pending = ref(false)
 const holds = computed(() => props.line.openingReservations ?? [])
+const renamed = computed(() => reviewedName(props.line, props.catalog.find(c => c.id === props.line.catalog.id)))
+const identityBlocked = computed(() => props.line.catalog.revision !== props.line.currentRevision && !renamed.value)
 const enabled = computed(() => props.ready && props.controls.enabled && !props.controls.pending && openPlan(props.project))
 const current = computed(() => {
   const reviewed = draft.value
   if (!enabled.value || !reviewed || reviewed.project.id !== props.project.id || reviewed.project.revision !== props.project.revision ||
       reviewed.line.catalog.id !== props.line.catalog.id || reviewed.line.catalog.revision !== props.line.catalog.revision) return false
+  if (reviewed.action !== 'release' && (reviewed.line.currentRevision !== props.line.currentRevision ||
+      reviewed.reviewedCatalog?.revision !== renamed.value?.revision || renamed.value?.name !== reviewed.reviewedCatalog?.name)) return false
   const hold = reviewed.hold
   return holds.value.some(live => live.holdId === hold.holdId && live.revision === hold.revision &&
     live.runId === hold.runId && live.positionId === hold.positionId && live.locationId === hold.locationId &&
@@ -31,7 +35,7 @@ function open(hold: OpeningReservation, action: Action, event: Event) {
   if (!enabled.value) return
   opener.value = event.currentTarget as HTMLButtonElement
   saved.value = ''; pending.value = false
-  draft.value = { project: props.project, line: props.line, hold, action }
+  draft.value = { project: props.project, line: props.line, hold, action, reviewedCatalog: renamed.value }
 }
 async function close() {
   draft.value = undefined
@@ -68,7 +72,8 @@ function awaiting() {
         </div>
         <button v-if="custody && hold.credited && (hold.checkedOut ?? 0) < hold.remainingQuantity"
           type="button" :disabled="!enabled || !bins.confirmed.value" @click="open(hold, 'checkout', $event)">Check out opening pieces</button>
-        <button v-if="custody && hold.checkedOut" type="button" :disabled="!enabled || !bins.confirmed.value"
+        <small v-if="custody && hold.checkedOut && identityBlocked" role="status">Resolve the catalog identity change before returning these pieces.</small>
+        <button v-if="custody && hold.checkedOut && !identityBlocked" type="button" :disabled="!enabled || !bins.confirmed.value"
           @click="open(hold, 'return', $event)">Return opening pieces</button>
         <button v-if="(hold.checkedOut ?? 0) < hold.remainingQuantity" type="button" :disabled="!enabled"
           @click="open(hold, 'release', $event)">Release opening pieces</button>
@@ -77,7 +82,7 @@ function awaiting() {
     <ProjectOpeningReservationForm v-if="draft?.action === 'release'" action="release" :project="draft.project" :line="draft.line" :position="draft.hold"
       :hold="draft.hold" :maximum="draft.hold.remainingQuantity - (draft.hold.checkedOut ?? 0)" :controls="controls" :current="current" :reading="!ready"
       @close="close" @saved="confirmed" @pending="awaiting" />
-    <ProjectOpeningCustody v-if="draft && draft.action !== 'release'" :action="draft.action" :project="draft.project" :line="draft.line" :hold="draft.hold"
+    <ProjectOpeningCustody v-if="draft && draft.action !== 'release'" :action="draft.action" :reviewed-catalog="draft.reviewedCatalog" :project="draft.project" :line="draft.line" :hold="draft.hold"
       :controls="controls" :current="current" :reading="!ready" @failure="emit('failure', $event)"
       @close="close" @saved="confirmed" @pending="awaiting" />
   </section>

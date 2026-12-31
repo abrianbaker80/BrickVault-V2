@@ -507,10 +507,10 @@ try
         return storage.Occupancy(locationId, ct);
     });
     api.MapGet("/storage-rules/check", (HttpContext c, Guid locationId, Guid catalogId, int catalogRevision,
-        int quantity, CancellationToken ct) =>
+        int quantity, int? reviewedCatalogRevision, CancellationToken ct) =>
     {
         ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
-        return storage.Check(locationId, catalogId, catalogRevision, quantity, ct);
+        return storage.Check(locationId, catalogId, catalogRevision, quantity, ct, reviewedCatalogRevision);
     });
 
     api.MapPost("/storage-rules/policy", async (HttpContext c, CancellationToken ct) =>
@@ -758,6 +758,7 @@ try
         }
         var page = await inventory.Search(q, itemType, locationId, positionId, after, limit ?? 25, ct,
             quarantine == true, opening == true, finishedReview == true, finishedExceptions == true);
+        if (page.Opening?.MatchingProjectPositions > 0) OpeningProjectCustody.Require(c);
         OpeningProjectCustody.Check(c, page.Opening?.Rows);
         if (page.Finished is not null) FinishedStock.Require(c, page.Finished.Rows);
         if (page.Finished?.MatchingLost > 0) FinishedDispositions.Require(c);

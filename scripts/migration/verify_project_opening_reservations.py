@@ -308,8 +308,13 @@ def verify(lab, workbench):
 
 
 def verify_custody(lab):
+    from verify_bin_locks import LOCKS, lock
+    from verify_management_exports import download
+    from verify_opening_recounts import PREVIEWS, request
+
     owner, tower, _, part, orders, store = fixture(lab)
     destination = links.bin_with_capacity(owner, "P-01", 2)
+    owner.call(LOCKS, "POST", lock(destination, 0, part))
     observe(lab, owner, orders, store, "S", first=True)
     observe(lab, owner, orders, store, "S")
     choice = hold(stock(owner, tower, part), tower, part)
@@ -344,6 +349,30 @@ def verify_custody(lab):
         require(original.get("projectBins", []) == bins)
 
         require(owner.call(register, headers=headers)["matchingUnits"] == 6)
+        rows = download(owner, "positions")
+        require(sum(int(r["bin_units"]) for r in rows) == 6)
+        require(sum(int(r["build_hold_units"]) for r in rows) == 1 + out)
+        require(sum(int(r["buyer_reserved_in_bins"]) for r in rows) == 3)
+        require(sum(Decimal(r["known_item_basis_minor"]) for r in rows) == Decimal("0.6"))
+        require([(r["position_id"], int(r["bin_units"])) for r in rows if r["origin"] == "opening-project"]
+                == ([(choice["holdId"], out)] if out else []))
+
+        # Follow one shared ascending cursor, including holds that sort before their sources.
+        keys = sorted(r["position_id"] for r in rows)
+        cursor = ""
+        for index, key in enumerate(keys):
+            page = owner.call(f"{register}&limit=1{cursor}", headers=headers)
+            require([r["positionId"] for r in page["opening"]["rows"]] == [key])
+            require(page.get("nextAfter") == (key if index < len(keys) - 1 else None))
+            require(page["opening"].get("matchingProjectPositions", 0) == int(out > 0))
+            cursor = f"&after={key}"
+        locked = owner.call(f"storage-rules/lock-history?locationId={destination}&version=1", headers=headers)
+        project_bin, = [row for row in locked["positions"] if row["origin"] == "opening-project"]
+        require((project_bin["positionId"], project_bin["locationId"], project_bin["introduced"], project_bin["remaining"])
+                == (checkout["commandId"], destination, 2, out))
+        for location, amount in ((source, 2 - out), (destination, out)):
+            bin_page = owner.call(f"receiving/bins/{location}/movements?opening=true", headers=headers)
+            require(bin_page["physicalOnHand"] == amount and bin_page["freeToBackQuantity"] == 0)
         source_page = owner.call(f"{register}&locationId={source}&positionId={choice['positionId']}", headers=headers)
         require(source_page["matchingUnits"] == 2 - out)
         source_row, = source_page["opening"]["rows"]
@@ -382,6 +411,10 @@ def verify_custody(lab):
                  journal, f"{journal}/{checkout['commandId']}"):
         owner.call(path, headers=HEADERS, expected=426)
     reconcile(2)
+    for scope in (request(locationId=destination), request(choice["holdId"]), request(q=part),
+                  request(q=part.upper().replace("-", "")), request(q="{" + part + "}"), request(q="(" + part + ")")):
+        require(owner.call(PREVIEWS, "POST", scope, headers=headers,
+                           expected=409)["code"] == "opening_project_stock_in_scope")
     owner.call(COMMAND, "POST", release(choice, 1, 2), headers=headers, expected=409)
     partial = dict(checkout, commandId=unique_id(), action="return", expectedRevision=2, quantity=1,
                    inspected=True, reason="Inspected one piece and returned it to the original bin")
@@ -408,7 +441,33 @@ def verify_custody(lab):
     require(all(receipt["entityId"] == choice["holdId"] for _, receipt in expected))
     older = owner.call(f"{journal}?after={partial['commandId']}", headers=headers)
     require(older["rows"] == entries["rows"][2:] and older["nextAfter"] is None)
-    print("Opening project checkout, exact source count, inspected returns, basis and journal replay verified.")
+    # Movement versions protect counts without permanently excluding inspected pieces.
+    post(owner, observation(owner.call(history(choice), headers=headers), 2))
+    observe(lab, owner, orders, store, "S")
+    observe(lab, owner, orders, store, "S")
+    again = hold(stock(owner, tower, part), tower, part, 1)
+    owner.call(COMMAND, "POST", again, headers=headers)
+    owner.call(COMMAND, "POST", release(again, 1, 1), headers=headers)
+    reconcile(0)
+
+    from verify_opening_reservations import ORDER, send
+    market.record(orders, 502, 1, 1, filed=True)
+    with store.lock:
+        lot = market.provider_lot(999, "Fiction-1", "Fictional plate", "Training", 1, "4.0000", "Y")
+        lot["item"]["type"] = "PART"
+        lot.update(provider_scope="Y", color_id=2, completeness=None)
+        store.lots = {999: lot}
+    with market.running_simulator(orders) as port, market.simulator(store) as inventory_port:
+        for step in range(2):
+            market.discover(lab, owner, orders, port, filed=True)
+            market.read_order(lab, owner, orders, port, 502, 1, 1, "unchanged" if step else "accepted")
+            market.read_order(lab, owner, orders, port, 501, 1, 3, "unchanged")
+            market.listing(lab, owner, store, inventory_port, 1)
+    buyer, = owner.call(ORDER)["reservationChoices"]
+    require(buyer["positionId"] == choice["positionId"] and buyer["quantity"] == 1)
+    send(owner, buyer)
+    require(book()["A-02"]["customerQuantity"] == 1 and book()["A-01"] == buyer_stock)
+    print("Opening checkout, source count, inspected returns, replay and fresh project and buyer reservations verified.")
 
 
 if __name__ == "__main__":

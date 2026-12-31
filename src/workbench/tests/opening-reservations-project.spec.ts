@@ -152,7 +152,7 @@ test('reserve verified opening stock, check out to a project bin and inspect the
   const checkout = reservations.getByRole('button', { name: 'Check out opening pieces', exact: true })
   await checkout.click()
   const move = page.getByRole('dialog', { name: 'Check out opening pieces', exact: true })
-  await move.getByLabel('Project bin', { exact: true }).selectOption(destination.entityId)
+  await move.getByRole('combobox', { name: 'Project bin', exact: true }).selectOption(destination.entityId)
   await move.getByLabel('Quantity to check out').fill('1')
   await move.getByLabel('Confirm original bin label').fill('A-02')
   await move.getByLabel('Confirm project bin label').fill('A-01')
@@ -194,6 +194,15 @@ test('reserve verified opening stock, check out to a project bin and inspect the
   await release(2)
   await expect(reservations).toContainText('A-02 · 0 reserved')
   await expect(reservations.getByRole('button', { name: 'Release opening pieces' })).toHaveCount(0)
+  // An occupied tray may be retired before the pieces are due back.
+  const retired = await page.request.post('/api/v1/locations/archives', { headers: { Origin: new URL(page.url()).origin,
+    'X-CSRF-Token': session.csrfToken, 'X-Workspace-Id': session.workspaceId }, data: {
+    commandId: randomUUID(), expectedRevision: destination.revision, locationId: destination.entityId,
+    confirmedLabel: 'P-01', reason: 'Retire the occupied training tray', expectedPhysicalQuantity: 1, expectedPositionCount: 1
+  } })
+  expect(retired.status(), await retired.text()).toBe(200)
+  await page.reload()
+  await select.click()
   await reservations.getByRole('button', { name: 'Return opening pieces' }).click()
   const returning = page.getByRole('dialog', { name: 'Return opening pieces' })
   await returning.getByLabel('Confirm original bin label').fill('A-02')
@@ -213,7 +222,7 @@ test('reserve verified opening stock, check out to a project bin and inspect the
   const returned = (await sent).postDataJSON()
   expect(returned).toMatchObject({ action: 'return', expectedRevision: 3, holdId: posted.holdId,
     locationId: posted.locationId, confirmedBinCode: 'A-02', projectLocationId: destination.entityId,
-    confirmedProjectBinCode: 'P-01', inspected: true, quantity: 1, reviewToken: null })
+    projectLocationRevision: (await retired.json()).revision, confirmedProjectBinCode: 'P-01', inspected: true, quantity: 1, reviewToken: null })
   await expect(pending).toContainText(returned.commandId)
   await page.reload()
   const readback = page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/opening-reservations/' + returned.commandId))

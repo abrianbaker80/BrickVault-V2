@@ -143,16 +143,22 @@ internal sealed partial class StorageRules(NpgsqlDataSource db)
         return new(policy, bins, items);
     }
 
-    public async Task<StorageCheck> Check(Guid locationId, Guid catalogId, int catalogRevision, int quantity, CancellationToken token)
+    public async Task<StorageCheck> Check(Guid locationId, Guid catalogId, int catalogRevision, int quantity,
+        CancellationToken token, int? reviewedCatalogRevision = null)
     {
         if (locationId == Guid.Empty || catalogId == Guid.Empty || catalogRevision <= 0 || quantity is < 1 or > 1000000)
             throw Invalid();
         await using var connection = await db.OpenConnectionAsync(token);
         await using var tx = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
         await LocationRegistry.BeginRead(connection, tx, token);
-        return (await Rows(connection, tx, """
-            SELECT allowed,verified,projected_fill,score,reasons,current_fill FROM brickvault.storage_candidates($1,$2,$3,$4)
-            """, r => Fit(r, 0), token, catalogId, catalogRevision, quantity, locationId)).SingleOrDefault()
+        if (reviewedCatalogRevision <= catalogRevision) throw Invalid();
+        const string projection = "SELECT allowed,verified,projected_fill,score,reasons,current_fill FROM brickvault.";
+        var candidates = reviewedCatalogRevision is int current
+            ? await Rows(connection, tx, projection + "storage_candidates_for_draft($1,$2,$3,$4,NULL,0,'[]'::jsonb,$5)",
+                r => Fit(r, 0), token, catalogId, catalogRevision, quantity, locationId, current)
+            : await Rows(connection, tx, projection + "storage_candidates($1,$2,$3,$4)",
+                r => Fit(r, 0), token, catalogId, catalogRevision, quantity, locationId);
+        return candidates.SingleOrDefault()
             ?? throw new Fault(409, "storage_rule_stale", "Refresh the item and bin before checking this placement.");
     }
 

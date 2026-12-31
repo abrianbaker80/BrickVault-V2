@@ -75,7 +75,8 @@ const openingCountRoute = () => {
 const openingCount = ref(openingCountRoute())
 const recountView = ref(recountRoute())
 const checked = ref(new Map<string, (typeof rows.value)[number]['opening']>())
-const eligibleRows = computed(() => rows.value.filter(row => !row.finished))
+const eligibleRows = computed(() => rows.value.filter(row => !row.finished && !row.opening?.projectId))
+const containsProjectStock = computed(() => (result.value?.opening?.matchingProjectPositions ?? 0) > 0)
 const containsFinished = computed(() => (result.value?.finished?.matchingPositions ?? 0) > 0)
 const selectedOnPage = computed(() => eligibleRows.value.filter(row => checked.value.has(row.id)).length)
 const outsidePage = computed(() => checked.value.size - selectedOnPage.value)
@@ -88,7 +89,7 @@ const canSelectPage = computed(() => canSelect.value && eligibleRows.value.lengt
 const preview = shallowRef<{ selected: RecountSelection; filter: StockQuery; route: string }>()
 const previewButton = ref<HTMLButtonElement>()
 const canPreview = computed(() => canSelect.value && !!result.value &&
-  (checked.value.size > 0 || (!containsFinished.value && result.value.matchingPositions > 0 &&
+  (checked.value.size > 0 || (!containsFinished.value && !containsProjectStock.value && result.value.matchingPositions > 0 &&
     (!result.value.opening || result.value.matchingUnits > 0))))
 function toggleSelection(id: string) {
   if (!canSelect.value) return
@@ -367,7 +368,7 @@ onBeforeUnmount(() => {
             <input type="checkbox" :disabled="!canSelectPage" :checked="pageSelected"
               :indeterminate="selectedOnPage > 0 && !pageSelected"
               @change="selectPage(($event.target as HTMLInputElement).checked)" />
-            {{ containsFinished ? 'Select eligible positions on this page for recount' : 'Select this page for recount' }}
+            {{ containsFinished || containsProjectStock ? 'Select eligible positions on this page for recount' : 'Select this page for recount' }}
           </label>
           <button ref="previewButton" :disabled="!canPreview" @click="openPreview">Preview recount</button>
           <span v-if="checked.size" aria-live="polite">{{ checked.size }} selected · {{ outsidePage }} outside this page</span>
@@ -375,6 +376,7 @@ onBeforeUnmount(() => {
         </template>
       </div>
       <p v-if="result?.opening" class="inventory-note">Count opening stock one position at a time. A recount can include both opening stock and receipt positions.</p>
+      <p v-if="containsProjectStock" class="inventory-note">Select individual positions for recount. Inspect checked-out pieces in Projects.</p>
       <p v-if="finishedExceptions && containsFinished" class="inventory-note">Open a lost item to record its recovery. Inspect quarantined items before release.</p>
       <p v-else-if="finishedReview && containsFinished" class="inventory-note">Open an item to review its count and record a physical recheck.</p>
       <p v-else-if="containsFinished" class="inventory-note">Recounts include selected receipt and opening positions. Finished items require separate review.</p>
@@ -465,7 +467,7 @@ onBeforeUnmount(() => {
     :as-of="workspace.asOf" :connected="connected" :register-current="!!result?.complete && !lastRead"
     @close="closeOpeningCount" @failure="emit('failure', $event)" @refresh="emit('refresh')" />
   <RecountPreview v-if="preview" :selected="preview.selected" :filter="preview.filter" :csrf="csrf" :controls="controls" :connected="connected"
-    :allow-matching="!containsFinished"
+    :allow-matching="!containsFinished && !containsProjectStock"
     @close="closePreview" @failure="emit('failure',$event)" />
   </template>
 </template>

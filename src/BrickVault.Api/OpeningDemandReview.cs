@@ -197,7 +197,7 @@ internal static class OpeningDemandReviews
                 rows.Sum(x => (long)x.InBin) != p.ReservedInBin || rows.Sum(x => (long)x.Shipped) != p.ShippedQuantity)
                 issues.Add("claims-incomplete");
             positions.Add(new(p.PositionId,p.LocationId,p.BinCode,p.BinQuantity,p.ReservedInBin,
-                p.BuildQuantity,p.UnclaimedQuantity,issues));
+                p.BuildQuantity-p.CheckedOut,p.UnclaimedQuantity,issues));
             blockers.UnionWith(issues);
         }
         if (positions.Count != roster.Count) blockers.Add("valuation-incomplete");
