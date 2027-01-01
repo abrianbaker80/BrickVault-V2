@@ -9,6 +9,8 @@ const open = ref(false), cursors = ref<string[]>([]), attempt = ref(0)
 const before = computed(() => cursors.value.at(-1))
 const page = shallowRef<Awaited<ReturnType<typeof readInventoryOrders>>>()
 const loading = ref(false), error = ref(''), heading = ref<HTMLElement>()
+const list = ref<HTMLElement>()
+let focusedLink: string | undefined
 function toggle() {
   open.value = !open.value
   cursors.value = []
@@ -17,6 +19,14 @@ watch([open, before, () => props.comparison, attempt, () => props.workspaceId, (
   async ([visible, cursor, comparison, , workspaceId, inventoryId], prior, cleanup) => {
     let current = true
     cleanup(() => { current = false })
+    // Revalidation must hide unverified results. Keep the keyboard position
+    // only if the same destination returns and the operator has not moved on.
+    const active = document.activeElement
+    if (!visible || cursor !== prior[1]) focusedLink = undefined
+    else if (active instanceof HTMLAnchorElement && list.value?.contains(active)) {
+      focusedLink = active.href
+      heading.value?.focus({ preventScroll: true })
+    } else if (active !== heading.value) focusedLink = undefined
     page.value = undefined
     loading.value = false
     error.value = ''
@@ -26,10 +36,14 @@ watch([open, before, () => props.comparison, attempt, () => props.workspaceId, (
       const result = await readInventoryOrders(workspaceId, inventoryId, cursor)
       if (!current) return
       page.value = result
-      if (cursor !== prior[1]) {
-        await nextTick()
-        if (current) heading.value?.focus()
+      await nextTick()
+      if (!current) return
+      if (cursor !== prior[1]) heading.value?.focus()
+      else if (focusedLink && document.activeElement === heading.value) {
+        const links = Array.from(list.value?.querySelectorAll('a') ?? [])
+        links.find(link => link.href === focusedLink)?.focus({ preventScroll: true })
       }
+      focusedLink = undefined
     } catch (reason) {
       if (current) { error.value = explain(reason); emit('failure', reason) }
     } finally { if (current) loading.value = false }
@@ -48,7 +62,7 @@ watch([open, before, () => props.comparison, attempt, () => props.workspaceId, (
       <p v-if="error" role="alert">{{ error }} <button type="button" @click="attempt++">Retry saved orders</button></p>
       <template v-if="page && comparison">
         <p v-if="!page.rows.length">{{ before ? 'No earlier order numbers were found.' : 'No saved order revision contains this inventory ID.' }}</p>
-        <ul v-else aria-label="Orders containing this inventory ID">
+        <ul v-else ref="list" aria-label="Orders containing this inventory ID">
           <li v-for="row in page.rows" :key="row.orderId">
             <a :href="'#order-discovery/' + row.orderId + '/revisions/' + row.lotRevision + '/lots/' + inventoryId">Order #{{ row.orderId }}</a>
             <span>Latest saved revision {{ row.latestRevision }} · {{ row.latestStatus }}</span>

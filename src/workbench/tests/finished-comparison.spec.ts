@@ -156,6 +156,11 @@ test('review and page the saved order revisions containing one simulator invento
   expect(response.status(), await response.text()).toBe(200)
   expect(new URL(response.url()).searchParams.get('inventoryId')).toBe(inventoryId)
   expect(await response.json()).toMatchObject({ inventoryId, rows: [], nextBefore: null })
+  for (const headers of [undefined, { 'X-Workspace-Id': randomUUID() }]) {
+    const rejected = await page.request.get(response.url(), { headers })
+    expect(rejected.status()).toBe(409)
+    expect((await rejected.json()).code).toBe('workspace_mismatch')
+  }
   await expect(panel).toContainText('No saved order revision contains this inventory ID.')
   await expect(panel).toContainText('history alone cannot establish a buyer’s claim')
   await panel.getByRole('button', { name: 'Hide saved orders' }).click()
@@ -184,6 +189,21 @@ test('review and page the saved order revisions containing one simulator invento
   await expect(entries.nth(1)).toContainText('Review still open · Latest order read · stale')
   await expect(entries.first().getByRole('link', { name: 'Buyer reservations for order ' + firstId })).toHaveAttribute('href',
     '#order-discovery/' + firstId + '/customer-demand')
+  // Visibility changes and the periodic background poll call the same refresh.
+  async function poll() {
+    const reloaded = page.waitForResponse(r => endpoint(new URL(r.url())))
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+    await reloaded
+  }
+  const reservation = entries.first().getByRole('link', { name: 'Buyer reservations for order ' + firstId })
+  await reservation.focus()
+  await poll()
+  await expect(reservation).toBeFocused()
+  await entries.first().getByRole('link', { name: 'Order #' + firstId }).focus()
+  await page.route(endpoint, route => route.fulfill({ json: { ...firstPage,
+    rows: [{ ...rows[0], lotRevision: 3 }, ...rows.slice(1)] } }), { times: 1 })
+  await poll()
+  await expect(panel.getByRole('heading')).toBeFocused()
   const lower = panel.getByRole('button', { name: 'Lower order numbers' })
   await lower.click()
   await expect(entries).toHaveCount(1)

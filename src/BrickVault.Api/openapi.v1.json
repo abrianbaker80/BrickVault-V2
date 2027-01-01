@@ -8091,6 +8091,12 @@
         "description": "Trace a simulator inventory ID through saved order revisions. Highest order numbers first. One entry per order uses the last revision with that ID. History cannot identify a physical unit or authorize a sale.",
         "parameters": [
           {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": { "type": "string", "format": "uuid" }
+          },
+          {
             "in": "query",
             "name": "inventoryId",
             "required": true,
