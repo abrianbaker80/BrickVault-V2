@@ -1,0 +1,284 @@
+"""Verify finished parcels, packing slips and inspected recovery in the simulator."""
+
+from base64 import b64encode
+from datetime import datetime, timedelta, timezone
+from html import unescape
+from decimal import Decimal
+from pathlib import Path
+import re
+import sys
+from tempfile import TemporaryDirectory
+
+from inventory_simulator import running_simulator
+from order_simulator import SimulatedOrders
+from publication_simulator import PublicationStore
+from recovery import row_signatures
+from verify_finished_comparison import ITEM, LOT, make_id
+from verify_finished_ownership import DESCRIPTION, no_writes
+from verify_finished_picks import (HEADERS as PICK_HEADERS, TOTE, check_stock, custody_route, finished_command,
+                                  ordinary_pick, receipt_lot, request, restore_command)
+from verify_finished_reservations import FIRST, SECOND, STABLE, make_listing, order_read
+from verify_focused import isolated_instance
+from verify_fulfillment_shipping import fetch_document, label_pdf
+from verify_lot_ownership import signed_in
+from verify_management_exports import download
+from verify_order_discovery import scan
+from verify_order_revisions import collect
+from verify_publication import simulator
+
+
+HEADERS = {**PICK_HEADERS, "X-BrickVault-Finished-Fulfillment": "3", "X-BrickVault-Finished-Buyers": "3"}
+ORDER = f"fulfillment/orders/{FIRST}"
+SHIPPING = ORDER + "/shipping"
+DEMAND = f"marketplace/orders/{FIRST}/customer-demand"
+PARCEL = "PARCEL-FINISHED-01"
+STABLE_STOCK = tuple(table for table in STABLE if table != "fulfillment_shipping_documents")
+
+
+def custody(owner):
+    return owner.call(custody_route(FIRST), headers=HEADERS)
+
+
+def source(owner):
+    page = custody(owner)
+    row, = page["finished"]
+    assert row["inventoryId"] == str(LOT) and row["reserved"], row
+    return page, row
+
+
+def submit(owner, command, *, expected=(200, 201)):
+    response = owner.call(custody_route(FIRST) + "/commands", "POST", command, headers=HEADERS, expected=expected)
+    if expected == (200, 201):
+        assert (response["commandId"], response["kind"], response["revision"]) == (
+            command["commandId"], "fulfillment-custody", command["expectedVersion"] + 1), response
+        assert response["entityId"] and response["correlationId"], response
+    return response
+
+
+def pack(owner, parcel, *, label=PARCEL):
+    page, row = source(owner)
+    return dict(finished_command(page, row, "finished-pack"), pickId=row["pickId"], parcelId=parcel, parcelLabel=label)
+
+
+def unpack(page, row):
+    return dict(finished_command(page, row, "finished-unpack"), pickId=row["pickId"],
+                parcelId=row["parcelId"], parcelLabel=row["parcelLabel"], finishedPackId=row["packId"],
+                reason="Unpack this inspected finished set to its original tote")
+
+
+def find_parcel(page, parcel):
+    row, = [row for row in page["parcels"] if row["id"] == parcel]
+    return row
+
+
+def check_parcel(owner, parcel, *, version, quantity, pack_id=None):
+    page, row = source(owner)
+    detail = owner.call(ORDER, headers=HEADERS)
+    shipping = owner.call(SHIPPING, headers=HEADERS)
+    assert find_parcel(page, parcel) == find_parcel(shipping, parcel), (page, shipping)
+    box = find_parcel(page, parcel)
+    assert (box["label"], box["toteCode"], box["packVersion"], box["packedQuantity"]) == (PARCEL, TOTE, version, quantity), box
+    finished_line, = [line for line in detail["lines"] if line["inventoryId"] == str(LOT)]
+    assert finished_line["finished"] == row and shipping["finished"] == [row], (detail, shipping)
+    if pack_id is not None:
+        assert (row["packId"], row["parcelId"], row["parcelLabel"]) == (pack_id, parcel, PARCEL), row
+    else:
+        assert not {"packId", "parcelId", "parcelLabel"}.intersection(row), row
+    assert row["pickId"] and row["toteCode"] == TOTE, row
+    assert all(line["lotId"] != str(LOT) for line in shipping["pickLines"]), shipping
+    return page, row
+
+
+def make_slip(owner, parcel, *, version=None, expected=(200, 201)):
+    page = owner.call(SHIPPING, headers=HEADERS)
+    box = find_parcel(page, parcel)
+    command = dict(commandId=make_id(), orderId=str(FIRST), kind="packing", format="Letter",
+                   expectedRevision=page["revision"], parcelId=parcel,
+                   expectedPackVersion=box["packVersion"] if version is None else version,
+                   expectedAddressReviewId=page["addressReviewId"], expectedPickBasis=None)
+    receipt = owner.call("fulfillment/documents", "POST", command, headers=HEADERS, expected=expected)
+    if expected == 409:
+        return None, None
+    assert owner.call("fulfillment/documents", "POST", command, headers=HEADERS) == receipt
+    path = ORDER + "/documents/" + receipt["entityId"] + "/print"
+    body, headers = fetch_document(owner, path)
+    assert headers.get_content_type() == "text/html" and "sandbox" in headers["Content-Security-Policy"]
+    document, = [row for row in owner.call(SHIPPING, headers=HEADERS)["documents"] if row["id"] == receipt["entityId"]]
+    assert (document["kind"], document["orderRevision"], document["packVersion"], document["parcelId"]) == (
+        "packing", page["revision"], command["expectedPackVersion"], parcel), document
+    assert f"Parcel {PARCEL} · version {command['expectedPackVersion']}" in body.decode("utf-8")
+    return path, body
+
+
+def check_slip(body, *, receipt_inventory):
+    html = body.decode("utf-8")
+    assert "<h1>Packing slip</h1>" in html and f"Order {FIRST}" in html, html
+    rows = re.findall(r"<tr>(.*?)</tr>", html, flags=re.DOTALL)
+    assert len(rows) == (3 if receipt_inventory else 2), rows
+    finished, = [row for row in rows if f"lot {LOT}" in row]
+    for value in (ITEM, DESCRIPTION, "Fictional train assembly", "Box included", "No instructions"):
+        assert value in finished, finished
+    assert "<td>—</td>" in unescape(finished) and finished.endswith("<td>1</td>"), finished
+    if receipt_inventory:
+        receipt, = [row for row in rows if f"lot {receipt_inventory}" in row]
+        assert ITEM in receipt and receipt.endswith("<td>1</td>"), receipt
+
+
+def check_packed_stock(owner, draft, costs):
+    position = draft["positionId"]
+    page = owner.call(f"inventory/positions?positionId={position}", headers=HEADERS)
+    row, = page["finished"]["rows"]
+    demand = owner.call(DEMAND, headers=HEADERS)
+    claim, = [line["finished"] for line in demand["lines"] if line["inventoryId"] == str(LOT)]
+    today = datetime.now(timezone.utc).date()
+    report = owner.call(f"financials?from={today}&through={today}", headers=HEADERS)
+    value, = [item for item in report["finishedInventory"] if item["positionId"] == position]
+    for witness in (row["buyer"], claim, value):
+        assert witness["toteCode"] == TOTE and witness["parcelLabel"] == PARCEL, witness
+    assert value["costs"] == costs and Decimal(value["costs"][0]["knownItemMinor"]) == 300, value
+    bin_state = owner.call(f"locations/{draft['locationId']}/capacity", headers=HEADERS)["bin"]
+    assert bin_state["physicalQuantity"] == 0, bin_state
+    detail, = [item for item in download(owner, "positions") if item["position_id"] == position]
+    assert (detail["bin_units"], detail["buyer_reserved_in_bins"], detail["finished_custody_units"],
+            detail["finished_tote_code"], detail["finished_parcel_label"]) == ("0", "0", "1", TOTE, PARCEL), detail
+    for path in (ORDER, custody_route(FIRST), SHIPPING, DEMAND, f"inventory/positions?positionId={position}"):
+        owner.call(path, headers=PICK_HEADERS, expected=426)
+
+
+def block_shipping(owner, parcel):
+    page = owner.call(SHIPPING, headers=HEADERS)
+    box = find_parcel(page, parcel)
+    postage = dict(commandId=make_id(), orderId=str(FIRST), expectedRevision=page["revision"],
+                   parcelId=parcel, expectedPackVersion=box["packVersion"], expectedAddressReviewId=page["addressReviewId"],
+                   destinationConfirmed=True, existingPostageId=None, carrier="Training Carrier", service="Tracked parcel",
+                   purchaseReference="TRAINING-PARCEL", actualCost=4.875, currency="USD", trackingNumber="TRAIN-440001",
+                   labelPdf=b64encode(label_pdf()).decode())
+    denied = owner.call("fulfillment/postage", "POST", postage, headers=HEADERS, expected=409)
+    assert denied["code"] == "finished_handoff_pending", denied
+    handoff = request(custody(owner), "handoff", parcelId=parcel, parcelLabel=PARCEL, toteCode=TOTE,
+                      reason="Attempt carrier handoff", evidence="Fictional carrier receipt")
+    denied = submit(owner, handoff, expected=409)
+    assert denied["code"] == "finished_handoff_pending", denied
+
+
+def queue(owner, expected):
+    page = owner.call(ORDER, headers=HEADERS)
+    line, = [row for row in page["lines"] if row["inventoryId"] == str(LOT)]
+    assert page["order"]["review"] and line["reason"] == expected, (page["order"], line)
+
+
+def exercise(instance, owner, store, simulator_port, *, mixed):
+    draft, _, bound_at = make_listing(instance, owner, store, simulator_port)
+    native_lot = LOT + 1 if mixed else None
+    native_position = receipt_lot(instance, owner, store, simulator_port, draft, native_lot, "RECEIPT-PARCEL") if mixed else None
+    ordered_at = max(datetime.now(timezone.utc), bound_at + timedelta(microseconds=1))
+    orders = SimulatedOrders()
+    order_read(orders, FIRST, ordered_at, 1, receipt_lot=native_lot)
+    order_read(orders, SECOND, ordered_at, 1)
+    with running_simulator(orders) as order_port:
+        assert scan(instance, order_port, make_id())["status"] == "complete"
+        for order in (FIRST, SECOND):
+            assert collect(instance, order_port, order_id=order)["status"] == "accepted"
+        costs = check_stock(owner, draft)
+        baseline = row_signatures(instance, instance.database, STABLE_STOCK)
+        jobs = instance.sql("SELECT command_id FROM brickvault.jobs ORDER BY command_id")
+        parcel = make_id()
+        if mixed:
+            native = ordinary_pick(owner, FIRST, native_position, TOTE)
+            picked = submit(owner, native)
+            payload = {key: native[key] for key in ("inventoryId", "positionId", "itemNumber", "colorId", "condition", "quantity", "toteCode")}
+            submit(owner, request(custody(owner), "pack", pickId=picked["entityId"], parcelId=parcel,
+                                  parcelLabel=PARCEL, **payload))
+            assert find_parcel(custody(owner), parcel)["packVersion"] == 1
+
+        page, row = source(owner)
+        pick = submit(owner, finished_command(page, row, "finished-pick"))
+        command = pack(owner, parcel)
+        assert command["pickId"] == pick["entityId"]
+        if mixed:
+            submit(owner, dict(command, parcelLabel="INCORRECT-LABEL"), expected=409)
+        submit(owner, dict(command, toteCode="INCORRECT-TOTE"), expected=409)
+        packed = submit(owner, command)
+        assert submit(owner, command) == packed
+        submit(owner, dict(command, parcelLabel="CHANGED-REPLAY"), expected=409)
+        submit(owner, dict(command, commandId=make_id()), expected=409)
+        version = 2 if mixed else 1
+        quantity = 2 if mixed else 1
+        page, row = check_parcel(owner, parcel, version=version, quantity=quantity, pack_id=packed["entityId"])
+        check_packed_stock(owner, draft, costs)
+        queue(owner, "finished_handoff_required")
+        old_path, old_body = make_slip(owner, parcel)
+        check_slip(old_body, receipt_inventory=native_lot)
+        block_shipping(owner, parcel)
+        submit(owner, restore_command(page, row), expected=409)
+
+        unpacking = unpack(page, row)
+        for witness in (dict(finishedPackId=make_id()), dict(parcelId=make_id()), dict(parcelLabel="WRONG-LABEL")):
+            submit(owner, dict(unpacking, **witness), expected=409)
+        unpacked = submit(owner, unpacking)
+        assert submit(owner, unpacking) == unpacked
+        check_parcel(owner, parcel, version=version + 1, quantity=quantity - 1)
+        owner.call(custody_route(FIRST), headers=PICK_HEADERS)
+        check_stock(owner, draft, costs, picked=True)
+        make_slip(owner, parcel, version=version, expected=409)
+        assert fetch_document(owner, old_path)[0] == old_body
+
+        repacked = submit(owner, pack(owner, parcel))
+        page, row = check_parcel(owner, parcel, version=version + 2, quantity=quantity, pack_id=repacked["entityId"])
+        make_slip(owner, parcel, version=version, expected=409)
+        new_path, new_body = make_slip(owner, parcel)
+        assert new_path != old_path and new_body != old_body
+        check_slip(new_body, receipt_inventory=native_lot)
+        before_cancel = unpack(page, row)
+        submit(owner, dict(before_cancel, finishedPackId=packed["entityId"]), expected=409)
+
+        order_read(orders, FIRST, ordered_at, 2, status="CANCELLED", receipt_lot=native_lot)
+        assert collect(instance, order_port, order_id=FIRST)["status"] == "accepted"
+        queue(owner, "finished_restore_required")
+        make_slip(owner, parcel, expected=409)
+        page, row = source(owner)
+        assert row["review"] and row["packId"] == repacked["entityId"], row
+        waiting = owner.call(f"marketplace/orders/{SECOND}/customer-demand", headers=HEADERS)["lines"][0]
+        assert waiting["backedQuantity"] == 0 and not waiting["finished"]["reserved"], waiting
+        if mixed:
+            receipt_balance, = page["balances"]
+            assert receipt_balance["positionId"] == native_position and receipt_balance["state"] == "recovery", receipt_balance
+        submit(owner, before_cancel, expected=409)
+        submit(owner, restore_command(page, row), expected=409)
+        parcel_before = find_parcel(page, parcel)
+        submit(owner, unpack(page, row))
+        after, unpacked_row = check_parcel(owner, parcel, version=parcel_before["packVersion"] + 1,
+                                           quantity=parcel_before["packedQuantity"] - 1)
+        assert after["balances"] == page["balances"], after
+        submit(owner, restore_command(after, unpacked_row))
+        assert not custody(owner).get("finished")
+        assert custody(owner)["balances"] == after["balances"]
+        assert not find_parcel(custody(owner), parcel)["packedQuantity"]
+        check_stock(owner, draft, costs)
+        returned = owner.call(f"marketplace/orders/{SECOND}/customer-demand", headers=HEADERS)["lines"][0]
+        assert returned["backedQuantity"] == 1 and returned["finished"]["reserved"], returned
+        assert not returned["finished"].get("toteCode") and not returned["finished"].get("parcelLabel"), returned
+        assert fetch_document(owner, new_path)[0] == new_body
+    assert row_signatures(instance, instance.database, STABLE_STOCK) == baseline
+    assert instance.sql("SELECT command_id FROM brickvault.jobs ORDER BY command_id") == jobs
+    assert all(method == "GET" and peer == "127.0.0.1" for method, _, peer in orders.requests)
+    no_writes(store)
+
+
+def qualify_finished_parcels(lab, port, browser):
+    for mixed in (False, True):
+        store = PublicationStore()
+        name = "finished-parcel-mixed" if mixed else "finished-parcel"
+        with simulator(store) as simulator_port, isolated_instance(lab, name, port) as instance:
+            exercise(instance, signed_in(browser, instance), store, simulator_port, mixed=mixed)
+    print("Verified mixed and finished-only parcels, packing evidence and inspected cancellation recovery.")
+
+
+if __name__ == "__main__":
+    from instance import probe_listener
+    from verify import Browser
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "migration"))
+    from rehearsal import local_port
+
+    with TemporaryDirectory(prefix="bv-finished-parcels-") as root:
+        qualify_finished_parcels(Path(root), local_port(probe_listener), Browser)
