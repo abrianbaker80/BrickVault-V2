@@ -2791,6 +2791,7 @@
         },
         "description": "Read current stock in one registered bin. Transfer positions and their movement history cover only receipt stock.",
         "parameters": [
+          {"name":"X-BrickVault-Finished-Drafts","in":"header","schema":{"type":"string","enum":["1"]},"description":"Required when finished draft evidence is present or a draft reduction is submitted."},
           {"name":"X-BrickVault-Project-Opening-Use","in":"header","schema":{"type":"string","enum":["1"]},"description":"Understand permanent personal use of opening pieces."},
           {"name":"X-BrickVault-Project-Opening-Finished","in":"header","schema":{"type":"string","enum":["1"]},"description":"Understand opening pieces transferred to finished resale stock."},
           {"name":"X-BrickVault-Project-Opening-Custody","in":"header","schema":{"type":"string","enum":["1"]},"description":"Understand project bins and inspected opening stock returns."},
