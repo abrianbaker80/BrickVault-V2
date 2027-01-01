@@ -208,6 +208,37 @@ END $$;
 CREATE TRIGGER reject_finished_draft_job BEFORE INSERT OR UPDATE OF command_id ON brickvault.jobs
     FOR EACH ROW EXECUTE FUNCTION brickvault.reject_finished_draft_job();
 
+-- Both histories share one offer ID namespace, including retired drafts.
+-- Serialize just the prospective ID and re-read under READ COMMITTED after
+-- waiting so a concurrent writer cannot commit that ID in the other table.
+CREATE FUNCTION brickvault.guard_finished_offer_identity() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+DECLARE
+    receipt_offer boolean:=TG_TABLE_NAME='offers';
+    identity uuid;
+BEGIN
+    IF receipt_offer THEN
+        IF TG_OP='UPDATE' AND NEW.id IS NOT DISTINCT FROM OLD.id THEN RETURN NEW; END IF;
+        identity:=NEW.id;
+    ELSE
+        identity:=NEW.offer_id;
+    END IF;
+
+    IF current_setting('transaction_isolation') NOT IN ('read committed','read uncommitted') THEN
+        RAISE check_violation USING CONSTRAINT='finished_draft_conflict';
+    END IF;
+    PERFORM pg_advisory_xact_lock(8504,hashtext(identity::text));
+    IF (receipt_offer AND EXISTS (SELECT FROM brickvault.finished_draft_events WHERE command_id=identity AND action='create'))
+       OR (NOT receipt_offer AND EXISTS (SELECT FROM brickvault.offers WHERE id=identity)) THEN
+        RAISE check_violation USING CONSTRAINT='finished_draft_conflict';
+    END IF;
+    RETURN NEW;
+END $$;
+CREATE TRIGGER lock_receiving_offer_identity BEFORE INSERT OR UPDATE OF id ON brickvault.offers
+    FOR EACH ROW EXECUTE FUNCTION brickvault.guard_finished_offer_identity();
+CREATE TRIGGER lock_finished_offer_identity BEFORE INSERT ON brickvault.finished_draft_events
+    FOR EACH ROW WHEN (NEW.action='create') EXECUTE FUNCTION brickvault.guard_finished_offer_identity();
+
 REVOKE ALL ON brickvault.finished_draft_events,brickvault.current_finished_drafts FROM PUBLIC,bv_api,bv_worker;
 GRANT SELECT ON brickvault.finished_draft_events,brickvault.current_finished_drafts TO bv_api;
 GRANT INSERT (command_id,position_id,version,action,offer_id,stock_revision,inspection_version,
@@ -215,4 +246,4 @@ GRANT INSERT (command_id,position_id,version,action,offer_id,stock_revision,insp
     ON brickvault.finished_draft_events TO bv_api;
 REVOKE ALL ON FUNCTION brickvault.guard_finished_draft_event(),brickvault.guard_finished_draft_reduction(),
     brickvault.append_finished_draft_reduction(),brickvault.require_finished_draft_receipt(),brickvault.protect_finished_draft_event(),
-    brickvault.reject_finished_draft_job() FROM PUBLIC,bv_api,bv_worker;
+    brickvault.reject_finished_draft_job(),brickvault.guard_finished_offer_identity() FROM PUBLIC,bv_api,bv_worker;
