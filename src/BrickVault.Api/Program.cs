@@ -334,7 +334,14 @@ try
         ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
         FinishedDrafts.Require(c);
         c.Response.Headers[FinishedDrafts.Header] = "1";
+        c.Response.Headers["X-BrickVault-Finished-Estimate"] = "1";
         return finishedDrafts.History(positionId, before, ct);
+    });
+    api.MapGet("/finished-drafts/{positionId:guid}/estimate", (Guid positionId, Guid offerId, HttpContext c, CancellationToken ct) =>
+    {
+        ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
+        FinishedDrafts.Require(c);
+        return buildProjects.DraftEstimate(positionId, offerId, ct);
     });
     api.MapPost("/finished-dispositions", (HttpContext c, CancellationToken ct) =>
     {

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, shallowRef, watch } from 'vue'
-import { explain, readFinishedDrafts, type Catalog, type FinishedDraftCommand, type StockPage, type TransferControls } from './api'
+import { ApiFailure, ContractFailure, explain, readFinishedDrafts, readFinishedEstimate, type Catalog, type FinishedDraftCommand, type StockPage, type TransferControls } from './api'
+import ResaleShareResult from './ResaleShareResult.vue'
 import { partDescription } from './buildProjects'
 import { money, parseMoney } from './receiving'
 import { contentLabel } from './setContents'
@@ -54,6 +55,38 @@ watch([() => props.current, () => props.position, before] as const, async ([, , 
 }, { immediate: true })
 const canReview = computed(() => !!key.value && !before.value && props.controls.enabled && !props.controls.pending &&
   (!!active.value || eligible.value))
+const estimateOffer = ref<string>(), estimateAttempt = ref(0)
+const estimate = shallowRef<Awaited<ReturnType<typeof readFinishedEstimate>>>()
+const estimateError = ref(''), estimating = ref(false)
+const showEstimate = computed(() => history.value?.estimateSupported && !before.value && !!active.value &&
+  !(props.position.inspection?.current && props.position.inspection.reviewRequired) &&
+  (!props.position.disposition || props.position.disposition.state === 'available'))
+const estimateKey = computed(() => showEstimate.value && eligible.value && !props.controls.pending ? key.value : undefined)
+watch(() => active.value?.offerId, () => { estimateOffer.value = undefined })
+watch([estimateOffer, estimateKey, history, estimateAttempt], async ([offerId, verified, page], _, cleanup) => {
+  let current = true
+  cleanup(() => { current = false })
+  estimate.value = undefined
+  estimateError.value = ''
+  estimating.value = false
+  const draft = active.value
+  if (!verified || !page || !draft || offerId !== draft.offerId) return
+  estimating.value = true
+  try {
+    const position = props.position
+    const result = await readFinishedEstimate(props.controls.workspaceId, position.positionId, draft.offerId)
+    if (!current) return
+    if (result.projectId !== position.projectId || result.draftVersion !== draft.version ||
+        result.stockRevision !== page.revision || result.inspectionVersion !== page.inspectionVersion ||
+        result.allocation.currency !== draft.currency || result.allocation.saleMinor !== draft.unitPriceMinor)
+      throw new ContractFailure()
+    estimate.value = result
+  } catch (problem) {
+    if (!current) return
+    if (problem instanceof ApiFailure && problem.status === 409) estimateError.value = 'The draft changed. Refresh the finished item to review it again.'
+    else { estimateError.value = explain(problem); emit('failure', problem) }
+  } finally { if (current) estimating.value = false }
+})
 const minor = computed(() => {
   if (reviewing.value?.action === 'withdraw') return reviewing.value.price
   if (!/^[A-Z]{3}$/.test(currency.value)) return
@@ -106,6 +139,19 @@ const labels = { create: 'Draft backed', withdraw: 'Backing withdrawn', loss: 'B
     <p v-if="error" role="alert">{{ error }} <span v-if="history">Showing the last verified history.</span> <button type="button" @click="emit('refresh')">Refresh draft</button></p>
     <p v-if="active">{{ position.inspection?.current && position.inspection.reviewRequired ? 'Backing suspended for review' : 'One unit backs this draft' }} ·
       {{ money(active.unitPriceMinor, active.currency) }} · Offer {{ active.offerId }}</p>
+    <section v-if="showEstimate && active" aria-label="Draft price estimate">
+      <button type="button" :aria-expanded="estimateOffer === active.offerId" :disabled="!estimateKey && !estimateOffer"
+        @click="estimateOffer = estimateOffer === active.offerId ? undefined : active.offerId">
+        {{ estimateOffer === active.offerId ? 'Hide purchase shares' : 'Estimate purchase shares' }}
+      </button>
+      <template v-if="estimateOffer === active.offerId">
+        <p>Estimated shares of this draft price use the consumed materials and their allocated invoice charges. No sale or profit is recorded.</p>
+        <p v-if="estimating" role="status">Checking material costs…</p>
+        <p v-if="estimateError" role="alert">{{ estimateError }}</p>
+        <ResaleShareResult v-if="estimate && estimateKey" :result="estimate.allocation" :opening-materials="estimate.openingMaterials" draft />
+        <button v-if="estimate || estimateError" type="button" :disabled="!estimateKey" @click="estimateError ? emit('refresh') : estimateAttempt++">Refresh estimate</button>
+      </template>
+    </section>
     <button v-if="!reviewing" ref="startButton" type="button" :disabled="!canReview" @click="open">
       {{ active ? 'Withdraw draft backing' : 'Create draft offer' }}
     </button>

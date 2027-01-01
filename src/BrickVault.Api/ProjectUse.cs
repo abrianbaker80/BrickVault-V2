@@ -54,7 +54,7 @@ internal sealed record ProjectUseCommand([property: JsonRequired] Guid CommandId
 
 internal sealed record ProjectUsedMaterial(Guid HoldId, Guid DeliveryId, string PurchaseReference, string DeliveryReference,
     CatalogRow Catalog, string Currency, string? ItemCostMinor, string AdjustmentMinor, bool AdjustmentsComplete,
-    string BasisSlots, bool UntrackedMaterials);
+    string BasisSlots, bool UntrackedMaterials) : IMaterialCost;
 
 internal sealed record ProjectUseEvidence(ProjectUseCommand Command, Receipt Receipt, DateTime RecordedAt,
     IReadOnlyList<ProjectUsedMaterial> Materials,
@@ -216,6 +216,14 @@ internal sealed partial class BuildProjects
         await using var connection = await db.OpenConnectionAsync(token);
         await using var tx = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
         await Migration.CheckWithin(connection, tx, token);
+        var evidence = await ReadUseEvidence(connection, tx, projectId, commandId, token, includeSources);
+        await tx.CommitAsync(token);
+        return evidence;
+    }
+
+    private static async Task<ProjectUseEvidence> ReadUseEvidence(NpgsqlConnection connection, NpgsqlTransaction tx,
+        Guid projectId, Guid commandId, CancellationToken token, bool includeSources)
+    {
         var postings = await Rows(connection, tx, """
             SELECT u.project_revision,c.revision,c.correlation_id,a.occurred_at,
                 o.catalog_id,o.catalog_revision,o.location_id,o.location_code,o.set_contents,o.catalog
@@ -266,24 +274,29 @@ internal sealed partial class BuildProjects
         if (rows.Count == 0 && opening.Count == 0) throw new InvalidOperationException("Missing build materials.");
         var materials = rows.Select(x => x.Material).ToArray();
         var sources = includeSources && materials.Length > 0 ? await PostedSources(connection, tx, commandId, materials, token) : null;
-        await tx.CommitAsync(token);
         return new(new(commandId, projectId, posting.Revision, true, rows.Select(x => x.Input).ToArray(), posting.Output,
                 opening.Count == 0 ? null : opening.Select(x => x.Input).ToArray()),
             posting.Receipt, posting.RecordedAt, materials, sources, posting.Catalog,
             opening.Count == 0 ? null : opening.Select(x => x.Material).ToArray());
     }
 
-    private static async Task<ProjectSourceGroup[]> PostedSources(NpgsqlConnection connection, NpgsqlTransaction tx,
-        Guid commandId, ProjectUsedMaterial[] materials, CancellationToken token)
+    private static Task<List<MaterialContribution>> PostedContributions(NpgsqlConnection connection, NpgsqlTransaction tx,
+        Guid commandId, CancellationToken token)
     {
         // The open slots have changed since checkout. Use the disjoint ranges
         // on this posting, even if other units have since left the same lot.
-        var contributions = await ReadMaterialSources(connection, tx, """
+        return ReadMaterialSources(connection, tx, """
             WITH selected AS MATERIALIZED (
                 SELECT delivery_id AS id,range_agg(basis_slots) AS slots,sum(quantity) AS units
                 FROM brickvault.project_consumption_inputs WHERE command_id=$1 GROUP BY delivery_id
             )
             """, token, commandId);
+    }
+
+    private static async Task<ProjectSourceGroup[]> PostedSources(NpgsqlConnection connection, NpgsqlTransaction tx,
+        Guid commandId, ProjectUsedMaterial[] materials, CancellationToken token)
+    {
+        var contributions = await PostedContributions(connection, tx, commandId, token);
         var byDelivery = contributions.ToLookup(row => row.DeliveryId);
         return materials.GroupBy(row => row.Currency).OrderBy(group => group.Key, StringComparer.Ordinal)
             .Select(group => SourceGroup(group, byDelivery)).ToArray();

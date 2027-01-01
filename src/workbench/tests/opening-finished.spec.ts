@@ -25,10 +25,23 @@ test('finish a mixed-origin resale set, replay a lost reply and trace its declar
 
   await details.getByRole('button', { name: 'Review material costs' }).click()
   const sale = details.getByRole('region', { name: 'Sale by purchase' })
+  // A disputed purchase hold takes precedence even in a plan using opening pieces.
+  await page.route(url => url.pathname.endsWith('/material-costs') && url.searchParams.get('saleMinor') === '900',
+    async route => {
+      const response = await route.fetch()
+      const json = await response.json()
+      json.resale.reason = 'review-holds'
+      await route.fulfill({ response, json })
+      await response.dispose()
+    }, { times: 1 })
+  await sale.getByLabel('Expected sale amount (USD)').fill('9')
+  await sale.getByRole('button', { name: 'Calculate shares' }).click()
+  await expect(sale).toContainText('Review the protected pieces before using their costs.')
   await sale.getByLabel('Expected sale amount (USD)').fill('10')
   await sale.getByRole('button', { name: 'Calculate shares' }).click()
   await expect(sale).toContainText(/Unallocated sale · USD\s*10\.00/)
   await expect(sale.getByText(/Sale share ·/)).toHaveCount(0)
+  await expect(sale).toContainText('Opening materials cannot be assigned to a purchase.')
   await review.click()
   const dialog = page.getByRole('dialog', { name: 'Record finished item' })
   await expect(dialog).toContainText('3 checked-out pieces')
@@ -113,4 +126,30 @@ test('finish a mixed-origin resale set, replay a lost reply and trace its declar
   await expect(basis.getByRole('link', { name: 'View finished item' })).toHaveAttribute('href', '#inventory/finished/' + body.commandId)
   await expect(basis.getByRole('link', { name: 'Inspect original opening position' })).toHaveAttribute(
     'href', '#inventory/opening-count/' + body.openingInputs[0].positionId)
+
+  await basis.getByRole('link', { name: 'View finished item' }).click()
+  const draft = page.getByRole('region', { name: 'Finished item draft' })
+  await draft.getByRole('button', { name: 'Create draft offer' }).click()
+  await draft.getByLabel('Confirm draft bin label').fill('OUT-01')
+  await draft.getByLabel('Unit price (USD)').fill('25.00')
+  await draft.getByLabel('Draft reason').fill('Estimate the boxed training set')
+  await draft.getByLabel('I confirm the item').check()
+  await draft.getByRole('button', { name: 'Confirm draft offer' }).click()
+  const panel = draft.getByRole('region', { name: 'Draft price estimate' })
+  const response = page.waitForResponse(r => new URL(r.url()).pathname === '/api/v1/finished-drafts/' + body.commandId + '/estimate')
+  await panel.getByRole('button', { name: 'Estimate purchase shares' }).click()
+  expect(await (await response).json()).toMatchObject({
+    projectId: body.projectId, positionId: body.commandId, openingMaterials: true,
+    allocation: { saleMinor: 2500, currency: 'USD', unallocatedMinor: 2500, reason: 'unverified-source', purchases: [] }
+  })
+  await expect(panel).toContainText(/Unallocated draft price · USD\s*25\.00/)
+  await expect(panel).toContainText('Opening materials cannot be assigned to a purchase.')
+  await expect(panel.getByRole('listitem')).toHaveCount(0)
+  await draft.getByRole('button', { name: 'Withdraw draft backing' }).click()
+  await draft.getByLabel('Confirm draft bin label').fill('OUT-01')
+  await draft.getByLabel('Draft reason').fill('Training estimate complete')
+  await draft.getByLabel('I confirm the item').check()
+  await draft.getByRole('button', { name: 'Confirm withdrawal' }).click()
+  await expect(draft.getByRole('button', { name: 'Create draft offer' })).toBeEnabled()
+  await expect(panel).toHaveCount(0)
 })

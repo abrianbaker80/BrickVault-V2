@@ -261,6 +261,74 @@
         }
       }
     },
+    "/api/v1/finished-drafts/{positionId}/estimate": {
+      "get": {
+        "operationId": "estimateFinishedDraft",
+        "description": "Estimate the active draft price by source purchase at the current material basis. The whole amount remains unallocated when opening stock contributes. This records no sale.",
+        "parameters": [
+          {
+            "name": "X-BrickVault-Finished-Drafts",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            },
+            "required": true
+          },
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "in": "path",
+            "name": "positionId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offerId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Estimated shares at the recorded draft price",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FinishedDraftEstimate"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/finished-dispositions": {
       "post": {
         "operationId": "recordFinishedDisposition",
@@ -11589,6 +11657,55 @@
           "knownItemMinor":{"anyOf":[{"type":"string","pattern":"^[0-9]+([.][0-9]{1,3})?$"},{"type":"null"}]},
           "adjustmentMinor":{"anyOf":[{"type":"string","pattern":"^-?[0-9]+$"},{"type":"null"}]},
           "complete":{"type":"boolean"}
+        }
+      },
+      "FinishedDraftEstimate": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "positionId",
+          "projectId",
+          "offerId",
+          "draftVersion",
+          "stockRevision",
+          "inspectionVersion",
+          "openingMaterials",
+          "allocation"
+        ],
+        "properties": {
+          "positionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "projectId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "offerId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "draftVersion": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          },
+          "stockRevision": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          },
+          "inspectionVersion": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "openingMaterials": {
+            "type": "boolean"
+          },
+          "allocation": {
+            "$ref": "#/components/schemas/ProjectResaleAllocation"
+          }
         }
       },
       "FinishedDraftCommand": {

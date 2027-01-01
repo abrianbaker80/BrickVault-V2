@@ -11,6 +11,18 @@ internal sealed record ProjectResaleAllocation(string Currency, int SaleMinor, i
 internal sealed record MaterialContribution(Guid DeliveryId, Guid PurchaseId, string Reference, string Currency,
     decimal ItemMinor, decimal AdjustmentMinor, bool SourceVerified);
 
+// Held and consumed receipts supply the same cost evidence. Quantity and
+// custody checks remain specific to the planning and completed-build paths.
+internal interface IMaterialCost
+{
+    Guid DeliveryId { get; }
+    string Currency { get; }
+    string? ItemCostMinor { get; }
+    string AdjustmentMinor { get; }
+    bool AdjustmentsComplete { get; }
+    bool UntrackedMaterials { get; }
+}
+
 // One weight per source purchase, independent of bins, quantity and the order in
 // which materials were received. Use the same cumulative boundaries as M6.
 internal static class BuildRevenue
@@ -52,6 +64,13 @@ internal static class BuildRevenue
         ProjectResaleAllocation Unallocated(string reason) => new(currency, saleMinor, saleMinor, reason, []);
         if (receipts.Any(r => r.ReviewQuantity > 0)) return Unallocated("review-holds");
         if (!fullyHeld || receipts.Count == 0) return Unallocated("missing-materials");
+        return SplitCosts(saleMinor, currency, receipts, contributions);
+    }
+
+    internal static ProjectResaleAllocation SplitCosts(int saleMinor, string currency,
+        IReadOnlyList<IMaterialCost> receipts, IReadOnlyList<MaterialContribution> contributions)
+    {
+        ProjectResaleAllocation Unallocated(string reason) => new(currency, saleMinor, saleMinor, reason, []);
         if (receipts.Any(r => r.Currency != currency)) return Unallocated("different-currencies");
         if (receipts.Any(r => r.ItemCostMinor is null)) return Unallocated("unknown-cost");
         if (receipts.Any(r => r.UntrackedMaterials)) return Unallocated("unverified-source");

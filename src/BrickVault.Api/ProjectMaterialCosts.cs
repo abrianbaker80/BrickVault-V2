@@ -10,7 +10,7 @@ namespace BrickVault.Api;
 
 internal sealed record ProjectMaterialReceipt(Guid DeliveryId, string Currency, int Quantity, int ReviewQuantity,
     string? ItemCostMinor, string AdjustmentMinor, bool AdjustmentsComplete, IReadOnlyList<BuildProjectHold> Holds,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool UntrackedMaterials = false);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool UntrackedMaterials = false) : IMaterialCost;
 internal sealed record ProjectOpeningMaterial(Guid HoldId, int Revision, int Quantity, bool Credited,
     string Currency, string ItemCostMinor);
 internal sealed record ProjectMaterialCosts(Guid ProjectId, int Revision, DateTime AsOf, IReadOnlyList<ProjectMaterialReceipt> Receipts,
