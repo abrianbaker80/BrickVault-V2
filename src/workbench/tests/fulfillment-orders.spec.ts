@@ -38,9 +38,14 @@ test('reviews finished units across order, custody and shipping and rejects mism
   })
   await page.route(url => url.pathname === path + '/shipping', async route => {
     expect(route.request().headers()['x-brickvault-finished-fulfillment']).toBe('1')
-    const response = await route.fetch()
+    const url = new URL(route.request().url())
+    const paging = url.searchParams.has('before')
+    // This synthetic cursor belongs only to the fixture. Derive both replies
+    // from the real first page before introducing a conflicting source.
+    url.searchParams.delete('before')
+    const response = await route.fetch({ url: url.href })
+    expect(response.status()).toBe(200)
     const shipping: Schema['FulfillmentShippingPage'] = await response.json()
-    const paging = new URL(route.request().url()).searchParams.has('before')
     if (paging && delayOlder) {
       await older
       await route.fulfill({ status: 503, json: {} })
