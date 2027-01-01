@@ -18,8 +18,9 @@ const observation = computed(() => result.value?.attempt?.scopes.find(scope => s
 const issues: Record<Comparison['issues'][number], string> = {
   no_sweep: 'No simulator inventory read has been recorded.',
   incomplete_sweep: 'The latest inventory read did not complete both scopes.',
-  sweep_predates_item: 'The latest inventory read began before the current finished item evidence.',
+  sweep_predates_item: 'Read simulator inventory again. The last read predates a change to the draft, stock or inspection.',
   lot_not_observed: 'This inventory ID was absent from the latest complete read.',
+  opening_stock_listing: 'This inventory ID belongs to opening stock, even if the original bin is empty.',
   lot_already_bound: 'An active ownership record already exists for this inventory ID.',
   lot_has_other_owner: 'Another offer has recorded ownership history for this inventory ID.',
   catalog_identity_mismatch: 'The observed catalog identity differs from the local draft.',
@@ -93,10 +94,10 @@ watch([selected, attempt, () => props.verified, () => props.history], async ([in
     <template v-if="opened">
       <form @submit.prevent="compare">
         <label>Simulator inventory ID<input ref="input" v-model="entered" inputmode="numeric" autocomplete="off"
-          required maxlength="19" pattern="[1-9][0-9]{0,18}" /></label>
+          required pattern="[1-9][0-9]{0,18}" /></label>
         <button type="submit" :disabled="!verified || !validId || loading || conflict">Compare stored lot</button>
       </form>
-      <p>Uses stored BrickLink simulator observations. <a href="#observations">View inventory observations</a></p>
+      <p>Uses stored BrickLink simulator observations. Comparing cannot link a listing, publish it or reserve stock. <a href="#observations">View inventory observations</a></p>
       <p v-if="entered && !validId">Enter a positive inventory ID up to 9223372036854775807 without leading zeros.</p>
       <p v-if="loading" role="status">Reading the stored comparison…</p>
       <p v-if="error" role="alert">{{ error }} <button v-if="conflict" type="button" @click="emit('refresh')">Refresh finished item</button></p>

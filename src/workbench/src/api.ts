@@ -294,15 +294,27 @@ export async function readFinishedEstimate(workspaceId: string, positionId: stri
 export async function readFinishedComparison(workspaceId: string, positionId: string, offerId: string, inventoryId: string) {
   const result = await read('finished-drafts/' + encodeURIComponent(positionId) + '/comparison?' +
     new URLSearchParams({ offerId, inventoryId }), valid.FinishedDraftComparison, { headers: { 'X-Workspace-Id': workspaceId } })
-  const { lot, attempt, issues } = result
+  const { lot, attempt, issues, owners } = result
+  const flags = new Set(issues)
+  const missing = issues.filter(issue =>
+    ['no_sweep', 'incomplete_sweep', 'sweep_predates_item', 'lot_not_observed'].includes(issue))
   if (result.positionId !== positionId || result.offerId !== offerId || result.inventoryId !== inventoryId ||
-      new Set(issues).size !== issues.length || (attempt && !validSweep(attempt)) ||
-      (!attempt !== issues.includes('no_sweep')) ||
-      (lot && (lot.inventoryId !== inventoryId || attempt?.status !== 'complete' ||
+      flags.size !== issues.length || (attempt && !validSweep(attempt)) ||
+      missing.length !== (lot ? 0 : 1) || flags.has('no_sweep') !== !attempt ||
+      flags.has('incomplete_sweep') !== (!!attempt && attempt.status !== 'complete') ||
+      flags.has('lot_already_bound') !== owners.some(owner => !owner.retiredAt) ||
+      flags.has('lot_has_other_owner') !== owners.some(owner => owner.offerId !== offerId) ||
+      flags.has('price_currency_unverified') !== (result.currency !== 'USD')) throw new ContractFailure()
+  if (lot) {
+    const scope = attempt?.scopes.find(row => row.scope === lot.scope)
+    if (lot.inventoryId !== inventoryId || !scope?.lotCount ||
         lot.isStockRoom !== (lot.scope === 'S') || lot.stockRoomId !== (lot.isStockRoom ? 'A' : null) ||
-        issues.includes('sweep_predates_item') || issues.includes('lot_not_observed'))) ||
-      (!lot && !issues.some(issue => ['no_sweep', 'incomplete_sweep', 'sweep_predates_item', 'lot_not_observed'].includes(issue))))
-    throw new ContractFailure()
+        flags.has('stockroom_only') !== lot.isStockRoom || flags.has('quantity_mismatch') !== (lot.quantity !== 1) ||
+        flags.has('observed_price_unknown') !== (lot.unitPrice == null) ||
+        flags.has('set_contents_unverified') !== !!result.setContents ||
+        flags.has('description_review_required') !== !!lot.description.trim()) throw new ContractFailure()
+  } else if (issues.some(issue => ['catalog_identity_mismatch', 'set_contents_unverified', 'description_review_required',
+    'stockroom_only', 'quantity_mismatch', 'observed_price_unknown', 'unit_price_mismatch'].includes(issue))) throw new ContractFailure()
   return result
 }
 

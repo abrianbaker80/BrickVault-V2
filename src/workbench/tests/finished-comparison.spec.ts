@@ -32,6 +32,9 @@ test('compare the stored simulator lot and discard observations when the invento
   const input = panel.getByRole('textbox', { name: 'Simulator inventory ID' })
   const compare = panel.getByRole('button', { name: 'Compare stored lot' })
   await expect(input).toBeFocused()
+  await input.fill('12345678901234567890')
+  await expect(input).toHaveValue('12345678901234567890')
+  await expect(compare).toBeDisabled()
   await input.fill('9223372036854775808')
   await expect(compare).toBeDisabled()
   expect(reads).toHaveLength(0)
@@ -51,7 +54,7 @@ test('compare the stored simulator lot and discard observations when the invento
   const now = new Date().toISOString(), other = randomUUID()
   const observed: Comparison = { ...base, asOf: now, issues: ['set_contents_unverified', 'description_review_required',
     'quantity_mismatch', 'unit_price_mismatch', 'lot_has_other_owner', 'stockroom_only'],
-    owners: [{ offerId: other, effectiveAt: now, retiredAt: now }],
+    owners: [{ offerId: other, effectiveAt: new Date(Date.now() - 60000).toISOString(), retiredAt: now }],
     attempt: { id: randomUUID(), startedAt: now, finishedAt: now, status: 'complete',
       scopes: [{ scope: 'Y', status: 'read', lotCount: 0, reason: null, observedAt: now },
         { scope: 'S', status: 'read', lotCount: 1, reason: null, observedAt: now }] },
@@ -68,7 +71,19 @@ test('compare the stored simulator lot and discard observations when the invento
   await expect(panel).toContainText('Retired')
   await expect(panel).toContainText('less than a minute earlier')
 
-  await page.route(endpoint, route => route.fulfill({ json: { ...observed, lot: null, issues: ['incomplete_sweep'],
+  for (const inconsistent of [
+    { ...observed, issues: [...observed.issues, 'incomplete_sweep'] },
+    { ...observed, issues: observed.issues.filter(issue => issue !== 'set_contents_unverified') },
+    { ...observed, owners: [] }
+  ]) {
+    await page.route(endpoint, route => route.fulfill({ json: inconsistent }), { times: 1 })
+    const reply = page.waitForResponse(r => endpoint(new URL(r.url())))
+    await compare.click()
+    await reply
+    await expect(panel.getByRole('alert')).toContainText('could not verify the server response')
+    await expect(panel).not.toContainText('Box and manual advertised')
+  }
+  await page.route(endpoint, route => route.fulfill({ json: { ...observed, lot: null, owners: [], issues: ['incomplete_sweep'],
     attempt: { ...observed.attempt!, status: 'incomplete', scopes: [observed.attempt!.scopes[0],
       { scope: 'S', status: 'failed', observedAt: now, lotCount: null, reason: 'unavailable' }] } } }), { times: 1 })
   await page.getByRole('button', { name: 'Refresh', exact: true }).click()

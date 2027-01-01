@@ -43,6 +43,13 @@ def check_finished_draft(owner, position, output):
     price, = [r for r in download(owner, "offers") if r["offer_id"] == offer]
     require(price["source_purchases"] == "0" and not price["origin_purchase_id"] and not price["simulator_lot_id"])
     require(price["currency"] == "JPY" and price["currency_minor_digits"] == "0" and price["known_draft_value_minor"] == "1499")
+    # The consumed opening pieces do not transfer their listing to the finished set.
+    route = f"{history}/comparison?offerId={offer}&inventoryId="
+    for inventory_id, admitted in (("999", True), ("998", False)):
+        comparison = owner.call(route + inventory_id, headers=DRAFT_HEADERS)
+        require(("opening_stock_listing" in comparison["issues"]) == admitted)
+        require(comparison["lot"] is None and comparison["owners"] == [])
+        require("price_currency_unverified" in comparison["issues"])
     return offer
 
 

@@ -47,6 +47,10 @@ internal sealed partial class LotOwnership
             if (lot is null) issues.Add("lot_not_observed");
         }
 
+        // Opening listings remain tied to their original stock even when the bin is empty.
+        await using var opening = Query(connection, tx,
+            "SELECT 1 FROM brickvault.opening_stock_scopes WHERE listing=$1 LIMIT 1", inventoryId);
+        if (await opening.ExecuteScalarAsync(token) is not null) issues.Add("opening_stock_listing");
         if (owners.Any(o => o.RetiredAt is null)) issues.Add("lot_already_bound");
         if (owners.Any(o => o.OfferId != offerId)) issues.Add("lot_has_other_owner");
         if (draft.Currency != "USD") issues.Add("price_currency_unverified");

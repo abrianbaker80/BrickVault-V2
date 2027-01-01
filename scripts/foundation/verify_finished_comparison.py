@@ -6,20 +6,15 @@ import sys
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
-from instance import probe_listener
 from inventory_simulator import BOXED, PATH, provider_lot
 from publication_simulator import PublicationStore
 from recovery import row_signatures
-from verify import Browser
 from verify_customer_demand import write
 from verify_focused import isolated_instance
 from verify_lot_ownership import LOTS, STOCK, command as bind_command, selection, signed_in
 from verify_market_observations import observe
 from verify_pooled_offers import CAPABILITIES
 from verify_publication import simulator
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "migration"))
-from rehearsal import local_port
 
 
 ITEM = "TRAIN-COMPARE-1"
@@ -150,10 +145,6 @@ def verify(instance, owner, store, port):
     assert match["owners"] == [] and {"setContents", "includesBox", "includesInstructions", "remarks"}.isdisjoint(seen), match
 
     with store.lock:
-        store.read_failure = True
-    compare({"incomplete_sweep"}, attempt=sweep("incomplete"))
-    with store.lock:
-        store.read_failure = False
         del store.lots[LOT]
     compare({"lot_not_observed"}, attempt=sweep())
     show_lot(store, "S", quantity=2, unit_price="21.75", new_or_used="N")
@@ -214,15 +205,34 @@ def verify(instance, owner, store, port):
     before = ledger(instance)
     stale = compare({"sweep_predates_item"}, attempt=current, inspection=1, match_issues=False)
     assert "lot_not_observed" not in stale["issues"], stale
+
+    # A failed stockroom read starts the admission cooldown. Keep it last and
+    # prove the preceding complete read cannot stand in for the latest attempt.
+    retired_issues = basic | {"lot_has_other_owner"}
+    compare(retired_issues, attempt=sweep(), observed=True, inspection=1)
+    with store.lock:
+        store.read_failure = True
+    partial = sweep("incomplete")
+    assert [scope["status"] for scope in partial["scopes"]] == ["read", "failed"], partial
+    compare({"incomplete_sweep", "lot_has_other_owner"}, attempt=partial, inspection=1)
     assert ledger(instance) == before
     with store.lock:
         assert store.requests and all(method == "GET" and target in (f"{PATH}?status=Y", f"{PATH}?status=S")
                                       and peer == "127.0.0.1" for method, target, _, peer in store.requests)
 
 
-if __name__ == "__main__":
+def qualify_finished_comparison(lab, port, browser):
     store = PublicationStore()
-    with TemporaryDirectory(prefix="bv-finished-comparison-") as root, simulator(store) as port:
-        with isolated_instance(Path(root), "comparison", local_port(probe_listener)) as instance:
-            verify(instance, signed_in(Browser, instance), store, port)
+    with simulator(store) as simulator_port, isolated_instance(lab, "finished-comparison", port) as instance:
+        verify(instance, signed_in(browser, instance), store, simulator_port)
     print("Verified current, stale, absent and incomplete finished draft comparisons without changing stock, ownership or jobs.")
+
+
+if __name__ == "__main__":
+    from instance import probe_listener
+    from verify import Browser
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "migration"))
+    from rehearsal import local_port
+
+    with TemporaryDirectory(prefix="bv-finished-comparison-") as root:
+        qualify_finished_comparison(Path(root), local_port(probe_listener), Browser)

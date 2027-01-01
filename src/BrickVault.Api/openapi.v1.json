@@ -11942,6 +11942,7 @@
                 "lot_not_observed",
                 "lot_already_bound",
                 "lot_has_other_owner",
+                "opening_stock_listing",
                 "catalog_identity_mismatch",
                 "set_contents_unverified",
                 "description_review_required",
