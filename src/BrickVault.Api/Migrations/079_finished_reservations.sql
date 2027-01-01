@@ -93,6 +93,30 @@ END $$;
 CREATE TRIGGER guard_finished_buyer_transfer BEFORE INSERT ON brickvault.project_output_transfers
     FOR EACH ROW EXECUTE FUNCTION brickvault.guard_finished_buyer_transfer();
 
+CREATE OR REPLACE FUNCTION brickvault.observe_fulfillment_restock() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+DECLARE request uuid:=gen_random_uuid(); previous_qty integer; previous_finished uuid; binding uuid;
+BEGIN
+    IF TG_TABLE_NAME='sim_customer_demand_events' THEN
+        SELECT protected_quantity,finished_binding_id INTO previous_qty,previous_finished FROM brickvault.sim_customer_demand_events
+          WHERE order_id=NEW.order_id AND inventory_id=NEW.inventory_id AND sequence_no<NEW.sequence_no
+          ORDER BY sequence_no DESC LIMIT 1;
+        -- Reducing an in-bin finished claim cannot require a receipt restock.
+        -- The latest cancellation no longer carries a binding, so inspect both events.
+        IF NEW.finished_binding_id IS NOT NULL OR previous_finished IS NOT NULL THEN RETURN NEW; END IF;
+        IF NEW.state NOT IN ('cancelled','active') OR previous_qty IS NULL OR NEW.protected_quantity>=previous_qty THEN RETURN NEW; END IF;
+        INSERT INTO brickvault.sim_inventory_reconciliation_requests(id,inventory_id) VALUES(request,NEW.inventory_id);
+        INSERT INTO brickvault.fulfillment_restock_reviews(request_id,order_id,revision,inventory_id,binding_id,cause,demand_event_id)
+          VALUES(request,NEW.order_id,NEW.revision,NEW.inventory_id,NEW.binding_id,'order-reduction',NEW.id);
+    ELSE
+        SELECT binding_id INTO binding FROM brickvault.current_customer_demands WHERE order_id=NEW.order_id AND inventory_id=NEW.inventory_id;
+        INSERT INTO brickvault.sim_inventory_reconciliation_requests(id,inventory_id) VALUES(request,NEW.inventory_id);
+        INSERT INTO brickvault.fulfillment_restock_reviews(request_id,order_id,revision,inventory_id,binding_id,cause,custody_event_id)
+          VALUES(request,NEW.order_id,NEW.order_revision,NEW.inventory_id,binding,'physical-return',NEW.id);
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
 -- Keep finished custody out of the placement picker. Its coverage counts
 -- toward the order, while the separate physical pick still needs attention.
 CREATE OR REPLACE VIEW brickvault.fulfillment_line_obligations AS

@@ -59,7 +59,7 @@ test('follows one finished reservation across stock and demand, and keeps a comp
   const inspector = page.getByRole('complementary', { name: 'Finished item inspector' })
   await inspector.getByRole('button', { name: 'Transfer finished item', exact: true }).click()
   const move = page.getByRole('dialog', { name: 'Transfer finished item' })
-  await move.getByLabel('Destination bin', { exact: true }).selectOption(f.empty.id)
+  await move.getByRole('combobox', { name: 'Destination bin', exact: true }).selectOption(f.empty.id)
   await move.getByLabel('Confirm source bin label').fill(f.b.code)
   await move.getByLabel('Confirm destination bin label').fill(f.empty.code)
   await move.getByLabel('Reason for transfer').fill('Move the display set')

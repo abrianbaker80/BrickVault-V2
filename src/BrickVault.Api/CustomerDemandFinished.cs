@@ -65,16 +65,17 @@ internal sealed partial class CustomerDemand
             await using var occupied = Query(connection, tx, """
                 SELECT 1 FROM brickvault.current_finished_buyers WHERE finished_binding_id=$1
                 """, binding);
-            reserved = await occupied.ExecuteScalarAsync(token) is null;
+            if (await occupied.ExecuteScalarAsync(token) is null)
+                reserved = !await ReassignFinished(connection, tx, binding, token, orderId);
         }
         await Append(connection, tx, orderId, revision, plan.Lot, null, plan.State, plan.Reason, plan.Quantity,
             plan.ProtectedQuantity, [], token, finishedBinding: binding, finishedReserved: reserved);
     }
 
-    // A confirmed cancellation can free a single unit. Transfer it only to
-    // a still trusted, active waiting line for the very same bind interval.
-    private static async Task ReassignFinished(NpgsqlConnection connection, NpgsqlTransaction tx, Guid binding,
-        CancellationToken token)
+    // A release or a completed reinspection may leave the unit free. Honor
+    // earlier eligible waiters even when a later buyer is read first.
+    private static async Task<bool> ReassignFinished(NpgsqlConnection connection, NpgsqlTransaction tx, Guid binding,
+        CancellationToken token, long? incoming = null)
     {
         var candidates = await Rows(connection, tx, """
             SELECT d.order_id,d.inventory_id,d.revision FROM brickvault.current_customer_demands d
@@ -87,6 +88,7 @@ internal sealed partial class CustomerDemand
             """, r => (Id: r.GetInt64(0), Lot: r.GetInt64(1), Revision: r.GetInt32(2)), token, binding);
         foreach (var (id, lot, revision) in candidates)
         {
+            if (id == incoming) return false;
             var order = await OrderRevisions.Revision(connection, tx, id, null, token);
             if (order is null || order.Revision != revision || !OpenStatus(order.Status) ||
                 !await Trusted(connection, tx, id, token) || await OpeningReservations.Protected(connection, tx, id, token) ||
@@ -97,8 +99,10 @@ internal sealed partial class CustomerDemand
             List<DemandPlan> plans = [new(lot, line.Quantity, previous.ProtectedQuantity, null, "review", null, previous)];
             await MatchFinished(connection, tx, id, order, plans, token);
             if (plans[0].State != "active" || plans[0].FinishedBinding != binding) continue;
-            await SaveFinished(connection, tx, id, revision, plans[0], binding, token);
-            break;
+            await Append(connection, tx, id, revision, lot, null, "active", null, line.Quantity,
+                line.Quantity, [], token, finishedBinding: binding, finishedReserved: true);
+            return true;
         }
+        return false;
     }
 }
