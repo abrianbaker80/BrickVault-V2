@@ -20,16 +20,18 @@ from verify_focused import isolated_instance
 from verify_lot_ownership import LOTS, command as bind_command, signed_in
 from verify_management_exports import download
 from verify_order_discovery import scan
-from verify_order_revisions import collect
+from verify_order_revisions import check_interrupted_read, collect
 from verify_publication import simulator
 
 
 HEADERS = {**OWNERSHIP_HEADERS, "X-BrickVault-Finished-Buyers": "1", "X-BrickVault-Buyer-Demand": "1"}
+FULFILLMENT_HEADERS = {**HEADERS, "X-BrickVault-Finished-Fulfillment": "1"}
 FIRST = 71001
 SECOND = 71002
 STABLE = ("project_outputs", "project_output_transfers", "project_output_dispositions",
           "finished_draft_events", "finished_ownership_events", "deliveries", "placements",
-          "sim_lot_bindings", "sim_publication_intents", "sim_publication_events", "sim_publication_reads")
+          "sim_lot_bindings", "sim_publication_intents", "sim_publication_events", "sim_publication_reads",
+          "fulfillment_shipping_documents", "fulfillment_postage")
 
 
 def stock_facts(instance):
@@ -82,6 +84,48 @@ def check_line(line, draft, binding, *, state, quantity, backed):
                                     reserved=bool(backed)), line
 
 
+def check_fulfillment(owner, order, demand, *, inspection=False, untrusted=False, legacy=False, receipt_position=None):
+    path = f"fulfillment/orders/{order}"
+    if legacy:
+        owner.call(path, headers=HEADERS, expected=426)
+        owner.call(path + "/custody", headers=HEADERS, expected=426)
+        owner.call(path + "/shipping", headers=HEADERS, expected=426)
+    detail = owner.call(path, headers=FULFILLMENT_HEADERS)
+    custody = owner.call(path + "/custody", headers=FULFILLMENT_HEADERS)
+    shipping = owner.call(path + "/shipping", headers=FULFILLMENT_HEADERS)
+    assert detail["order"]["orderId"] == custody["orderId"] == shipping["orderId"] == str(order)
+    assert detail["order"]["revision"] == custody["orderRevision"] == shipping["revision"]
+    finished = {**demand["finished"], "inventoryId": demand["inventoryId"], "eventId": demand["eventId"],
+                "bindingId": demand["bindingId"], "inspectionRequired": inspection,
+                "review": demand["status"] == "review" or inspection or untrusted}
+    assert finished["eventId"], demand
+    line, = [line for line in detail["lines"] if line["inventoryId"] == finished["inventoryId"]]
+    assert line["finished"] == finished, line
+    assert custody["finished"] == shipping["finished"] == [finished], (custody, shipping)
+    assert not line["sources"] and not custody["balances"], (line, custody)
+    assert line["reserved"] == demand["backedQuantity"], line
+    if untrusted:
+        assert custody["current"] is False, custody
+    if receipt_position is None:
+        assert not custody["sources"], custody
+    else:
+        receipt, = [line for line in detail["lines"] if line["inventoryId"] != finished["inventoryId"]]
+        placement, = receipt["sources"]
+        pick, = custody["sources"]
+        assert receipt.get("finished") is None and receipt["reserved"] == 1, receipt
+        assert placement["positionId"] == pick["positionId"] == receipt_position, (placement, pick)
+        assert pick["inventoryId"] == receipt["inventoryId"] and pick["quantity"] == 1, pick
+
+
+def check_legacy_fulfillment(owner, order):
+    path = f"fulfillment/orders/{order}"
+    detail = owner.call(path, headers=HEADERS)
+    custody = owner.call(path + "/custody", headers=HEADERS)
+    shipping = owner.call(path + "/shipping", headers=HEADERS)
+    assert all("finished" not in line for line in detail["lines"]), detail
+    assert "finished" not in custody and "finished" not in shipping, (custody, shipping)
+
+
 def stock(owner, draft):
     page = owner.call(f"inventory/positions?positionId={draft['positionId']}", headers=HEADERS)
     row, = page["finished"]["rows"]
@@ -130,6 +174,7 @@ def verify_reservations(instance, owner, store, port):
         owner.call(f"inventory/positions?positionId={draft['positionId']}", headers=legacy, expected=426)
         first = buyer_line(owner, FIRST, 1)
         check_line(first, draft, binding, state="active", quantity=1, backed=1)
+        check_fulfillment(owner, FIRST, first, legacy=True)
         original = check_buyer(owner, draft, binding, FIRST, 1)
         requests = list(orders.requests)
         assert collect(instance, order_port, key, order_id=FIRST) == accepted and orders.requests == requests
@@ -137,7 +182,9 @@ def verify_reservations(instance, owner, store, port):
         assert buyer_line(owner, FIRST, 1) == first and stock(owner, draft) == original
 
         assert collect(instance, order_port, order_id=SECOND)["status"] == "accepted"
-        check_line(buyer_line(owner, SECOND, 1), draft, binding, state="active", quantity=1, backed=0)
+        waiting = buyer_line(owner, SECOND, 1)
+        check_line(waiting, draft, binding, state="active", quantity=1, backed=0)
+        check_fulfillment(owner, SECOND, waiting, legacy=True)
         check_buyer(owner, draft, binding, FIRST, 1)
         transfer = dict(commandId=make_id(), positionId=draft["positionId"], expectedRevision=1,
                         sourceLocationId=draft["locationId"], confirmedSourceLocationCode=BIN,
@@ -150,7 +197,10 @@ def verify_reservations(instance, owner, store, port):
         released = buyer_line(owner, FIRST, 2, provider_status="CANCELLED")
         assert released["status"] == "cancelled" and released["backedQuantity"] == 0, released
         assert released.get("finished") is None, released
-        check_line(buyer_line(owner, SECOND, 1), draft, binding, state="active", quantity=1, backed=1)
+        check_legacy_fulfillment(owner, FIRST)
+        reassigned = buyer_line(owner, SECOND, 1)
+        check_line(reassigned, draft, binding, state="active", quantity=1, backed=1)
+        check_fulfillment(owner, SECOND, reassigned)
         check_buyer(owner, draft, binding, SECOND, 1)
 
         order_read(orders, SECOND, ordered_at, 2, quantity=2)
@@ -176,6 +226,7 @@ def verify_reservations(instance, owner, store, port):
                 "review", 1, binding, draft["offerId"]), held
             assert held["finished"]["reserved"] is True, held
             check_buyer(owner, draft, binding, SECOND, revision, review=True)
+            check_fulfillment(owner, SECOND, held)
         position_export(owner, draft, reserved=True, costs=original_costs)
 
     offer_row, = [row for row in download(owner, "offers") if row["offer_id"] == draft["offerId"]]
@@ -206,6 +257,7 @@ def verify_invalid_orders(instance, owner, store, port):
             line = buyer_line(owner, order, 1)
             assert (line["backedQuantity"], line["shortfallQuantity"]) == (0, 1), line
             assert line.get("finished") is None and stock(owner, draft).get("buyer") is None, line
+            check_legacy_fulfillment(owner, order)
     position_export(owner, draft, reserved=False)
     assert all(method == "GET" and peer == "127.0.0.1" for method, _, peer in orders.requests)
     assert stock_facts(instance) == baseline
@@ -231,16 +283,23 @@ def verify_reinspection(instance, owner, store, port):
         protected = buyer_line(owner, FIRST, 1)
         check_line(protected, draft, binding, state="review", quantity=1, backed=1)
         assert protected["reason"] == "finished_inspection_required"
+        check_fulfillment(owner, FIRST, protected, inspection=True)
         check_buyer(owner, draft, binding, FIRST, 1, review=True)
         order_read(orders, FIRST, ordered_at, 2, status="CANCELLED")
         assert collect(instance, order_port, order_id=FIRST)["status"] == "accepted"
         assert not stock(owner, draft).get("buyer")
+        check_legacy_fulfillment(owner, FIRST)
         recheck = dict(missing, commandId=make_id(), expectedInspectionVersion=1, countedQuantity=1,
                        assessment="match", observedContents=CONTENTS, reason="Inspected the recovered set", closeReview=True)
         owner.call("finished-inspections", "POST", recheck, headers=HEADERS, expected=(200, 201))
         assert collect(instance, order_port, order_id=third)["status"] == "unchanged"
         check_buyer(owner, draft, binding, SECOND, 1)
         check_line(buyer_line(owner, third, 1), draft, binding, state="active", quantity=1, backed=0)
+        reassigned = buyer_line(owner, SECOND, 1)
+        check_fulfillment(owner, SECOND, reassigned)
+        selected = owner.call(f"marketplace/orders/{SECOND}/revisions")["selected"]
+        check_interrupted_read(instance, owner, selected, order=SECOND)
+        check_fulfillment(owner, SECOND, buyer_line(owner, SECOND, 1), untrusted=True)
     no_writes(store)
 
 
@@ -270,8 +329,10 @@ def verify_mixed_reduction(instance, owner, store, port):
             if status == "PAID":
                 check_line(finished, draft, binding, state="active", quantity=quantity, backed=1)
                 assert ordinary["backedQuantity"] == 1 and ordinary["positions"] and not ordinary.get("finished")
+                check_fulfillment(owner, FIRST, finished, legacy=True, receipt_position=placement["entityId"])
             else:
                 assert all(line["status"] == "cancelled" for line in page["lines"])
+                check_legacy_fulfillment(owner, FIRST)
             requests = instance.sql("SELECT inventory_id FROM brickvault.fulfillment_restock_reviews").strip()
             assert requests == (str(receipt_lot) if status == "CANCELLED" else ""), requests
     no_writes(store)
@@ -322,7 +383,7 @@ def qualify_finished_reservations(lab, port, browser):
         store = PublicationStore()
         with simulator(store) as simulator_port, isolated_instance(lab, label, port) as instance:
             exercise(instance, signed_in(browser, instance), store, simulator_port)
-    print("Verified one-unit finished buyer coverage, safe reassignment, review retention and reconciled CSVs.")
+    print("Verified one-unit finished buyer coverage, safe reassignment, fulfillment evidence and reconciled CSVs.")
 
 
 if __name__ == "__main__":
