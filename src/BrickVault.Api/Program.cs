@@ -234,6 +234,10 @@ try
                 PostgresException pg when pg.ConstraintName is "figure_bag" or "figure_revision" or "figure_catalog" or
                     "figure_source" or "figure_currency" or "figure_output" or "figure_input" or "figure_cost" =>
                     new Fault(409,pg.ConstraintName,"Review the bag, current catalog and available replacement stock before trying again."),
+                PostgresException { ConstraintName: "finished_return_bin_required" } => new Fault(409,
+                    "finished_return_bin_required", "Return the picked finished item to this bin before archiving it."),
+                PostgresException { ConstraintName: "finished_return_catalog_required" } => new Fault(409,
+                    "finished_return_catalog_required", "Return the picked finished item before changing its catalog identity."),
                 PostgresException { ConstraintName: "storage_fit_conflict" } => new Fault(409, "storage_fit_conflict",
                     "The current bin rules or available space prevent this placement. Recheck the item and choose a suitable bin."),
                 PostgresException { ConstraintName: "storage_rule_stale" } => new Fault(409, "storage_rule_stale",
@@ -293,14 +297,17 @@ try
         Save<OpeningPickCommand>(c, openingPicks.Save, ct));
     fulfillmentReads.MapGet("/orders", (string? filter,string? before,int? limit,CancellationToken ct) => fulfillment.Queue(filter,before,limit,ct));
     fulfillmentReads.MapGet("/orders/{orderId}", (string orderId,string? before,HttpContext c,CancellationToken ct) =>
-        fulfillment.Detail(orderId, before, ct, c.Request.Headers[FinishedFulfillmentSource.Header] == "1"));
+        fulfillment.Detail(orderId, before, ct, FinishedFulfillmentSource.Version(c)));
     api.MapPost("/fulfillment/address-reviews",(HttpContext c,CancellationToken ct)=>Save<FulfillmentAddressCommand>(c,fulfillment.ReviewAddress,ct));
     fulfillmentReads.MapGet("/orders/{orderId}/custody",(string orderId,HttpContext c,CancellationToken ct) =>
-        custody.Get(orderId, ct, c.Request.Headers[FinishedFulfillmentSource.Header] == "1"));
+        custody.Get(orderId, ct, FinishedFulfillmentSource.Version(c)));
     api.MapPost("/fulfillment/orders/{orderId}/custody/commands",(string orderId,HttpContext c,CancellationToken ct)=>
-        Save<FulfillmentCommand>(c,(cmd,correlation,t)=>custody.Save(orderId,cmd,correlation,t),ct));
+        Save<FulfillmentCommand>(c,(cmd,correlation,t)=>
+            cmd.Action is "finished-pick" or "finished-restore" && FinishedFulfillmentSource.Version(c) != 2
+                ? throw new Fault(426, "finished_fulfillment_upgrade_required", "Update Workbench to move finished units.")
+                : custody.Save(orderId,cmd,correlation,t),ct));
     fulfillmentReads.MapGet("/orders/{orderId}/shipping",(string orderId,Guid? before,HttpContext c,CancellationToken ct) =>
-        shipping.Page(orderId, before, ct, c.Request.Headers[FinishedFulfillmentSource.Header] == "1"));
+        shipping.Page(orderId, before, ct, FinishedFulfillmentSource.Version(c)));
     fulfillmentReads.MapGet("/orders/{orderId}/refunds",(string orderId,CancellationToken ct)=>shipping.Refunds(orderId,ct));
     api.MapPost("/fulfillment/refund-reviews",(HttpContext c,CancellationToken ct)=>Save<FulfillmentRefundCommand>(c,shipping.ReviewRefund,ct));
     api.MapPost("/fulfillment/closures",(HttpContext c,CancellationToken ct)=>Save<FulfillmentClosureCommand>(c,shipping.CloseMissing,ct));
@@ -741,7 +748,7 @@ try
     api.MapPost("/marketplace/lot-ownership/resolve", (HttpContext c, CancellationToken ct) => Save<ResolveSimOrderLotCommand>(c, lotOwnership.Resolve, ct));
     api.MapGet("/marketplace/orders/{orderId}/customer-demand", (string orderId, HttpContext c, CancellationToken ct) =>
         customerDemand.Get(orderId, ct, c.Request.Headers["X-BrickVault-Project-Holds"] == "1",
-            c.Request.Headers[FinishedBuyer.Header] == "1"));
+            FinishedFulfillmentSource.Version(c, FinishedBuyer.Header)));
     api.MapPost("/marketplace/customer-demand/release-hold", (HttpContext c, CancellationToken ct) => Save<ReleaseCustomerDemandHoldCommand>(c, customerDemand.ReleaseHold, ct));
     api.MapGet("/receiving", (HttpContext c, CancellationToken ct) =>
         receiving.LegacySnapshot(ct, ReceiptPrecision.Negotiate(c))).WithSetDetails().WithOfferPrices();

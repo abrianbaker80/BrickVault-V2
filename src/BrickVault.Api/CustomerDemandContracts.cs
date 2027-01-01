@@ -27,7 +27,8 @@ internal sealed record CustomerDemandHoldRelease(Guid CommandId, Guid HoldId, Gu
     DateTime RecordedAt,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DemandProject? Project = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DemandProjectReview? ReviewedProject = null);
-internal sealed record FinishedDemandPosition(Guid PositionId, Guid LocationId, string BinCode, bool Reserved);
+internal sealed record FinishedDemandPosition(Guid PositionId, Guid LocationId, string BinCode, bool Reserved,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ToteCode);
 internal sealed record CustomerDemandLine(string InventoryId, int? SourceLineRevision, int Quantity, string Status, string? Reason, Guid? BindingId, Guid? OfferId,
     int ProtectedQuantity, int BackedQuantity, int ShortfallQuantity, IReadOnlyList<CustomerDemandPosition> Positions, string? SelectionToken,
     CustomerDemandHoldRelease? LastHoldRelease, Guid? EventId, Guid? IntakeEventId,

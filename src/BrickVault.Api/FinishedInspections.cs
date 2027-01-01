@@ -92,6 +92,10 @@ internal sealed class FinishedInspections(NpgsqlDataSource db)
             await tx.CommitAsync(token);
             return receipt;
         }
+        catch (PostgresException ex) when (ex.ConstraintName == "finished_tote_occupied")
+        {
+            throw new Fault(409, "finished_tote_occupied", "Inspect the picked unit in its order before returning it to a bin.");
+        }
         catch (PostgresException ex) when (ex.ConstraintName is "finished_inspection_stale" or
             "finished_inspection_position_version" or "commands_kind_entity_id_revision_key")
         {

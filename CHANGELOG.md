@@ -2,6 +2,8 @@
 
 ## M8.5 workflow completion
 
+- [Pick a reserved finished build](docs/verification/m5-fulfillment.md#pick-a-finished-build-and-inspect-its-return) into the order’s tote. The build keeps its cost and buyer reservation. A cancellation requires inspection before the unit can pass to another buyer.
+
 - [Check finished items in fulfillment](docs/verification/m5-fulfillment.md#check-a-finished-build-on-an-order). Follow reserved and waiting builds from the order through Pick and pack and Shipping. Mixed pick lists flag finished builds for separate review.
 
 - [Reserve a finished build for a buyer](docs/verification/m8-5-build-projects.md#reserve-a-finished-item-for-a-buyer) when an order matches the linked listing. Inspect the buyer, bin and outstanding quantity. A verified cancellation can pass the unit to the next eligible order.

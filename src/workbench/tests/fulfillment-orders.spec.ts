@@ -6,6 +6,123 @@ import { test } from './trusted'
 
 type Schema = components['schemas']
 
+test('picks an exact finished set, recovers the receipt and restores a matched unit after cancellation', async ({ page }) => {
+  const orderId = '71061', path = '/api/v1/fulfillment/orders/' + orderId
+  const catalog: Schema['CatalogRow'] = { id: randomUUID(), revision: 1, itemType: 'set', itemNumber: 'HALL-100',
+    variant: 'second edition', name: 'Training hall', colorId: null, colorState: 'not-applicable', condition: 'used',
+    completeness: 'complete', source: 'Fictional intake', license: 'operator-owned', mapping: 'confirmed', integrationEligible: true }
+  const source: Schema['FinishedFulfillmentSource'] = { inventoryId: '9007199254741011', eventId: randomUUID(),
+    positionId: randomUUID(), locationId: randomUUID(), binCode: 'FIN-03', bindingId: randomUUID(), reserved: true,
+    inspectionRequired: false, review: false, catalog, setContents: { includesBox: false, includesInstructions: true } }
+  const tote = 'TRAIN-TOTE-07', pickId = randomUUID()
+  const commands: Schema['FulfillmentCommand'][] = []
+  let picked = false, revision = 1, eventId = source.eventId
+  function current(): Schema['FinishedFulfillmentSource'] {
+    return { ...source, eventId, review: revision > 1, ...(picked ? { pickId, toteCode: tote } : {}) }
+  }
+  await page.route(url => url.pathname === path, async route => {
+    const response = await route.fetch()
+    const value: Schema['FulfillmentOrderDetail'] = await response.json()
+    value.order.revision = revision
+    value.order.providerStatus = revision === 1 ? 'PAID' : 'CANCELLED'
+    value.order.nextAction = 'review-line'
+    value.lines = [{ ...value.lines[0], inventoryId: source.inventoryId, itemNumber: picked ? null : catalog.itemNumber,
+      quantity: picked ? 0 : 1, reserved: 1, shortfall: 0, sources: [], finished: current() }]
+    await route.fulfill({ response, json: value })
+  })
+  await page.route(url => url.pathname === path + '/custody', async route => {
+    const response = await route.fetch()
+    const value: Schema['FulfillmentCustodyPage'] = await response.json()
+    Object.assign(value, { orderRevision: revision, version: commands.length, current: revision === 1,
+      providerStatus: revision === 1 ? 'PAID' : 'CANCELLED', finished: [current()] })
+    await route.fulfill({ response, json: value })
+  })
+  await page.route(url => url.pathname === path + '/custody/commands', async route => {
+    const req = route.request(), cmd: Schema['FulfillmentCommand'] = req.postDataJSON()
+    expect(req.headers()['x-brickvault-finished-fulfillment']).toBe('2')
+    expect(req.headers()['x-brickvault-finished-buyers']).toBe('2')
+    expect(cmd).toMatchObject({ expectedOrderRevision: revision, expectedVersion: commands.length,
+      positionId: source.positionId, inventoryId: source.inventoryId, finishedBindingId: source.bindingId,
+      finishedEventId: eventId, itemNumber: catalog.itemNumber, condition: 'U', binCode: source.binCode,
+      toteCode: tote, quantity: 1, finishedSetContents: source.setContents })
+    expect(cmd).not.toHaveProperty('parcelId')
+    expect(cmd).not.toHaveProperty('colorId')
+    commands.push(cmd)
+    if (!picked) {
+      expect(cmd.action).toBe('finished-pick')
+      expect(cmd).not.toHaveProperty('pickId')
+      picked = true
+      revision = 2
+      eventId = randomUUID()
+      await route.abort('connectionreset')
+    } else {
+      expect(cmd).toMatchObject({ action: 'finished-restore', pickId, inspection: 'sellable',
+        reason: 'Order canceled', evidence: 'Checked edition, condition and instructions' })
+      picked = false
+      await route.fulfill({ json: { commandId: cmd.commandId, entityId: randomUUID(), kind: 'fulfillment-custody',
+        revision: commands.length, correlationId: randomUUID() } })
+    }
+  })
+  await page.goto('/#fulfillment/' + orderId + '/custody')
+  await signIn(page)
+  const records = page.getByRole('region', { name: 'Finished item reservations' })
+  const pick = records.getByRole('button', { name: 'Pick finished item', exact: true })
+  await pick.click()
+  const form = page.getByRole('region', { name: 'Pick finished item', exact: true })
+  eventId = randomUUID()
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click()
+  await expect(form.getByRole('alert')).toContainText('The order, reservation or custody changed.')
+  await expect(form.getByRole('button', { name: 'Confirm finished pick' })).toBeDisabled()
+  await form.getByRole('button', { name: 'Cancel' }).click()
+  await pick.click()
+  const fill = async (section: typeof form) => {
+    await section.getByLabel('Confirm finished position ID').fill(source.positionId)
+    await section.getByLabel('Confirm source bin label').fill(source.binCode)
+    await section.getByLabel('Tote code').fill(tote)
+    await section.getByLabel('Confirm item number').fill(catalog.itemNumber)
+    await section.getByLabel('Confirm variant').fill(catalog.variant!)
+    await section.getByLabel('Confirm condition').selectOption('U')
+    await section.getByLabel('Original box observed').selectOption('no')
+    await section.getByLabel('Printed instructions observed').selectOption('yes')
+    await section.getByRole('checkbox', { name: /I checked one physical unit/ }).check()
+  }
+  await fill(form)
+  const confirm = form.getByRole('button', { name: 'Confirm finished pick' })
+  await form.getByLabel('Confirm variant').fill('first edition')
+  await expect(confirm).toBeDisabled()
+  await form.getByLabel('Confirm variant').fill(catalog.variant!)
+  await form.getByLabel('Original box observed').selectOption('yes')
+  await expect(confirm).toBeDisabled()
+  await form.getByLabel('Original box observed').selectOption('no')
+  await confirm.click()
+  const pending = page.getByRole('region', { name: 'Pending fulfillment command' })
+  await expect(pending).toBeVisible()
+  await page.reload()
+  await expect(pending).toBeVisible()
+  await page.route('**/api/v1/fulfillment/commands/' + commands[0]!.commandId, route => route.fulfill({ json: {
+    commandId: commands[0]!.commandId, entityId: pickId, kind: 'fulfillment-custody', revision: 1, correlationId: randomUUID() } }))
+  await pending.getByRole('button', { name: 'Check saved command' }).click()
+  await expect(pending).toHaveCount(0)
+  await expect(records).toContainText('One finished unit is reserved in tote ' + tote)
+  await expect(records).toContainText(catalog.itemNumber)
+  await expect(records.getByRole('button', { name: /pack/i })).toHaveCount(0)
+  await records.getByRole('button', { name: 'Inspect and return finished item' }).click()
+  const restore = page.getByRole('region', { name: 'Inspect and return finished item', exact: true })
+  await fill(restore)
+  const save = restore.getByRole('button', { name: 'Confirm inspected return' })
+  await expect(save).toBeDisabled()
+  await restore.getByLabel('Return reason').fill('Order canceled')
+  await restore.getByLabel('Inspection evidence').fill('Checked edition, condition and instructions')
+  await restore.getByRole('checkbox', { name: /I inspected the unit/ }).check()
+  await restore.getByLabel('Tote code').fill('OTHER-TOTE')
+  await expect(save).toBeDisabled()
+  await restore.getByLabel('Tote code').fill(tote)
+  await save.click()
+  await expect(restore).toHaveCount(0)
+  expect(commands.map(cmd => cmd.action)).toEqual(['finished-pick', 'finished-restore'])
+})
+
+
 test('reviews finished units across order, custody and shipping and rejects mismatched reservation evidence', async ({ page }) => {
   const orderId = '71061', path = '/api/v1/fulfillment/orders/' + orderId
   const reserved: Schema['FinishedFulfillmentSource'] = { inventoryId: '9007199254740993', eventId: randomUUID(),
@@ -19,7 +136,7 @@ test('reviews finished units across order, custody and shipping and rejects mism
   let releaseOlder!: () => void
   const older = new Promise<void>(resolve => { releaseOlder = resolve })
   await page.route(url => url.pathname === path, async route => {
-    expect(route.request().headers()['x-brickvault-finished-fulfillment']).toBe('1')
+    expect(route.request().headers()['x-brickvault-finished-fulfillment']).toBe('2')
     const response = await route.fetch()
     const detail: Schema['FulfillmentOrderDetail'] = await response.json()
     const template = detail.lines[0]
@@ -30,14 +147,14 @@ test('reviews finished units across order, custody and shipping and rejects mism
     await route.fulfill({ response, json: detail })
   })
   await page.route(url => url.pathname === path + '/custody', async route => {
-    expect(route.request().headers()['x-brickvault-finished-fulfillment']).toBe('1')
+    expect(route.request().headers()['x-brickvault-finished-fulfillment']).toBe('2')
     const response = await route.fetch()
     const custody: Schema['FulfillmentCustodyPage'] = await response.json()
     custody.finished = [waiting, disagree ? { ...reserved, eventId: randomUUID() } : reserved]
     await route.fulfill({ response, json: custody })
   })
   await page.route(url => url.pathname === path + '/shipping', async route => {
-    expect(route.request().headers()['x-brickvault-finished-fulfillment']).toBe('1')
+    expect(route.request().headers()['x-brickvault-finished-fulfillment']).toBe('2')
     const url = new URL(route.request().url())
     const paging = url.searchParams.has('before')
     // This synthetic cursor belongs only to the fixture. Derive both replies

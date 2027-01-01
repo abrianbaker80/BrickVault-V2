@@ -15,6 +15,7 @@ export type CustodyTarget =
   | { action: 'handoff'; parcel: Parcel }
 
 export const custodyActions = {
+  'finished-pick': 'Picked finished item into tote', 'finished-restore': 'Returned inspected finished item to bin',
   pick: 'Confirm pick', short: 'Report short pick', substitution: 'Record proposed substitution',
   pack: 'Verify and pack', handoff: 'Record carrier handoff', recover: 'Recover stock',
   return: 'Receive return', inspect: 'Inspect returned stock'

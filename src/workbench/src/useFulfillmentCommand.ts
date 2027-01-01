@@ -40,9 +40,9 @@ export function useFulfillmentCommand(props: Context) {
   onMounted(() => window.addEventListener('storage', load))
   onBeforeUnmount(() => window.removeEventListener('storage', load))
   const pending = computed(() => entries.value[0] ?? null)
-  const options = (body: object, opening = false) => ({
+  const options = (body: object, locationContract = false) => ({
     method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Workspace-Id': props.workspaceId, 'X-CSRF-Token': props.csrf,
-      ...(opening ? { 'X-BV-Location-Contract': '2' } : {}) },
+      ...(locationContract ? { 'X-BV-Location-Contract': '2' } : {}) },
     body: JSON.stringify(body)
   })
   async function submit(path: string, kind: string, body: object) {
@@ -58,7 +58,8 @@ export function useFulfillmentCommand(props: Context) {
       localStorage.setItem(storageKey, JSON.stringify({ id, kind, digest }))
       load()
       try {
-        const receipt = await read(path, valid.FulfillmentReceipt, options(data, kind === 'fulfillment-opening-pick'))
+        const receipt = await read(path, valid.FulfillmentReceipt, options(data,
+          kind === 'fulfillment-opening-pick' || (kind === 'fulfillment-custody' && 'action' in body && body.action === 'finished-restore')))
         if (receipt.commandId !== id || receipt.kind !== kind) throw new ContractFailure()
         localStorage.removeItem(storageKey)
         return receipt

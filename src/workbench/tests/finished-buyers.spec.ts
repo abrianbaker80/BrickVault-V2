@@ -24,16 +24,17 @@ test('follows one finished reservation across stock and demand, and keeps a comp
 
   let review = false, allocated = false
   await page.route(url => url.pathname === '/api/v1/inventory/positions', async route => {
-    expect(route.request().headers()['x-brickvault-finished-buyers']).toBe('1')
+    expect(route.request().headers()['x-brickvault-finished-buyers']).toBe('2')
     const response = await route.fetch()
     const pageData: Schema['StockRegisterPage'] = await response.json()
     const row = pageData.finished?.rows.find(position => position.positionId === positionId)
-    if (row && allocated) row.buyer = { orderId: winner, inventoryId, revision: review ? 2 : 1, bindingId, review }
+    if (row && allocated) row.buyer = { orderId: winner, inventoryId, revision: review ? 2 : 1, bindingId, review,
+      ...(review ? { toteCode: 'Finished-tote-06' } : {}) }
     await route.fulfill({ response, json: pageData })
   })
   await page.route(url => [winner, waiting].some(orderId =>
     url.pathname === '/api/v1/marketplace/orders/' + orderId + '/customer-demand'), async route => {
-    expect(route.request().headers()['x-brickvault-finished-buyers']).toBe('1')
+    expect(route.request().headers()['x-brickvault-finished-buyers']).toBe('2')
     const orderId = route.request().url().includes(winner) ? winner : waiting
     const reserved = orderId === winner, retained = reserved && review
     const data: Schema['CustomerDemandPage'] = { source: 'bricklink-simulator', orderId,
@@ -43,7 +44,7 @@ test('follows one finished reservation across stock and demand, and keeps a comp
         bindingId, offerId, backedQuantity: Number(reserved),
         shortfallQuantity: retained ? 0 : 2 - Number(reserved), positions: [], selectionToken: null,
         eventId: null, intakeEventId: null, lastHoldRelease: null,
-        finished: { positionId, locationId: f.b.id, binCode: f.b.code, reserved }
+        finished: { positionId, locationId: f.b.id, binCode: f.b.code, reserved, ...(retained ? { toteCode: 'Finished-tote-06' } : {}) }
       }] }
     await route.fulfill({ json: data })
   })
@@ -85,8 +86,11 @@ test('follows one finished reservation across stock and demand, and keeps a comp
   await expect(line).toContainText('The protected quantity is 1 pending review.')
   await expect(line).toContainText('The order terms differ from the recorded finished offer.')
   await expect(quantity(line, 'Reserved for this line')).toHaveText('1')
+  await expect(line).toContainText('One finished unit is reserved in tote Finished-tote-06.')
   await inspect.click()
   await expect(inspector).toContainText('Buyer reservation under review')
+  await expect(inspector).toContainText('Tote Finished-tote-06')
+  await expect(inspector.getByRole('button', { name: 'Count and inspect finished item' })).toBeDisabled()
   await page.goto('/#order-discovery/' + waiting + '/customer-demand')
   await expect(line).toContainText('Waiting for this finished unit.')
   await expect(quantity(line, 'Reserved for this line')).toHaveText('0')

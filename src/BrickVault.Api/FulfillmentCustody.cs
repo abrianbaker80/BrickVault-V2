@@ -30,7 +30,7 @@ internal sealed partial class FulfillmentCustody(NpgsqlDataSource db)
         return new(id,rev.Rev,rev.Version,rev.Status,rev.Reconciled && await CustomerDemand.Trusted(c,tx,id,token));
     }
 
-    internal async Task<FulfillmentCustodyPage> Get(string orderId,CancellationToken token, bool finishedSupported = false)
+    internal async Task<FulfillmentCustodyPage> Get(string orderId,CancellationToken token, int finishedSupported = 0)
     {
         var id=Id(orderId);
         await using var c=await db.OpenConnectionAsync(token);
@@ -53,7 +53,7 @@ internal sealed partial class FulfillmentCustody(NpgsqlDataSource db)
             JOIN brickvault.fulfillment_parcel_status s ON s.parcel_id=p.id WHERE p.order_id=$1 ORDER BY p.label,p.id
             """,r=>new FulfillmentParcel(r.GetGuid(0),r.GetString(1),r.GetString(2),r.GetInt32(3),r.GetInt32(4),Optional<Guid>(r,5)),token,id);
         var events=await Rows(c,tx,"""
-            SELECT id,command_id,revision,order_revision,kind,inventory_id,position_id,parcel_id,tote_code,reason,evidence,recorded_at,observed_condition
+            SELECT id,command_id,revision,order_revision,kind,inventory_id,coalesce(position_id,finished_position_id),parcel_id,tote_code,reason,evidence,recorded_at,observed_condition
             FROM brickvault.fulfillment_events WHERE order_id=$1 ORDER BY revision DESC
             """,r=>new FulfillmentHistory(r.GetGuid(0),Optional<Guid>(r,1),r.GetInt32(2),r.GetInt32(3),r.GetString(4),
                 r.IsDBNull(5)?null:Decimal(r.GetInt64(5)),Optional<Guid>(r,6),Optional<Guid>(r,7),Text(r,8),Text(r,9),Text(r,10),r.GetDateTime(11),Text(r,12)),token,id);
@@ -101,7 +101,9 @@ internal sealed partial class FulfillmentCustody(NpgsqlDataSource db)
     {
         var id=Id(orderId);
         if(cmd.CommandId==Guid.Empty || cmd.ExpectedOrderRevision<1 || cmd.ExpectedVersion<0 ||
-            cmd.Action is not ("pick" or "short" or "pack" or "handoff" or "recover" or "return" or "inspect" or "substitution")) throw Invalid();
+            cmd.Action is not ("pick" or "short" or "pack" or "handoff" or "recover" or "return" or "inspect" or "substitution" or "finished-pick" or "finished-restore")) throw Invalid();
+        if (cmd.Action is not ("finished-pick" or "finished-restore") &&
+            (cmd.FinishedBindingId.HasValue || cmd.FinishedEventId.HasValue || cmd.FinishedSetContents is not null)) throw Invalid();
         if(cmd.DestinationLocationId.HasValue && (cmd.DestinationLocationId==Guid.Empty || cmd.Action is not ("return" or "recover"))) throw Invalid();
         if(cmd.BinCode is not null) Required(cmd.BinCode,48);
         if(cmd.ToteCode is not null) Required(cmd.ToteCode);
@@ -116,7 +118,7 @@ internal sealed partial class FulfillmentCustody(NpgsqlDataSource db)
         await using var tx=await c.BeginTransactionAsync(token);
         await Migration.CheckWithin(c,tx,token);
         if(await CommandJournal.Replay(c,tx,cmd.CommandId,digest,token) is {} replay) return replay;
-        var forward = cmd.Action is "pick" or "short" or "substitution" or "pack" or "handoff";
+        var forward = cmd.Action is "finished-pick" or "pick" or "short" or "substitution" or "pack" or "handoff";
         if (forward) await OpeningPicks.LockAdmission(c, tx, token);
         await using(var guard=Query(c,tx,"SELECT pg_advisory_xact_lock(471139,65)")) await guard.ExecuteNonQueryAsync(token);
         var order=await Order(c,tx,id,token);
@@ -140,6 +142,8 @@ internal sealed partial class FulfillmentCustody(NpgsqlDataSource db)
         {
             switch(cmd.Action)
             {
+                case "finished-pick": case "finished-restore":
+                    await MoveFinished(c,tx,order,cmd,eid,token); break;
                 case "pick": case "short": case "substitution":
                     await Pick(c,tx,order,cmd,eid,token); break;
                 case "handoff":
@@ -152,6 +156,11 @@ internal sealed partial class FulfillmentCustody(NpgsqlDataSource db)
             await tx.CommitAsync(token);
             return result;
         }
+        catch(PostgresException e) when(e.ConstraintName=="finished_custody_stale") {throw Stale();}
+        catch(PostgresException e) when(e.ConstraintName=="finished_tote_occupied")
+        {throw Blocked("Check the unit and use this order’s exact tote or an empty tote for a new order.");}
+        catch(PostgresException e) when(e.ConstraintName=="finished_custody_catalog")
+        {throw Blocked("Review the catalog revision for this exact finished item before moving it.");}
         catch(PostgresException e) when(e.ConstraintName=="location_capacity_exceeded") {throw LocationCapacities.Rejection(e);}
         catch(PostgresException e) when(e.ConstraintName is "fulfillment_bin" or "location_destination_archived")
         {throw Blocked("Scan the selected active return bin. Choose another verified bin if this one was archived.");}

@@ -56,6 +56,37 @@ internal sealed partial class CustomerDemand
         return usable ? null : "finished_inspection_required";
     }
 
+    private static async Task RetainPickedClaims(NpgsqlConnection c, NpgsqlTransaction tx, long orderId,
+        List<DemandPlan> plans, CancellationToken token)
+    {
+        if (!plans.Any(p => p.State == "cancelled" && p.Previous?.FinishedReserved == true)) return;
+        var picked = await Rows(c, tx, "SELECT inventory_id FROM brickvault.picked_finished_claims WHERE order_id=$1",
+            r => r.GetInt64(0), token, orderId);
+        for (int i = 0; i < plans.Count; i++)
+        {
+            var plan = plans[i];
+            if (plan.State == "cancelled" && plan.Previous is { FinishedReserved: true } prior && picked.Contains(plan.Lot))
+                plans[i] = plan with { State = "review", Reason = "finished_restore_required", ProtectedQuantity = 1,
+                    FinishedBinding = prior.FinishedBinding };
+        }
+    }
+
+    // Called after the inspected movement in the same transaction. An undo
+    // on a live line puts the unit back under its original buyer's claim.
+    internal static async Task ReleaseRestored(NpgsqlConnection c, NpgsqlTransaction tx, long orderId, int revision,
+        long lot, Guid eventId, Guid binding, CancellationToken token)
+    {
+        var claim = (await Demands(c, tx, orderId, token)).Single(d => d.Id == eventId);
+        if (claim.Reason != "finished_restore_required" || claim.Revision != revision || claim.Quantity != 0) return;
+        var order = await OrderRevisions.Revision(c, tx, orderId, revision, token);
+        if (order is null || !(order.Status == "CANCELLED" ||
+            (OpenStatus(order.Status) && order.Lines.All(l => l.InventoryId != DecimalId(lot)))) ||
+            await FirstUncertainRevision(c, tx, orderId, revision, token) is not null ||
+            await OpeningReservations.Protected(c, tx, orderId, token)) return;
+        await Append(c, tx, orderId, revision, lot, null, "cancelled", null, 0, 0, [], token);
+        await ReassignFinished(c, tx, binding, token);
+    }
+
     private static async Task SaveFinished(NpgsqlConnection connection, NpgsqlTransaction tx, long orderId, int revision,
         DemandPlan plan, Guid binding, CancellationToken token)
     {

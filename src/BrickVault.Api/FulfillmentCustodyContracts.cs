@@ -25,6 +25,12 @@ internal sealed record FulfillmentCommand
     // Omission preserves the canonical hash and identified-layer workflow for earlier commands.
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? BasisMode { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? FinishedEventId { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? FinishedBindingId { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public SetContents? FinishedSetContents { get; init; }
 }
 
 internal sealed record FulfillmentPickSource(string InventoryId,Guid PositionId,Guid LocationId,string BinCode,

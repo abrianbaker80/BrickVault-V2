@@ -3,18 +3,21 @@ import { computed, ref, shallowRef, watch } from 'vue'
 import { explain } from './api'
 import { time } from './presentation'
 import { money } from './receiving'
-import { actionLabels, readOrder, type OrderDetail } from './fulfillmentOrders'
+import { actionLabels, readOrder, type FinishedSource, type OrderDetail } from './fulfillmentOrders'
 import { balanceStates, custodyActions, custodyPath, matchesFinishedSources, readCustody, type Custody, type CustodyCommand, type CustodyTarget } from './fulfillmentCustody'
 import FulfillmentPending from './FulfillmentPending.vue'
 import FulfillmentCustodyForm from './FulfillmentCustodyForm.vue'
 import OpeningPicks from './OpeningPicks.vue'
 import FinishedFulfillmentSource from './FinishedFulfillmentSource.vue'
+import FinishedPickForm from './FinishedPickForm.vue'
+import { ownershipReason } from './lotOwnership'
 import type { components } from './schema'
 import { useFulfillmentCommand } from './useFulfillmentCommand'
 
 const props = defineProps<{ orderId: string; workspaceId: string; csrf: string; connected: boolean; enabled: boolean; refreshKey: number }>()
 const emit = defineEmits<{ failure: [unknown] }>()
 const page = shallowRef<Custody>(), detail = shallowRef<OrderDetail>(), selected = shallowRef<CustodyTarget>()
+const finishedSelection = shallowRef<FinishedSource>()
 const loading = ref(false), error = ref(''), message = ref(''), refresh = ref(0)
 const conditionNames: Record<string,string> = { N:'New', U:'Used', damaged:'Damaged', unverified:'Unable to verify' }
 const journal = useFulfillmentCommand(props)
@@ -43,11 +46,16 @@ const custodyAction = computed(() => {
 })
 const totalRemaining = computed(() => page.value?.sources.reduce((total, row) => total+row.quantity,0) ?? 0)
 const finishedLines = computed(() => detail.value?.lines.filter(line => line.finished) ?? [])
+const selecting = computed(() => !!selected.value || !!finishedSelection.value)
+function canPickFinished(source: FinishedSource) {
+  return !!source.catalog && source.reserved && !source.review && !source.inspectionRequired && !source.pickId && canPickPack.value
+}
 
 watch([() => props.workspaceId, () => props.orderId], () => {
   page.value = undefined
   detail.value = undefined
   selected.value = undefined
+  finishedSelection.value = undefined
   message.value = ''
 }, { immediate:true })
 watch([() => props.workspaceId, () => props.orderId, () => props.connected, () => props.refreshKey, refresh], async (_, __, clean) => {
@@ -64,6 +72,7 @@ watch([() => props.workspaceId, () => props.orderId, () => props.connected, () =
       page.value = undefined
       detail.value = undefined
       selected.value = undefined
+      finishedSelection.value = undefined
       error.value = 'The order and custody records disagree. Refresh custody to verify the current reservations.'
       return
     }
@@ -77,6 +86,7 @@ watch([() => props.workspaceId, () => props.orderId, () => props.connected, () =
       page.value = undefined
       detail.value = undefined
       selected.value = undefined
+      finishedSelection.value = undefined
       error.value = explain(e)
       emit('failure',e)
     }
@@ -89,7 +99,12 @@ async function save(command: CustodyCommand) {
     const saved = await submit(custodyPath(props.orderId)+'/commands','fulfillment-custody',command)
     message.value = 'Custody recorded. Receipt ' + saved.commandId
     selected.value = undefined
-  } catch (e) { message.value=explain(e); emit('failure',e) }
+    finishedSelection.value = undefined
+  } catch (e) {
+    finishedSelection.value = undefined
+    message.value=explain(e)
+    emit('failure',e)
+  }
   finally { ++refresh.value }
 }
 async function saveOpening(command: Omit<components['schemas']['OpeningPickCommand'], 'commandId'>) {
@@ -115,6 +130,7 @@ async function saveParcel(command: Omit<components['schemas']['OpeningPackComman
 function confirmed(id: string) {
   message.value = 'Saved receipt confirmed. ' + id
   selected.value = undefined
+  finishedSelection.value = undefined
   ++refresh.value
 }
 </script>
@@ -146,12 +162,20 @@ function confirmed(id: string) {
         <header class="panel-head"><h2>Finished item reservations</h2>
           <a :href="'#order-discovery/' + orderId + '/customer-demand'">Review buyer demand</a></header>
         <article v-for="line in finishedLines" :key="line.inventoryId" class="body">
-          <h3>{{ line.itemNumber || 'Historical lot' }} · Lot {{ line.inventoryId }}</h3>
+          <h3>{{ line.finished?.catalog?.itemNumber || line.itemNumber || 'Historical lot' }} · Lot {{ line.inventoryId }}</h3>
           <p>{{ line.quantity }} ordered · {{ line.shortfall }} unbacked</p>
           <FinishedFulfillmentSource v-if="line.finished" :source="line.finished" />
+          <p v-if="line.reason === 'finished_pack_required' || line.reason === 'finished_restore_required'">{{ ownershipReason(line.reason) }}</p>
+          <div v-if="!selecting && line.finished?.catalog && line.finished.reserved" class="buttons">
+            <button v-if="line.finished.pickId" :disabled="!canWrite" @click="finishedSelection=line.finished">Inspect and return finished item</button>
+            <button v-else-if="canPickFinished(line.finished)" :disabled="!canWrite" @click="finishedSelection=line.finished">Pick finished item</button>
+          </div>
         </article>
       </section>
-      <OpeningPicks v-if="page.opening" :page="page.opening" :disabled="!canWrite || !!selected" @confirm="saveOpening" @parcel="saveParcel" />
+      <FinishedPickForm v-if="finishedSelection && !pending" :source="finishedSelection" :page="page"
+        :disabled="!canWrite || (!finishedSelection.pickId && !canPickFinished(finishedSelection))"
+        @cancel="finishedSelection=undefined" @confirm="save" />
+      <OpeningPicks v-if="page.opening" :page="page.opening" :disabled="!canWrite || selecting" @confirm="saveOpening" @parcel="saveParcel" />
       <FulfillmentCustodyForm v-if="selected && !pending" :key="selected.action" :page="page" :target="selected" :disabled="!canWrite"
         @cancel="selected=undefined" @confirm="save" />
       <section v-if="!page.protectedOpening && ((!page.opening && !page.finished) || page.sources.length)" class="panel" aria-label="Pick by bin">
@@ -163,7 +187,7 @@ function confirmed(id: string) {
           <p v-if="s.variantDetails">{{ s.variantDetails }}</p>
           <p>{{ s.quantity }} reserved in this bin<span v-if="s.shortQuantity" class="warning"> · {{ s.shortQuantity }} reported short</span>
             · <a :href="'#inventory/lot/'+s.deliveryId">Receipt layer</a></p>
-          <div v-if="!selected" class="buttons">
+          <div v-if="!selecting" class="buttons">
             <button :disabled="!canWrite || !canPickPack" @click="selected={action:'pick',source:s}">Pick units</button>
             <button :disabled="!canWrite || !canPickPack || s.quantity<=s.shortQuantity" @click="selected={action:'short',source:s}">Report short pick</button>
             <button :disabled="!canWrite || !canPickPack" @click="selected={action:'substitution',source:s}">Propose substitution</button>
@@ -172,14 +196,15 @@ function confirmed(id: string) {
       </section>
       <section v-if="(!page.opening && !page.protectedOpening) || page.balances.length" class="panel" aria-label="Stock custody and handoff">
         <header class="panel-head"><h2>Stock custody and handoff</h2></header>
-        <p v-if="!page.balances.length" class="empty">No units in totes, parcels or recovery.</p>
+        <p v-if="!page.balances.length && !page.finished?.some(source => source.pickId)" class="empty">No units in totes, parcels or recovery.</p>
+        <p v-else-if="!page.balances.length" class="empty">Picked finished units are shown under Finished item reservations.</p>
         <article class="body" v-for="b in page.balances" :key="[b.pickId,b.state,b.parcelId].join('.')">
           <h3>{{ balanceStates[b.state] ?? b.state }} · {{ b.quantity }} {{ b.itemName }}</h3>
           <p>Tote {{ b.toteCode }} · Bin {{ b.binCode }}<template v-if="b.parcelLabel"> · Parcel {{ b.parcelLabel }}</template></p>
           <p>Lot {{ b.inventoryId }} · Item {{ b.itemNumber }} · Color {{ b.colorId }} · {{ b.condition==='N' ? 'New' : 'Used' }}
             · <a :href="'#inventory/lot/'+b.deliveryId">Receipt layer</a></p>
           <p v-if="b.variantDetails">{{ b.variantDetails }}</p>
-          <div v-if="!selected" class="buttons">
+          <div v-if="!selecting" class="buttons">
             <button v-if="b.state==='picked'" :disabled="!canWrite || !canPickPack" @click="selected={action:'pack',balance:b}">Verify and pack</button>
             <button v-if="b.state==='recovery' || (['picked','packed'].includes(b.state) && page.amendments.some(a=>a.inventoryId===b.inventoryId && a.excessQuantity>0))"
               :disabled="!canWrite" @click="selected={action:'recover',balance:b}">Recover amended or canceled stock</button>
@@ -195,7 +220,7 @@ function confirmed(id: string) {
           <h3>{{ p.label }} · {{ p.handoffEventId ? 'Handed to carrier' : 'On hand' }}</h3>
           <p>Tote {{ p.toteCode }} · {{ p.packedQuantity }} {{ p.handoffEventId ? 'on the handoff manifest' : 'packed on hand' }} · Pack version {{ p.packVersion }}</p>
           <div class="buttons"><a :href="route+'/shipping'">Shipping documents and postage</a>
-            <button v-if="!page.opening && !p.handoffEventId && p.packedQuantity && !selected" :disabled="!canWrite || !canPickPack"
+            <button v-if="!page.opening && !p.handoffEventId && p.packedQuantity && !selecting" :disabled="!canWrite || !canPickPack"
               @click="selected={action:'handoff',parcel:p}">Record carrier handoff</button></div>
         </article>
       </section>
