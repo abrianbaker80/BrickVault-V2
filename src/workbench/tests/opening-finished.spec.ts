@@ -113,4 +113,30 @@ test('finish a mixed-origin resale set, replay a lost reply and trace its declar
   await expect(basis.getByRole('link', { name: 'View finished item' })).toHaveAttribute('href', '#inventory/finished/' + body.commandId)
   await expect(basis.getByRole('link', { name: 'Inspect original opening position' })).toHaveAttribute(
     'href', '#inventory/opening-count/' + body.openingInputs[0].positionId)
+
+  await basis.getByRole('link', { name: 'View finished item' }).click()
+  const draft = page.getByRole('region', { name: 'Finished item draft' })
+  await draft.getByRole('button', { name: 'Create draft offer' }).click()
+  await draft.getByLabel('Confirm draft bin label').fill('OUT-01')
+  await draft.getByLabel('Unit price (USD)').fill('25.00')
+  await draft.getByLabel('Draft reason').fill('Estimate the boxed training set')
+  await draft.getByLabel('I confirm the item').check()
+  await draft.getByRole('button', { name: 'Confirm draft offer' }).click()
+  const panel = draft.getByRole('region', { name: 'Draft price estimate' })
+  const response = page.waitForResponse(r => new URL(r.url()).pathname === '/api/v1/finished-drafts/' + body.commandId + '/estimate')
+  await panel.getByRole('button', { name: 'Estimate purchase shares' }).click()
+  expect(await (await response).json()).toMatchObject({
+    projectId: body.projectId, positionId: body.commandId, openingMaterials: true,
+    allocation: { saleMinor: 2500, currency: 'USD', unallocatedMinor: 2500, reason: 'unverified-source', purchases: [] }
+  })
+  await expect(panel).toContainText(/Unallocated draft price · USD\s*25\.00/)
+  await expect(panel).toContainText('Opening materials cannot be assigned to a purchase.')
+  await expect(panel.getByRole('listitem')).toHaveCount(0)
+  await draft.getByRole('button', { name: 'Withdraw draft backing' }).click()
+  await draft.getByLabel('Confirm draft bin label').fill('OUT-01')
+  await draft.getByLabel('Draft reason').fill('Training estimate complete')
+  await draft.getByLabel('I confirm the item').check()
+  await draft.getByRole('button', { name: 'Confirm withdrawal' }).click()
+  await expect(draft.getByRole('button', { name: 'Create draft offer' })).toBeEnabled()
+  await expect(panel).toHaveCount(0)
 })
