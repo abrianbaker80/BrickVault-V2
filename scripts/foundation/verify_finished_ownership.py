@@ -154,6 +154,13 @@ def verify_lifecycle(instance, owner, store, port):
                headers=HEADERS, expected=409)
 
     def refuse_receipt_claim():
+        # The publisher must be able to test both IDs after a confirmed create,
+        # without reading private project notes or the opening-stock ledger.
+        assert instance.sql(f"""
+            SELECT brickvault.non_receipt_listing({LOT}) AND NOT brickvault.non_receipt_listing({RECEIPT_LOT})
+                AND NOT has_table_privilege(current_user,'brickvault.finished_ownership_events','SELECT')
+                AND NOT has_table_privilege(current_user,'brickvault.opening_stock_scopes','SELECT')
+        """, role="bv_worker").strip() == "t"
         candidate = receipt_candidate(LOT)
         assert "lot_has_other_owner" in candidate["reasons"], candidate
         assert candidate["selectionToken"], candidate
