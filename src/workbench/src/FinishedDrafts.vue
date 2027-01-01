@@ -2,6 +2,7 @@
 import { computed, nextTick, ref, shallowRef, watch } from 'vue'
 import { ApiFailure, ContractFailure, explain, readFinishedDrafts, readFinishedEstimate, type Catalog, type FinishedDraftCommand, type StockPage, type TransferControls } from './api'
 import ResaleShareResult from './ResaleShareResult.vue'
+import FinishedDraftComparison from './FinishedDraftComparison.vue'
 import { partDescription } from './buildProjects'
 import { money, parseMoney } from './receiving'
 import { contentLabel } from './setContents'
@@ -152,6 +153,11 @@ const labels = { create: 'Draft backed', withdraw: 'Backing withdrawn', loss: 'B
         <button v-if="estimate || estimateError" type="button" :disabled="!estimateKey" @click="estimateError ? emit('refresh') : estimateAttempt++">Refresh estimate</button>
       </template>
     </section>
+    <FinishedDraftComparison v-if="history?.comparisonSupported && !before && active &&
+        !(position.inspection?.current && position.inspection.reviewRequired) &&
+        (!position.disposition || position.disposition.state === 'available')" :key="active.offerId"
+      :position="position" :draft="active" :history="history" :workspace-id="controls.workspaceId"
+      :verified="!!key && !!eligible && !controls.pending" @failure="emit('failure', $event)" @refresh="emit('refresh')" />
     <button v-if="!reviewing" ref="startButton" type="button" :disabled="!canReview" @click="open">
       {{ active ? 'Withdraw draft backing' : 'Create draft offer' }}
     </button>

@@ -270,7 +270,8 @@ export async function readFinishedDrafts(workspaceId: string, positionId: string
         [row.offerId,row.commandId,row.correlationId,row.locationId,row.catalogId].includes(emptyId) ||
         (row.action === 'create') !== (row.commandId === row.offerId)) throw new ContractFailure()
   }
-  return { ...page, estimateSupported: supports('X-BrickVault-Finished-Estimate') }
+  return { ...page, estimateSupported: supports('X-BrickVault-Finished-Estimate'),
+    comparisonSupported: supports('X-BrickVault-Finished-Comparison') }
 }
 
 export async function readFinishedEstimate(workspaceId: string, positionId: string, offerId: string) {
@@ -288,6 +289,21 @@ export async function readFinishedEstimate(workspaceId: string, positionId: stri
   } else if (rows.length || allocation.unallocatedMinor !== allocation.saleMinor ||
       (estimate.openingMaterials && allocation.reason !== 'unverified-source')) throw new ContractFailure()
   return estimate
+}
+
+export async function readFinishedComparison(workspaceId: string, positionId: string, offerId: string, inventoryId: string) {
+  const result = await read('finished-drafts/' + encodeURIComponent(positionId) + '/comparison?' +
+    new URLSearchParams({ offerId, inventoryId }), valid.FinishedDraftComparison, { headers: { 'X-Workspace-Id': workspaceId } })
+  const { lot, attempt, issues } = result
+  if (result.positionId !== positionId || result.offerId !== offerId || result.inventoryId !== inventoryId ||
+      new Set(issues).size !== issues.length || (attempt && !validSweep(attempt)) ||
+      (!attempt !== issues.includes('no_sweep')) ||
+      (lot && (lot.inventoryId !== inventoryId || attempt?.status !== 'complete' ||
+        lot.isStockRoom !== (lot.scope === 'S') || lot.stockRoomId !== (lot.isStockRoom ? 'A' : null) ||
+        issues.includes('sweep_predates_item') || issues.includes('lot_not_observed'))) ||
+      (!lot && !issues.some(issue => ['no_sweep', 'incomplete_sweep', 'sweep_predates_item', 'lot_not_observed'].includes(issue))))
+    throw new ContractFailure()
+  return result
 }
 
 export async function recoverFinishedDraft(workspaceId: string, body: FinishedDraftCommand) {
