@@ -1,13 +1,14 @@
 import { randomUUID } from 'node:crypto'
-import { expect } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
 import { createFinishedSet } from './finished-fixture'
 import { test } from './trusted'
 import type { components } from '../src/schema'
 
 type Comparison = components['schemas']['FinishedDraftComparison']
 
-test('compare the stored simulator lot and discard observations when the inventory ID or finished draft changes', async ({ page }) => {
-  const { f, headers, positionId, catalogId, contents, link, name } = await createFinishedSet(page)
+async function finishedDraft(page: Page) {
+  const fixture = await createFinishedSet(page)
+  const { f, headers, positionId, catalogId, contents } = fixture
   const offerId = randomUUID(), draftHeaders = { ...headers, 'X-BrickVault-Finished-Drafts': '1' }
   async function draft(action: 'create' | 'withdraw', id: string, version: number) {
     const response = await page.request.post('/api/v1/finished-drafts', { headers: draftHeaders, data: {
@@ -19,6 +20,11 @@ test('compare the stored simulator lot and discard observations when the invento
     expect(response.status(), await response.text()).toBe(200)
   }
   await draft('create', offerId, 0)
+  return { ...fixture, draft, offerId }
+}
+
+test('compare the stored simulator lot and discard observations when the inventory ID or finished draft changes', async ({ page }) => {
+  const { f, positionId, link, name, draft, offerId } = await finishedDraft(page)
   const endpoint = (url: URL) => url.pathname === '/api/v1/finished-drafts/' + positionId + '/comparison'
   const reads: string[] = [], commands: string[] = []
   page.on('request', request => {
@@ -122,4 +128,95 @@ test('compare the stored simulator lot and discard observations when the invento
   await expect(input).toHaveCount(0)
   await expect(panel).not.toContainText('8123')
   expect(commands).toEqual([])
+})
+
+test('review and page the saved order revisions containing one simulator inventory ID', async ({ page }) => {
+  const { link, positionId } = await finishedDraft(page)
+  const inventoryId = '8999999999999999901'
+  const endpoint = (url: URL) => url.pathname === '/api/v1/marketplace/lot-ownership/orders'
+  const reads: string[] = [], writes: string[] = []
+  page.on('request', req => {
+    const url = new URL(req.url())
+    if (endpoint(url)) reads.push(req.url())
+    if (url.pathname.startsWith('/api/v1/') && req.method() === 'POST') writes.push(url.pathname)
+  })
+  await page.goto(link)
+  const comparison = page.getByRole('region', { name: 'Stored simulator comparison' })
+  await comparison.getByRole('button', { name: 'Compare a simulator lot' }).click()
+  const input = comparison.getByRole('textbox', { name: 'Simulator inventory ID' })
+  await input.fill(inventoryId)
+  await comparison.getByRole('button', { name: 'Compare stored lot' }).click()
+  const panel = comparison.getByRole('region', { name: 'Saved orders for this inventory ID' })
+  const open = panel.getByRole('button', { name: 'Review saved orders' })
+  await expect(open).toBeEnabled()
+  expect(reads).toHaveLength(0)
+  const empty = page.waitForResponse(r => endpoint(new URL(r.url())))
+  await open.click()
+  const response = await empty
+  expect(response.status(), await response.text()).toBe(200)
+  expect(new URL(response.url()).searchParams.get('inventoryId')).toBe(inventoryId)
+  expect(await response.json()).toMatchObject({ inventoryId, rows: [], nextBefore: null })
+  await expect(panel).toContainText('No saved order revision contains this inventory ID.')
+  await expect(panel).toContainText('history alone cannot establish a buyer’s claim')
+  await panel.getByRole('button', { name: 'Hide saved orders' }).click()
+
+  type Orders = components['schemas']['InventoryOrderPage']
+  const row = (orderId: string): Orders['rows'][number] => ({ orderId, latestRevision: 3, latestStatus: 'PAID',
+    lotRevision: 3, lotQuantity: 1, lotObservedAt: '2026-11-20T15:30:00Z', reviewRequired: false, latestRead: 'accepted' })
+  const firstId = 9223372036854775807n
+  const rows = Array.from({ length: 20 }, (_, i) => row(String(firstId - BigInt(i))))
+  rows[0] = { ...rows[0], lotRevision: 2, lotQuantity: 3, latestStatus: 'UPDATED', latestRead: 'pending' }
+  rows[1] = { ...rows[1], latestRead: 'unchanged', reviewRequired: true }
+  const cursor = rows.at(-1)!.orderId
+  const firstPage: Orders = { source: 'bricklink-simulator', inventoryId, asOf: '2026-11-22T15:30:00Z', rows, nextBefore: cursor }
+  const lastPage: Orders = { ...firstPage, rows: [row('99')], nextBefore: null }
+  await page.route(endpoint, route => route.fulfill({ json: new URL(route.request().url()).searchParams.has('before') ? lastPage : firstPage }))
+  await open.click()
+  const entries = panel.getByRole('listitem')
+  await expect(entries).toHaveCount(20)
+  await expect(entries.first().getByRole('link', { name: 'Order #' + firstId })).toHaveAttribute('href',
+    '#order-discovery/' + firstId + '/revisions/2/lots/' + inventoryId)
+  await expect(entries.first()).toContainText('Latest saved revision 3 · UPDATED')
+  await expect(entries.first()).toContainText('Last included in revision 2 · Quantity 3')
+  await expect(entries.first()).toContainText('Removed from the latest saved revision')
+  await expect(entries.first()).toContainText('Review required · Latest order read: pending')
+  await expect(entries.nth(1)).toContainText('Review required · Latest order read: unchanged')
+  await expect(entries.first().getByRole('link', { name: 'Buyer reservations for order ' + firstId })).toHaveAttribute('href',
+    '#order-discovery/' + firstId + '/customer-demand')
+  const lower = panel.getByRole('button', { name: 'Lower order numbers' })
+  await lower.click()
+  await expect(entries).toHaveCount(1)
+  await expect(entries.first()).toContainText('Order #99')
+  expect(new URL(reads.at(-1)!).searchParams.get('before')).toBe(cursor)
+  await panel.getByRole('button', { name: 'Higher order numbers' }).click()
+  await expect(entries).toHaveCount(20)
+  await page.route(endpoint, route => route.fulfill({ json: { ...lastPage, rows: [row(cursor)] } }), { times: 1 })
+  await lower.click()
+  await expect(panel.getByRole('alert')).toContainText('could not verify the server response')
+  await expect(entries).toHaveCount(0)
+
+  let arrived!: () => void, release!: () => void
+  const pending = new Promise<void>(resolve => { arrived = resolve })
+  const resume = new Promise<void>(resolve => { release = resolve })
+  await page.route(endpoint, async route => { arrived(); await resume; await route.fulfill({ json: lastPage }) }, { times: 1 })
+  const delayed = page.waitForResponse(r => endpoint(new URL(r.url())))
+  await panel.getByRole('button', { name: 'Retry saved orders' }).click()
+  await pending
+  try { await input.fill('1001'); await expect(panel).toHaveCount(0) } finally { release() }
+  await delayed
+  await expect(comparison).not.toContainText('Order #99')
+  const historyPath = (url: URL) => url.pathname === '/api/v1/finished-drafts/' + positionId
+  await page.route(historyPath, async route => {
+    const result = await route.fetch()
+    const headers = result.headers()
+    delete headers['x-brickvault-inventory-orders']
+    try { await route.fulfill({ response: result, headers }) } finally { await result.dispose() }
+  })
+  await page.reload()
+  await comparison.getByRole('button', { name: 'Compare a simulator lot' }).click()
+  await input.fill(inventoryId)
+  await comparison.getByRole('button', { name: 'Compare stored lot' }).click()
+  await expect(comparison).toContainText('Comparison as of')
+  await expect(panel).toHaveCount(0)
+  expect(writes).toEqual([])
 })

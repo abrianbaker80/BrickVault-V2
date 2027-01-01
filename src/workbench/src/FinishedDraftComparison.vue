@@ -4,6 +4,7 @@ import { ApiFailure, ContractFailure, explain, readFinishedComparison, type read
 import { money } from './receiving'
 import { time } from './presentation'
 import { contentKey, contentLabel } from './setContents'
+import InventoryOrders from './InventoryOrders.vue'
 
 type Position = NonNullable<StockPage['finished']>['rows'][number]
 type Comparison = Awaited<ReturnType<typeof readFinishedComparison>>
@@ -133,6 +134,8 @@ watch([selected, attempt, () => props.verified, () => props.history], async ([in
         </template>
         <p>Comparison as of {{ time(result.asOf) }}.</p>
       </div>
+      <InventoryOrders v-if="history.inventoryOrdersSupported && selected && selected === entered" :key="selected" :workspace-id="workspaceId"
+        :inventory-id="selected" :comparison="verified ? result : undefined" @failure="emit('failure', $event)" />
     </template>
   </section>
 </template>
