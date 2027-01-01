@@ -1,6 +1,6 @@
 # Build projects
 
-Track W03 under [M8.5](https://github.com/abrianbaker80/BrickVault-V2/issues/99). This checkpoint covers saved plans, receipt-level project holds, checkout and inspected return, confirmed personal use, finished items and their unpublished drafts, feasibility against received stock and local wanted-list XML.
+Track W03 under [M8.5](https://github.com/abrianbaker80/BrickVault-V2/issues/99). This checkpoint covers saved plans, receipt-level project holds, checkout and inspected return, confirmed personal use, finished items, their drafts and confirmed simulator links, feasibility against received stock and local wanted-list XML.
 
 ## Plan a build
 
@@ -141,8 +141,8 @@ A resale build produces one unlisted unit. Creating a draft is a separate decisi
 
 1. Under **Draft offer**, choose **Create draft offer**. Confirm the bin label, enter a selling currency and unit price, and record the reason. Check the terms and choose **Confirm draft offer**. This assigns the unit to one unpublished offer. The material cost and physical quantity stay the same.
 2. Open **Draft offer history**. Verify the offer ID, price, bin, contents and confirmation. After a lost response, retry the original entry in **Pending confirmations**. Verify that the receipt is unchanged and that only one draft was created.
-3. Transfer the finished item. Verify the backing follows the same item to the new bin. The earlier history keeps the original label. To clear the draft, choose **Withdraw draft backing**, verify the current label and terms, and choose **Confirm withdrawal**. A replacement draft receives a new ID. Search Inventory by either offer ID to inspect the same item. For a lost item, use **Lost or quarantined finished items**.
-4. Record a discrepancy. The draft stays attached during review. A loss requires selecting the exact offer for reduction before confirming the missing unit. Verify the resulting loss and reduction share a receipt. Recovery restores stock only. Check the unit again before creating another draft.
+3. Transfer the finished item. Verify the backing follows the same item to the new bin. The earlier history keeps the original label. For a linked item, [retire its simulator link](#confirm-a-finished-listing-link) first. To clear the draft, choose **Withdraw draft backing**, verify the current label and terms, and choose **Confirm withdrawal**. A replacement draft receives a new ID. Search Inventory by either offer ID to inspect the same item. For a lost item, use **Lost or quarantined finished items**.
+4. Record a discrepancy. The draft stays attached during review. A linked unit stays protected during a discrepancy. For an unlinked draft, a loss requires selecting the exact offer for reduction before confirming the missing unit. Verify the resulting loss and reduction share a receipt. Recovery restores stock only. Check the unit again before creating another draft.
 
 The positions export counts a backed unit once even with multiple cost currencies. Compare **Offers** and **Offer backing** with the same ID. The source is the finished position, with no invented purchase, delivery or marketplace lot. Closed drafts retain their original price with zero backing. Draft prices never create order revenue.
 
@@ -178,6 +178,17 @@ After comparing a simulator inventory ID, choose **Review saved orders**. A list
 3. Review additional pages in descending order of order number. Use the link for the original lot on an amended order and verify it opens the earlier revision. Change the simulator ID mid-request and check that no earlier results appear. Returning to this view must never resolve the order or bind the finished unit.
 
 Run `python -B scripts/foundation/verify_inventory_orders.py` on the isolated release. Check the 20-order page boundary, amendments and outstanding reviews. Verify the links and late responses in `finished-comparison.spec.ts`.
+
+## Confirm a finished listing link
+
+Only use this workflow with an existing simulator listing. Linking records which physical unit belongs to that listing. It cannot create or change a marketplace listing.
+
+1. In **Inventory** open the finished item and [compare the listing ID](#compare-a-finished-draft-with-a-simulator-lot). Review the saved orders. Choose **Review listing link** only for a matching public listing of one unit with the exact USD price. Check the complete buyer-visible description. Confirm the actual bin label and inspect the physical item. For sets, enter box and printed instruction presence separately. If any detail disagrees, stop and correct the underlying record.
+2. Record the reason, confirm the terms and physical check, then choose **Confirm listing link**. Check the exact ID on the finished item. In **Listing ownership history**, check the time, bin, price, description and receipt. If the reply is lost, retry the original entry in **Pending confirmations**. A retry returns the recorded decision once.
+3. Check **Offers** and **Offer backing**. Both associate the simulator ID with this unit. Its material sources, cost and physical quantity stay unchanged. A different draft, receipt offer or opening position cannot take this listing ID, including after retirement. A linked item can still be counted. A discrepancy requires review and prevents ordinary withdrawal or loss of the protected unit.
+4. To retire the link, first verify that the same one-unit listing has moved to stockroom A and the physical unit is present. Use a new complete read after linking. Compare again, choose **Review link retirement**, check the bin, set contents and unchanged buyer terms, then choose **Confirm link retirement**. Missing inventory, a different description, unresolved customer demand or an incomplete read cannot justify retirement. The draft stays backed until separately withdrawn.
+
+On a disposable release run `python -B scripts/foundation/verify_finished_ownership.py` for replay, competing claims, protected loss, buyer holds and export checks. Use `finished-ownership.spec.ts` for confirmation and interrupted replies. Schema 78 starts with an empty ownership history. The database serializes claims across stock origins and preserves both decisions without queuing marketplace writes.
 
 ## Move a finished item
 
@@ -377,4 +388,4 @@ The supported format is the V1 parts wanted list in UTF-8 XML, up to 512 KiB and
 
 ## Remaining W03 work
 
-Keep customer claims and active listings protected. Repeat the finished loss and inspected recovery checks with opening and receipt materials in the integrated order workflow. Require a separate ownership confirmation for the finished unit and protect it for the correct buyer. Verify picking, handoff and return. Reconcile the shipped output with D28 purchase revenue, D17 fee shares and a dated correction without rewriting earlier facts. Supplier orders and unplaced receipts stay out of coverage. Pick a Brick sourcing remains a separate X10 decision. Keep customer priority and explicit choices about existing holds throughout.
+Keep customer claims and active listings protected. Repeat the finished loss and inspected recovery checks with opening and receipt materials in the integrated order workflow. Allocate the linked finished unit to the correct buyer under competing or amended orders. Resolve missing linked stock while preserving customer protection. Verify picking, handoff and return. Reconcile the shipped output with D28 purchase revenue, D17 fee shares and a dated correction without rewriting earlier facts. Supplier orders and unplaced receipts stay out of coverage. Pick a Brick sourcing remains a separate X10 decision. Keep customer priority and explicit choices about existing holds throughout.
