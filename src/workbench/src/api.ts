@@ -259,7 +259,7 @@ export async function readFinishedInspections(workspaceId: string, positionId: s
 }
 
 export async function readFinishedDrafts(workspaceId: string, positionId: string, before?: number) {
-  const page = await read('finished-drafts/' + encodeURIComponent(positionId) + (before ? '?before=' + before : ''),
+  const { value: page, supports } = await readWithCapabilities('finished-drafts/' + encodeURIComponent(positionId) + (before ? '?before=' + before : ''),
     valid.FinishedDraftHistory, { headers: { 'X-Workspace-Id': workspaceId } })
   const newest = Math.min(page.draftVersion, (before ?? Infinity) - 1)
   if (page.positionId !== positionId || page.locationId === emptyId ||
@@ -270,7 +270,24 @@ export async function readFinishedDrafts(workspaceId: string, positionId: string
         [row.offerId,row.commandId,row.correlationId,row.locationId,row.catalogId].includes(emptyId) ||
         (row.action === 'create') !== (row.commandId === row.offerId)) throw new ContractFailure()
   }
-  return page
+  return { ...page, estimateSupported: supports('X-BrickVault-Finished-Estimate') }
+}
+
+export async function readFinishedEstimate(workspaceId: string, positionId: string, offerId: string) {
+  const estimate = await read('finished-drafts/' + encodeURIComponent(positionId) + '/estimate?' +
+    new URLSearchParams({ offerId }), valid.FinishedDraftEstimate, { headers: { 'X-Workspace-Id': workspaceId } })
+  const { allocation } = estimate
+  if (estimate.positionId !== positionId || estimate.offerId !== offerId) throw new ContractFailure()
+  const rows = allocation.purchases
+  if (allocation.reason === 'allocated') {
+    if (estimate.openingMaterials || allocation.unallocatedMinor || !rows.length ||
+        new Set(rows.map(row => row.purchaseId)).size !== rows.length ||
+        rows.some(row => row.purchaseId === emptyId || scaledMinor(row.materialMinor) < 0n) ||
+        sumMinor(rows.map(row => row.materialMinor)) <= 0n ||
+        rows.reduce((total, row) => total + row.shareMinor, 0) !== allocation.saleMinor) throw new ContractFailure()
+  } else if (rows.length || allocation.unallocatedMinor !== allocation.saleMinor ||
+      (estimate.openingMaterials && allocation.reason !== 'unverified-source')) throw new ContractFailure()
+  return estimate
 }
 
 export async function recoverFinishedDraft(workspaceId: string, body: FinishedDraftCommand) {

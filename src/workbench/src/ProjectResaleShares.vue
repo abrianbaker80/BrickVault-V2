@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { money, parseMoney } from './receiving'
+import ResaleShareResult from './ResaleShareResult.vue'
+import { parseMoney } from './receiving'
 import type { components } from './schema'
 
 type Allocation = components['schemas']['ProjectResaleAllocation']
@@ -9,16 +10,6 @@ const emit = defineEmits<{ calculate: [amount: number, currency: string]; clear:
 const code = ref(props.defaultCurrency)
 const currency = computed(() => code.value.toUpperCase())
 const entered = ref(''), error = ref('')
-const reasons: Record<Exclude<Allocation['reason'], 'allocated'>, string> = {
-  'review-holds': 'Review the protected pieces before using their costs.',
-  'missing-materials': 'Reserve all required pieces to compare the full material cost.',
-  'different-currencies': 'The costs and sale must be in the same currency. No currency conversion was made.',
-  'unknown-cost': 'Some material costs are unknown.',
-  'incomplete-charges': 'Resolve the outstanding invoice charges first.',
-  'no-cost': 'The total material cost is zero, so there is no basis for a split.',
-  'negative-cost': 'Review discounts that exceed a purchase’s material cost.',
-  'unverified-source': 'The material cost could not be traced to each original purchase.'
-}
 function clear() {
   error.value = ''
   emit('clear')
@@ -51,36 +42,18 @@ function calculate() {
       <button type="submit" :aria-disabled="!enabled">Calculate shares</button>
     </form>
     <p v-if="error" role="alert">{{ error }}</p>
-    <div v-if="result" class="result" aria-live="polite">
-      <template v-if="result.reason === 'allocated'">
-        <strong>Allocated sale · {{ money(result.saleMinor, result.currency) }}</strong>
-        <ul>
-          <li v-for="row in result.purchases" :key="row.purchaseId">
-            <b>{{ row.purchaseReference }}</b>
-            <span>Materials · {{ money(row.materialMinor, result.currency) }}</span>
-            <strong>Sale share · {{ money(row.shareMinor, result.currency) }}</strong>
-          </li>
-        </ul>
-      </template>
-      <template v-else>
-        <strong>Unallocated sale · {{ money(result.unallocatedMinor, result.currency) }}</strong>
-        <p>{{ openingMaterials && result.reason === 'missing-materials' ? 'Opening materials cannot be assigned to a purchase.' : reasons[result.reason] }}</p>
-      </template>
-    </div>
+    <ResaleShareResult v-if="result" :result="result" :opening-materials="openingMaterials" />
   </section>
 </template>
 
 <style scoped>
-.sale, .result, label { display: grid; gap: .5rem; min-width: 0 }
+.sale, label { display: grid; gap: .5rem; min-width: 0 }
 .sale { border-block: 1px solid var(--line); padding: 1rem 0; overflow-wrap: anywhere }
-h4, p, ul { margin: 0; padding: 0 }
-p, li span { color: var(--muted); font-size: .9rem }
+h4, p { margin: 0; padding: 0 }
+p { color: var(--muted); font-size: .9rem }
 p[role=alert] { color: #854213 }
 form { display: flex; flex-wrap: wrap; align-items: end; gap: .65rem }
 input { width: 100%; min-width: 0 }
 .currency { width: 7rem; text-transform: uppercase }
 button[aria-disabled=true] { opacity: .65; cursor: wait }
-.result { padding: .8rem; background: var(--soft); border-radius: .5rem; font-variant-numeric: tabular-nums }
-li { display: grid; gap: .2rem; padding-top: .55rem; border-top: 1px solid var(--line) }
-li + li { margin-top: .55rem }
 </style>
