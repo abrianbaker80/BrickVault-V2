@@ -28,7 +28,7 @@ internal sealed partial class BuildProjects
 
     private sealed record ValuedPosition(Guid PositionId, Guid ProjectId, string ProjectName, string BinCode,
         CatalogRow Catalog, Guid LocationId, short? SetContents, bool ExportCatalog, FinishedCurrency[] Costs,
-        FinishedInspectionStatus? Inspection, FinishedDispositionStatus? Disposition)
+        FinishedInspectionStatus? Inspection, FinishedDispositionStatus? Disposition, bool DraftBacked)
     {
         internal Task ExportRow(ReconciledCsv csv, FinishedCurrency? cost, bool physical, CancellationToken token)
         {
@@ -42,7 +42,7 @@ internal sealed partial class BuildProjects
                 ExportCatalog ? Catalog.Completeness : null,
                 SetContents.HasValue ? (SetContents.Value & 1) != 0 : null,
                 SetContents.HasValue ? (SetContents.Value & 2) != 0 : null,
-                physical ? 1 : 0, 0, 0, 0, physical && Disposition?.State == "quarantined" ? 1 : 0,
+                physical ? 1 : 0, physical && DraftBacked ? 1 : 0, 0, 0, physical && Disposition?.State == "quarantined" ? 1 : 0,
                 cost?.Items, cost?.Adjustments, cost?.ChargesComplete, precision,
                 physical && cost?.ItemsComplete == true ? 1 : 0,
                 physical ? "project-output" : "project-output-cost", null, null,
@@ -134,9 +134,10 @@ internal sealed partial class BuildProjects
         )
         SELECT s.position_id,s.project_id,s.name,l.code,s.catalog,v.costs,v.slots_match,s.location_id,s.set_contents,c.id IS NOT NULL,
                s.inspection_version,s.inspection_stock_revision,s.counted_quantity,s.assessment,s.review_required,s.revision,
-                   s.disposition_state,s.disposition_revision,s.disposition_id,s.loss_id
+                   s.disposition_state,s.disposition_revision,s.disposition_id,s.loss_id,d.active IS TRUE
         FROM stock s JOIN brickvault.locations l ON l.id=s.location_id
         LEFT JOIN values_by_position v ON v.command_id=s.position_id
+        LEFT JOIN brickvault.current_finished_drafts d ON d.position_id=s.position_id
         LEFT JOIN brickvault.catalog c ON c.id=s.catalog_id AND c.revision=s.catalog_revision
             AND c.license IN ('operator-owned','permitted')
         ORDER BY l.code,s.name,s.position_id
@@ -153,7 +154,7 @@ internal sealed partial class BuildProjects
             if (costs.Length == 0) throw new InvalidOperationException("Missing finished stock currencies.");
             yield return new(r.GetGuid(0), r.GetGuid(1), r.GetString(2), r.GetString(3), catalog, r.GetGuid(7),
                 Optional<short>(r, 8), r.GetBoolean(9), costs, FinishedInspectionStatus.Read(r, 10),
-                FinishedDispositionStatus.Read(r, 16));
+                FinishedDispositionStatus.Read(r, 16), r.GetBoolean(20));
         }
     }
 }
