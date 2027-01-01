@@ -22,7 +22,8 @@ from verify_order_revisions import collect
 from verify_publication import simulator
 
 
-HEADERS = {**FULFILLMENT_HEADERS, "X-BV-Location-Contract": "2", "X-BrickVault-Finished-Fulfillment": "2", "X-BrickVault-Finished-Buyers": "2"}
+HEADERS = {**FULFILLMENT_HEADERS, "X-BV-Location-Contract": "2", "X-BV-Storage-Rules": "1",
+           "X-BrickVault-Finished-Fulfillment": "2", "X-BrickVault-Finished-Buyers": "2"}
 THIRD = 71003
 TOTE = "PICK-TRAIN-01"
 
@@ -169,6 +170,19 @@ def verify_full_bin(owner, draft, binding):
     unchanged, _ = finished_source(owner, FIRST, draft, binding, pick=receipt["entityId"])
     assert unchanged["version"] == page["version"]
     limit(2)
+    owner.call("storage-rules/items", "POST", dict(commandId=make_id(), expectedVersion=0,
+               catalogId=draft["catalogId"], catalogRevision=1, lengthMm=10, widthMm=10, heightMm=10,
+               loosePercent=65, stackedPercent=65, keepUpright=False), headers=HEADERS)
+
+    def measure(size, version):
+        before = owner.call(f"locations/{location}/capacity", headers=HEADERS)["bin"]
+        owner.call("storage-rules/bins", "POST", dict(commandId=make_id(), expectedVersion=version,
+                   locationId=location, locationRevision=before["location"]["revision"], cabinet="BUILD",
+                   drawer=1, slot=1, sortOrder=0, storageType="set", condition="any", mixParts=None,
+                   mixColors=None, mixConditions=None, separateSpace=False, skuLimit=None,
+                   lengthMm=size, widthMm=size, heightMm=size), headers=HEADERS)
+
+    measure(14, 0)
     # A new display name must not change the physical identity or invalidate
     # the pick. A different item must never inherit the original reservation.
     change = dict(commandId=make_id(), expectedRevision=1, id=draft["catalogId"], itemType="set",
@@ -178,6 +192,9 @@ def verify_full_bin(owner, draft, binding):
     denied = owner.call("catalog", "POST", dict(change, itemNumber="TRAIN-DIFFERENT-1"), headers=HEADERS, expected=409)
     assert denied["code"] == "finished_return_catalog_required", denied
     owner.call("catalog", "POST", change, headers=HEADERS, expected=(200, 201))
+    denied = save(owner, FIRST, restore_command(page, source), expected=409)
+    assert denied["code"] == "storage_fit_conflict", denied
+    measure(30, 1)
     save(owner, FIRST, restore_command(page, source))
     assert owner.call(f"locations/{location}/capacity", headers=HEADERS)["bin"]["physicalQuantity"] == 2
     archive(2, (200, 201))
