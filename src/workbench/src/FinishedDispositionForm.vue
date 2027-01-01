@@ -27,6 +27,8 @@ const destinationId = ref(''), sourceLabel = ref(''), destinationLabel = ref('')
 const assessment = ref<FinishedDispositionCommand['assessment'] | ''>(action === 'loss' ? 'missing' : action === 'release' ? 'match' : '')
 const box = ref<Presence>(''), instructions = ref<Presence>('')
 const confirmed = ref(false), saving = ref(false), rejected = ref(false)
+const activeDraft = action === 'loss' && position.draft?.action === 'create' ? position.draft : undefined
+const reduceDraft = ref(false)
 const trimmedReason = computed(() => reason.value.trim())
 const sourceCode = computed(() => sourceLabel.value.trim())
 const destinationCode = computed(() => action === 'recover' ? destinationLabel.value.trim() : sourceCode.value)
@@ -44,13 +46,13 @@ const differentContents = computed(() => !!observedContents.value && contentKey(
 const quarantine = computed(() => action === 'recover' && (!!assessment.value && assessment.value !== 'match' || differentContents.value))
 const disabled = computed(() => saving.value || rejected.value || !props.current || !props.controls.enabled || props.controls.pending)
 const canSave = computed(() => !disabled.value && !!assessment.value && confirmed.value && !!destination.value && !full.value &&
-  sourceMatches.value && destinationMatches.value && !pendingLabels.value &&
+  sourceMatches.value && destinationMatches.value && !pendingLabels.value && (!activeDraft || reduceDraft.value) &&
   (!needsContents.value || !!observedContents.value) && (action !== 'release' || !differentContents.value) &&
   !!trimmedReason.value && trimmedReason.value.length <= 240 && !/\p{Cc}/u.test(trimmedReason.value))
 
 watch([destinationId, () => destination.value?.code], () => { destinationLabel.value = '' }, { flush: 'sync' })
 watch(assessment, () => { box.value = ''; instructions.value = '' }, { flush: 'sync' })
-watch([destinationId, sourceLabel, destinationLabel, assessment, box, instructions, reason],
+watch([destinationId, sourceLabel, destinationLabel, assessment, box, instructions, reason, reduceDraft],
   () => { confirmed.value = false }, { flush: 'sync' })
 onMounted(() => dialog.value?.showModal())
 
@@ -61,6 +63,7 @@ async function submit() {
     expectedInspectionVersion: inspectionVersion, action, referenceId, sourceLocationId: position.locationId,
     confirmedSourceLocationCode: sourceCode.value, destinationLocationId: destination.value.id,
     confirmedDestinationLocationCode: destinationCode.value, assessment: assessment.value, reason: trimmedReason.value,
+    ...(activeDraft ? { reducedOfferId: activeDraft.offerId, reducedDraftVersion: activeDraft.version } : {}),
     confirmed: true, ...(observedContents.value ? { observedContents: observedContents.value } : {})
   }
   saving.value = true
@@ -126,6 +129,9 @@ async function submit() {
         </fieldset>
         <p v-if="quarantine" class="warning" role="status"><span v-if="differentContents">Box or instructions differ. </span>The recovered item will be held in quarantine.</p>
         <p v-if="action === 'release' && differentContents" class="warning" role="status">The observed contents differ from the record. The item must stay in quarantine.</p>
+        <label v-if="activeDraft" class="confirm"><input v-model="reduceDraft" type="checkbox" required />
+          Reduce draft offer {{ activeDraft.offerId }} by one unit and close its backing.
+        </label>
         <label>Reason<input v-model="reason" required maxlength="240" /></label>
         <label class="confirm"><input v-model="confirmed" type="checkbox" required /> {{ confirmationText[action] }}</label>
       </fieldset>

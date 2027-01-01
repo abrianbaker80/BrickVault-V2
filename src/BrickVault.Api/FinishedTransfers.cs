@@ -98,23 +98,24 @@ internal sealed class FinishedTransfers(NpgsqlDataSource db)
             WITH movements AS (
                 SELECT command_id,revision,source_location_id,source_location_code,destination_location_id,destination_location_code,
                        reason,recorded_at,inspection_version,NULL::text AS action,NULL::uuid AS reference_id,NULL::text AS assessment,
-                       NULL::smallint AS observed_contents,NULL::text AS state,NULL::uuid AS loss_id
+                       NULL::smallint AS observed_contents,NULL::text AS state,NULL::uuid AS loss_id,
+                       NULL::uuid AS reduced_offer_id,NULL::integer AS reduced_draft_version
                 FROM brickvault.project_output_transfers WHERE position_id=$1
                 UNION ALL
                 SELECT command_id,revision,source_location_id,source_location_code,destination_location_id,destination_location_code,
-                       reason,recorded_at,inspection_version,action,reference_id,assessment,observed_contents,state,loss_id
+                       reason,recorded_at,inspection_version,action,reference_id,assessment,observed_contents,state,loss_id,reduced_offer_id,reduced_draft_version
                 FROM brickvault.project_output_dispositions WHERE position_id=$1
             )
             SELECT m.command_id,c.correlation_id,m.revision,m.source_location_id,m.source_location_code,m.destination_location_id,
                    m.destination_location_code,m.reason,m.recorded_at,m.inspection_version,
-                   m.action,m.reference_id,m.assessment,m.observed_contents,m.state,m.loss_id
+                   m.action,m.reference_id,m.assessment,m.observed_contents,m.state,m.loss_id,m.reduced_offer_id,m.reduced_draft_version
             FROM movements m JOIN brickvault.commands c USING(command_id)
             WHERE ($2::integer IS NULL OR m.revision<$2)
             ORDER BY m.revision DESC LIMIT 26
             """, r => new FinishedTransferRow(r.GetGuid(0), r.GetGuid(1), r.GetInt32(2), r.GetGuid(3), r.GetString(4),
                 r.GetGuid(5), r.GetString(6), r.GetString(7), r.GetDateTime(8), r.GetInt32(9),
                 r.IsDBNull(10) ? null : new FinishedDispositionEvidence(r.GetString(10), r.GetGuid(11), r.GetString(12),
-                    SetContents.Read(r, 13), r.GetString(14), r.GetGuid(15))), token, positionId,
+                    SetContents.Read(r, 13), r.GetString(14), r.GetGuid(15), Optional<Guid>(r, 16), Optional<int>(r, 17))), token, positionId,
             Nullable(NpgsqlDbType.Integer, before));
         int? next = null;
         if (rows.Count > 25)

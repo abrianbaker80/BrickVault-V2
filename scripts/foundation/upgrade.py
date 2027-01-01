@@ -149,6 +149,10 @@ def stage_upgrade(source, output, release=RELEASE):
                     comparable = after.copy()
                     source_version = before["schema_version"]["rows"]
                     target_version = after["schema_version"]["rows"]
+                    if "project_output_dispositions" in before and source_version < 77 <= target_version:
+                        if candidate.sql("""SELECT EXISTS (SELECT FROM brickvault.project_output_dispositions
+                                                           WHERE reduced_offer_id IS NOT NULL OR reduced_draft_version IS NOT NULL)""") == "t":
+                            raise ValueError("A historical disposition acquired a draft reduction.")
                     if "project_opening_consumption_inputs" in before and source_version < 76 <= target_version:
                         if candidate.sql("""SELECT EXISTS (SELECT FROM brickvault.project_opening_consumption_inputs
                                                            WHERE output_location_id IS NOT NULL)""") == "t":

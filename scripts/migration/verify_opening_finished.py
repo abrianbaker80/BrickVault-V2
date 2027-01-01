@@ -16,7 +16,37 @@ HEADERS = {**PRIOR, FEATURE: "1"}
 CONTENTS = dict(includesBox=True, includesInstructions=False)
 
 
-def check_disposition(owner, position, tray, destination, report):
+DRAFT_HEADERS = {**HEADERS, "X-BrickVault-Finished-Drafts": "1"}
+
+
+def check_finished_draft(owner, position, output):
+    offer = unique_id()
+    draft = dict(commandId=offer, positionId=position, action="create", expectedRevision=1,
+                 expectedInspectionVersion=0, expectedDraftVersion=0, offerId=offer, currency="JPY",
+                 unitPriceMinor=1499, reason="Inspected training build", confirmed=True, **output)
+    history = f"finished-drafts/{position}"
+    owner.call("finished-drafts", "POST", draft, headers=HEADERS, expected=426)
+    require(owner.call(history, headers=DRAFT_HEADERS)["draftVersion"] == 0)
+    receipt = owner.call("finished-drafts", "POST", draft, headers=DRAFT_HEADERS)
+    require(owner.call("finished-drafts", "POST", draft, headers=DRAFT_HEADERS) == receipt)
+    owner.call("finished-drafts", "POST", dict(draft, unitPriceMinor=1500), headers=DRAFT_HEADERS, expected=409)
+    owner.call("inventory/positions?positionId=" + position, headers=HEADERS, expected=426)
+    page = owner.call("inventory/positions?positionId=" + position, headers=DRAFT_HEADERS)
+    row, = page["finished"]["rows"]
+    require(row["draft"] == dict(version=1, action="create", offerId=offer, currency="JPY", unitPriceMinor=1499))
+    require(row["setContents"] == CONTENTS)
+    stock = [r for r in download(owner, "positions") if r["position_id"] == position]
+    require(sum(int(r["offer_backed_units"]) for r in stock) == sum(int(r["bin_units"]) for r in stock) == 1)
+    backing, = [r for r in download(owner, "offer-backing") if r["offer_id"] == offer]
+    require(backing["position_id"] == position and backing["location_id"] == output["locationId"])
+    require(backing["backed_units"] == "1" and not backing["purchase_id"] and not backing["delivery_id"])
+    price, = [r for r in download(owner, "offers") if r["offer_id"] == offer]
+    require(price["source_purchases"] == "0" and not price["origin_purchase_id"] and not price["simulator_lot_id"])
+    require(price["currency"] == "JPY" and price["currency_minor_digits"] == "0" and price["known_draft_value_minor"] == "1499")
+    return offer
+
+
+def check_disposition(owner, position, tray, destination, report, offer):
     missing = dict(commandId=unique_id(), positionId=position, locationId=tray, confirmedLocationCode="P-01",
                    expectedRevision=1, expectedInspectionVersion=0, countedQuantity=0,
                    assessment="missing", reason="Witnessed empty training tray", closeReview=False)
@@ -27,9 +57,13 @@ def check_disposition(owner, position, tray, destination, report):
                        action=action, referenceId=reference, sourceLocationId=source[0], confirmedSourceLocationCode=source[1],
                        destinationLocationId=target[0], confirmedDestinationLocationCode=target[1], assessment=assessment,
                        reason="Reviewed training set and destination", confirmed=True, **extra)
-        saved = owner.call("finished-dispositions", "POST", command, headers=HEADERS)
+        if action == "loss":
+            owner.call("finished-dispositions", "POST", command, headers=DRAFT_HEADERS, expected=409)
+            command.update(reducedOfferId=offer, reducedDraftVersion=1)
+            owner.call("finished-dispositions", "POST", command, headers=HEADERS, expected=426)
+        saved = owner.call("finished-dispositions", "POST", command, headers=DRAFT_HEADERS)
         require(saved["revision"] == revision + 1)
-        require(owner.call("finished-dispositions", "POST", command, headers=HEADERS) == saved)
+        require(owner.call("finished-dispositions", "POST", command, headers=DRAFT_HEADERS) == saved)
         return command["commandId"]
 
     old, new = (tray, "P-01"), (destination, "OUT-01")
@@ -48,6 +82,17 @@ def check_disposition(owner, position, tray, destination, report):
     require(len(facts) == 2 and all(r["positionId"] == position and not r.get("purchaseId") for r in facts))
     require({f["kind"]: Decimal(f["amount"]) for f in facts} ==
             {"finished-loss": Decimal("0.002"), "finished-recovery": Decimal("-0.002")})
+    history = owner.call(f"finished-drafts/{position}", headers=DRAFT_HEADERS)
+    reduction, creation = history["rows"]
+    require(history["draftVersion"] == 2 and reduction["commandId"] == loss and reduction["action"] == "loss")
+    require(creation["offerId"] == reduction["offerId"] == offer and reduction["unitPriceMinor"] == 1499)
+    owner.call(f"finished-transfers/{position}", headers=HEADERS, expected=426)
+    movements = owner.call(f"finished-transfers/{position}", headers=DRAFT_HEADERS)
+    evidence = movements["rows"][-1]["disposition"]
+    require(evidence["reducedOfferId"] == offer and evidence["reducedDraftVersion"] == 1)
+    require(not [r for r in download(owner, "offer-backing") if r["offer_id"] == offer])
+    price, = [r for r in download(owner, "offers") if r["offer_id"] == offer]
+    require(price["backed_units"] == price["known_draft_value_minor"] == "0")
     return restored
 
 
@@ -121,7 +166,9 @@ def verify(lab, mixed, workbench=False):
             changed, = report()["finishedInventory"]
             require(changed["costs"] == [dict(item["costs"][0], adjustmentMinor="10")])
             item = changed
-        restored = check_disposition(owner, position, tray, destination, report)
+        offer = check_finished_draft(owner, position, output)
+        require(report()["finishedInventory"] == [item] and not report()["orderTotals"])
+        restored = check_disposition(owner, position, tray, destination, report, offer)
         require(restored["costs"] == item["costs"] and report()["openingInventory"] == page["openingInventory"])
     print("Verified one finished unit and declared basis.", "Mixed receipt." if mixed else "Opening only.", flush=True)
 
@@ -151,6 +198,7 @@ def check_partial_cost(lab, currency):
         parts = {r["currency"]: r for r in rows if r["origin"] == "project-output-cost"}
         require(set(parts) == {currency, "USD"} and parts[currency]["known_item_basis_minor"] == "")
         require(Decimal(parts["USD"]["known_item_basis_minor"]) == Decimal("0.2"))
+    check_finished_draft(owner, command["commandId"], command["output"])
     print("Verified incomplete receipt coverage and a single physical unit.", currency, flush=True)
 
 

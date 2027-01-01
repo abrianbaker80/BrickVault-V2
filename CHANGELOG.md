@@ -2,6 +2,8 @@
 
 ## M8.5 workflow completion
 
+- [Create a draft offer for a finished item](docs/verification/m8-5-build-projects.md#create-a-finished-item-draft) in Inventory. Check the contents and price, move the unit with its draft or withdraw the backing. A confirmed loss closes the selected draft. Recovery leaves it closed.
+
 - [Finish one unlisted resale item from opening stock](docs/verification/m8-5-build-projects.md#finish-a-build-with-opening-stock), alone or with purchased materials. Retain the declared cost through loss and recovery. Keep the finished item selection during a bin refresh and verify the destination before confirming.
 
 - [Review disputed reservations before exporting a wanted list](docs/verification/m8-5-build-projects.md#review-a-wanted-list). Both the project and combined lists wait for a protected opening or purchase hold to be resolved. Recheck the match after a count changes.

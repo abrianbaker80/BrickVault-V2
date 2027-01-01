@@ -42,6 +42,7 @@ on:
       - 'src/BrickVault.Api/Migrations/074_project_opening_custody.sql'
       - 'src/BrickVault.Api/Migrations/075_opening_personal_use.sql'
       - 'src/BrickVault.Api/Migrations/076_opening_finished_builds.sql'
+      - 'src/BrickVault.Api/Migrations/077_finished_drafts.sql'
 permissions:
   contents: read
 jobs:

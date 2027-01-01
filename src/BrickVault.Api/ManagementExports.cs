@@ -28,7 +28,21 @@ internal sealed class ManagementExports(NpgsqlDataSource db)
           FROM brickvault.current_offer_backing a JOIN brickvault.placement_positions p ON p.id=a.placement_id
           WHERE a.offer_id=o.id AND a.quantity>0
         ) counts
-        ORDER BY o.currency,o.id
+        UNION ALL
+        -- Keep closed offers at zero like receipt-backed drafts. A project
+        -- unit has no single origin purchase, even when it used one donor.
+        SELECT e.currency,e.offer_id,NULL,NULL,NULL,e.catalog_id,e.catalog_revision,
+            c.id IS NOT NULL,c.item_type,c.item_number,c.variant,c.color_id,c.color_state,c.condition,c.completeness,
+            (e.set_contents & 1) <> 0,(e.set_contents & 2) <> 0,e.unit_price_minor,true,
+            stock.units,stock.units,0,stock.units::numeric * e.unit_price_minor,
+            brickvault.recorded_money_precision(e.currency,e.unit_price_minor,true),0,
+            NULL,NULL,NULL,NULL,NULL
+        FROM brickvault.finished_draft_events e
+        LEFT JOIN brickvault.catalog c ON c.id=e.catalog_id AND c.revision=e.catalog_revision AND c.license IN ('operator-owned','permitted')
+        LEFT JOIN brickvault.current_finished_drafts d ON d.position_id=e.position_id
+        CROSS JOIN LATERAL (SELECT CASE WHEN d.active AND d.offer_id=e.offer_id THEN 1 ELSE 0 END AS units) stock
+        WHERE e.action='create'
+        ORDER BY 1,2
         """,
         ["offer_id","simulator_lot_id","binding_id","origin_purchase_id","catalog_id","catalog_revision",
          "catalog_details_available","item_type","item_number","variant","color_id","color_state","condition","completeness","includes_box","includes_instructions",
@@ -45,7 +59,16 @@ internal sealed class ManagementExports(NpgsqlDataSource db)
         JOIN brickvault.locations l ON l.id=p.location_id
         LEFT JOIN brickvault.catalog c ON c.id=p.catalog_id AND c.revision=p.catalog_revision AND c.license IN ('operator-owned','permitted')
         LEFT JOIN brickvault.current_sim_lot_bindings b ON b.offer_id=o.id
-        WHERE source.quantity>0 ORDER BY o.currency,o.id,p.id
+        WHERE source.quantity>0
+        UNION ALL
+        SELECT d.currency,d.offer_id,NULL,NULL,NULL,d.position_id,p.location_id,l.code,
+            d.catalog_id,d.catalog_revision,c.id IS NOT NULL,c.item_number,c.variant,1
+        FROM brickvault.current_finished_drafts d
+        JOIN brickvault.current_project_outputs p ON p.command_id=d.position_id
+        JOIN brickvault.locations l ON l.id=p.location_id
+        LEFT JOIN brickvault.catalog c ON c.id=d.catalog_id AND c.revision=d.catalog_revision AND c.license IN ('operator-owned','permitted')
+        WHERE d.active
+        ORDER BY 1,2,6
         """,
         ["offer_id","simulator_lot_id","purchase_id","delivery_id","position_id","location_id","location_code",
          "catalog_id","catalog_revision","catalog_details_available","item_number","variant","backed_units"], ["backed_units"]);

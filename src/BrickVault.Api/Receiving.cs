@@ -154,7 +154,7 @@ internal sealed partial class Receiving(NpgsqlDataSource db)
     private static bool IsReceivingRejection(PostgresException error) =>
         error.SqlState == PostgresErrorCodes.UniqueViolation || error.ConstraintName is
             "stock_grade_mismatch" or "stock_notes_shape" or "stock_description_mismatch" or
-            "invoice_revision_conflict" or "invoice_currency_mismatch" or
+            "invoice_revision_conflict" or "invoice_currency_mismatch" or "finished_draft_conflict" or
             "receiving_quantity" or "receiving_catalog" or "receiving_catalog_reconfirmation" or
             "receiving_delivery" or "receiving_bin" or "receiving_backing" or "project_checkout_backing" or "stock_shortage_open" or "reserved_stock_unavailable" or
             "quarantine_capacity_unavailable" or "location_destination_archived" or "location_capacity_exceeded" or
@@ -166,6 +166,7 @@ internal sealed partial class Receiving(NpgsqlDataSource db)
         {
             "stock_grade_mismatch" or "stock_notes_shape" => Rejected("stock_notes_invalid", "Check the item's condition, grade and notes before saving."),
             "stock_description_mismatch" => Rejected("stock_description_mismatch", "Choose stock with the same buyer-visible description for this offer."),
+            "finished_draft_conflict" => Rejected("revision_conflict", "The offer identifier is already in use. Reload and review the draft."),
             "invoice_revision_conflict" => Rejected("revision_conflict", "This purchase has changed. Reload its current revision."),
             "invoice_currency_mismatch" => Rejected("invoice_currency_mismatch", "Record the component in the purchase currency."),
             "location_destination_archived" => LocationRegistry.ArchivedDestination(),

@@ -275,6 +275,9 @@ watch(binScope,
       <p v-else-if="!stock.positions.length && !finishedRows.length && stock.complete" class="bin-read">
         {{ error || !connected || loading ? 'The last complete read contained no stock.' : 'No stock recorded in this bin.' }}
       </p>
+      <p v-if="finishedRows.some(row => row.draft?.action === 'create')">
+        Finished units backing draft offers · {{ finishedRows.filter(row => row.draft?.action === 'create').length }}
+      </p>
       <dl v-if="finishedRows.length && !openingRows" class="details">
         <dt>On hand</dt><dd>{{ stock.physicalOnHand }}</dd>
         <dt>Finished units</dt><dd>{{ finishedRows.length }}</dd>
@@ -286,10 +289,10 @@ watch(binScope,
         </template>
         <dl class="details">
           <template v-if="!openingRows"><dt>{{ finishedRows.length ? 'Receipt units' : 'On hand' }}</dt><dd>{{ receiptUnits }}</dd></template>
-          <dt>Backed by offers</dt><dd>{{ stock.backedQuantity }}</dd>
+          <dt>{{ finishedRows.length ? 'Receipts backed by offers' : 'Backed by offers' }}</dt><dd>{{ stock.backedQuantity }}</dd>
           <template v-if="stock.positions.some(p => p.layer.quarantinedQuantity)"><dt>Quarantined in bin</dt><dd>{{ stock.positions.reduce((sum,p) => sum+(p.layer.quarantinedQuantity ?? 0),0) }}</dd></template>
-          <dt>Unbacked</dt><dd>{{ stock.unbackedQuantity }}</dd>
-          <dt>Available to back</dt><dd>{{ stock.freeToBackQuantity }}</dd>
+          <dt>{{ finishedRows.length ? 'Unbacked receipt units' : 'Unbacked' }}</dt><dd>{{ stock.unbackedQuantity }}</dd>
+          <dt>{{ finishedRows.length ? 'Receipt units available to back' : 'Available to back' }}</dt><dd>{{ stock.freeToBackQuantity }}</dd>
         </dl>
         <ul class="receipt-lines" aria-label="Receipt layers in this bin">
           <li v-for="({ layer, locationCodeAtPlacement }, index) in stock.positions" :key="layer.placementId">

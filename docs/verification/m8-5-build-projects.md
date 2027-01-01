@@ -1,6 +1,6 @@
 # Build projects
 
-Track W03 under [M8.5](https://github.com/abrianbaker80/BrickVault-V2/issues/99). This checkpoint covers saved plans, receipt-level project holds, checkout and inspected return, confirmed personal use, unlisted finished items, feasibility against received stock and local wanted-list XML.
+Track W03 under [M8.5](https://github.com/abrianbaker80/BrickVault-V2/issues/99). This checkpoint covers saved plans, receipt-level project holds, checkout and inspected return, confirmed personal use, finished items and their unpublished drafts, feasibility against received stock and local wanted-list XML.
 
 ## Plan a build
 
@@ -134,6 +134,19 @@ Under **Profitability → Inventory** compare **Known item cost** with **Include
 For the API, send `X-BrickVault-Project-Opening-Finished: 1` alongside the opening-use and finished-stock capabilities. `openingItemMinor` is the declared portion of `knownItemMinor` in that currency. A known total that includes this basis is marked `includes-opening-declaration` in the positions export. Partial and mixed-currency costs keep their coverage labels.
 
 Run `python -B scripts/migration/verify_opening_finished.py` and repeat with `--workbench` on a disposable release. The fictional mixed build uses two opening pieces worth USD 0.002 together plus one receipt piece worth USD 1.00. Confirm USD 1.002 in stock, add USD 0.30 freight to the three-piece receipt and confirm only USD 0.10 transfers to the finished item. Check loss, recovery into quarantine and inspected release. Reconcile unknown costs in the same and different currencies. Retry a lost posting and confirm one output and the same receipt.
+
+## Create a finished item draft
+
+A resale build produces one unlisted unit. Creating a draft is a separate decision. In **Inventory**, open the exact finished item and match its project, item number, variant, condition and bin. For a set, compare the box and instructions with the physical set.
+
+1. Under **Draft offer**, choose **Create draft offer**. Confirm the bin label, enter a selling currency and unit price, and record the reason. Check the terms and choose **Confirm draft offer**. This assigns the unit to one unpublished offer. The material cost and physical quantity stay the same.
+2. Open **Draft offer history**. Verify the offer ID, price, bin, contents and confirmation. After a lost response, retry the original entry in **Pending confirmations**. Verify that the receipt is unchanged and that only one draft was created.
+3. Transfer the finished item. Verify the backing follows the same item to the new bin. The earlier history keeps the original label. To clear the draft, choose **Withdraw draft backing**, verify the current label and terms, and choose **Confirm withdrawal**. A replacement draft receives a new ID. Search Inventory by either offer ID to inspect the same item. For a lost item, use **Lost or quarantined finished items**.
+4. Record a discrepancy. The draft stays attached during review. A loss requires selecting the exact offer for reduction before confirming the missing unit. Verify the resulting loss and reduction share a receipt. Recovery restores stock only. Check the unit again before creating another draft.
+
+The positions export counts a backed unit once even with multiple cost currencies. Compare **Offers** and **Offer backing** with the same ID. The source is the finished position, with no invented purchase, delivery or marketplace lot. Closed drafts retain their original price with zero backing. Draft prices never create order revenue.
+
+Send `X-BrickVault-Finished-Drafts: 1` for finished draft history and changes. Create and withdraw require current stock, inspection and draft revisions. Historical losses carry the selected offer and its prior version only when they reduced a draft. Use `finished-drafts.spec.ts` for the browser workflow and `FinishedDraftTests.cs` for conflicting writes. In the disposable opening scenarios verify currency precision, export totals, client compatibility and recovery.
 
 ## Move a finished item
 
@@ -333,4 +346,4 @@ The supported format is the V1 parts wanted list in UTF-8 XML, up to 512 KiB and
 
 ## Remaining W03 work
 
-Keep customer claims and active listings protected. Repeat the finished loss and inspected recovery checks with opening and receipt materials in the integrated order workflow. Carry the verified finished position through offer backing, picking, handoff and return. Reconcile the shipped output with D28 purchase revenue, D17 fee shares and a dated correction without rewriting earlier facts. Supplier orders and unplaced receipts stay out of coverage. Pick a Brick sourcing remains a separate X10 decision. Keep customer priority and explicit choices about existing holds throughout.
+Keep customer claims and active listings protected. Repeat the finished loss and inspected recovery checks with opening and receipt materials in the integrated order workflow. Carry the verified draft through listing ownership, buyer allocation, picking, handoff and return. Reconcile the shipped output with D28 purchase revenue, D17 fee shares and a dated correction without rewriting earlier facts. Supplier orders and unplaced receipts stay out of coverage. Pick a Brick sourcing remains a separate X10 decision. Keep customer priority and explicit choices about existing holds throughout.

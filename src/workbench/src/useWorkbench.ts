@@ -1,5 +1,5 @@
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch, type Ref } from 'vue'
-import { api, recoverOpeningReservation, recoverOpeningLink, recoverFinishedDisposition, recoverFinishedInspection, recoverFinishedTransfer, recoverCustody, recoverProjectUse, ApiFailure, commandLabel, ContractFailure, explain, forget, InvalidCommand, isOwnershipCommand, readJournal, remember } from './api'
+import { api, recoverOpeningReservation, recoverOpeningLink, recoverFinishedDraft, recoverFinishedDisposition, recoverFinishedInspection, recoverFinishedTransfer, recoverCustody, recoverProjectUse, ApiFailure, commandLabel, ContractFailure, explain, forget, InvalidCommand, isOwnershipCommand, readJournal, remember } from './api'
 import { recoverPutaway } from './recoverPutaway'
 import { recoverTransfer } from './recoverTransfer'
 import { retireSetCount } from './setDraft'
@@ -216,6 +216,13 @@ export function useWorkbench(page: Ref<string>) {
           committed = await recoverOpeningReservation(command.workspaceId, command.body)
         } else if (command.kind === 'project-opening-link') {
           committed = await recoverOpeningLink(command.workspaceId, command.body)
+        } else if (command.kind === 'finished-draft') {
+          committed = await recoverFinishedDraft(command.workspaceId, command.body)
+          if (checking !== generation) return
+          if (!committed) {
+            error.value = 'The draft offer is still pending. Retry its original command.'
+            return
+          }
         } else if (command.kind === 'finished-disposition') {
           committed = await recoverFinishedDisposition(command.workspaceId, command.body)
           if (checking !== generation) return
@@ -435,7 +442,7 @@ export function useWorkbench(page: Ref<string>) {
           notice.value = { message: 'Confirmed the original ' + commandLabel(command) + '.', buildProject,
             inspectedPosition: command.kind === 'finished-inspection' ? command.body.positionId : undefined,
             finishedPosition: command.kind === 'finished-transfer' ? command.body.positionId : undefined,
-            disposedPosition: command.kind === 'finished-disposition' ? command.body.positionId : undefined,
+            disposedPosition: command.kind === 'finished-disposition' || command.kind === 'finished-draft' ? command.body.positionId : undefined,
             correlationId: committed.correlationId, transferDestination, putawayPosition, setReceipt, capacityReceipt, registryReceipt, countLink, lossLink, recountLink, quarantineReceipt, withdrawalLink, closureReceipt, recoveryReceipt, partOutReceipt, sourceLocationId: command.kind === 'transfer' || command.kind === 'project-custody' ? command.body.sourceLocationId : undefined }
           const read = await beginRefresh(false, { session: authenticated, references })
           await read?.finished
@@ -529,7 +536,7 @@ export function useWorkbench(page: Ref<string>) {
           ? '#inventory/opening-count/' + command.body.positionId + '/' + command.body.commandId : undefined,
         inspectedPosition: command.kind === 'finished-inspection' ? receipt.entityId : undefined,
         finishedPosition: command.kind === 'finished-transfer' ? receipt.entityId : undefined,
-        disposedPosition: command.kind === 'finished-disposition' ? receipt.entityId : undefined,
+        disposedPosition: command.kind === 'finished-disposition' || command.kind === 'finished-draft' ? receipt.entityId : undefined,
         transferDestination: command.kind === 'transfer' || command.kind === 'project-custody' ? receipt.entityId : undefined,
         putawayPosition: command.kind === 'putaway' ? receipt.entityId : undefined,
         sourceLocationId: command.kind === 'transfer' || command.kind === 'project-custody' ? command.body.sourceLocationId : undefined }
@@ -606,10 +613,10 @@ export function useWorkbench(page: Ref<string>) {
         loadPending()
         await refresh()
         error.value = explain(reason) + ' Review current lot ownership before confirming again.'
-      } else if ((command.kind === 'finished-transfer' || command.kind === 'finished-inspection' || command.kind === 'finished-disposition' || command.kind === 'project-opening-reservation' || command.kind === 'project-opening-link' || command.kind === 'build-project' || command.kind === 'project-use' || command.kind === 'project-custody' ||
+      } else if ((command.kind === 'finished-draft' || command.kind === 'finished-transfer' || command.kind === 'finished-inspection' || command.kind === 'finished-disposition' || command.kind === 'project-opening-reservation' || command.kind === 'project-opening-link' || command.kind === 'build-project' || command.kind === 'project-use' || command.kind === 'project-custody' ||
           ((command.kind === 'stock-loss' || command.kind === 'quarantine') && command.body.projectRelease) || command.kind === 'hold' || command.kind === 'hold-release') &&
           reason instanceof ApiFailure && reason.detail?.code === 'command_mismatch') {
-        const original = command.kind === 'finished-disposition' ? 'finished item' : 'project or hold'
+        const original = command.kind === 'finished-disposition' || command.kind === 'finished-draft' ? 'finished item' : 'project or hold'
         error.value = 'Confirmation is still pending. The recorded command differs from this ' + original + ' command. Review the original command. Reference ' +
           reason.detail.correlationId + '.'
         readState.value = 'disconnected'
@@ -657,7 +664,7 @@ export function useWorkbench(page: Ref<string>) {
             'bin_lock_conflict','bin_lock_stale','bin_lock_disabled','bin_lock_identity','bin_lock_state','bin_lock_archived','bin_lock_policy_stale',
             'location_archive_stock_changed','location_already_archived','location_label_mismatch','invalid_reference', 'duplicate_reference', 'invalid_receiving', 'duplicate_receiving_reference',
             'revision_conflict', 'command_mismatch', 'invoice_currency_mismatch', 'catalog_ineligible', 'catalog_reconfirmation_required', 'bin_confirmation_mismatch',
-            'quantity_unavailable', 'delivery_mismatch', 'backing_mismatch', 'invalid_transfer', 'transfer_source_mismatch', 'invalid_finished_inspection', 'invalid_finished_disposition', 'finished_review_required',
+            'quantity_unavailable', 'delivery_mismatch', 'backing_mismatch', 'invalid_transfer', 'transfer_source_mismatch', 'invalid_finished_inspection', 'invalid_finished_disposition', 'finished_review_required', 'invalid_finished_draft', 'finished_draft_conflict', 'finished_draft_reduction',
             'station_evidence_unavailable', 'intake_identity_changed', 'intake_evidence_mismatch', 'intake_evidence_used', 'intake_weight_stale',
             'intake_label_not_minifigure', 'intake_label_station_missing', 'invalid_station_request',
             'transfer_bin_confirmation_mismatch', 'transfer_quantity_unavailable', 'transfer_backing_unavailable', 'transfer_all_backing_requires_full', 'unknown_location',

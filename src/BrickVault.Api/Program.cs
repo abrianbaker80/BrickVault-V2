@@ -172,6 +172,7 @@ try
     var finishedTransfers = new FinishedTransfers(db);
     var finishedInspections = new FinishedInspections(db);
     var finishedDispositions = new FinishedDispositions(db);
+    var finishedDrafts = new FinishedDrafts(db);
     var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions
     {
         Args = [], EnvironmentName = "Development", ContentRootPath = AppContext.BaseDirectory
@@ -322,13 +323,30 @@ try
     api.MapGet("/workspace", (HttpContext c, CancellationToken ct) =>
         references.Workspace(ct, c.Request.Query["audit"] == "all", SetContentsContract.Negotiate(c), PurchaseInvoices.Negotiate(c)));
     api.MapPost("/catalog", (HttpContext c, CancellationToken ct) => Save<CatalogCommand>(c, references.Save, ct));
+    api.MapPost("/finished-drafts", (HttpContext c, CancellationToken ct) =>
+    {
+        ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
+        FinishedDrafts.Require(c);
+        return Save<FinishedDraftCommand>(c, finishedDrafts.Save, ct);
+    });
+    api.MapGet("/finished-drafts/{positionId:guid}", (Guid positionId, int? before, HttpContext c, CancellationToken ct) =>
+    {
+        ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
+        FinishedDrafts.Require(c);
+        c.Response.Headers[FinishedDrafts.Header] = "1";
+        return finishedDrafts.History(positionId, before, ct);
+    });
     api.MapPost("/finished-dispositions", (HttpContext c, CancellationToken ct) =>
     {
         ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
         FinishedStock.Require(c);
         FinishedInspectionStatus.Require(c);
         FinishedDispositions.Require(c);
-        return Save<FinishedDispositionCommand>(c, finishedDispositions.Save, ct);
+        return Save<FinishedDispositionCommand>(c, (cmd, correlation, token) =>
+        {
+            if (cmd.ReducedOfferId is not null || cmd.ReducedDraftVersion is not null) FinishedDrafts.Require(c);
+            return finishedDispositions.Save(cmd, correlation, token);
+        }, ct);
     });
     api.MapPost("/finished-inspections", (HttpContext c, CancellationToken ct) =>
         Save<FinishedInspectionCommand>(c, (cmd, correlation, token) => finishedInspections.Save(cmd, correlation, token, FinishedDispositions.Supported(c)), ct));
@@ -345,6 +363,8 @@ try
     {
         ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
         var history = await finishedTransfers.History(positionId, before, ct);
+        c.Response.Headers[FinishedDrafts.Header] = "1";
+        if (history.Rows.Any(r => r.Disposition?.ReducedOfferId is not null)) FinishedDrafts.Require(c);
         if (history.InspectionVersion > 0) FinishedInspectionStatus.Require(c);
         if (history.Disposition is not null) FinishedDispositions.Require(c);
         return history;
@@ -771,6 +791,7 @@ try
             FinishedStock.Require(c);
             FinishedInspectionStatus.Require(c);
         }
+        c.Response.Headers[FinishedDrafts.Header] = "1";
         var page = await inventory.Search(q, itemType, locationId, positionId, after, limit ?? 25, ct,
             quarantine == true, opening == true, finishedReview == true, finishedExceptions == true);
         if (page.Opening?.MatchingProjectPositions > 0) OpeningProjectCustody.Require(c);
@@ -802,6 +823,7 @@ try
     api.MapGet("/receiving/bins/{locationId:guid}", async (Guid locationId, bool? quarantine, bool? opening, HttpContext c, CancellationToken ct) =>
     {
         if (opening == true) ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
+        c.Response.Headers[FinishedDrafts.Header] = "1";
         var page = await bins.Snapshot(locationId, ct, quarantine == true, opening == true);
         OpeningProjectCustody.Check(c, page.OpeningInventory);
         if (page.FinishedInventory is not null) FinishedStock.Require(c, page.FinishedInventory);
@@ -822,6 +844,7 @@ try
         async (Guid locationId, bool? quarantine, bool? opening, HttpContext c, CancellationToken ct) =>
         {
             if (opening == true) ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
+            c.Response.Headers[FinishedDrafts.Header] = "1";
             var page = await bins.Movements(locationId, ct, quarantine == true, opening == true);
             OpeningProjectCustody.Check(c, page.OpeningInventory);
             if (page.FinishedInventory is not null) FinishedStock.Require(c, page.FinishedInventory);

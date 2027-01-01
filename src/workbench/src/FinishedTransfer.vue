@@ -82,6 +82,7 @@ const reviewedPositionCurrent = computed(() => ready.value && !!review.value &&
   history.value?.revision === review.value.revision && inspections.value?.inspectionVersion === review.value.inspectionVersion &&
   inspections.value?.reviewRequired === review.value.reviewRequired &&
   props.row.locationId === review.value.row.locationId && props.row.binCode === review.value.row.binCode &&
+  props.row.draft?.version === review.value.row.draft?.version &&
   sameDisposition(props.row.disposition, review.value.row.disposition) &&
   (!review.value.referenceId || review.value.referenceId === dispositionReference.value))
 const checkingRecords = computed(() => props.checking || loading.value || inspectionLoading.value ||
@@ -274,6 +275,7 @@ function movementLabel(event: NonNullable<HistoryPage['rows'][number]['dispositi
             <span>Receipt reference {{ entry.correlationId }}</span>
             <template v-if="entry.disposition">
               <span>Loss ID {{ entry.disposition.lossId }}</span>
+              <span v-if="entry.disposition.reducedOfferId">Reduced draft {{ entry.disposition.reducedOfferId }} · Version {{ entry.disposition.reducedDraftVersion }}</span>
               <span>Supporting record {{ entry.disposition.referenceId }}</span>
             </template>
           </details>

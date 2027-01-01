@@ -16,6 +16,7 @@ import SavedStockNotes from './SavedStockNotes.vue'
 import OpeningRegisterRow from './OpeningRegisterRow.vue'
 import OpeningCount from './OpeningCount.vue'
 import FinishedStockDetails from './FinishedStockDetails.vue'
+import FinishedDrafts from './FinishedDrafts.vue'
 import FinishedTransfer from './FinishedTransfer.vue'
 
 const props = defineProps<{ actor: string; workspace: Workspace; connected: boolean; controls: TransferControls; csrf: string }>()
@@ -124,6 +125,7 @@ const selectedLot = ref(lotRoute())
 const inspectorOpen = computed(() => Boolean(selected.value || selectedLot.value))
 const finishedId = computed(() => /^finished\/([a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12})$/.exec(selected.value)?.[1])
 const finishedPosition = shallowRef<FinishedPosition>()
+const draftSupported = ref(false)
 watch(finishedId, () => { transferLayout.value = undefined })
 const positionError = ref(''), positionLoading = ref(false), retryPosition = ref(0)
 const inspectorTitle = computed(() => selectedLot.value ? 'Receipt lot inspector' :
@@ -195,6 +197,7 @@ watch([finishedId, () => props.controls.workspaceId, () => props.workspace.asOf,
       if (!active) return
       const finished = page.finished?.rows[0]
       if (!page.complete || !finished || finished.positionId !== id) throw new ContractFailure()
+      draftSupported.value = page.finishedDraftsSupported
       finishedPosition.value = finished
     } catch (reason) {
       if (active) { positionError.value = explain(reason); emit('failure', reason) }
@@ -403,7 +406,8 @@ onBeforeUnmount(() => {
               <strong v-else-if="finished.disposition?.state === 'quarantined'">1 in quarantine</strong>
               <strong v-else-if="!finished.inspection?.reviewRequired">1 on hand</strong>
               <FinishedInspectionSummary v-if="finished.inspection" :inspection="finished.inspection" :disposition="finished.disposition" />
-              <small>Unlisted finished item</small>
+              <small v-if="finished.draft?.action === 'create'">{{ finished.inspection?.current && finished.inspection.reviewRequired ? 'Draft backing suspended' : 'Backs one draft offer' }}</small>
+              <small v-else>Unlisted finished item</small>
             </td>
           </tr>
           <tr v-else-if="layer && location" :class="{ inspecting: layer.placementId === selected }">
@@ -448,6 +452,9 @@ onBeforeUnmount(() => {
         <p class="previous-position" v-if="positionFromLot"><a :href="'#inventory/lot/' + positionFromLot">Return to receipt lot</a></p>
         <template v-if="finishedId">
           <FinishedStockDetails v-if="finishedPosition" :row="finishedPosition" class="finished-inspector">
+            <FinishedDrafts v-if="draftSupported" :key="'draft-' + controls.workspaceId + finishedId"
+              :position="finishedPosition" :catalog="workspace.catalog" :controls="controls" :current="connected && !positionLoading && !positionError"
+              @failure="emit('failure', $event)" @refresh="refreshFinished" />
             <FinishedTransfer :key="controls.workspaceId + '/' + finishedId" :row="finishedPosition" :controls="controls"
               :connected="connected" :checking="positionLoading" :current="connected && !positionLoading && !positionError"
               @failure="emit('failure', $event)" @refresh="refreshFinished" @recovery="close"

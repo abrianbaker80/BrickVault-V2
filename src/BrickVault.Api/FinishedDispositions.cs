@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Npgsql;
+using NpgsqlTypes;
 using static BrickVault.Api.Database;
 
 namespace BrickVault.Api;
@@ -11,7 +12,9 @@ internal sealed record FinishedDispositionCommand(Guid CommandId, Guid PositionI
     [property: JsonRequired] int ExpectedInspectionVersion, string Action, Guid ReferenceId, Guid SourceLocationId,
     string ConfirmedSourceLocationCode, Guid DestinationLocationId, string ConfirmedDestinationLocationCode,
     string Assessment, string Reason, [property: JsonRequired] bool Confirmed,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SetContents? ObservedContents = null)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SetContents? ObservedContents = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? ReducedOfferId = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? ReducedDraftVersion = null)
 {
     private static bool ValidText(string? text, int max) => text is { Length: > 0 } && text.Length <= max &&
         text == text.Trim() && !text.Any(char.IsControl);
@@ -28,6 +31,8 @@ internal sealed record FinishedDispositionCommand(Guid CommandId, Guid PositionI
         if (!Confirmed || !validAssessment || CommandId == Guid.Empty || PositionId == Guid.Empty || ReferenceId == Guid.Empty ||
             SourceLocationId == Guid.Empty || DestinationLocationId == Guid.Empty || ExpectedRevision is < 1 or int.MaxValue ||
             ExpectedInspectionVersion < 0 || !ValidText(ConfirmedSourceLocationCode, 48) || !ValidText(ConfirmedDestinationLocationCode, 48) ||
+            ReducedOfferId.HasValue != ReducedDraftVersion.HasValue || ReducedOfferId == Guid.Empty ||
+            ReducedDraftVersion is < 1 || (Action != "loss" && ReducedOfferId.HasValue) ||
             !ValidText(Reason, 240) || (ObservedContents is not null && Assessment != "match") ||
             (Action != "recover" && (SourceLocationId != DestinationLocationId || ConfirmedSourceLocationCode != ConfirmedDestinationLocationCode)))
             throw new Fault(400, "invalid_finished_disposition", "Check the action, physical bin labels, observed condition and confirmation.");
@@ -42,7 +47,9 @@ internal sealed record FinishedDispositionStatus(string State, int Revision, Gui
 
 internal sealed record FinishedDispositionEvidence(string Action, Guid ReferenceId, string Assessment,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SetContents? ObservedContents,
-    string State, Guid LossId);
+    string State, Guid LossId,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? ReducedOfferId = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? ReducedDraftVersion = null);
 
 internal sealed class FinishedDispositions(NpgsqlDataSource db)
 {
@@ -75,15 +82,20 @@ internal sealed class FinishedDispositions(NpgsqlDataSource db)
             await using var save = Query(connection, tx, """
                 INSERT INTO brickvault.project_output_dispositions(command_id,position_id,revision,inspection_version,action,
                     reference_id,source_location_id,source_location_code,destination_location_id,destination_location_code,
-                    assessment,observed_contents,reason)
-                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+                    assessment,observed_contents,reason,reduced_offer_id,reduced_draft_version)
+                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
                 """, command.CommandId, command.PositionId, receipt.Revision, command.ExpectedInspectionVersion, command.Action,
                 command.ReferenceId, command.SourceLocationId, command.ConfirmedSourceLocationCode, command.DestinationLocationId,
-                command.ConfirmedDestinationLocationCode, command.Assessment, SetContents.Parameter(command.ObservedContents), command.Reason);
+                command.ConfirmedDestinationLocationCode, command.Assessment, SetContents.Parameter(command.ObservedContents), command.Reason,
+                Nullable(NpgsqlDbType.Uuid, command.ReducedOfferId), Nullable(NpgsqlDbType.Integer, command.ReducedDraftVersion));
             await save.ExecuteNonQueryAsync(token);
             await CommandJournal.Append(connection, tx, receipt, digest, "record-receiving", token);
             await tx.CommitAsync(token);
             return receipt;
+        }
+        catch (PostgresException ex) when (ex.ConstraintName == "finished_draft_reduction")
+        {
+            throw new Fault(409, "finished_draft_reduction", "Review the active offer and confirm its reduction with this loss.");
         }
         catch (PostgresException ex) when (Transfers.Rejection(ex) is { } fault) { throw fault; }
         catch (PostgresException ex) when (ex.ConstraintName is "finished_disposition_stale" or "finished_disposition_position_revision"
