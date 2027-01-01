@@ -41,7 +41,9 @@ internal sealed class ManagementExports(NpgsqlDataSource db)
         LEFT JOIN brickvault.current_finished_ownership b ON b.offer_id=e.offer_id AND b.action='bind'
         LEFT JOIN brickvault.catalog c ON c.id=e.catalog_id AND c.revision=e.catalog_revision AND c.license IN ('operator-owned','permitted')
         LEFT JOIN brickvault.current_finished_drafts d ON d.position_id=e.position_id
-        CROSS JOIN LATERAL (SELECT CASE WHEN d.active AND d.offer_id=e.offer_id THEN 1 ELSE 0 END AS units) stock
+        CROSS JOIN LATERAL (SELECT CASE WHEN d.active AND d.offer_id=e.offer_id
+            AND NOT EXISTS (SELECT FROM brickvault.current_finished_buyers buyer WHERE buyer.position_id=e.position_id)
+            THEN 1 ELSE 0 END AS units) stock
         WHERE e.action='create'
         ORDER BY 1,2
         """,
@@ -69,7 +71,7 @@ internal sealed class ManagementExports(NpgsqlDataSource db)
         JOIN brickvault.current_project_outputs p ON p.command_id=d.position_id
         JOIN brickvault.locations l ON l.id=p.location_id
         LEFT JOIN brickvault.catalog c ON c.id=d.catalog_id AND c.revision=d.catalog_revision AND c.license IN ('operator-owned','permitted')
-        WHERE d.active
+        WHERE d.active AND NOT EXISTS (SELECT FROM brickvault.current_finished_buyers buyer WHERE buyer.position_id=d.position_id)
         ORDER BY 1,2,6
         """,
         ["offer_id","simulator_lot_id","purchase_id","delivery_id","position_id","location_id","location_code",

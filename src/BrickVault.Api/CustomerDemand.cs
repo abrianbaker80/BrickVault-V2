@@ -11,8 +11,8 @@ internal sealed partial class CustomerDemand(NpgsqlDataSource db)
     private const string Source = "bricklink-simulator";
     private const string ReleaseScope = "customer-demand-hold-release";
     private sealed record Demand(Guid Id, long InventoryId, Guid? BindingId, string State, string? Reason, int Quantity,
-        int ProtectedQuantity, int Backed, int Revision);
-    private sealed record DemandPlan(long Lot, int Quantity, int ProtectedQuantity, Guid? BindingId, string State, string? Reason, Demand? Previous)
+        int ProtectedQuantity, int Backed, int Revision, Guid? FinishedBinding = null, bool FinishedReserved = false);
+    private sealed record DemandPlan(long Lot, int Quantity, int ProtectedQuantity, Guid? BindingId, string State, string? Reason, Demand? Previous, Guid? FinishedBinding = null)
     {
         internal bool ReleasesStock => ReleasesBeforeGrowth(State, Previous?.Backed ?? 0, Quantity);
     }
@@ -90,9 +90,15 @@ internal sealed partial class CustomerDemand(NpgsqlDataSource db)
                 plans.Add(Plan(missing, 0, previous, null, historicalQuantity, order.Status, trusted, custodyUncertain));
         }
 
+        if (trusted && !custodyUncertain && OpenStatus(order.Status))
+            await MatchFinished(connection, tx, orderId, order, plans, token);
+
         // Freeze all definite capacity releases before reserving new or increased lines on shared positions.
         foreach (var plan in plans.OrderByDescending(plan => plan.ReleasesStock).ThenBy(plan => plan.Lot))
             await Change(connection, tx, orderId, order.Revision, plan, token);
+
+        foreach (var plan in plans.Where(p => p.State == "cancelled" && p.Previous?.FinishedReserved == true))
+            await ReassignFinished(connection, tx, plan.Previous!.FinishedBinding!.Value, token);
 
         var released = plans.Where(plan => plan.ReleasesStock).Select(plan => plan.Previous!.Id).ToArray();
         if (released.Length > 0) await ReassignFreedStock(connection, tx, orderId, released, token);
@@ -121,6 +127,11 @@ internal sealed partial class CustomerDemand(NpgsqlDataSource db)
     private static async Task Change(NpgsqlConnection connection, NpgsqlTransaction tx, long orderId, int revision, DemandPlan plan,
         CancellationToken token, HashSet<Guid>? freedPositions = null)
     {
+        if (plan.State != "cancelled" && (plan.FinishedBinding ?? plan.Previous?.FinishedBinding) is Guid finished)
+        {
+            await SaveFinished(connection, tx, orderId, revision, plan, finished, token);
+            return;
+        }
         var existing = plan.Previous is null ? [] : await Allocations(connection, tx, plan.Previous.Id, token);
         if (plan.State != "active" || plan.BindingId is not Guid bindingId)
         {
@@ -153,7 +164,7 @@ internal sealed partial class CustomerDemand(NpgsqlDataSource db)
             allocations.Values, token);
     }
 
-    internal async Task<CustomerDemandPage> Get(string orderId, CancellationToken token, bool projectHolds = false)
+    internal async Task<CustomerDemandPage> Get(string orderId, CancellationToken token, bool projectHolds = false, bool finishedBuyers = false)
     {
         if (!OrderRevisions.ParseOrderId(orderId, out var id)) throw Invalid();
         await using var connection = await db.OpenConnectionAsync(token);
@@ -175,6 +186,7 @@ internal sealed partial class CustomerDemand(NpgsqlDataSource db)
                 : historicRevisions.TryGetValue(lot, out var historic) ? historic : null;
             lines.Add(await ReadLine(connection, tx, id, order, demand, sourceLineRevision, trusted, token, projectHolds));
         }
+        if (!finishedBuyers && lines.Any(l => l.Finished is not null)) throw FinishedBuyer.Upgrade();
         var seen = demands.Select(demand => DecimalId(demand.InventoryId)).ToHashSet();
         lines.AddRange(order.Lines.Where(line => !seen.Contains(line.InventoryId)).Select(line =>
             new CustomerDemandLine(line.InventoryId, order.Revision, line.Quantity, "review", "demand_intake_pending", null, null,

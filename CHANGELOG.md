@@ -2,6 +2,8 @@
 
 ## M8.5 workflow completion
 
+- [Reserve a finished build for a buyer](docs/verification/m8-5-build-projects.md#reserve-a-finished-item-for-a-buyer) when an order matches the linked listing. Inspect the buyer, bin and outstanding quantity. A verified cancellation can pass the unit to the next eligible order.
+
 - [Link a finished unit to a simulator listing](docs/verification/m8-5-build-projects.md#confirm-a-finished-listing-link) after confirming the bin and buyer-visible contents. Retire the link separately after a stockroom check. Competing offers and unresolved customer orders keep the unit protected.
 
 - [Review saved orders for a simulator listing](docs/verification/m8-5-build-projects.md#review-saved-orders-for-a-listing) from a finished draft. Open the last revision containing that lot, check for later amendments and follow buyer reservations separately.

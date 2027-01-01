@@ -275,9 +275,10 @@ watch(binScope,
       <p v-else-if="!stock.positions.length && !finishedRows.length && stock.complete" class="bin-read">
         {{ error || !connected || loading ? 'The last complete read contained no stock.' : 'No stock recorded in this bin.' }}
       </p>
-      <p v-if="finishedRows.some(row => row.draft?.action === 'create')">
-        Finished units backing draft offers · {{ finishedRows.filter(row => row.draft?.action === 'create').length }}
+      <p v-if="finishedRows.some(row => !row.buyer && row.draft?.action === 'create')">
+        Finished units backing draft offers · {{ finishedRows.filter(row => !row.buyer && row.draft?.action === 'create').length }}
       </p>
+      <p v-if="finishedRows.some(row => row.buyer)">Finished units reserved for buyers · {{ finishedRows.filter(row => row.buyer).length }}</p>
       <dl v-if="finishedRows.length && !openingRows" class="details">
         <dt>On hand</dt><dd>{{ stock.physicalOnHand }}</dd>
         <dt>Finished units</dt><dd>{{ finishedRows.length }}</dd>

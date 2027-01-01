@@ -190,6 +190,16 @@ Only use this workflow with an existing simulator listing. Linking records which
 
 On a disposable release run `python -B scripts/foundation/verify_finished_ownership.py` for replay, competing claims, protected loss, buyer holds and export checks. Use `finished-ownership.spec.ts` for confirmation and interrupted replies. Schema 78 starts with an empty ownership history. The database serializes claims across stock origins and preserves both decisions without queuing marketplace writes.
 
+## Reserve a finished item for a buyer
+
+1. Link a fictional set to a simulator listing. Read an open simulator order placed after the link took effect. Match the listing ID, variant, description, USD currency and exact unit price. A line added later needs observations bracketing that change within one continuous ownership period. An earlier order, changed terms or an unverified time requires review.
+2. Open the finished item in **Inventory**. Follow the reserved order to buyer demand. Check the bin, the one reserved unit and any shortfall. Follow **Inspect finished item** back to the same unit. Counts remain available. Ordinary transfers, withdrawal, loss and link retirement cannot remove buyer protection.
+3. Read a second matching order. The first verified claim keeps the unit. The waiting order shows a shortage. Confirm cancellation of the first order and recheck both. The earliest eligible waiting claim receives the unit. A quantity of two still leaves one short. Canceling the waiting line alone cannot release someone else's unit.
+4. Change the description on a reserved line or read an externally shipped order. Verify the review warning and that the prior reservation stays protected. A later cancellation cannot settle uncertain physical custody.
+5. Check the position export. The unit remains physically in its bin at unchanged cost. Buyer coverage replaces seller backing. The draft and link stay in history. A valid cancellation with no waiting buyer restores backing. The receipt picker cannot pick this build. Separate finished-item custody and handoff checks remain open.
+
+Run `python -B scripts/foundation/verify_finished_reservations.py` with a disposable release. Include `finished-buyers.spec.ts` for an allocation arriving during transfer. Schema 79 adds the finished binding and one-unit coverage to demand events. Existing demands retain their prior evidence. Re-read affected orders through the simulator to check eligibility against the current link. A database upgrade alone cannot assign stock.
+
 ## Move a finished item
 
 Open **Inventory** and inspect the finished item. Compare the project and its inspected contents with the item in your hand. Confirm the current bin and read the latest transfer if a move is in doubt. The initial stock revision is 1. Each transfer advances that revision independently of the plan and its source purchases.
@@ -388,4 +398,4 @@ The supported format is the V1 parts wanted list in UTF-8 XML, up to 512 KiB and
 
 ## Remaining W03 work
 
-Keep customer claims and active listings protected. Repeat the finished loss and inspected recovery checks with opening and receipt materials in the integrated order workflow. Allocate the linked finished unit to the correct buyer under competing or amended orders. Resolve missing linked stock while preserving customer protection. Verify picking, handoff and return. Reconcile the shipped output with D28 purchase revenue, D17 fee shares and a dated correction without rewriting earlier facts. Supplier orders and unplaced receipts stay out of coverage. Pick a Brick sourcing remains a separate X10 decision. Keep customer priority and explicit choices about existing holds throughout.
+Keep customer claims and active listings protected. Repeat the finished loss and inspected recovery checks with opening and receipt materials in the integrated order workflow. Repeat competing and amended buyer claims with mixed-source builds through physical fulfillment. Resolve missing linked stock while preserving customer protection. Verify picking, handoff and return. Reconcile the shipped output with D28 purchase revenue, D17 fee shares and a dated correction without rewriting earlier facts. Supplier orders and unplaced receipts stay out of coverage. Pick a Brick sourcing remains a separate X10 decision. Keep customer priority and explicit choices about existing holds throughout.

@@ -1946,6 +1946,8 @@ def verify(port, *, profile="routine", projects=()):
         qualify_inventory_orders(lab, port, Browser)
         from verify_finished_ownership import qualify_finished_ownership
         qualify_finished_ownership(lab, port, Browser)
+        from verify_finished_reservations import qualify_finished_reservations
+        qualify_finished_reservations(lab, port, Browser)
         from verify_customer_demand import qualify_customer_demand
         qualify_customer_demand(lab, port, init, Browser, run_workbench_tests, include_recovery=include_recovery)
         from verify_withdrawals import verify_legacy_allocation

@@ -73,6 +73,10 @@ internal sealed class FinishedTransfers(NpgsqlDataSource db)
         {
             throw new Fault(409, "transfer_bin_confirmation_mismatch", "Confirm both registered bin labels before moving the finished item.");
         }
+        catch (PostgresException ex) when (ex.ConstraintName == "finished_buyer_transfer")
+        {
+            throw new Fault(409, "finished_buyer_reserved", "This unit is reserved for a buyer. Review the order before moving it.");
+        }
         catch (PostgresException ex) when (ex.ConstraintName == "finished_transfer_review_required")
         {
             throw new Fault(409, "finished_review_required", "Inspect this finished item and resolve its open review before moving it.");

@@ -9,11 +9,13 @@ internal sealed partial class CustomerDemand
     private static Task<List<Demand>> Demands(NpgsqlConnection connection, NpgsqlTransaction tx, long orderId, CancellationToken token) =>
         Rows(connection, tx, """
             SELECT d.id,d.inventory_id,d.binding_id,d.state,d.reason,d.required_quantity,d.protected_quantity,
-                COALESCE((SELECT sum(quantity) FROM brickvault.sim_customer_demand_allocations WHERE event_id=d.id),0)::integer,d.revision
+                COALESCE((SELECT sum(quantity) FROM brickvault.sim_customer_demand_allocations WHERE event_id=d.id),0)::integer+d.finished_reserved::integer,d.revision,
+                d.finished_binding_id,d.finished_reserved
             FROM brickvault.current_customer_demands d
             WHERE order_id=$1 ORDER BY inventory_id
             """, row => new Demand(row.GetGuid(0), row.GetInt64(1), Optional<Guid>(row, 2), row.GetString(3),
-                row.IsDBNull(4) ? null : row.GetString(4), row.GetInt32(5), row.GetInt32(6), row.GetInt32(7), row.GetInt32(8)), token, orderId);
+                row.IsDBNull(4) ? null : row.GetString(4), row.GetInt32(5), row.GetInt32(6), row.GetInt32(7), row.GetInt32(8),
+                Optional<Guid>(row, 9), row.GetBoolean(10)), token, orderId);
 
     private static Task<List<Allocation>> Allocations(NpgsqlConnection connection, NpgsqlTransaction tx, Guid id, CancellationToken token) =>
         Rows(connection, tx, """
@@ -23,7 +25,7 @@ internal sealed partial class CustomerDemand
 
     private static async Task Append(NpgsqlConnection connection, NpgsqlTransaction tx, long orderId, int revision, long inventoryId,
         Guid? bindingId, string state, string? reason, int quantity, int protectedQuantity, IEnumerable<Allocation> allocations, CancellationToken token,
-        Guid? commandId = null, Guid? releaseId = null)
+        Guid? commandId = null, Guid? releaseId = null, Guid? finishedBinding = null, bool finishedReserved = false)
     {
         var id = Guid.NewGuid();
         var columns = commandId is null ? "" : ",command_id,hold_release_id";
@@ -31,6 +33,14 @@ internal sealed partial class CustomerDemand
         object[] arguments = [id, orderId, revision, inventoryId, Nullable(NpgsqlDbType.Uuid, bindingId), state,
             Nullable(NpgsqlDbType.Text, reason), quantity, protectedQuantity];
         if (commandId is Guid command && releaseId is Guid release) arguments = [.. arguments, command, release];
+        if (finishedBinding is Guid finished)
+        {
+            if (bindingId is not null || commandId is not null || releaseId is not null || allocations.Any())
+                throw new InvalidOperationException("A finished reservation cannot consume receipt stock.");
+            columns = ",finished_binding_id,finished_reserved";
+            values = ",$10,$11";
+            arguments = [.. arguments, finished, finishedReserved];
+        }
         await using (var add = Query(connection, tx, $"""
             INSERT INTO brickvault.sim_customer_demand_events(id,sequence_no,order_id,revision,inventory_id,binding_id,state,reason,required_quantity,protected_quantity{columns})
             SELECT $1,COALESCE(max(sequence_no),0)+1,$2,$3,$4,$5,$6,$7,$8,$9{values} FROM brickvault.sim_customer_demand_events
@@ -110,7 +120,7 @@ internal sealed partial class CustomerDemand
     {
         var allocations = await Allocations(connection, tx, demand.Id, token);
         var coverage = await FulfillmentCoverage(connection, tx, orderId, demand.InventoryId, token);
-        var backed = allocations.Sum(line => line.Quantity) + coverage.Active;
+        var backed = allocations.Sum(line => line.Quantity) + coverage.Active + (demand.FinishedReserved ? 1 : 0);
         var shortfall = Math.Max(0, demand.Quantity - backed - coverage.Shipped);
         var supplies = demand.BindingId is Guid binding ? await Supplies(connection, tx, orderId, demand.InventoryId, binding, token) : [];
         Guid? offerId = null;
@@ -118,6 +128,21 @@ internal sealed partial class CustomerDemand
         {
             await using var reference = Query(connection, tx, "SELECT offer_id FROM brickvault.sim_lot_bindings WHERE id=$1", bindingId);
             offerId = await reference.ExecuteScalarAsync(token) as Guid?;
+        }
+        FinishedDemandPosition? finished = null;
+        if (demand.FinishedBinding is Guid finishedId)
+        {
+            var row = (await Rows(connection, tx, """
+                SELECT b.offer_id,b.position_id,o.location_id,l.code,o.review_required
+                FROM brickvault.finished_ownership_events b
+                JOIN brickvault.current_project_outputs o ON o.command_id=b.position_id
+                JOIN brickvault.locations l ON l.id=o.location_id WHERE b.command_id=$1
+                """, r => (Offer: r.GetGuid(0), Position: new FinishedDemandPosition(r.GetGuid(1), r.GetGuid(2),
+                    r.GetString(3), demand.FinishedReserved), Review: r.GetBoolean(4)), token, finishedId)).Single();
+            if (row.Review && demand.State == "active")
+                demand = demand with { State = "review", Reason = "finished_inspection_required" };
+            offerId = row.Offer;
+            finished = row.Position;
         }
         var id = DecimalId(demand.InventoryId);
         var canRelease = trusted && demand.State == "active" && demand.Revision == order.Revision && shortfall > 0;
@@ -135,9 +160,9 @@ internal sealed partial class CustomerDemand
               AND command_id IS NULL ORDER BY sequence_no LIMIT 1
             """, orderId, demand.InventoryId);
         var intakeId = await intake.ExecuteScalarAsync(token) as Guid?;
-        return new(id, sourceLineRevision, demand.Quantity, demand.State, demand.Reason, demand.BindingId, offerId, demand.ProtectedQuantity, backed, shortfall,
+        return new(id, sourceLineRevision, demand.Quantity, demand.State, demand.Reason, demand.BindingId ?? demand.FinishedBinding, offerId, demand.ProtectedQuantity, backed, shortfall,
             positions, selection, await LastHoldRelease(connection, tx, orderId, demand.InventoryId, token, projectHolds),
-            demand.Id, intakeId, coverage.Shipped == 0 ? null : coverage.Shipped);
+            demand.Id, intakeId, coverage.Shipped == 0 ? null : coverage.Shipped, finished);
     }
 
     private static async Task<CustomerDemandHoldRelease?> LastHoldRelease(NpgsqlConnection connection, NpgsqlTransaction tx,
@@ -205,6 +230,14 @@ internal sealed partial class CustomerDemand
         await using var cmd = Query(connection, tx, """
             SELECT NOT EXISTS (SELECT 1 FROM brickvault.sim_customer_demand_frontiers WHERE order_id=$1 AND revision=$2)
                 OR EXISTS (SELECT 1 FROM brickvault.current_customer_demands WHERE order_id=$1 AND revision=$2 AND reason='order_read_unverified')
+                -- An unchanged trusted read can re-evaluate a pre-upgrade line, a
+                -- completed reinspection or a waiting buyer whose unit became free.
+                OR EXISTS (SELECT FROM brickvault.current_customer_demands d
+                    JOIN brickvault.finished_order_sources s ON s.inventory_id=d.inventory_id
+                    WHERE d.order_id=$1 AND d.revision=$2 AND s.usable AND
+                      (d.reason IN ('no_historical_binding','amendment_time_unverified','finished_inspection_required') OR
+                       (d.state='active' AND d.finished_binding_id=s.binding_id AND NOT d.finished_reserved
+                         AND NOT EXISTS (SELECT FROM brickvault.current_finished_buyers b WHERE b.position_id=s.position_id))))
             """, orderId, revision);
         return await cmd.ExecuteScalarAsync(token) is true;
     }
