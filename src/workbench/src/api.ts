@@ -271,7 +271,8 @@ export async function readFinishedDrafts(workspaceId: string, positionId: string
         (row.action === 'create') !== (row.commandId === row.offerId)) throw new ContractFailure()
   }
   return { ...page, estimateSupported: supports('X-BrickVault-Finished-Estimate'),
-    comparisonSupported: supports('X-BrickVault-Finished-Comparison') }
+    comparisonSupported: supports('X-BrickVault-Finished-Comparison'),
+    inventoryOrdersSupported: supports('X-BrickVault-Inventory-Orders') }
 }
 
 export async function readFinishedEstimate(workspaceId: string, positionId: string, offerId: string) {
@@ -289,6 +290,27 @@ export async function readFinishedEstimate(workspaceId: string, positionId: stri
   } else if (rows.length || allocation.unallocatedMinor !== allocation.saleMinor ||
       (estimate.openingMaterials && allocation.reason !== 'unverified-source')) throw new ContractFailure()
   return estimate
+}
+
+export async function readInventoryOrders(workspaceId: string, inventoryId: string, before?: string) {
+  const isId = (id: string) => /^[1-9]\d{0,18}$/.test(id) && BigInt(id) <= 9223372036854775807n
+  if (!isId(inventoryId) || (before !== undefined && !isId(before))) throw new ContractFailure()
+  const query = new URLSearchParams({ inventoryId })
+  if (before) query.set('before', before)
+  const page = await read('marketplace/lot-ownership/orders?' + query, valid.InventoryOrderPage,
+    { headers: { 'X-Workspace-Id': workspaceId } })
+  if (page.inventoryId !== inventoryId || (page.nextBefore !== null &&
+      (page.rows.length !== 20 || page.nextBefore !== page.rows.at(-1)?.orderId))) throw new ContractFailure()
+  let previous = before ? BigInt(before) : undefined
+  for (const row of page.rows) {
+    if (!isId(row.orderId) || row.lotRevision > row.latestRevision ||
+        (row.reviewRequired && ['accepted', 'unchanged'].includes(row.latestRead)) ||
+        (!row.reviewRequired && ['review', 'interrupted'].includes(row.latestRead))) throw new ContractFailure()
+    const id = BigInt(row.orderId)
+    if (previous !== undefined && id >= previous) throw new ContractFailure()
+    previous = id
+  }
+  return page
 }
 
 export async function readFinishedComparison(workspaceId: string, positionId: string, offerId: string, inventoryId: string) {

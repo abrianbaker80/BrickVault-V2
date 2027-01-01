@@ -336,6 +336,7 @@ try
         c.Response.Headers[FinishedDrafts.Header] = "1";
         c.Response.Headers["X-BrickVault-Finished-Estimate"] = "1";
         c.Response.Headers["X-BrickVault-Finished-Comparison"] = "1";
+        c.Response.Headers["X-BrickVault-Inventory-Orders"] = "1";
         return finishedDrafts.History(positionId, before, ct);
     });
     api.MapGet("/finished-drafts/{positionId:guid}/comparison", (Guid positionId, Guid offerId, string inventoryId,
@@ -674,6 +675,11 @@ try
     });
     api.MapGet("/marketplace/orders/{orderId}/revisions", (string orderId, int? revision, CancellationToken ct) =>
         orderRevisions.Get(orderId, revision, ct));
+    api.MapGet("/marketplace/lot-ownership/orders", (string inventoryId, string? before, HttpContext c, CancellationToken ct) =>
+    {
+        ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
+        return lotOwnership.InventoryOrders(inventoryId, before, ct);
+    });
     api.MapGet("/marketplace/lot-ownership", (string inventoryId, Guid? offerId, CancellationToken ct) =>
         lotOwnership.Get(inventoryId, offerId, ct));
     api.MapGet("/marketplace/lot-readback", (Guid? sweepId, string? after, int? limit, CancellationToken ct) =>

@@ -14,6 +14,8 @@ In the fictional example, lot 41001 and lot 41002 share catalog number LAB-TRAIN
 
 ## Verify an order line
 
+Starting from a finished item, [review the saved orders for a listing](m8-5-build-projects.md#review-saved-orders-for-a-listing) to find the revision that still contained the lot.
+
 Open **Order discovery**, choose an accepted order revision, and follow the ownership link beside the line. Workbench checks the inventory ID, the recorded line terms and the ownership interval for the order date. A ready line can be confirmed. A missing or conflicting link, unknown order date or insufficient backing appears for review. Read the individual shares shown before recording the outcome.
 
 For an added or materially amended line, Workbench checks the ownership interval between the last observation before the change and the observation that captured it. Increasing the original line quantity also requires the same binding at the original sale. Later changes to the order status preserve that evidence. A changed catalog record requires review before a fresh resolution.
