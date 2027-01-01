@@ -14,7 +14,7 @@ internal sealed partial class FulfillmentShipping(NpgsqlDataSource db)
     private static NpgsqlParameter Uuid(Guid? value) => Nullable(NpgsqlDbType.Uuid, value);
     private static byte[] Hash<T>(string operation, T data) => SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new { operation, data }, Wire.Json));
 
-    internal async Task<FulfillmentShippingPage> Page(string orderId, Guid? before, CancellationToken ct)
+    internal async Task<FulfillmentShippingPage> Page(string orderId, Guid? before, CancellationToken ct, bool finishedSupported = false)
     {
         var id = Order(orderId);
         await using var c = await db.OpenConnectionAsync(ct);
@@ -51,10 +51,14 @@ internal sealed partial class FulfillmentShipping(NpgsqlDataSource db)
             """, r => new ShippingDocumentRow(r.GetGuid(0),r.GetString(1),r.GetString(2),Optional<Guid>(r,3),r.GetInt32(4),
                 Optional<int>(r,5),r.GetDateTime(6),r.GetString(7),Optional<Guid>(r,8),StringOrNull(r,9),StringOrNull(r,10),
                 StringOrNull(r,11),Optional<decimal>(r,12),StringOrNull(r,13),StringOrNull(r,14),r.GetBoolean(15),Optional<Guid>(r,16)), ct,id,Uuid(before));
+        var finished = await FinishedFulfillmentSource.Read(c, tx, id, finishedSupported, ct);
         var destination = eligible ? (await FulfillmentOrders.ShippingDestination(c,tx,id,ct)).Address : null;
         await tx.CommitAsync(ct);
-        return new(orderId,context.Revision,context.State,context.Review,eligible,opening.HasValue,scope.MissingOpeningClaim,version,history,destination,PickBasis(lines),lines,parcels,
-            docs.Take(25).ToArray(),docs.Count>25?docs[24].Id:null) { ProtectedOpening = scope.Protected };
+        return new(orderId,context.Revision,context.State,context.Review,eligible,opening.HasValue,scope.MissingOpeningClaim,version,history,destination,PickBasis(lines, finished.Count != 0),lines,parcels,
+            docs.Take(25).ToArray(),docs.Count>25?docs[24].Id:null) {
+            ProtectedOpening = scope.Protected,
+            Finished = finished.Count == 0 ? null : finished
+        };
     }
 
     internal async Task<Receipt> CommandReceipt(Guid command,CancellationToken ct)
@@ -68,7 +72,8 @@ internal sealed partial class FulfillmentShipping(NpgsqlDataSource db)
     }
 
     private static string? StringOrNull(NpgsqlDataReader r,int i) => r.IsDBNull(i)?null:r.GetString(i);
-    private static string PickBasis(List<ShippingLine> lines) => Convert.ToHexString(Hash("pick-plan",lines));
+    private static string PickBasis(List<ShippingLine> lines, bool separateFinished) =>
+        Convert.ToHexString(Hash(separateFinished ? "pick-plan-with-separate-finished" : "pick-plan", lines));
     private static async Task<bool> LockShipping(NpgsqlConnection c, NpgsqlTransaction tx, long order, CancellationToken ct)
     {
         await OpeningPicks.LockAdmission(c, tx, ct);
@@ -145,10 +150,12 @@ internal sealed partial class FulfillmentShipping(NpgsqlDataSource db)
             await using var revision=Query(c,tx,"SELECT revision FROM brickvault.fulfillment_order_queue WHERE order_id=$1 AND contents_trusted",order);
             if(await revision.ExecuteScalarAsync(ct) is not int v || v!=cmd.ExpectedRevision) throw Stale();
         }
+        var separateFinished = cmd.Kind == "pick" &&
+            (await FinishedFulfillmentSource.Read(c, tx, order, true, ct)).Count != 0;
         var lines=await Lines(c,tx,order,cmd.ParcelId,opening,ct);
         if(lines.Count==0 || (parcel is not null && lines.Sum(line => (long)line.Quantity) != parcel.PackedQuantity) ||
-            (cmd.Kind=="pick" && PickBasis(lines)!=cmd.ExpectedPickBasis)) throw Stale();
-        var html=FulfillmentPrint.Render(cmd.Kind,cmd.OrderId,cmd.ExpectedRevision,cmd.Format,cmd.CommandId,parcel,dest,lines,null,opening);
+            (cmd.Kind=="pick" && PickBasis(lines, separateFinished)!=cmd.ExpectedPickBasis)) throw Stale();
+        var html=FulfillmentPrint.Render(cmd.Kind,cmd.OrderId,cmd.ExpectedRevision,cmd.Format,cmd.CommandId,parcel,dest,lines,null,opening,separateFinished);
         await InsertDoc(c,tx,cmd.CommandId,cmd.Kind,order,cmd.ExpectedRevision,dest?.ReviewId,parcel,null,cmd.Format,html,ct);
         return await Finish(c,tx,cmd.CommandId,correlation,"fulfillment-document",digest,ct);
     }

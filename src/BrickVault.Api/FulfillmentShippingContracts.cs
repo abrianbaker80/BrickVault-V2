@@ -24,5 +24,7 @@ internal sealed record FulfillmentShippingPage(string OrderId, int Revision, str
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool ProtectedOpening { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<FinishedFulfillmentSource>? Finished { get; init; }
 }
 internal sealed record ShippingFile(byte[] Bytes, string Type, string? DownloadName);
