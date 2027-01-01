@@ -37,6 +37,7 @@ internal sealed partial class FulfillmentShipping
         var opening=await LockShipping(c,tx,order,ct);
         var dest=await Destination(c,tx,order,cmd.ExpectedRevision,cmd.ExpectedAddressReviewId,ct);
         var parcel=await CurrentParcel(c,tx,order,cmd.ParcelId,cmd.ExpectedPackVersion,opening,ct);
+        if (!opening) await FulfillmentCustody.RequireReceiptShipping(c,tx,order,parcel.Id,ct);
         var postage=cmd.ExistingPostageId??cmd.CommandId;
         if(!cmd.ExistingPostageId.HasValue)
         {

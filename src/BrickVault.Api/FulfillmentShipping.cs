@@ -117,7 +117,7 @@ internal sealed partial class FulfillmentShipping(NpgsqlDataSource db)
             FROM brickvault.fulfillment_packed_lines WHERE order_id=$1 AND parcel_id=$2 ORDER BY inventory_id,position_id
             """;
         return Rows(c,tx,parcel.HasValue?pack:pick,r=>new ShippingLine(r.GetString(0),r.GetString(1),r.GetString(2),
-            r.GetString(3),r.GetInt32(4),r.GetString(5),r.GetInt32(6),r.GetGuid(7),r.GetString(8)),ct,parcel.HasValue?[id,parcel.Value]:[id]);
+            r.GetString(3),Optional<int>(r,4),r.GetString(5),r.GetInt32(6),r.GetGuid(7),r.GetString(8)),ct,parcel.HasValue?[id,parcel.Value]:[id]);
     }
 
     private static async Task Lock(NpgsqlConnection c,NpgsqlTransaction tx,CancellationToken ct)
@@ -144,6 +144,11 @@ internal sealed partial class FulfillmentShipping(NpgsqlDataSource db)
         {
             dest=await Destination(c,tx,order,cmd.ExpectedRevision,cmd.ExpectedAddressReviewId,ct);
             parcel=await CurrentParcel(c,tx,order,cmd.ParcelId!.Value,cmd.ExpectedPackVersion!.Value,opening,ct);
+            if (!opening)
+            {
+                var builds = await FinishedFulfillmentSource.Read(c, tx, order, 3, ct);
+                if (builds.Any(b => b.ParcelId == parcel.Id && (b.Review || !b.Reserved))) throw Stale();
+            }
         }
         else
         {
@@ -151,7 +156,7 @@ internal sealed partial class FulfillmentShipping(NpgsqlDataSource db)
             if(await revision.ExecuteScalarAsync(ct) is not int v || v!=cmd.ExpectedRevision) throw Stale();
         }
         var separateFinished = cmd.Kind == "pick" &&
-            (await FinishedFulfillmentSource.Read(c, tx, order, 2, ct)).Count != 0;
+            (await FinishedFulfillmentSource.Read(c, tx, order, 3, ct)).Count != 0;
         var lines=await Lines(c,tx,order,cmd.ParcelId,opening,ct);
         if(lines.Count==0 || (parcel is not null && lines.Sum(line => (long)line.Quantity) != parcel.PackedQuantity) ||
             (cmd.Kind=="pick" && PickBasis(lines, separateFinished)!=cmd.ExpectedPickBasis)) throw Stale();

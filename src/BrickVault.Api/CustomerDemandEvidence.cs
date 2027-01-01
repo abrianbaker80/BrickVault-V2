@@ -133,14 +133,15 @@ internal sealed partial class CustomerDemand
         if (demand.FinishedBinding is Guid finishedId)
         {
             var row = (await Rows(connection, tx, """
-                SELECT b.offer_id,b.position_id,o.location_id,l.code,o.review_required,t.tote_code
+                SELECT b.offer_id,b.position_id,o.location_id,l.code,o.review_required,t.tote_code,t.parcel_label
                 FROM brickvault.finished_ownership_events b
                 JOIN brickvault.current_project_outputs o ON o.command_id=b.position_id
                 JOIN brickvault.locations l ON l.id=o.location_id
                 LEFT JOIN brickvault.finished_totes t ON t.position_id=b.position_id AND t.order_id=$2
                 WHERE b.command_id=$1
                 """, r => (Offer: r.GetGuid(0), Position: new FinishedDemandPosition(r.GetGuid(1), r.GetGuid(2),
-                    r.GetString(3), demand.FinishedReserved, r.IsDBNull(5) ? null : r.GetString(5)), Review: r.GetBoolean(4)),
+                    r.GetString(3), demand.FinishedReserved, r.IsDBNull(5) ? null : r.GetString(5),
+                    r.IsDBNull(6) ? null : r.GetString(6)), Review: r.GetBoolean(4)),
                 token, finishedId, orderId)).Single();
             if (row.Review && demand.State == "active")
                 demand = demand with { State = "review", Reason = "finished_inspection_required" };

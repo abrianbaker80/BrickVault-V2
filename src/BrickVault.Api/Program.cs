@@ -303,7 +303,8 @@ try
         custody.Get(orderId, ct, FinishedFulfillmentSource.Version(c)));
     api.MapPost("/fulfillment/orders/{orderId}/custody/commands",(string orderId,HttpContext c,CancellationToken ct)=>
         Save<FulfillmentCommand>(c,(cmd,correlation,t)=>
-            cmd.Action is "finished-pick" or "finished-restore" && FinishedFulfillmentSource.Version(c) != 2
+            ((cmd.Action is "finished-pick" or "finished-restore" && FinishedFulfillmentSource.Version(c) < 2) ||
+             (cmd.Action is "finished-pack" or "finished-unpack" && FinishedFulfillmentSource.Version(c) < 3))
                 ? throw new Fault(426, "finished_fulfillment_upgrade_required", "Update Workbench to move finished units.")
                 : custody.Save(orderId,cmd,correlation,t),ct));
     fulfillmentReads.MapGet("/orders/{orderId}/shipping",(string orderId,Guid? before,HttpContext c,CancellationToken ct) =>

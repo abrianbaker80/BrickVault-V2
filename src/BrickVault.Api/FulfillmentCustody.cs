@@ -101,9 +101,9 @@ internal sealed partial class FulfillmentCustody(NpgsqlDataSource db)
     {
         var id=Id(orderId);
         if(cmd.CommandId==Guid.Empty || cmd.ExpectedOrderRevision<1 || cmd.ExpectedVersion<0 ||
-            cmd.Action is not ("pick" or "short" or "pack" or "handoff" or "recover" or "return" or "inspect" or "substitution" or "finished-pick" or "finished-restore")) throw Invalid();
-        if (cmd.Action is not ("finished-pick" or "finished-restore") &&
-            (cmd.FinishedBindingId.HasValue || cmd.FinishedEventId.HasValue || cmd.FinishedSetContents is not null)) throw Invalid();
+            cmd.Action is not ("pick" or "short" or "pack" or "handoff" or "recover" or "return" or "inspect" or "substitution" or "finished-pick" or "finished-restore" or "finished-pack" or "finished-unpack")) throw Invalid();
+        if (cmd.Action is not ("finished-pick" or "finished-restore" or "finished-pack" or "finished-unpack") &&
+            (cmd.FinishedPackId.HasValue || cmd.FinishedBindingId.HasValue || cmd.FinishedEventId.HasValue || cmd.FinishedSetContents is not null)) throw Invalid();
         if(cmd.DestinationLocationId.HasValue && (cmd.DestinationLocationId==Guid.Empty || cmd.Action is not ("return" or "recover"))) throw Invalid();
         if(cmd.BinCode is not null) Required(cmd.BinCode,48);
         if(cmd.ToteCode is not null) Required(cmd.ToteCode);
@@ -118,7 +118,7 @@ internal sealed partial class FulfillmentCustody(NpgsqlDataSource db)
         await using var tx=await c.BeginTransactionAsync(token);
         await Migration.CheckWithin(c,tx,token);
         if(await CommandJournal.Replay(c,tx,cmd.CommandId,digest,token) is {} replay) return replay;
-        var forward = cmd.Action is "finished-pick" or "pick" or "short" or "substitution" or "pack" or "handoff";
+        var forward = cmd.Action is "finished-pick" or "finished-pack" or "pick" or "short" or "substitution" or "pack" or "handoff";
         if (forward) await OpeningPicks.LockAdmission(c, tx, token);
         await using(var guard=Query(c,tx,"SELECT pg_advisory_xact_lock(471139,65)")) await guard.ExecuteNonQueryAsync(token);
         var order=await Order(c,tx,id,token);
@@ -142,7 +142,7 @@ internal sealed partial class FulfillmentCustody(NpgsqlDataSource db)
         {
             switch(cmd.Action)
             {
-                case "finished-pick": case "finished-restore":
+                case "finished-pick": case "finished-restore": case "finished-pack": case "finished-unpack":
                     await MoveFinished(c,tx,order,cmd,eid,token); break;
                 case "pick": case "short": case "substitution":
                     await Pick(c,tx,order,cmd,eid,token); break;

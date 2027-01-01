@@ -41,6 +41,8 @@ internal static class FinancialRoutes
             if (report.FinishedInventory is { Count: > 0 }) FinishedStock.Require(context);
             if (report.FinishedInventory?.Any(p => p.ToteCode is not null) == true &&
                 FinishedFulfillmentSource.Version(context, FinishedBuyer.Header) < 2) throw FinishedBuyer.Upgrade();
+            if (report.FinishedInventory?.Any(p => p.ParcelLabel is not null) == true &&
+                FinishedFulfillmentSource.Version(context, FinishedBuyer.Header) < 3) throw FinishedBuyer.Upgrade();
             if (report.FinishedInventory?.Any(p => p.Inspection is not null) == true) FinishedInspectionStatus.Require(context);
             return Results.Json(report, ReportJson);
         });
