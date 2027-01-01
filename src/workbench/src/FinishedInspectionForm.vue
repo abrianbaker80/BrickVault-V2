@@ -92,7 +92,7 @@ async function submit() {
       <div class="identity">
         <strong>{{ position.catalog.name }} · {{ position.catalog.itemNumber }}</strong>
         <p>{{ partDescription(position.catalog) }}</p>
-        <p><b>Recorded stock</b> · 1 unlisted unit in {{ position.binCode }}</p>
+        <p><b>Recorded stock</b> · 1 unit in {{ position.binCode }}</p>
         <p v-if="isSet"><b>Recorded contents</b> · {{ contentLabel(position.setContents) }}</p>
         <small>Position revision {{ revision }} · Inspection version {{ inspectionVersion }}</small>
       </div>

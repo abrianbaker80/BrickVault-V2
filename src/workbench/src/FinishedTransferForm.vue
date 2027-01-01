@@ -70,7 +70,7 @@ async function submit() {
       <div class="identity">
         <strong>{{ position.catalog.name }} · {{ position.catalog.itemNumber }}</strong>
         <p>{{ partDescription(position.catalog) }}</p>
-        <p>1 unlisted unit in <b>{{ position.binCode }}</b> · Position revision {{ revision }}</p>
+        <p>1 unit in <b>{{ position.binCode }}</b> · Position revision {{ revision }}</p>
       </div>
       <p>Check the physical labels on both bins before confirming the move.</p>
       <p v-if="rejected" class="warning" role="alert">

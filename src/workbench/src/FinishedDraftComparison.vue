@@ -5,11 +5,13 @@ import { money } from './receiving'
 import { time } from './presentation'
 import { contentKey, contentLabel } from './setContents'
 import InventoryOrders from './InventoryOrders.vue'
+import FinishedOwnershipForm from './FinishedOwnershipForm.vue'
+import type { FinishedOwnershipHistory, TransferControls } from './api'
 
 type Position = NonNullable<StockPage['finished']>['rows'][number]
 type Comparison = Awaited<ReturnType<typeof readFinishedComparison>>
 const props = defineProps<{ position: Position; draft: NonNullable<Position['draft']>; workspaceId: string;
-  history: Awaited<ReturnType<typeof readFinishedDrafts>>; verified: boolean }>()
+  history: Awaited<ReturnType<typeof readFinishedDrafts>>; verified: boolean; controls: TransferControls; ownership?: FinishedOwnershipHistory }>()
 const emit = defineEmits<{ failure: [unknown]; refresh: [] }>()
 const opened = ref(false), entered = ref(''), selected = ref(''), attempt = ref(0), input = ref<HTMLInputElement>()
 const validId = computed(() => /^[1-9]\d{0,18}$/.test(entered.value) && BigInt(entered.value) <= 9223372036854775807n)
@@ -24,6 +26,8 @@ const issues: Record<Comparison['issues'][number], string> = {
   opening_stock_listing: 'This inventory ID belongs to opening stock, even if the original bin is empty.',
   lot_already_bound: 'An active ownership record already exists for this inventory ID.',
   lot_has_other_owner: 'Another offer has recorded ownership history for this inventory ID.',
+  offer_already_bound: 'This offer already has a simulator listing link.',
+  buyer_review_required: 'Review the outstanding buyer evidence before changing listing ownership.',
   catalog_identity_mismatch: 'The observed catalog identity differs from the local draft.',
   set_contents_unverified: 'The observed listing does not verify the original box or printed instructions.',
   description_review_required: 'Review the listing’s buyer-visible description.',
@@ -54,7 +58,9 @@ function observedCompleteness(value: string | null) {
 }
 async function toggle() {
   opened.value = !opened.value
-  selected.value = entered.value = ''
+  selected.value = ''
+  const latest = props.ownership?.rows[0]?.command
+  entered.value = opened.value && latest?.action === 'bind' ? latest.inventoryId : ''
   if (opened.value) { await nextTick(); input.value?.focus() }
 }
 function compare() {
@@ -107,12 +113,13 @@ watch([selected, attempt, () => props.verified, () => props.history], async ([in
       <p v-if="loading" role="status">Reading the stored comparison…</p>
       <p v-if="error" role="alert">{{ error }} <button v-if="conflict" type="button" @click="emit('refresh')">Refresh finished item</button></p>
       <div v-if="result && verified && selected === entered" class="evidence" aria-live="polite">
-        <h4>Local unpublished draft</h4>
+        <h4>Local finished draft</h4>
         <p>{{ item.name }} · {{ item.itemType }} {{ item.itemNumber }}<template v-if="item.variant"> · Variant {{ item.variant }}</template></p>
         <p>Condition {{ item.condition }} · Completeness {{ item.completeness }} · Color {{ item.colorId ?? item.colorState }}</p>
         <p>1 unit · {{ money(draft.unitPriceMinor, draft.currency) }} · {{ position.binCode }} · {{ position.projectName }}</p>
         <p v-if="position.setContents">{{ contentLabel(position.setContents) }}</p>
-        <p>Buyer-visible description · Unrecorded on this draft</p>
+        <p v-if="ownership?.rows[0]?.command.action === 'bind'">Description at linking · <span class="description">{{ description(ownership.rows[0].command.description) }}</span></p>
+        <p v-else>Buyer-visible description · Unrecorded on this draft</p>
         <h4>Simulator inventory {{ result.inventoryId }}</h4>
         <p v-if="result.attempt">Latest read · {{ result.attempt.status }} · Started {{ time(result.attempt.startedAt) }}
           ({{ age(result.attempt.startedAt, result.asOf) }})</p>
@@ -134,6 +141,9 @@ watch([selected, attempt, () => props.verified, () => props.history], async ([in
         </template>
         <p>Comparison as of {{ time(result.asOf) }}.</p>
       </div>
+      <FinishedOwnershipForm v-if="history.ownershipSupported && ownership && selected && selected === entered" :key="selected"
+        :position="position" :ownership="ownership" :comparison="verified ? result : undefined" :controls="controls"
+        @refresh="emit('refresh')" />
       <InventoryOrders v-if="history.inventoryOrdersSupported && selected && selected === entered" :key="selected" :workspace-id="workspaceId"
         :inventory-id="selected" :comparison="verified ? result : undefined" @failure="emit('failure', $event)" />
     </template>
