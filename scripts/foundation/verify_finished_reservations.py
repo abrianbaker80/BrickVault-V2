@@ -1,6 +1,8 @@
 """Verify one finished unit serves at most one buyer in a disposable simulator lab."""
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
+from threading import Barrier
 from decimal import Decimal
 from pathlib import Path
 import sys
@@ -120,6 +122,9 @@ def verify_reservations(instance, owner, store, port):
         key = make_id()
         accepted = collect(instance, order_port, key, order_id=FIRST)
         assert accepted["status"] == "accepted", accepted
+        legacy = {k: v for k, v in HEADERS.items() if k != "X-BrickVault-Finished-Buyers"}
+        owner.call(f"marketplace/orders/{FIRST}/customer-demand", headers=legacy, expected=426)
+        owner.call(f"inventory/positions?positionId={draft['positionId']}", headers=legacy, expected=426)
         first = buyer_line(owner, FIRST, 1)
         check_line(first, draft, binding, state="active", quantity=1, backed=1)
         original = check_buyer(owner, draft, binding, FIRST, 1)
@@ -204,8 +209,44 @@ def verify_invalid_orders(instance, owner, store, port):
     no_writes(store)
 
 
+def verify_racing_buyers(instance, owner, store, port):
+    draft, binding, bound_at = make_listing(instance, owner, store, port)
+    baseline = stock_facts(instance)
+    ordered_at = max(datetime.now(timezone.utc), bound_at + timedelta(microseconds=1))
+    orders = SimulatedOrders()
+    for order in (FIRST, SECOND):
+        order_read(orders, order, ordered_at, 1)
+    with running_simulator(orders) as order_port:
+        assert scan(instance, order_port, make_id())["status"] == "complete"
+        gate = Barrier(2, timeout=10)
+
+        def accept(order):
+            gate.wait()
+            return collect(instance, order_port, order_id=order)["status"]
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            assert list(pool.map(accept, (FIRST, SECOND))) == ["accepted", "accepted"]
+        winner = int(stock(owner, draft)["buyer"]["orderId"])
+        assert winner in (FIRST, SECOND)
+        for order in (FIRST, SECOND):
+            check_line(buyer_line(owner, order, 1), draft, binding,
+                       state="active", quantity=1, backed=int(order == winner))
+        # Cancel the waiting line first. It never held the unit.
+        waiting = SECOND if winner == FIRST else FIRST
+        for order in (waiting, winner):
+            order_read(orders, order, ordered_at, 2, status="CANCELLED")
+            assert collect(instance, order_port, order_id=order)["status"] == "accepted"
+            if order == waiting:
+                check_buyer(owner, draft, binding, winner, 1)
+    assert stock(owner, draft).get("buyer") is None
+    position_export(owner, draft, reserved=False)
+    assert stock_facts(instance) == baseline
+    no_writes(store)
+
+
 def qualify_finished_reservations(lab, port, browser):
-    for label, exercise in (("finished-reservations", verify_reservations), ("finished-terms", verify_invalid_orders)):
+    for label, exercise in (("finished-reservations", verify_reservations), ("finished-terms", verify_invalid_orders),
+                            ("finished-competing", verify_racing_buyers)):
         store = PublicationStore()
         with simulator(store) as simulator_port, isolated_instance(lab, label, port) as instance:
             exercise(instance, signed_in(browser, instance), store, simulator_port)
