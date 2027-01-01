@@ -175,7 +175,7 @@ const labels = { create: 'Draft backed', withdraw: 'Backing withdrawn', loss: 'B
         !(position.inspection?.current && position.inspection.reviewRequired) &&
         (!position.disposition || position.disposition.state === 'available')" :key="active.offerId"
       :position="position" :draft="active" :history="history" :workspace-id="controls.workspaceId" :controls="controls" :ownership="ownership"
-      :verified="!!key && !!eligible && !controls.pending" @failure="emit('failure', $event)" @refresh="emit('refresh')" />
+      :verified="!!key && (!!eligible || (!!bound && bins.isActive(position.locationId))) && !controls.pending" @failure="emit('failure', $event)" @refresh="emit('refresh')" />
     <button v-if="!reviewing" ref="startButton" type="button" :disabled="!canReview" @click="open">
       {{ active ? 'Withdraw draft backing' : 'Create draft offer' }}
     </button>

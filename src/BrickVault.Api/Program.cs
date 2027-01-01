@@ -355,7 +355,7 @@ try
     {
         ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
         FinishedDrafts.Require(c);
-        return lotOwnership.CompareFinished(positionId, offerId, inventoryId, ct);
+        return lotOwnership.CompareFinished(positionId, offerId, inventoryId, ct, c.Request.Headers[LotOwnership.FinishedHeader] == "1");
     });
     api.MapGet("/finished-drafts/{positionId:guid}/estimate", (Guid positionId, Guid offerId, HttpContext c, CancellationToken ct) =>
     {

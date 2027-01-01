@@ -516,8 +516,19 @@
     "/api/v1/finished-drafts/{positionId}/comparison": {
       "get": {
         "operationId": "compareFinishedDraft",
-        "description": "Compare a specific active finished draft with one stored simulator inventory observation. Only a complete latest sweep after local draft and custody evidence can supply a lot. A comparison never creates ownership or confirms set contents.",
+        "description": "Compare a specific active finished draft with one stored simulator inventory observation. Only a complete latest sweep after local draft, custody and ownership changes can supply a lot. A comparison never creates ownership or confirms set contents.",
         "parameters": [
+          {
+            "name": "X-BrickVault-Finished-Ownership",
+            "in": "header",
+            "description": "Send 1 to review finished links and buyer warnings. Comparisons requiring these capabilities return 426 for older clients.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
+          },
           {
             "name": "X-BrickVault-Finished-Drafts",
             "in": "header",

@@ -109,7 +109,8 @@ BEGIN
         RAISE check_violation USING CONSTRAINT='finished_ownership_conflict';
     END IF;
     PERFORM 1 FROM brickvault.catalog c
-        WHERE (c.id,c.revision)=(item.catalog_id,item.catalog_revision) AND c.integration_eligible FOR SHARE;
+        WHERE c.id=item.catalog_id AND (NEW.action='retire' OR
+              (c.revision=item.catalog_revision AND c.integration_eligible)) FOR SHARE;
     IF NOT FOUND THEN RAISE check_violation USING CONSTRAINT='finished_ownership_conflict'; END IF;
     PERFORM brickvault.confirm_location_label(item.location_id,NEW.location_code,true,'finished_ownership_label');
 

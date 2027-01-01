@@ -60,9 +60,10 @@ def save(owner, command, expected=(200, 201), *, headers=HEADERS):
     return receipt
 
 
-def compare(owner, draft, inventory_id=LOT):
+def compare(owner, draft, inventory_id=LOT, *, headers=HEADERS, expected=200):
     position, offer = draft["positionId"], draft["offerId"]
-    return owner.call(f"finished-drafts/{position}/comparison?offerId={offer}&inventoryId={inventory_id}", headers=HEADERS)
+    return owner.call(f"finished-drafts/{position}/comparison?offerId={offer}&inventoryId={inventory_id}",
+                      headers=headers, expected=expected)
 
 
 def no_writes(store):
@@ -119,8 +120,19 @@ def verify_lifecycle(instance, owner, store, port):
                    dict(confirmedLocationCode="WRONG-SHELF"), dict(expectedInspectionVersion=1)):
         save(owner, dict(bind, **change), 409)
     assert owner.call(history_url, headers=HEADERS) == empty
-    receipt = save(owner, bind)
-    assert save(owner, bind) == receipt
+    assert compare(owner, draft, headers=DRAFT_HEADERS)["lot"]["inventoryId"] == str(LOT)
+    peer = signed_in(type(owner), instance)
+    gate = Barrier(2, timeout=10)
+
+    def duplicate(client):
+        gate.wait()
+        return save(client, bind)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        receipt, replay = pool.map(duplicate, (owner, peer))
+    assert replay == receipt == save(owner, bind)
+    compare(owner, draft, headers=DRAFT_HEADERS, expected=426)
+    compare(owner, draft, ALTERNATE, headers=DRAFT_HEADERS, expected=426)
     save(owner, dict(bind, reason="Changed reason on an already posted ID"), 409)
     active = owner.call(history_url, headers=HEADERS)
     bind_event, = active["rows"]
@@ -169,12 +181,43 @@ def verify_lifecycle(instance, owner, store, port):
     inactive = compare(owner, draft)
     retired_owner, = inactive["owners"]
     assert retired_owner["offerId"] == draft["offerId"] and retired_owner["retiredAt"], inactive
-    assert "offer_already_bound" not in compare(owner, draft, ALTERNATE)["issues"]
+    stale = compare(owner, draft, ALTERNATE)
+    assert "sweep_predates_item" in stale["issues"] and not stale.get("lot"), stale
+    save(owner, decision(draft, retire["sweepId"], inventory_id=ALTERNATE, version=2), 409)
+    sweep(instance, port)
+    fresh = compare(owner, draft, ALTERNATE)
+    assert set(fresh["issues"]) == {"set_contents_unverified", "description_review_required"}, fresh
+    assert fresh["lot"]["inventoryId"] == str(ALTERNATE)
     refuse_receipt_claim()
     assert facts(instance) == stable
     owner.call("finished-drafts", "POST", dict(draft, commandId=make_id(), action="withdraw", expectedDraftVersion=1),
                headers=HEADERS, expected=(200, 201))
     assert owner.call(history_url, headers=HEADERS) == final
+    no_writes(store)
+
+
+def verify_rename(instance, owner, store, port):
+    _, draft = build_draft(owner)
+    owner.call("finished-drafts", "POST", draft, headers=HEADERS, expected=(200, 201))
+    show_lot(store, description=DESCRIPTION)
+    save(owner, decision(draft, sweep(instance, port)))
+    write(owner, "catalog", 1, id=draft["catalogId"], itemType="set", itemNumber=ITEM,
+          name="Revised training train", variant=None, colorId=None, colorState="not-applicable",
+          condition="used", completeness="complete", source="Training catalog", license="operator-owned",
+          mapping="confirmed")
+    stable = facts(instance)
+    show_lot(store, "S", description=DESCRIPTION)
+    current = sweep(instance, port)
+    compare(owner, draft, ALTERNATE, expected=409)
+    owner.call(f"finished-drafts/{draft['positionId']}/estimate?offerId={draft['offerId']}", headers=HEADERS, expected=409)
+    comparison = compare(owner, draft)
+    assert comparison["catalogRevision"] == 1 and "stockroom_only" in comparison["issues"], comparison
+    save(owner, decision(draft, current, action="retire", version=1))
+    show_lot(store, description=DESCRIPTION)
+    save(owner, decision(draft, sweep(instance, port), version=2), 409)
+    assert facts(instance) == stable
+    owner.call("finished-drafts", "POST", dict(draft, commandId=make_id(), action="withdraw", expectedDraftVersion=1),
+               headers=HEADERS, expected=(200, 201))
     no_writes(store)
 
 
@@ -263,7 +306,7 @@ def verify_race(instance, owner, store, port):
 
 def qualify_finished_ownership(lab, port, browser):
     for name, exercise in (("finished-ownership", verify_lifecycle), ("finished-buyer", verify_buyer_and_loss),
-                           ("finished-race", verify_race)):
+                           ("finished-rename", verify_rename), ("finished-race", verify_race)):
         store = PublicationStore()
         with simulator(store) as simulator_port, isolated_instance(lab, name, port) as instance:
             exercise(instance, signed_in(browser, instance), store, simulator_port)

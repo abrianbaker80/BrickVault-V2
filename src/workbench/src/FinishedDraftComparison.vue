@@ -21,7 +21,7 @@ const observation = computed(() => result.value?.attempt?.scopes.find(scope => s
 const issues: Record<Comparison['issues'][number], string> = {
   no_sweep: 'No simulator inventory read has been recorded.',
   incomplete_sweep: 'The latest inventory read did not complete both scopes.',
-  sweep_predates_item: 'Read simulator inventory again. The last read predates a change to the draft, stock or inspection.',
+  sweep_predates_item: 'Read simulator inventory again. The last read predates a change to the draft, listing link, stock or inspection.',
   lot_not_observed: 'This inventory ID was absent from the latest complete read.',
   opening_stock_listing: 'This inventory ID belongs to opening stock, even if the original bin is empty.',
   lot_already_bound: 'An active ownership record already exists for this inventory ID.',

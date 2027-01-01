@@ -67,7 +67,8 @@ internal sealed partial class LotOwnership
                 await using var gate = Query(connection, tx, "SELECT pg_advisory_xact_lock(471139,$1)", key);
                 await gate.ExecuteNonQueryAsync(token);
             }
-            var draft = await FinishedDrafts.Active(connection, tx, command.PositionId, command.OfferId, token);
+            var draft = await FinishedDrafts.Active(connection, tx, command.PositionId, command.OfferId, token,
+                command.Action == "retire" ? inventoryId : null);
             if (draft.Stock != command.ExpectedRevision || draft.Version != command.ExpectedDraftVersion ||
                 draft.Inspection != command.ExpectedInspectionVersion || draft.Location != command.LocationId ||
                 draft.Catalog.Id != command.CatalogId || draft.Catalog.Revision != command.CatalogRevision ||

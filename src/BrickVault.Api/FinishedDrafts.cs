@@ -106,27 +106,32 @@ internal sealed class FinishedDrafts(NpgsqlDataSource db)
     // Reuse the same physical, identity and availability checks on every
     // read that depends on the currently active draft.
     internal static async Task<ActiveDraft> Active(NpgsqlConnection connection, NpgsqlTransaction tx,
-        Guid positionId, Guid offerId, CancellationToken token)
+        Guid positionId, Guid offerId, CancellationToken token, long? linkedInventoryId = null)
     {
         if (positionId == Guid.Empty || offerId == Guid.Empty) throw Fault.Invalid();
         var rows = await Rows(connection, tx, """
             SELECT u.project_id,d.version,o.revision,o.inspection_version,d.currency,d.unit_price_minor,
                    o.location_id,o.catalog,o.set_contents,
-                   greatest(d.recorded_at,t.recorded_at,i.recorded_at,s.recorded_at)
+                   greatest(d.recorded_at,t.recorded_at,i.recorded_at,s.recorded_at,link.recorded_at)
             FROM brickvault.current_finished_drafts d
             JOIN brickvault.current_project_outputs o ON o.command_id=d.position_id
             JOIN brickvault.project_consumptions u ON u.command_id=o.command_id
-            JOIN brickvault.catalog c ON c.id=o.catalog_id AND c.revision=o.catalog_revision
+            JOIN brickvault.catalog c ON c.id=o.catalog_id
+            LEFT JOIN brickvault.current_finished_ownership link ON link.position_id=d.position_id
             LEFT JOIN brickvault.project_output_transfers t ON t.position_id=d.position_id AND t.revision=o.revision
             LEFT JOIN brickvault.project_output_inspections i ON i.position_id=d.position_id AND i.version=o.inspection_version
             LEFT JOIN brickvault.project_output_dispositions s ON s.command_id=o.disposition_id
             WHERE d.position_id=$1 AND d.offer_id=$2 AND d.active AND NOT o.review_required
               AND (o.disposition_state IS NULL OR o.disposition_state='available')
-              AND c.integration_eligible AND NOT EXISTS (
+              -- A later catalog edit must not strand an existing link. Only the
+              -- linked lot may be reviewed and retired against the frozen item.
+              AND ((c.integration_eligible AND c.revision=o.catalog_revision)
+                   OR (link.action='bind' AND link.offer_id=d.offer_id AND link.inventory_id=$3))
+              AND NOT EXISTS (
                   SELECT FROM brickvault.location_registry_events e WHERE e.location_id=o.location_id AND e.kind='archived')
             """, r => new ActiveDraft(r.GetGuid(0), r.GetInt32(1), r.GetInt32(2), r.GetInt32(3), r.GetString(4),
                 r.GetInt32(5), r.GetGuid(6), FinishedStock.Catalog(r, 7), SetContents.Read(r, 8), r.GetDateTime(9)),
-            token, positionId, offerId);
+            token, positionId, offerId, Nullable(NpgsqlDbType.Bigint, linkedInventoryId));
         if (rows.Count == 0)
             throw new Fault(409, "finished_draft_conflict", "Review the current draft, bin, catalog and inspection.");
         return rows.Single();
