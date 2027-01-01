@@ -169,6 +169,16 @@ Open **Inventory**, inspect the finished item and choose **Compare a simulator l
 
 Run `python -B scripts/foundation/verify_finished_comparison.py` against a disposable release with loopback simulators. Use `python -B scripts/migration/verify_opening_finished.py` to check original listing IDs after consumption. The focused service and Workbench tests are `FinishedDraftComparisonTests.cs` and `finished-comparison.spec.ts`.
 
+## Review saved orders for a listing
+
+After comparing a simulator inventory ID, choose **Review saved orders**. A listing can appear in an older order for another unit. Review the historical order line before making any decision about the finished item.
+
+1. For each order, open the last saved revision that included this ID. Check its quantity, date, description, price and exact contents against what the buyer ordered. A new revision can change the quantity or remove the entire line. Compare the matching revision number with the latest saved revision and status.
+2. Check the latest read and any outstanding review. An interrupted read can leave an older order on screen. Follow the link to buyer reservations for the current obligation. An empty page says only that no accepted revision in that range mentioned the ID. It cannot clear a buyer claim or establish the absence of new orders.
+3. Review additional pages in descending order of order number. Use the link for the original lot on an amended order and verify it opens the earlier revision. Change the simulator ID mid-request and check that no earlier results appear. Returning to this view must never resolve the order or bind the finished unit.
+
+Run `python -B scripts/foundation/verify_inventory_orders.py` on the isolated release. Check the 20-order page boundary, amendments and outstanding reviews. Verify the links and late responses in `finished-comparison.spec.ts`.
+
 ## Move a finished item
 
 Open **Inventory** and inspect the finished item. Compare the project and its inspected contents with the item in your hand. Confirm the current bin and read the latest transfer if a move is in doubt. The initial stock revision is 1. Each transfer advances that revision independently of the plan and its source purchases.

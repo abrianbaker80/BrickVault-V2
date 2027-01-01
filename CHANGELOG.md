@@ -2,6 +2,8 @@
 
 ## M8.5 workflow completion
 
+- [Review saved orders for a simulator listing](docs/verification/m8-5-build-projects.md#review-saved-orders-for-a-listing) from a finished draft. Open the last revision containing that lot, check for later amendments and follow buyer reservations separately.
+
 - [Compare a finished item draft with a simulator listing](docs/verification/m8-5-build-projects.md#compare-a-finished-draft-with-a-simulator-lot) in Inventory. Check the observed price, quantity, description, stockroom status and ownership history. Incomplete or outdated reads leave the listing details hidden.
 
 - [Estimate each purchase’s share of a finished item’s draft price](docs/verification/m8-5-build-projects.md#estimate-a-finished-draft-by-purchase) using the pieces actually used and their latest allocated charges. See why an amount stays unallocated before treating it as an expected return.
