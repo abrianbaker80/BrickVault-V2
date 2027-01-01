@@ -240,6 +240,12 @@
         "responses": {
           "200": {
             "description": "Finished draft history",
+            "headers": {
+              "X-BrickVault-Inventory-Orders": {
+                "description": "The simulator listing can be traced through stored order revisions.",
+                "schema": { "type": "string", "const": "1" }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
