@@ -30,7 +30,8 @@ const reasons: Record<Exclude<Allocation['reason'], 'allocated'>, string> = {
     </template>
     <template v-else>
       <strong>{{ draft ? 'Unallocated draft price' : 'Unallocated sale' }} · {{ money(result.unallocatedMinor, result.currency) }}</strong>
-      <p>{{ openingMaterials ? 'Opening materials cannot be assigned to a purchase.' : reasons[result.reason] }}</p>
+      <p>{{ openingMaterials && result.reason === (draft ? 'unverified-source' : 'missing-materials')
+        ? 'Opening materials cannot be assigned to a purchase.' : reasons[result.reason] }}</p>
     </template>
   </div>
 </template>

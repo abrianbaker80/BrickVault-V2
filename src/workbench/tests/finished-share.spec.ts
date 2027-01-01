@@ -21,7 +21,11 @@ test('estimate an active finished draft from posted materials and discard an old
   const path = (url: URL) => url.pathname === '/api/v1/finished-drafts/' + positionId + '/estimate'
   const seen: string[] = []
   page.on('request', req => { if (path(new URL(req.url()))) seen.push(req.url()) })
+  // The item and bin were created after sign-in. Entering Inventory must
+  // refresh references without waiting for the periodic background read.
+  const references = page.waitForResponse(r => new URL(r.url()).pathname === '/api/v1/workspace')
   await page.goto(link)
+  expect((await references).status()).toBe(200)
   const panel = page.getByRole('region', { name: 'Draft price estimate' })
   const open = panel.getByRole('button', { name: 'Estimate purchase shares' })
   await expect(open).toBeEnabled()

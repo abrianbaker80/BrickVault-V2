@@ -25,10 +25,23 @@ test('finish a mixed-origin resale set, replay a lost reply and trace its declar
 
   await details.getByRole('button', { name: 'Review material costs' }).click()
   const sale = details.getByRole('region', { name: 'Sale by purchase' })
+  // A disputed purchase hold takes precedence even in a plan using opening pieces.
+  await page.route(url => url.pathname.endsWith('/material-costs') && url.searchParams.get('saleMinor') === '900',
+    async route => {
+      const response = await route.fetch()
+      const json = await response.json()
+      json.resale.reason = 'review-holds'
+      await route.fulfill({ response, json })
+      await response.dispose()
+    }, { times: 1 })
+  await sale.getByLabel('Expected sale amount (USD)').fill('9')
+  await sale.getByRole('button', { name: 'Calculate shares' }).click()
+  await expect(sale).toContainText('Review the protected pieces before using their costs.')
   await sale.getByLabel('Expected sale amount (USD)').fill('10')
   await sale.getByRole('button', { name: 'Calculate shares' }).click()
   await expect(sale).toContainText(/Unallocated sale · USD\s*10\.00/)
   await expect(sale.getByText(/Sale share ·/)).toHaveCount(0)
+  await expect(sale).toContainText('Opening materials cannot be assigned to a purchase.')
   await review.click()
   const dialog = page.getByRole('dialog', { name: 'Record finished item' })
   await expect(dialog).toContainText('3 checked-out pieces')

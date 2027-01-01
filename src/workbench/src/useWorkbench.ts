@@ -148,8 +148,9 @@ export function useWorkbench(page: Ref<string>) {
         !submitting.value && !authBusy.value) void refresh(true)
   }
   watch(page, (next, previous) => {
-    // Both registers share a snapshot. Recheck it on entry before allowing a write.
-    if (session.value && (next === 'catalog' || next === 'locations' || next === 'projects' || readScope(next) !== readScope(previous))) {
+    // Inventory needs current bin and catalog revisions too. A finished item can
+    // have appeared since the previous register loaded the shared snapshot.
+    if (session.value && (next === 'catalog' || next === 'locations' || next === 'projects' || next === 'inventory' || readScope(next) !== readScope(previous))) {
       void refresh()
     }
   })
