@@ -205,8 +205,22 @@ test('review and page the saved order revisions containing one simulator invento
   await poll()
   await expect(panel.getByRole('heading')).toBeFocused()
   const lower = panel.getByRole('button', { name: 'Lower order numbers' })
+  let startPage!: () => void, finishPage!: () => void
+  const requested = new Promise<void>(resolve => { startPage = resolve })
+  const finish = new Promise<void>(resolve => { finishPage = resolve })
+  await page.route(endpoint, async route => {
+    startPage()
+    await finish
+    await route.fulfill({ json: lastPage })
+  }, { times: 1 })
   await lower.click()
+  await requested
+  try {
+    await expect(panel.getByRole('heading')).toBeFocused()
+    await input.focus()
+  } finally { finishPage() }
   await expect(entries).toHaveCount(1)
+  await expect(input).toBeFocused()
   await expect(entries.first()).toContainText('Order #99')
   expect(new URL(reads.at(-1)!).searchParams.get('before')).toBe(cursor)
   await panel.getByRole('button', { name: 'Higher order numbers' }).click()

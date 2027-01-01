@@ -11,6 +11,11 @@ const page = shallowRef<Awaited<ReturnType<typeof readInventoryOrders>>>()
 const loading = ref(false), error = ref(''), heading = ref<HTMLElement>()
 const list = ref<HTMLElement>()
 let focusedLink: string | undefined
+function turnPage(cursor?: string) {
+  heading.value?.focus()
+  if (cursor) cursors.value.push(cursor)
+  else cursors.value.pop()
+}
 function toggle() {
   open.value = !open.value
   cursors.value = []
@@ -38,8 +43,7 @@ watch([open, before, () => props.comparison, attempt, () => props.workspaceId, (
       page.value = result
       await nextTick()
       if (!current) return
-      if (cursor !== prior[1]) heading.value?.focus()
-      else if (focusedLink && document.activeElement === heading.value) {
+      if (focusedLink && document.activeElement === heading.value) {
         const links = Array.from(list.value?.querySelectorAll('a') ?? [])
         links.find(link => link.href === focusedLink)?.focus({ preventScroll: true })
       }
@@ -77,8 +81,8 @@ watch([open, before, () => props.comparison, attempt, () => props.workspaceId, (
         <p>Order history as of {{ time(page.asOf) }}</p>
       </template>
       <nav v-if="before || page?.nextBefore" aria-label="Saved order pages">
-        <button v-if="before" type="button" @click="cursors.pop()">Higher order numbers</button>
-        <button v-if="page?.nextBefore" type="button" @click="cursors.push(page.nextBefore)">Lower order numbers</button>
+        <button v-if="before" type="button" @click="turnPage()">Higher order numbers</button>
+        <button v-if="page?.nextBefore" type="button" @click="turnPage(page.nextBefore)">Lower order numbers</button>
       </nav>
     </template>
   </section>
