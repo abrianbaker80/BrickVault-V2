@@ -103,4 +103,18 @@ test('back and withdraw a finished set, replay creation, and explicitly reduce t
   await expect(draft.getByRole('listitem')).toHaveCount(4)
   await expect(draft.getByRole('listitem').first()).toContainText('Backing reduced on loss · Version 4')
   await expect(draft.getByRole('listitem').first()).toContainText(secondOffer)
+
+  const summary = draft.getByText('Draft offer history', { exact: true })
+  await summary.focus()
+  const refreshed = page.waitForResponse(r => new URL(r.url()).pathname === '/api/v1/finished-drafts/' + positionId)
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+  expect((await refreshed).status()).toBe(200)
+  await expect(draft.getByRole('button', { name: 'Create draft offer' })).toBeEnabled()
+  await expect(summary).toBeFocused()
+  await expect(draft.getByRole('listitem')).toHaveCount(4)
+  const original = await page.request.get('/api/v1/inventory/positions?itemType=set&q=' + body.offerId, { headers: currentHeaders })
+  expect(original.status(), await original.text()).toBe(200)
+  const register = await original.json()
+  expect(register.finished.rows).toEqual([expect.objectContaining({ positionId,
+    draft: expect.objectContaining({ action: 'loss', offerId: secondOffer }) })])
 })

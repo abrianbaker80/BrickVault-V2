@@ -116,4 +116,45 @@ public sealed partial class ProjectHoldTests
         Assert.Equal(lost, (await drafts.History(id, null, token)).Rows[0]);
         Assert.Equal(3, (await Save(next with { ExpectedRevision = 4 })).Revision);
     }
+
+    [Fact]
+    [Trait("Requires", "PostgreSQL")]
+    public async Task AConcurrentTransferCannotStrandABackedUnitOrAdmitTheOldBinAfterTheMove()
+    {
+        await using var fixture = OpenMaterialCostFixture(out var db);
+        var token = TestContext.Current.CancellationToken;
+        var build = await AssembleForTransfer(fixture, db, token);
+        var id = build.Posting.CommandId;
+        var shelf = await CustodyBin(db);
+        var drafts = new FinishedDrafts(db);
+        Task<Receipt> Save(FinishedDraftCommand cmd) => drafts.Save(cmd, Guid.NewGuid(), token);
+        var first = PrepareDraft(build);
+        var move = new FinishedTransfers(db).Save(FinishedMove(id, 1, build.Bin, shelf), Guid.NewGuid(), token);
+        var racing = await DraftResult(Save(first));
+        Assert.Equal(2, (await move).Revision);
+        if (racing.Error is not null)
+        {
+            Assert.Equal("revision_conflict", racing.Error.Code);
+            first = first with { LocationId = shelf.Id, ConfirmedLocationCode = shelf.Code, ExpectedRevision = 2 };
+            await Save(first);
+        }
+        var after = await drafts.History(id, null, token);
+        Assert.Equal((shelf.Id, 2, 1), (after.LocationId, after.Revision, after.DraftVersion));
+        Assert.Equal(first.LocationId, Assert.Single(after.Rows).LocationId);
+        var active = first;
+        for (var version = 1; version <= 26; version++)
+        {
+            active = (version % 2 == 1 ? active with { Action = "withdraw", CommandId = Guid.NewGuid() } : PrepareDraft(build))
+                with { ExpectedDraftVersion = version, ExpectedRevision = 2, LocationId = shelf.Id, ConfirmedLocationCode = shelf.Code };
+            await Save(active);
+        }
+        var page = await drafts.History(id, null, token);
+        Assert.Equal(25, page.Rows.Count);
+        Assert.Equal(3, page.NextBefore);
+        var older = await drafts.History(id, page.NextBefore, token);
+        Assert.Null(older.NextBefore);
+        Assert.Equal(new[] { 2, 1 }, older.Rows.Select(r => r.Version));
+        var matches = await new StockRegister(db).Search(first.OfferId.ToString(), "set", null, null, null, 5, token);
+        Assert.Equal(active.OfferId, Assert.Single(matches.Finished!.Rows).Draft!.OfferId);
+    }
 }

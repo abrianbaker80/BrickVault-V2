@@ -25,7 +25,7 @@ const eligible = computed(() => bins.isActive(props.position.locationId) && cata
   (!props.position.disposition || props.position.disposition.state === 'available'))
 const key = computed(() => {
   const page = history.value, row = props.position
-  if (!props.current || !page || loading.value || !bins.confirmed.value || page.positionId !== row.positionId ||
+  if (!props.current || !page || loading.value || error.value || !bins.confirmed.value || page.positionId !== row.positionId ||
       page.locationId !== row.locationId || location.value?.code !== row.binCode ||
       page.inspectionVersion !== (row.inspection?.version ?? 0) || page.draftVersion !== (row.draft?.version ?? 0)) return
   if (!before.value && row.draft) {
@@ -36,10 +36,12 @@ const key = computed(() => {
   return JSON.stringify([row.positionId, page.revision, page.inspectionVersion, page.draftVersion, location.value.revision,
     row.catalog.revision, catalog.value?.revision, row.disposition?.state, eligible.value])
 })
-watch([() => props.current, () => props.position, before], async (_, __, cleanup) => {
+watch([() => props.current, () => props.position, before] as const, async ([, , cursor], previous, cleanup) => {
   let current = true
   cleanup(() => { current = false })
-  history.value = undefined
+  // Keep the focused history controls mounted while refreshing this page.
+  // Only a successful reread can re-enable writes. The parent keys by position and workspace.
+  if (cursor !== previous[2]) history.value = undefined
   error.value = ''
   loading.value = props.current
   if (!props.current) return
@@ -101,7 +103,7 @@ const labels = { create: 'Draft backed', withdraw: 'Backing withdrawn', loss: 'B
   <section aria-label="Finished item draft" class="draft-panel">
     <h3>Draft offer</h3>
     <p v-if="loading" role="status">Checking draft backing…</p>
-    <p v-if="error" role="alert">{{ error }} <button type="button" @click="emit('refresh')">Refresh draft</button></p>
+    <p v-if="error" role="alert">{{ error }} <span v-if="history">Showing the last verified history.</span> <button type="button" @click="emit('refresh')">Refresh draft</button></p>
     <p v-if="active">{{ position.inspection?.current && position.inspection.reviewRequired ? 'Backing suspended for review' : 'One unit backs this draft' }} ·
       {{ money(active.unitPriceMinor, active.currency) }} · Offer {{ active.offerId }}</p>
     <button v-if="!reviewing" ref="startButton" type="button" :disabled="!canReview" @click="open">
@@ -126,7 +128,7 @@ const labels = { create: 'Draft backed', withdraw: 'Backing withdrawn', loss: 'B
       <div><button type="button" :disabled="saving" @click="close">Cancel</button>
         <button type="submit" :disabled="!canSave">{{ reviewing.action === 'create' ? 'Confirm draft offer' : 'Confirm withdrawal' }}</button></div>
     </form>
-    <details v-if="history?.draftVersion" :open="historyOpen" @toggle="historyOpen = ($event.target as HTMLDetailsElement).open"><summary>Draft offer history</summary>
+    <details v-if="history?.draftVersion" :aria-busy="loading" :open="historyOpen" @toggle="historyOpen = ($event.target as HTMLDetailsElement).open"><summary>Draft offer history</summary>
       <ul><li v-for="entry in history.rows" :key="entry.commandId">
         <strong>{{ labels[entry.action] }} · Version {{ entry.version }}</strong>
         <span>{{ money(entry.unitPriceMinor, entry.currency) }} · {{ entry.locationCode }} · {{ time(entry.recordedAt) }}</span>

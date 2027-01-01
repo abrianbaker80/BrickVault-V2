@@ -70,7 +70,9 @@ internal static class FinishedStock
         WHERE ($5::uuid IS NULL OR o.command_id=$5)
           AND ($3::text IS NULL OR o.catalog->>'itemType'=$3)
           AND ($4::uuid IS NULL OR o.location_id=$4)
-          AND ($1='' OR o.command_id=$2 OR d.offer_id=$2 OR u.project_id=$2 OR o.catalog_id=$2
+          AND ($1='' OR o.command_id=$2 OR u.project_id=$2 OR o.catalog_id=$2
+            OR EXISTS (SELECT FROM brickvault.finished_draft_events e
+                WHERE e.command_id=$2 AND e.action='create' AND e.position_id=o.command_id)
             OR strpos(lower(plan.name),lower($1))>0 OR strpos(lower(l.code),lower($1))>0
             OR strpos(lower(o.catalog->>'itemNumber'),lower($1))>0
             OR strpos(lower(o.catalog->>'name'),lower($1))>0 OR strpos(lower(o.catalog->>'itemType'),lower($1))>0
