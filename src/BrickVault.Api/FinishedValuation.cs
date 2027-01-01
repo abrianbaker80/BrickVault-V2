@@ -12,7 +12,8 @@ internal sealed record FinishedValueCost(string Currency, string? KnownItemMinor
 internal sealed record FinishedValue(Guid PositionId, Guid ProjectId, string ProjectName, string BinCode,
     CatalogRow Catalog, IReadOnlyList<FinishedValueCost> Costs,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] FinishedInspectionStatus? Inspection,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] FinishedDispositionStatus? Disposition = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] FinishedDispositionStatus? Disposition = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ToteCode = null);
 
 internal sealed partial class BuildProjects
 {
@@ -28,28 +29,28 @@ internal sealed partial class BuildProjects
 
     private sealed record ValuedPosition(Guid PositionId, Guid ProjectId, string ProjectName, string BinCode,
         CatalogRow Catalog, Guid LocationId, short? SetContents, bool ExportCatalog, FinishedCurrency[] Costs,
-        FinishedInspectionStatus? Inspection, FinishedDispositionStatus? Disposition, bool DraftBacked, bool BuyerReserved)
+        FinishedInspectionStatus? Inspection, FinishedDispositionStatus? Disposition, bool DraftBacked, bool BuyerReserved, string? ToteCode)
     {
         internal Task ExportRow(ReconciledCsv csv, FinishedCurrency? cost, bool physical, CancellationToken token)
         {
             var precision = cost is null ? "mixed-currencies" : cost.ItemsComplete ? (cost.Opening.HasValue ? "includes-opening-declaration" : "verified")
                 : cost.Items.HasValue ? "partial-material-cost" : "unknown-material-cost";
             return csv.Detail(cost?.Currency, [
-                null, null, null, null, PositionId, null, LocationId, BinCode, Catalog.Id, Catalog.Revision,
+                null, null, null, null, PositionId, null, ToteCode is null ? LocationId : null, ToteCode is null ? BinCode : null, Catalog.Id, Catalog.Revision,
                 ExportCatalog, ExportCatalog ? Catalog.ItemType : null, ExportCatalog ? Catalog.ItemNumber : null,
                 ExportCatalog ? Catalog.Variant : null, ExportCatalog ? Catalog.ColorId : null,
                 ExportCatalog ? Catalog.ColorState : null, ExportCatalog ? Catalog.Condition : null,
                 ExportCatalog ? Catalog.Completeness : null,
                 SetContents.HasValue ? (SetContents.Value & 1) != 0 : null,
                 SetContents.HasValue ? (SetContents.Value & 2) != 0 : null,
-                physical ? 1 : 0, physical && DraftBacked && !BuyerReserved ? 1 : 0, 0, physical && BuyerReserved ? 1 : 0, physical && Disposition?.State == "quarantined" ? 1 : 0,
+                physical && ToteCode is null ? 1 : 0, physical && DraftBacked && !BuyerReserved ? 1 : 0, 0, physical && BuyerReserved && ToteCode is null ? 1 : 0, physical && Disposition?.State == "quarantined" ? 1 : 0,
                 cost?.Items, cost?.Adjustments, cost?.ChargesComplete, precision,
                 physical && cost?.ItemsComplete == true ? 1 : 0,
                 physical ? "project-output" : "project-output-cost", null, null,
                 physical ? Inspection?.Version : null, physical ? Inspection?.StockRevision : null,
                 physical ? Inspection?.CountedQuantity : null, physical ? Inspection?.Assessment : null,
                 physical ? Inspection?.ReviewRequired : null, physical ? Inspection?.Current : null,
-                Disposition?.State, Disposition?.CommandId, Disposition?.LossId
+                Disposition?.State, Disposition?.CommandId, Disposition?.LossId, ToteCode, physical && ToteCode is not null ? 1 : 0
             ], token);
         }
     }
@@ -59,7 +60,7 @@ internal sealed partial class BuildProjects
     {
         var values = new List<FinishedValue>();
         await foreach (var p in ReadFinishedValues(connection, tx, token))
-            values.Add(new(p.PositionId, p.ProjectId, p.ProjectName, p.BinCode, p.Catalog, p.Costs.Select(c => c.Report()).ToArray(), p.Inspection, p.Disposition));
+            values.Add(new(p.PositionId, p.ProjectId, p.ProjectName, p.BinCode, p.Catalog, p.Costs.Select(c => c.Report()).ToArray(), p.Inspection, p.Disposition, p.ToteCode));
         return values;
     }
 
@@ -81,14 +82,13 @@ internal sealed partial class BuildProjects
     {
         await using var query = Query(connection, tx, """
         WITH RECURSIVE stock AS MATERIALIZED (
-            SELECT s.position_id,s.location_id,o.catalog,o.catalog_id,o.catalog_revision,o.set_contents,u.project_id,plan.name,
+            SELECT o.command_id AS position_id,o.location_id,o.catalog,o.catalog_id,o.catalog_revision,o.set_contents,u.project_id,plan.name,
                    o.inspection_version,o.inspection_stock_revision,o.counted_quantity,o.assessment,o.review_required,o.revision,
                    o.disposition_state,o.disposition_revision,o.disposition_id,o.loss_id
-            FROM brickvault.physical_stock_positions s
-            JOIN brickvault.current_project_outputs o ON o.command_id=s.position_id
+            FROM brickvault.current_project_outputs o
             JOIN brickvault.project_consumptions u USING(command_id)
             JOIN brickvault.build_project_revisions plan ON plan.command_id=u.completion_id
-            WHERE s.origin='project-output' AND s.quantity=1
+            WHERE o.disposition_state IS DISTINCT FROM 'lost'
         ), inputs AS (
             SELECT i.command_id,i.delivery_id,range_agg(i.basis_slots) AS slots,sum(i.quantity) AS units
             FROM stock JOIN brickvault.project_consumption_inputs i ON i.command_id=stock.position_id
@@ -135,8 +135,9 @@ internal sealed partial class BuildProjects
         SELECT s.position_id,s.project_id,s.name,l.code,s.catalog,v.costs,v.slots_match,s.location_id,s.set_contents,c.id IS NOT NULL,
                s.inspection_version,s.inspection_stock_revision,s.counted_quantity,s.assessment,s.review_required,s.revision,
                    s.disposition_state,s.disposition_revision,s.disposition_id,s.loss_id,d.active IS TRUE,
-               EXISTS (SELECT FROM brickvault.current_finished_buyers buyer WHERE buyer.position_id=s.position_id)
+               EXISTS (SELECT FROM brickvault.current_finished_buyers buyer WHERE buyer.position_id=s.position_id),t.tote_code
         FROM stock s JOIN brickvault.locations l ON l.id=s.location_id
+        LEFT JOIN brickvault.finished_totes t ON t.position_id=s.position_id
         LEFT JOIN values_by_position v ON v.command_id=s.position_id
         LEFT JOIN brickvault.current_finished_drafts d ON d.position_id=s.position_id
         LEFT JOIN brickvault.catalog c ON c.id=s.catalog_id AND c.revision=s.catalog_revision
@@ -155,7 +156,7 @@ internal sealed partial class BuildProjects
             if (costs.Length == 0) throw new InvalidOperationException("Missing finished stock currencies.");
             yield return new(r.GetGuid(0), r.GetGuid(1), r.GetString(2), r.GetString(3), catalog, r.GetGuid(7),
                 Optional<short>(r, 8), r.GetBoolean(9), costs, FinishedInspectionStatus.Read(r, 10),
-                FinishedDispositionStatus.Read(r, 16), r.GetBoolean(20), r.GetBoolean(21));
+                FinishedDispositionStatus.Read(r, 16), r.GetBoolean(20), r.GetBoolean(21), r.IsDBNull(22) ? null : r.GetString(22));
         }
     }
 }

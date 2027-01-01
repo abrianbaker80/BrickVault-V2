@@ -14,7 +14,7 @@ internal sealed partial class FulfillmentShipping(NpgsqlDataSource db)
     private static NpgsqlParameter Uuid(Guid? value) => Nullable(NpgsqlDbType.Uuid, value);
     private static byte[] Hash<T>(string operation, T data) => SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new { operation, data }, Wire.Json));
 
-    internal async Task<FulfillmentShippingPage> Page(string orderId, Guid? before, CancellationToken ct, bool finishedSupported = false)
+    internal async Task<FulfillmentShippingPage> Page(string orderId, Guid? before, CancellationToken ct, int finishedSupported = 0)
     {
         var id = Order(orderId);
         await using var c = await db.OpenConnectionAsync(ct);
@@ -151,7 +151,7 @@ internal sealed partial class FulfillmentShipping(NpgsqlDataSource db)
             if(await revision.ExecuteScalarAsync(ct) is not int v || v!=cmd.ExpectedRevision) throw Stale();
         }
         var separateFinished = cmd.Kind == "pick" &&
-            (await FinishedFulfillmentSource.Read(c, tx, order, true, ct)).Count != 0;
+            (await FinishedFulfillmentSource.Read(c, tx, order, 2, ct)).Count != 0;
         var lines=await Lines(c,tx,order,cmd.ParcelId,opening,ct);
         if(lines.Count==0 || (parcel is not null && lines.Sum(line => (long)line.Quantity) != parcel.PackedQuantity) ||
             (cmd.Kind=="pick" && PickBasis(lines, separateFinished)!=cmd.ExpectedPickBasis)) throw Stale();

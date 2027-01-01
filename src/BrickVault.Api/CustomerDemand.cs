@@ -93,6 +93,8 @@ internal sealed partial class CustomerDemand(NpgsqlDataSource db)
         if (trusted && !custodyUncertain && OpenStatus(order.Status))
             await MatchFinished(connection, tx, orderId, order, plans, token);
 
+        await RetainPickedClaims(connection, tx, orderId, plans, token);
+
         // Freeze all definite capacity releases before reserving new or increased lines on shared positions.
         foreach (var plan in plans.OrderByDescending(plan => plan.ReleasesStock).ThenBy(plan => plan.Lot))
             await Change(connection, tx, orderId, order.Revision, plan, token);
@@ -164,7 +166,7 @@ internal sealed partial class CustomerDemand(NpgsqlDataSource db)
             allocations.Values, token);
     }
 
-    internal async Task<CustomerDemandPage> Get(string orderId, CancellationToken token, bool projectHolds = false, bool finishedBuyers = false)
+    internal async Task<CustomerDemandPage> Get(string orderId, CancellationToken token, bool projectHolds = false, int finishedBuyers = 0)
     {
         if (!OrderRevisions.ParseOrderId(orderId, out var id)) throw Invalid();
         await using var connection = await db.OpenConnectionAsync(token);
@@ -186,7 +188,8 @@ internal sealed partial class CustomerDemand(NpgsqlDataSource db)
                 : historicRevisions.TryGetValue(lot, out var historic) ? historic : null;
             lines.Add(await ReadLine(connection, tx, id, order, demand, sourceLineRevision, trusted, token, projectHolds));
         }
-        if (!finishedBuyers && lines.Any(l => l.Finished is not null)) throw FinishedBuyer.Upgrade();
+        if ((finishedBuyers == 0 && lines.Any(l => l.Finished is not null)) ||
+            (finishedBuyers < 2 && lines.Any(l => l.Finished?.ToteCode is not null))) throw FinishedBuyer.Upgrade();
         var seen = demands.Select(demand => DecimalId(demand.InventoryId)).ToHashSet();
         lines.AddRange(order.Lines.Where(line => !seen.Contains(line.InventoryId)).Select(line =>
             new CustomerDemandLine(line.InventoryId, order.Revision, line.Quantity, "review", "demand_intake_pending", null, null,

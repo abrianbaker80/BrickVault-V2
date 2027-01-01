@@ -152,7 +152,7 @@ internal sealed class FulfillmentOrders(NpgsqlDataSource db)
         return receipt;
     }
 
-    internal async Task<FulfillmentOrderDetail> Detail(string orderId, string? before, CancellationToken token, bool finishedSupported = false)
+    internal async Task<FulfillmentOrderDetail> Detail(string orderId, string? before, CancellationToken token, int finishedSupported = 0)
     {
         var id = Id(orderId);
         await using var connection = await db.OpenConnectionAsync(token);
@@ -192,7 +192,7 @@ internal sealed class FulfillmentOrders(NpgsqlDataSource db)
     }
 
     private static async Task<IReadOnlyList<FulfillmentOrderLine>> Lines(NpgsqlConnection connection, NpgsqlTransaction tx,
-        long orderId, OrderRevision? revision, IReadOnlyList<OpeningReservation> matched, bool finishedSupported, CancellationToken token)
+        long orderId, OrderRevision? revision, IReadOnlyList<OpeningReservation> matched, int finishedSupported, CancellationToken token)
     {
         var open = await Rows(connection, tx, """
             SELECT inventory_id,allocated,shortfall,reason FROM brickvault.fulfillment_line_obligations WHERE order_id=$1
