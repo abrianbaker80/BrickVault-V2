@@ -2,6 +2,8 @@
 
 ## M8.5 workflow completion
 
+- [Check finished items in fulfillment](docs/verification/m5-fulfillment.md#check-a-finished-build-on-an-order). Follow reserved and waiting builds from the order through Pick and pack and Shipping. Mixed pick lists flag finished builds for separate review.
+
 - [Reserve a finished build for a buyer](docs/verification/m8-5-build-projects.md#reserve-a-finished-item-for-a-buyer) when an order matches the linked listing. Inspect the buyer, bin and outstanding quantity. A verified cancellation can pass the unit to the next eligible order.
 
 - [Link a finished unit to a simulator listing](docs/verification/m8-5-build-projects.md#confirm-a-finished-listing-link) after confirming the bin and buyer-visible contents. Retire the link separately after a stockroom check. Competing offers and unresolved customer orders keep the unit protected.

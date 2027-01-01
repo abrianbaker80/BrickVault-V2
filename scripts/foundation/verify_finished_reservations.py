@@ -303,6 +303,19 @@ def verify_reinspection(instance, owner, store, port):
     no_writes(store)
 
 
+def check_mixed_pick_list(owner, revision):
+    from verify_fulfillment_shipping import fetch_document
+
+    path = f"fulfillment/orders/{FIRST}/"
+    shipping = owner.call(path + "shipping", headers=FULFILLMENT_HEADERS)
+    command = dict(commandId=make_id(), orderId=str(FIRST), expectedRevision=revision, kind="pick", format="Letter",
+                   parcelId=None, expectedPackVersion=None, expectedAddressReviewId=None, expectedPickBasis=shipping["pickBasis"])
+    receipt = owner.call("fulfillment/documents", "POST", command, headers=FULFILLMENT_HEADERS, expected=(200, 201))
+    assert owner.call("fulfillment/documents", "POST", command, headers=FULFILLMENT_HEADERS) == receipt
+    document, _ = fetch_document(owner, path + "documents/" + receipt["entityId"] + "/print")
+    assert b"Finished items are separate." in document and b"MIXED-BIN" in document and BIN.encode() not in document
+
+
 def verify_mixed_reduction(instance, owner, store, port):
     draft, binding, _ = make_listing(instance, owner, store, port)
     receipt_lot = LOT + 2
@@ -330,6 +343,8 @@ def verify_mixed_reduction(instance, owner, store, port):
                 check_line(finished, draft, binding, state="active", quantity=quantity, backed=1)
                 assert ordinary["backedQuantity"] == 1 and ordinary["positions"] and not ordinary.get("finished")
                 check_fulfillment(owner, FIRST, finished, legacy=True, receipt_position=placement["entityId"])
+                if revision == 2:
+                    check_mixed_pick_list(owner, revision)
             else:
                 assert all(line["status"] == "cancelled" for line in page["lines"])
                 check_legacy_fulfillment(owner, FIRST)

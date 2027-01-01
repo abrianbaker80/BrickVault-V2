@@ -10,6 +10,14 @@ Open **Pick and pack** to review confirmed movements and the remaining pick, or 
 
 To verify, open a filtered queue, move to another page and look up a number outside the page. Return after a split-bin partial pick and verify the same queue and remaining pieces. Compare an unknown number with an interrupted read. Check that neither leaves another order's address or controls on the screen.
 
+## Check a finished build on an order
+
+Open a simulator order with a [finished item reservation](m8-5-build-projects.md#reserve-a-finished-item-for-a-buyer). Compare its listing ID, bin and reservation on the order, **Pick and pack**, and **Shipping**. Check a competing buyer separately. A waiting line has no unit to pick. A missing-item inspection requires review while the previous buyer's reservation stays protected.
+
+On an order with a purchased item and a finished build, follow each source separately. Only the purchased item has a receipt position. The pick document identifies the separate finished items and lists the receipt bins. Keep the build in its bin. Physical picking of finished builds remains open.
+
+Run `python -B scripts/foundation/verify_finished_reservations.py` on an isolated release. Verify that a mixed pick document labels the exclusion, shows the receipt bin and omits the finished bin. Check the document through the signed-in read route. No printing or provider access is needed.
+
 ## Pick and pack
 
 1. Open **Pick and pack** or issue a pick list from **Shipping**. The list orders reserved positions by bin and identifies the required item, color, condition and buyer-visible set details.
