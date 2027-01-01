@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch } from 'vue'
 import { ContractFailure, explain, read } from './api'
-import { checkFinishedSources, sameFinishedSources } from './fulfillmentOrders'
+import { checkFinishedParcels, checkFinishedSources, sameFinishedSources } from './fulfillmentOrders'
 import FinishedFulfillmentSource from './FinishedFulfillmentSource.vue'
 import type { components } from './schema'
 import * as valid from './validators.cjs'
@@ -27,6 +27,7 @@ const cursor = ref<string | null>()
 const parcelId = ref('')
 const activeParcels = computed(() => page.value?.parcels.filter(p => !p.handoffEventId && p.packedQuantity > 0) ?? [])
 const parcel = computed(() => activeParcels.value.find(p => p.id === parcelId.value))
+const containsFinished = computed(() => !!parcel.value && page.value?.finished?.some(row => row.parcelId === parcel.value!.id))
 const revision = ref(0)
 const loading = ref(false)
 const moreBusy = ref(false)
@@ -44,9 +45,11 @@ const selectedPostage = shallowRef<PostageRecord>()
 function historicalParcel(record: PostageRecord) {
   const current = page.value
   if (current?.missingOpeningClaim || current?.protectedOpening) return true
-  return current?.openingStock && record.parcelId && (!current.shippingEligible ||
+  if (!current || !record.parcelId) return false
+  if (record.packVersion !== current.parcels.find(p => p.id === record.parcelId)?.packVersion) return true
+  return current.openingStock && (!current.shippingEligible ||
     record.orderRevision !== current.revision || record.addressReviewId !== current.addressReviewId ||
-    record.packVersion !== activeParcels.value.find(p => p.id === record.parcelId)?.packVersion)
+    !activeParcels.value.some(p => p.id === record.parcelId))
 }
 const previousPostage = computed(() => {
   const rows = documents.value.filter(d => d.postageId && d.parcelId === parcelId.value)
@@ -72,6 +75,7 @@ watch([parcelId, () => page.value?.revision, () => parcel.value?.packVersion, ()
 function failure(e: unknown) { error.value = explain(e); emit('failure', e) }
 function checkShipping(shipping: Shipping) {
   const sources = shipping.finished ?? [], lots = checkFinishedSources(sources)
+  checkFinishedParcels(sources, shipping.parcels)
   const positions = new Set(sources.map(row => row.positionId))
   if (shipping.orderId !== props.orderId || shipping.pickLines.some(line => lots.has(line.lotId) || positions.has(line.positionId)))
     throw new ContractFailure()
@@ -155,7 +159,7 @@ function pdfBytes(selected: File): Promise<string> {
 }
 const preparing = ref(false)
 async function postage() {
-  if (!checked.value || !parcel.value || !ready.value || preparing.value) return
+  if (containsFinished.value || !checked.value || !parcel.value || !ready.value || preparing.value) return
   preparing.value = true
   const selectedPage = page.value, selectedParcel = parcelId.value, b = basis()
   try {
@@ -204,7 +208,8 @@ function confirmed(commandId: string) {
         <a :href="'#order-discovery/' + orderId + '/customer-demand'">Review buyer demand and shortfalls</a>
       </section>
       <section v-if="parcel" class="panel" aria-label="Postage and tracking"><h2>Postage and tracking</h2>
-        <p v-if="!page.shippingEligible || !page.destination" class="warning">Review the order before recording postage.</p>
+        <p v-if="containsFinished" class="warning">Postage is on hold while this parcel contains a finished item.</p>
+        <p v-else-if="!page.shippingEligible || !page.destination" class="warning">Review the order before recording postage.</p>
         <form v-else @submit.prevent="postage">
           <fieldset class="postage-fields" :disabled="!ready || preparing"><legend>Parcel {{ parcel.label }}</legend>
             <address class="wide">{{ page.destination.recipient }}<br>{{ page.destination.full }}<br>{{ page.destination.countryCode }}</address>

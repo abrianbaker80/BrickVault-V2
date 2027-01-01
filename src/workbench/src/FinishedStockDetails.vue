@@ -17,7 +17,7 @@ defineProps<{ row: FinishedPosition; linkToPosition?: boolean }>()
     <p v-else-if="row.disposition?.state === 'quarantined'"><strong>Quarantined</strong> · 1 unlisted unit in {{ row.binCode }}</p>
     <p v-else-if="row.buyer">1 unit reserved for <a :href="'#order-discovery/' + row.buyer.orderId + '/customer-demand'">order {{ row.buyer.orderId }}</a>
       · Lot {{ row.buyer.inventoryId }} · Order revision {{ row.buyer.revision }}
-      <template v-if="row.buyer.toteCode"> · Tote {{ row.buyer.toteCode }}</template>
+      <template v-if="row.buyer.parcelLabel"> / Parcel {{ row.buyer.parcelLabel }}</template><template v-if="row.buyer.toteCode"> · Tote {{ row.buyer.toteCode }}</template>
       · <a :href="'#locations/' + row.locationId">{{ row.buyer.toteCode ? 'Source bin' : 'Bin' }} {{ row.binCode }}</a>
       <strong v-if="row.buyer.review"> · Buyer reservation under review</strong></p>
     <p v-else-if="row.draft?.action === 'create'">1 unit in {{ row.binCode }} · {{ row.inspection?.current && row.inspection.reviewRequired ? 'Draft backing suspended for review' : 'Backs one draft offer' }}</p>

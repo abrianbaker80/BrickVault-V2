@@ -8,7 +8,8 @@ defineProps<{ source: FinishedSource }>()
 <template>
   <p><a :href="'#inventory/finished/' + source.positionId">Inspect finished item</a> ·
     <a :href="'#locations/' + source.locationId">{{ source.pickId ? 'Source bin' : 'Bin' }} {{ source.binCode }}</a></p>
-  <p v-if="source.pickId">One finished unit is reserved in tote <strong>{{ source.toteCode }}</strong>.</p>
+  <p v-if="source.packId">One finished unit is packed in parcel <strong>{{ source.parcelLabel }}</strong>. Source tote {{ source.toteCode }}.</p>
+  <p v-else-if="source.pickId">One finished unit is reserved in tote <strong>{{ source.toteCode }}</strong>.</p>
   <p v-else-if="source.reserved">One finished unit is reserved for this buyer.</p>
   <p v-else-if="source.review">No finished unit is reserved for this buyer.</p>
   <p v-else>Waiting for this finished unit.</p>

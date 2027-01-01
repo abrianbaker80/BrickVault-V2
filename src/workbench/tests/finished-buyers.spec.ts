@@ -24,7 +24,7 @@ test('follows one finished reservation across stock and demand, and keeps a comp
 
   let review = false, allocated = false
   await page.route(url => url.pathname === '/api/v1/inventory/positions', async route => {
-    expect(route.request().headers()['x-brickvault-finished-buyers']).toBe('2')
+    expect(route.request().headers()['x-brickvault-finished-buyers']).toBe('3')
     const response = await route.fetch()
     const pageData: Schema['StockRegisterPage'] = await response.json()
     const row = pageData.finished?.rows.find(position => position.positionId === positionId)
@@ -34,7 +34,7 @@ test('follows one finished reservation across stock and demand, and keeps a comp
   })
   await page.route(url => [winner, waiting].some(orderId =>
     url.pathname === '/api/v1/marketplace/orders/' + orderId + '/customer-demand'), async route => {
-    expect(route.request().headers()['x-brickvault-finished-buyers']).toBe('2')
+    expect(route.request().headers()['x-brickvault-finished-buyers']).toBe('3')
     const orderId = route.request().url().includes(winner) ? winner : waiting
     const reserved = orderId === winner, retained = reserved && review
     const data: Schema['CustomerDemandPage'] = { source: 'bricklink-simulator', orderId,

@@ -162,6 +162,7 @@ watch([() => props.workspaceId, () => props.refreshKey, range, refresh], async (
       { headers: { 'X-Workspace-Id': props.workspaceId } })
     if (next.from !== requested.from || next.through !== requested.through) throw new ContractFailure()
     for (const item of next.finishedInventory ?? []) {
+      if (item.parcelLabel && !item.toteCode) throw new ContractFailure()
       if (item.costs.some(cost => cost.openingItemMinor !== undefined &&
           (cost.currency !== 'USD' || cost.knownItemMinor === null ||
             scaledMinor(cost.openingItemMinor) > scaledMinor(cost.knownItemMinor)))) throw new ContractFailure()
@@ -274,7 +275,7 @@ watch([() => props.workspaceId, () => props.refreshKey, range, refresh], async (
               <th scope="row"><a :href="'#inventory/finished/' + row.positionId">{{ row.catalog.itemNumber }} · {{ row.catalog.name }}</a>
                 <small>{{ partDescription(row.catalog) }}</small></th>
               <td><a :href="'#projects/' + row.projectId">{{ row.projectName }}</a></td>
-              <td><template v-if="row.toteCode">Tote {{ row.toteCode }} · Source bin {{ row.binCode }}</template><template v-else>{{ row.binCode }}</template>
+              <td><template v-if="row.toteCode"><template v-if="row.parcelLabel">Parcel {{ row.parcelLabel }} / source tote </template><template v-else>Tote </template>{{ row.toteCode }} · Source bin {{ row.binCode }}</template><template v-else>{{ row.binCode }}</template>
                 <strong v-if="row.disposition?.state === 'quarantined'"> · In quarantine</strong>
                 <small v-else-if="row.disposition">Recovered</small>
                 <FinishedInspectionSummary v-if="row.inspection" :inspection="row.inspection" :disposition="row.disposition" />

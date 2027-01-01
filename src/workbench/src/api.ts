@@ -685,8 +685,8 @@ async function request(path: string, options: RequestInit = {}) {
     headers: { Accept: 'application/json', ...options.headers, 'X-BV-Bin-Locks': '1', 'X-BV-Storage-Rules': '1',
       'X-BrickVault-Price-Scale': '1', 'X-BrickVault-Receipt-Precision': '1',
       'X-BrickVault-Set-Contents': '1', 'X-BrickVault-Finished-Stock': '1', 'X-BrickVault-Finished-Inspections': '1',
-      'X-BrickVault-Finished-Drafts': '1', 'X-BrickVault-Finished-Ownership': '1', 'X-BrickVault-Finished-Buyers': '2',
-      'X-BrickVault-Finished-Fulfillment': '2', 'X-BrickVault-Finished-Dispositions': '1', 'X-BrickVault-Project-Opening-Custody': '1',
+      'X-BrickVault-Finished-Drafts': '1', 'X-BrickVault-Finished-Ownership': '1', 'X-BrickVault-Finished-Buyers': '3',
+      'X-BrickVault-Finished-Fulfillment': '3', 'X-BrickVault-Finished-Dispositions': '1', 'X-BrickVault-Project-Opening-Custody': '1',
       'X-BrickVault-Project-Opening-Use': '1', 'X-BrickVault-Project-Opening-Finished': '1',
       'X-BrickVault-Invoice-Components': '1', 'X-BrickVault-Invoice-Allocation': '1',
       'X-BrickVault-Buyer-Demand': '1', 'X-BrickVault-Fulfillment-Stock': '1' }
@@ -858,7 +858,7 @@ function checkFinished(row: Schema['FinishedPosition'], positions: Set<string>) 
   checkPosition(positions, row.positionId)
   checkDisposition(row.disposition)
   if (row.buyer && (!isMarketplaceId(row.buyer.orderId) || !isMarketplaceId(row.buyer.inventoryId) ||
-      row.buyer.bindingId === emptyId || row.draft?.action !== 'create')) throw new ContractFailure()
+      (row.buyer.parcelLabel && !row.buyer.toteCode) || row.buyer.bindingId === emptyId || row.draft?.action !== 'create')) throw new ContractFailure()
   if (!row.catalog.integrationEligible || row.locationId === emptyId || row.projectId === emptyId ||
       (row.disposition?.state === 'lost' && row.inspection?.current) ||
       (row.catalog.itemType === 'set') !== !!row.setContents) throw new ContractFailure()
@@ -1075,6 +1075,7 @@ export const api = {
     for (const line of page.lines) {
       if (!isMarketplaceId(line.inventoryId)) throw new ContractFailure()
       if (line.finished && (line.finished.positionId === emptyId || line.finished.locationId === emptyId ||
+          (line.finished.parcelLabel && !line.finished.toteCode) || (line.finished.toteCode && !line.finished.reserved) ||
           !line.bindingId || line.bindingId === emptyId || !line.offerId || line.offerId === emptyId ||
           line.positions.length || line.selectionToken !== null || line.backedQuantity !== Number(line.finished.reserved)))
         throw new ContractFailure()

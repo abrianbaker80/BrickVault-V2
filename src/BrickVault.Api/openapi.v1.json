@@ -3029,7 +3029,7 @@
         },
         "description": "Read all placements in one registered location, across purchases. Current reference fields may differ from the catalog revision recorded at putaway.",
         "parameters": [
-          {"name":"X-BrickVault-Finished-Buyers","in":"header","schema":{"type":"string","enum":["1","2"]},"description":"Use version 2 when a finished buyer reservation is in a tote. Version 1 supports reservations in bins."},
+          {"name":"X-BrickVault-Finished-Buyers","in":"header","schema":{"type":"string","enum":["1","2","3"]},"description":"Use version 2 when a finished buyer reservation is in a tote. Version 1 supports reservations in bins. Version 3 supports packed finished units."},
           {"name":"X-BrickVault-Finished-Drafts","in":"header","schema":{"type":"string","enum":["1"]},"description":"Required when finished draft evidence is present or a draft reduction is submitted."},
           {"name":"X-BrickVault-Project-Opening-Use","in":"header","schema":{"type":"string","enum":["1"]},"description":"Understand permanent personal use of opening pieces."},
           {"name":"X-BrickVault-Project-Opening-Finished","in":"header","schema":{"type":"string","enum":["1"]},"description":"Understand opening pieces transferred to finished resale stock."},
@@ -3132,7 +3132,7 @@
         },
         "description": "Read current stock in one registered bin. Transfer positions and their movement history cover only receipt stock.",
         "parameters": [
-          {"name":"X-BrickVault-Finished-Buyers","in":"header","schema":{"type":"string","enum":["1","2"]},"description":"Use version 2 when a finished buyer reservation is in a tote. Version 1 supports reservations in bins."},
+          {"name":"X-BrickVault-Finished-Buyers","in":"header","schema":{"type":"string","enum":["1","2","3"]},"description":"Use version 2 when a finished buyer reservation is in a tote. Version 1 supports reservations in bins. Version 3 supports packed finished units."},
           {"name":"X-BrickVault-Finished-Drafts","in":"header","schema":{"type":"string","enum":["1"]},"description":"Required when finished draft evidence is present or a draft reduction is submitted."},
           {"name":"X-BrickVault-Project-Opening-Use","in":"header","schema":{"type":"string","enum":["1"]},"description":"Understand permanent personal use of opening pieces."},
           {"name":"X-BrickVault-Project-Opening-Finished","in":"header","schema":{"type":"string","enum":["1"]},"description":"Understand opening pieces transferred to finished resale stock."},
@@ -3530,7 +3530,7 @@
         "operationId": "searchStockPositions",
         "description": "Search receipt and finished positions and optionally admitted opening parts. One UUID cursor pages all matching positions. Select finishedReview to search only finished items with an open inspection review.",
         "parameters": [
-          {"name":"X-BrickVault-Finished-Buyers","in":"header","schema":{"type":"string","enum":["1","2"]},"description":"Use version 2 when a finished buyer reservation is in a tote. Version 1 supports reservations in bins."},
+          {"name":"X-BrickVault-Finished-Buyers","in":"header","schema":{"type":"string","enum":["1","2","3"]},"description":"Use version 2 when a finished buyer reservation is in a tote. Version 1 supports reservations in bins. Version 3 supports packed finished units."},
           {"name":"X-BrickVault-Finished-Drafts","in":"header","schema":{"type":"string","enum":["1"]},"description":"Required when finished draft evidence is present or a draft reduction is submitted."},
           {"name":"X-BrickVault-Project-Opening-Use","in":"header","schema":{"type":"string","enum":["1"]},"description":"Understand permanent personal use of opening pieces."},
           {"name":"X-BrickVault-Project-Opening-Finished","in":"header","schema":{"type":"string","enum":["1"]},"description":"Understand opening pieces transferred to finished resale stock."},
@@ -8599,7 +8599,7 @@
         "operationId": "customerDemand",
         "description": "Read the current buyer obligations, reservations, shortfalls and named hold choices for one simulated order.",
         "parameters": [
-          {"name":"X-BrickVault-Finished-Buyers","in":"header","schema":{"type":"string","enum":["1","2"]},"description":"Use version 2 when a finished buyer reservation is in a tote. Version 1 supports reservations in bins."},
+          {"name":"X-BrickVault-Finished-Buyers","in":"header","schema":{"type":"string","enum":["1","2","3"]},"description":"Use version 2 when a finished buyer reservation is in a tote. Version 1 supports reservations in bins. Version 3 supports packed finished units."},
           {"name":"X-BrickVault-Project-Holds","in":"header","schema":{"type":"string","enum":["1"]},"description":"Include saved plan identity and release choices for linked holds. Older clients retain standalone hold choices."},
           {
             "in": "path",
@@ -8780,7 +8780,7 @@
           }
         },
         "parameters": [
-          {"name":"X-BrickVault-Finished-Fulfillment","in":"header","schema":{"type":"string","enum":["1","2"]},"description":"Use version 2 for finished pick and restore evidence. Version 1 supports reservations in bins."},
+          {"name":"X-BrickVault-Finished-Fulfillment","in":"header","schema":{"type":"string","enum":["1","2","3"]},"description":"Use version 2 for finished pick and restore evidence. Version 1 supports reservations in bins. Version 3 supports packed finished units."},
           {
             "name": "orderId",
             "in": "path",
@@ -9183,7 +9183,7 @@
           }
         },
         "parameters": [
-          {"name":"X-BrickVault-Finished-Fulfillment","in":"header","schema":{"type":"string","enum":["1","2"]},"description":"Use version 2 for finished pick and restore evidence. Version 1 supports reservations in bins."},
+          {"name":"X-BrickVault-Finished-Fulfillment","in":"header","schema":{"type":"string","enum":["1","2","3"]},"description":"Use version 2 for finished pick and restore evidence. Version 1 supports reservations in bins. Version 3 supports packed finished units."},
           {
             "name": "orderId",
             "in": "path",
@@ -9230,8 +9230,8 @@
           }
         },
         "parameters": [
-          {"name":"X-BrickVault-Finished-Buyers","in":"header","schema":{"type":"string","enum":["1","2"]},"description":"Version 2 supports buyer reservations in finished custody."},
-          {"name":"X-BrickVault-Finished-Fulfillment","in":"header","schema":{"type":"string","enum":["2"]},"description":"Required for finished-pick and finished-restore."},
+          {"name":"X-BrickVault-Finished-Buyers","in":"header","schema":{"type":"string","enum":["1","2","3"]},"description":"Version 2 supports buyer reservations in finished custody. Version 3 supports packed finished units."},
+          {"name":"X-BrickVault-Finished-Fulfillment","in":"header","schema":{"type":"string","enum":["2","3"]},"description":"Required for finished-pick and finished-restore. Version 3 supports packed finished units."},
           {
             "name": "orderId",
             "in": "path",
@@ -9296,7 +9296,7 @@
           }
         },
         "parameters": [
-          {"name":"X-BrickVault-Finished-Fulfillment","in":"header","schema":{"type":"string","enum":["1","2"]},"description":"Use version 2 for finished pick and restore evidence. Version 1 supports reservations in bins."},
+          {"name":"X-BrickVault-Finished-Fulfillment","in":"header","schema":{"type":"string","enum":["1","2","3"]},"description":"Use version 2 for finished pick and restore evidence. Version 1 supports reservations in bins. Version 3 supports packed finished units."},
           {
             "name": "orderId",
             "in": "path",
@@ -9984,7 +9984,7 @@
           }
         },
         "parameters": [
-          {"name":"X-BrickVault-Finished-Buyers","in":"header","schema":{"type":"string","enum":["1","2"]},"description":"Version 2 supports valued finished units in buyer totes."},
+          {"name":"X-BrickVault-Finished-Buyers","in":"header","schema":{"type":"string","enum":["1","2","3"]},"description":"Version 2 supports valued finished units in buyer totes. Version 3 supports packed finished units."},
           {"name":"X-BrickVault-Project-Opening-Use","in":"header","schema":{"type":"string","enum":["1"]},"description":"Understand permanent personal use of opening pieces."},
           {"name":"X-BrickVault-Project-Opening-Finished","in":"header","schema":{"type":"string","enum":["1"]},"description":"Understand opening pieces transferred to finished resale stock."},
           {"name":"X-BrickVault-Project-Opening-Custody","in":"header","schema":{"type":"string","enum":["1"]},"description":"Understand project bins and inspected opening stock returns."},
@@ -11946,7 +11946,9 @@
       "FinishedBuyer": {
         "type":"object","additionalProperties":false,
         "required":["orderId","inventoryId","revision","bindingId","review"],
+        "dependentRequired":{"parcelLabel":["toteCode"]},
         "properties":{
+          "parcelLabel":{"type":"string","minLength":1,"maxLength":64},
           "toteCode":{"type":"string","minLength":1},
           "orderId":{"$ref":"#/components/schemas/DiscoveredOrderId"},
           "inventoryId":{"$ref":"#/components/schemas/DiscoveredOrderId"},
@@ -11958,7 +11960,9 @@
       "FinishedDemandPosition": {
         "type":"object","additionalProperties":false,
         "required":["positionId","locationId","binCode","reserved"],
+        "dependentRequired":{"parcelLabel":["toteCode"]},
         "properties":{
+          "parcelLabel":{"type":"string","minLength":1,"maxLength":64},
           "toteCode":{"type":"string","minLength":1},
           "positionId":{"type":"string","format":"uuid"},
           "locationId":{"type":"string","format":"uuid"},
@@ -11995,7 +11999,9 @@
       "FinishedValue": {
         "type":"object","additionalProperties":false,
         "required":["positionId","projectId","projectName","binCode","catalog","costs"],
+        "dependentRequired":{"parcelLabel":["toteCode"]},
         "properties": {
+          "parcelLabel":{"type":"string","minLength":1,"maxLength":64},
           "toteCode":{"type":"string","minLength":1},
           "disposition": {"$ref":"#/components/schemas/FinishedDispositionStatus"},
           "inspection": {"$ref":"#/components/schemas/FinishedInspectionStatus"},
@@ -30298,7 +30304,11 @@
       "FinishedFulfillmentSource": {
         "type":"object","additionalProperties":false,
         "required":["inventoryId","eventId","positionId","locationId","binCode","bindingId","reserved","inspectionRequired","review"],
+        "dependentRequired":{"pickId":["toteCode"],"toteCode":["pickId"],"packId":["pickId","parcelId","parcelLabel"],"parcelId":["packId"],"parcelLabel":["packId"]},
         "properties":{
+          "packId":{"type":"string","format":"uuid"},
+          "parcelId":{"type":"string","format":"uuid"},
+          "parcelLabel":{"type":"string","minLength":1,"maxLength":64},
           "catalog":{"$ref":"#/components/schemas/CatalogRow"},
           "setContents":{"$ref":"#/components/schemas/SetContents"},
           "pickId":{"type":"string","format":"uuid"},
@@ -33187,6 +33197,7 @@
           "action"
         ],
         "properties": {
+          "finishedPackId":{"type":"string","format":"uuid"},
           "finishedEventId":{"type":"string","format":"uuid"},
           "finishedBindingId":{"type":"string","format":"uuid"},
           "finishedSetContents":{"$ref":"#/components/schemas/SetContents"},

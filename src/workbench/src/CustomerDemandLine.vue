@@ -93,7 +93,8 @@ function submit() {
     </div>
     <section v-if="line.finished" class="source" aria-label="Finished item reservation">
       <h3>Finished item</h3>
-      <p v-if="line.finished.toteCode">One finished unit is reserved in tote {{ line.finished.toteCode }}. <a :href="'#fulfillment/' + orderId + '/custody'">Open order custody</a></p>
+      <p v-if="line.finished.parcelLabel">One finished unit is packed in parcel {{ line.finished.parcelLabel }}. Source tote {{ line.finished.toteCode }}. <a :href="'#fulfillment/' + orderId + '/custody'">Open order custody</a></p>
+      <p v-else-if="line.finished.toteCode">One finished unit is reserved in tote {{ line.finished.toteCode }}. <a :href="'#fulfillment/' + orderId + '/custody'">Open order custody</a></p>
       <p v-else-if="line.finished.reserved">One finished unit is reserved for this buyer.</p>
       <p v-else-if="line.status === 'active'">Waiting for this finished unit.</p>
       <p v-else>No finished unit is reserved for this buyer.</p>

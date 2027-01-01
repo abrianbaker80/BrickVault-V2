@@ -1,7 +1,7 @@
 import { ContractFailure, read } from './api'
 import type { components } from './schema'
 import * as valid from './validators.cjs'
-import { sameFinishedSources, type OrderDetail } from './fulfillmentOrders'
+import { checkFinishedSources, checkFinishedParcels, sameFinishedSources, type OrderDetail } from './fulfillmentOrders'
 
 type Schema = components['schemas']
 export type Custody = Schema['FulfillmentCustodyPage']
@@ -9,12 +9,14 @@ export type PickSource = Schema['FulfillmentPickSource']
 export type Balance = Schema['FulfillmentBalance']
 export type Parcel = Schema['FulfillmentParcel']
 export type CustodyCommand = Omit<Schema['FulfillmentCommand'], 'commandId'>
+export type FinishedAction = 'finished-pick' | 'finished-restore' | 'finished-pack' | 'finished-unpack'
 export type CustodyTarget =
   | { action: 'pick' | 'short' | 'substitution'; source: PickSource }
   | { action: 'pack' | 'recover' | 'return' | 'inspect'; balance: Balance }
   | { action: 'handoff'; parcel: Parcel }
 
 export const custodyActions = {
+  'finished-pack': 'Packed finished item into parcel', 'finished-unpack': 'Unpacked finished item into tote',
   'finished-pick': 'Picked finished item into tote', 'finished-restore': 'Returned inspected finished item to bin',
   pick: 'Confirm pick', short: 'Report short pick', substitution: 'Record proposed substitution',
   pack: 'Verify and pack', handoff: 'Record carrier handoff', recover: 'Recover stock',
@@ -35,5 +37,7 @@ export function matchesFinishedSources(order: OrderDetail, page: Custody) {
 export async function readCustody(workspaceId: string, orderId: string) {
   const page = await read(custodyPath(orderId), valid.FulfillmentCustodyPage, { headers: { 'X-Workspace-Id':workspaceId } })
   if (page.orderId !== orderId || new Set(page.parcels.map(p => p.id)).size !== page.parcels.length) throw new ContractFailure()
+  checkFinishedSources(page.finished ?? [])
+  checkFinishedParcels(page.finished ?? [], page.parcels)
   return page
 }
