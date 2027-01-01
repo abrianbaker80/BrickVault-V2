@@ -53,7 +53,7 @@ public sealed partial class ProjectHoldTests
         var drafts = new FinishedDrafts(db);
         var lots = new LotOwnership(db);
         Task<FinishedDraftComparison> Compare(Guid id, Guid offer) =>
-            lots.CompareFinished(id, offer, "9223372036854775807", token);
+            lots.CompareFinished(id, offer, "9223372036854775807", token, ownershipSupported: true);
 
         async Task Conflict(Guid id, Guid offer)
         {
@@ -77,7 +77,7 @@ public sealed partial class ProjectHoldTests
         await Conflict(position, Guid.NewGuid());
         foreach (var input in new[] { "0", "015", "-5", "3.1", " 3", "9223372036854775808" })
             Assert.Equal(400, (await Assert.ThrowsAsync<Fault>(() =>
-                lots.CompareFinished(position, draft.OfferId, input, token))).Status);
+                lots.CompareFinished(position, draft.OfferId, input, token, ownershipSupported: false))).Status);
 
         var dest = await CustodyBin(db);
         await new FinishedTransfers(db).Save(FinishedMove(position, 1, build.Bin, dest), Guid.NewGuid(), token);
