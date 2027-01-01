@@ -22,7 +22,7 @@ from verify_order_revisions import collect
 from verify_publication import simulator
 
 
-HEADERS = {**FULFILLMENT_HEADERS, "X-BrickVault-Finished-Fulfillment": "2", "X-BrickVault-Finished-Buyers": "2"}
+HEADERS = {**FULFILLMENT_HEADERS, "X-BV-Location-Contract": "2", "X-BrickVault-Finished-Fulfillment": "2", "X-BrickVault-Finished-Buyers": "2"}
 THIRD = 71003
 TOTE = "PICK-TRAIN-01"
 
@@ -147,6 +147,14 @@ def verify_full_bin(owner, draft, binding):
         write(owner, "locations/capacities", before["location"]["revision"],
               locationId=location, pieceLimit=pieces, reason="Fictional shelf capacity")
 
+    def archive(units, expected):
+        before = owner.call(f"locations/{location}/capacity", headers=HEADERS)["bin"]
+        command = dict(commandId=make_id(), locationId=location, expectedRevision=before["location"]["revision"],
+                       confirmedLabel=BIN, reason="Retire the fictional shelf",
+                       expectedPhysicalQuantity=units, expectedPositionCount=units)
+        return owner.call("locations/archives", "POST", command, headers=HEADERS, expected=expected)
+
+    assert archive(0, 409)["code"] == "finished_return_bin_required"
     limit(1)
     purchase = write(owner, "receiving/purchases", 0, reference="SHELF-FILL", source="Fictional supplier",
                      currency="USD", orderedQuantity=1, pendingChargeMinor=None)["entityId"]
@@ -156,11 +164,26 @@ def verify_full_bin(owner, draft, binding):
           locationId=location, confirmedLocationCode=BIN, quantity=1, setContents=CONTENTS)
     denied = save(owner, FIRST, undo, expected=409)
     assert denied["code"] == "location_capacity_exceeded", denied
+    assert denied["capacity"] == dict(locationId=location, pieceLimit=1, physicalQuantity=1,
+                                       remainingQuantity=0, requestedNetQuantity=1), denied
     unchanged, _ = finished_source(owner, FIRST, draft, binding, pick=receipt["entityId"])
     assert unchanged["version"] == page["version"]
     limit(2)
+    # A new display name must not change the physical identity or invalidate
+    # the pick. A different item must never inherit the original reservation.
+    change = dict(commandId=make_id(), expectedRevision=1, id=draft["catalogId"], itemType="set",
+                  itemNumber=ITEM, name="Renamed training train", variant=None, colorId=None,
+                  colorState="not-applicable", condition="used", completeness="complete",
+                  source="Training catalog", license="operator-owned", mapping="confirmed")
+    denied = owner.call("catalog", "POST", dict(change, itemNumber="TRAIN-DIFFERENT-1"), headers=HEADERS, expected=409)
+    assert denied["code"] == "finished_return_catalog_required", denied
+    owner.call("catalog", "POST", change, headers=HEADERS, expected=(200, 201))
     save(owner, FIRST, restore_command(page, source))
     assert owner.call(f"locations/{location}/capacity", headers=HEADERS)["bin"]["physicalQuantity"] == 2
+    archive(2, (200, 201))
+    page, source = finished_source(owner, FIRST, draft, binding)
+    denied = save(owner, FIRST, finished_command(page, source, "finished-pick"), expected=409)
+    assert denied["code"] == "fulfillment_blocked", denied
 
 
 def verify_mixed(instance, owner, store, port):
@@ -193,6 +216,7 @@ def verify_mixed(instance, owner, store, port):
     for changes in (dict(binCode="WRONG-BIN"), dict(finishedEventId=make_id()), dict(finishedBindingId=make_id()),
                     dict(finishedSetContents=dict(includesBox=False, includesInstructions=False))):
         save(owner, FIRST, dict(pick, **changes), expected=409)
+    owner.call(custody_route(FIRST) + "/commands", "POST", pick, headers=FULFILLMENT_HEADERS, expected=426)
     received = save(owner, FIRST, pick)
     assert save(owner, FIRST, pick) == received
     save(owner, FIRST, dict(pick, toteCode="CHANGED-TOTE"), expected=409)
