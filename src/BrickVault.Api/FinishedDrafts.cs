@@ -81,6 +81,10 @@ internal sealed class FinishedDrafts(NpgsqlDataSource db)
             await tx.CommitAsync(token);
             return receipt;
         }
+        catch (PostgresException ex) when (ex.ConstraintName == "finished_ownership_conflict")
+        {
+            throw LotOwnership.FinishedConflict();
+        }
         catch (PostgresException ex) when (Transfers.Rejection(ex) is { } fault) { throw fault; }
         catch (PostgresException ex) when (ex.ConstraintName is "finished_draft_stale" or "commands_kind_entity_id_revision_key")
         {
