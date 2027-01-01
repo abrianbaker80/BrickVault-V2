@@ -131,7 +131,7 @@ internal sealed partial class LotOwnership
         long orderId, int revision, CancellationToken token) => await OrderRevisions.Revision(connection, tx, orderId, revision, token) ??
         throw new Fault(404, "unknown_order_revision", "The selected accepted order revision does not exist.");
 
-    private static async Task<OrderAmendmentHistory> ReadAmendments(NpgsqlConnection connection, NpgsqlTransaction tx,
+    internal static async Task<OrderAmendmentHistory> ReadAmendments(NpgsqlConnection connection, NpgsqlTransaction tx,
         long orderId, int revision, string[] inventoryIds, CancellationToken token)
     {
         var history = new OrderAmendmentHistory();

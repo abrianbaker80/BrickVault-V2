@@ -6,18 +6,26 @@ using static BrickVault.Api.Database;
 
 namespace BrickVault.Api;
 
+internal sealed record FinishedBuyer(string OrderId, string InventoryId, int Revision, Guid BindingId, bool Review)
+{
+    internal const string Header = "X-BrickVault-Finished-Buyers";
+    internal static Fault Upgrade() => new(426, "finished_buyers_upgrade_required",
+        "Update Workbench to review reservations for finished builds.");
+}
+
 internal sealed record FinishedPosition(Guid PositionId, Guid ProjectId, string ProjectName, Guid LocationId,
     string BinCode, CatalogRow Catalog,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SetContents? SetContents,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] FinishedInspectionStatus? Inspection,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] FinishedDispositionStatus? Disposition = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] FinishedDraftStatus? Draft = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] FinishedDraftStatus? Draft = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] FinishedBuyer? Buyer = null);
 
 internal sealed record FinishedRegisterPage(long MatchingPositions, IReadOnlyList<FinishedPosition> Rows,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] long MatchingLost = 0);
 
 // The output belongs to a build, not to any one supplier. It has its own
-// stock identity and remains outside receipt backing and buyer allocation.
+// stock identity and remains outside receipt backing and placement allocations.
 internal static class FinishedStock
 {
     private static Fault Upgrade() => new(426, "finished_stock_upgrade_required",
@@ -32,6 +40,8 @@ internal static class FinishedStock
     internal static void Require(HttpContext context, IReadOnlyList<FinishedPosition> rows)
     {
         Require(context);
+        if (rows.Any(row => row.Buyer is not null) && context.Request.Headers[FinishedBuyer.Header] != "1")
+            throw FinishedBuyer.Upgrade();
         if (rows.Any(row => row.Draft is not null)) FinishedDrafts.Require(context);
         if (rows.Any(row => row.Disposition is not null)) FinishedDispositions.Require(context);
         if (rows.Any(row => row.Inspection is not null)) FinishedInspectionStatus.Require(context);
@@ -55,7 +65,8 @@ internal static class FinishedStock
         SELECT o.command_id,u.project_id,plan.name,o.location_id,l.code,o.catalog,o.set_contents,
                o.inspection_version,o.inspection_stock_revision,o.counted_quantity,o.assessment,o.review_required,o.revision,
                o.disposition_state,o.disposition_revision,o.disposition_id,o.loss_id,
-               d.version,d.action,d.offer_id,d.currency,d.unit_price_minor
+               d.version,d.action,d.offer_id,d.currency,d.unit_price_minor,
+               b.order_id::text,b.inventory_id::text,b.revision,b.finished_binding_id,b.state='review' OR o.review_required
         """;
     private const string From = """
 
@@ -64,6 +75,7 @@ internal static class FinishedStock
         JOIN brickvault.build_project_revisions plan ON plan.command_id=u.completion_id
         JOIN brickvault.locations l ON l.id=o.location_id
         LEFT JOIN brickvault.current_finished_drafts d ON d.position_id=o.command_id
+        LEFT JOIN brickvault.current_finished_buyers b ON b.position_id=o.command_id
         """;
     private const string Filtered = From + """
 
@@ -82,7 +94,8 @@ internal static class FinishedStock
 
     private static FinishedPosition Position(NpgsqlDataReader r) =>
         new(r.GetGuid(0), r.GetGuid(1), r.GetString(2), r.GetGuid(3), r.GetString(4), Catalog(r, 5), SetContents.Read(r, 6), FinishedInspectionStatus.Read(r, 7),
-            FinishedDispositionStatus.Read(r, 13), FinishedDraftStatus.Read(r, 17));
+            FinishedDispositionStatus.Read(r, 13), FinishedDraftStatus.Read(r, 17),
+            r.IsDBNull(22) ? null : new FinishedBuyer(r.GetString(22), r.GetString(23), r.GetInt32(24), r.GetGuid(25), r.GetBoolean(26)));
 
     internal static async Task<List<FinishedPosition>?> InBin(NpgsqlConnection connection, NpgsqlTransaction tx,
         Guid id, CancellationToken token)
