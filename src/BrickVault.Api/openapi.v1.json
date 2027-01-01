@@ -115,11 +115,158 @@
         }
       }
     },
+    "/api/v1/finished-drafts": {
+      "post": {
+        "operationId": "saveFinishedDraft",
+        "description": "Explicitly back or withdraw one unpublished draft for a finished item. Supply its exact contents, catalog and bin. Creating uses the command ID for the offer ID. Price uses recorded currency minor units.",
+        "parameters": [
+          {
+            "name": "X-BrickVault-Finished-Drafts",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            },
+            "required": true
+          },
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-BV-Location-Contract",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "2"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FinishedDraftCommand"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Finished draft recorded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FinishedDraftReceipt"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/finished-drafts/{positionId}": {
+      "get": {
+        "operationId": "finishedDraftHistory",
+        "description": "Stock revision, inspection and latest draft version, including withdrawals and loss reductions. Use nextBefore for older events.",
+        "parameters": [
+          {
+            "name": "X-BrickVault-Finished-Drafts",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            },
+            "required": true
+          },
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "in": "path",
+            "name": "positionId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "before",
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 2
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Finished draft history",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FinishedDraftHistory"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/finished-dispositions": {
       "post": {
         "operationId": "recordFinishedDisposition",
         "description": "Post a witnessed loss, inspected recovery, or inspected quarantine release against the named finished position and reference. Recoveries preserve the source material basis.",
         "parameters": [
+          {"name":"X-BrickVault-Finished-Drafts","in":"header","schema":{"type":"string","enum":["1"]},"description":"Required when finished draft evidence is present or a draft reduction is submitted."},
           {
             "name": "X-Workspace-Id",
             "in": "header",
@@ -345,7 +492,7 @@
     "/api/v1/finished-transfers": {
       "post": {
         "operationId": "transferFinishedItem",
-        "description": "Move one unlisted finished build between registered bins. Its identity and original costs stay with it. The expected stock revision starts at 1.",
+        "description": "Move one finished build between registered bins. Its identity and original costs stay with it. The expected stock revision starts at 1.",
         "parameters": [
           {"name":"X-BrickVault-Finished-Dispositions","in":"header","description":"Required when the scope includes finished-item dispositions or explicitly requests finished exceptions.","schema":{"type":"string","enum":["1"]}},
           {
@@ -415,6 +562,7 @@
         "operationId": "finishedTransferHistory",
         "description": "Current bin and stock revision, with transfers in descending revision order. Use nextBefore for the next page.",
         "parameters": [
+          {"name":"X-BrickVault-Finished-Drafts","in":"header","schema":{"type":"string","enum":["1"]},"description":"Required when finished draft evidence is present or a draft reduction is submitted."},
           {"name":"X-BrickVault-Finished-Dispositions","in":"header","description":"Required when the scope includes finished-item dispositions or explicitly requests finished exceptions.","schema":{"type":"string","enum":["1"]}},
           {"name":"X-BrickVault-Finished-Inspections","in":"header","description":"Recognize counts and open reviews on finished stock. Required when returning inspection evidence.","schema":{"type":"string","enum":["1"]}},
           {
@@ -2541,6 +2689,7 @@
         },
         "description": "Read all placements in one registered location, across purchases. Current reference fields may differ from the catalog revision recorded at putaway.",
         "parameters": [
+          {"name":"X-BrickVault-Finished-Drafts","in":"header","schema":{"type":"string","enum":["1"]},"description":"Required when finished draft evidence is present or a draft reduction is submitted."},
           {"name":"X-BrickVault-Project-Opening-Use","in":"header","schema":{"type":"string","enum":["1"]},"description":"Understand permanent personal use of opening pieces."},
           {"name":"X-BrickVault-Project-Opening-Finished","in":"header","schema":{"type":"string","enum":["1"]},"description":"Understand opening pieces transferred to finished resale stock."},
           {"name":"X-BrickVault-Project-Opening-Custody","in":"header","schema":{"type":"string","enum":["1"]},"description":"Understand project bins and inspected opening stock returns."},
@@ -3038,6 +3187,7 @@
         "operationId": "searchStockPositions",
         "description": "Search receipt and finished positions and optionally admitted opening parts. One UUID cursor pages all matching positions. Select finishedReview to search only finished items with an open inspection review.",
         "parameters": [
+          {"name":"X-BrickVault-Finished-Drafts","in":"header","schema":{"type":"string","enum":["1"]},"description":"Required when finished draft evidence is present or a draft reduction is submitted."},
           {"name":"X-BrickVault-Project-Opening-Use","in":"header","schema":{"type":"string","enum":["1"]},"description":"Understand permanent personal use of opening pieces."},
           {"name":"X-BrickVault-Project-Opening-Finished","in":"header","schema":{"type":"string","enum":["1"]},"description":"Understand opening pieces transferred to finished resale stock."},
           {"name":"X-BrickVault-Project-Opening-Custody","in":"header","schema":{"type":"string","enum":["1"]},"description":"Understand project bins and inspected opening stock returns."},
@@ -11394,6 +11544,7 @@
         "type":"object","additionalProperties":false,
         "required":["positionId","projectId","projectName","binCode","catalog","locationId"],
         "properties": {
+          "draft": {"$ref":"#/components/schemas/FinishedDraftStatus"},
           "disposition": {"$ref":"#/components/schemas/FinishedDispositionStatus"},
           "inspection": {"$ref":"#/components/schemas/FinishedInspectionStatus"},
           "positionId":{"type":"string","format":"uuid"},
@@ -11439,16 +11590,336 @@
           "complete":{"type":"boolean"}
         }
       },
+      "FinishedDraftCommand": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "commandId",
+          "positionId",
+          "expectedRevision",
+          "expectedInspectionVersion",
+          "expectedDraftVersion",
+          "action",
+          "confirmedLocationCode",
+          "locationId",
+          "catalogId",
+          "catalogRevision",
+          "reason",
+          "offerId",
+          "currency",
+          "unitPriceMinor",
+          "confirmed"
+        ],
+        "properties": {
+          "commandId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "positionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "expectedRevision": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483646
+          },
+          "expectedInspectionVersion": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "expectedDraftVersion": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0,
+            "maximum": 2147483646
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "create",
+              "withdraw"
+            ]
+          },
+          "confirmedLocationCode": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 48
+          },
+          "locationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "catalogId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "catalogRevision": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          },
+          "setContents": {
+            "$ref": "#/components/schemas/SetContents"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 240
+          },
+          "offerId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "currency": {
+            "type": "string",
+            "pattern": "^[A-Z]{3}$"
+          },
+          "unitPriceMinor": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100000000
+          },
+          "confirmed": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          }
+        }
+      },
+      "FinishedDraftStatus": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "version",
+          "action",
+          "offerId",
+          "currency",
+          "unitPriceMinor"
+        ],
+        "properties": {
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "create",
+              "withdraw",
+              "loss"
+            ]
+          },
+          "offerId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "currency": {
+            "type": "string",
+            "pattern": "^[A-Z]{3}$"
+          },
+          "unitPriceMinor": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100000000
+          }
+        }
+      },
+      "FinishedDraftRow": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "commandId",
+          "correlationId",
+          "version",
+          "action",
+          "offerId",
+          "currency",
+          "unitPriceMinor",
+          "stockRevision",
+          "inspectionVersion",
+          "locationCode",
+          "locationId",
+          "catalogId",
+          "catalogRevision",
+          "reason",
+          "recordedAt"
+        ],
+        "properties": {
+          "commandId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "correlationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "create",
+              "withdraw",
+              "loss"
+            ]
+          },
+          "offerId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "currency": {
+            "type": "string",
+            "pattern": "^[A-Z]{3}$"
+          },
+          "unitPriceMinor": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100000000
+          },
+          "stockRevision": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          },
+          "inspectionVersion": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "locationCode": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 48
+          },
+          "locationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "catalogId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "catalogRevision": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          },
+          "setContents": {
+            "$ref": "#/components/schemas/SetContents"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 240
+          },
+          "recordedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "FinishedDraftHistory": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "positionId",
+          "locationId",
+          "revision",
+          "inspectionVersion",
+          "draftVersion",
+          "rows"
+        ],
+        "properties": {
+          "positionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "locationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          },
+          "inspectionVersion": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "draftVersion": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "rows": {
+            "type": "array",
+            "maxItems": 25,
+            "items": {
+              "$ref": "#/components/schemas/FinishedDraftRow"
+            }
+          },
+          "nextBefore": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 2
+          }
+        }
+      },
+      "FinishedDraftReceipt": {
+        "type": "object",
+        "properties": {
+          "commandId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "entityId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "finished-draft"
+            ]
+          },
+          "correlationId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "commandId",
+          "entityId",
+          "revision",
+          "kind",
+          "correlationId"
+        ],
+        "additionalProperties": false
+      },
       "FinishedDispositionCommand": {
         "type": "object",
         "additionalProperties": false,
-        "properties": {"commandId":{"type":"string","format":"uuid"},"positionId":{"type":"string","format":"uuid"},"expectedRevision":{"type":"integer","format":"int32","minimum":1},"expectedInspectionVersion":{"type":"integer","format":"int32","minimum":0},"action":{"type":"string","enum":["loss","recover","release"]},"referenceId":{"type":"string","format":"uuid"},"sourceLocationId":{"type":"string","format":"uuid"},"confirmedSourceLocationCode":{"type":"string","minLength":1,"maxLength":48},"destinationLocationId":{"type":"string","format":"uuid"},"confirmedDestinationLocationCode":{"type":"string","minLength":1,"maxLength":48},"assessment":{"type":"string","enum":["missing","match","damaged","uncertain"]},"observedContents":{"$ref":"#/components/schemas/SetContents"},"reason":{"type":"string","minLength":1,"maxLength":240},"confirmed":{"type":"boolean","const":true}},
+        "properties": {"reducedOfferId":{"type":"string","format":"uuid"},"reducedDraftVersion":{"type":"integer","format":"int32","minimum":1},"commandId":{"type":"string","format":"uuid"},"positionId":{"type":"string","format":"uuid"},"expectedRevision":{"type":"integer","format":"int32","minimum":1},"expectedInspectionVersion":{"type":"integer","format":"int32","minimum":0},"action":{"type":"string","enum":["loss","recover","release"]},"referenceId":{"type":"string","format":"uuid"},"sourceLocationId":{"type":"string","format":"uuid"},"confirmedSourceLocationCode":{"type":"string","minLength":1,"maxLength":48},"destinationLocationId":{"type":"string","format":"uuid"},"confirmedDestinationLocationCode":{"type":"string","minLength":1,"maxLength":48},"assessment":{"type":"string","enum":["missing","match","damaged","uncertain"]},"observedContents":{"$ref":"#/components/schemas/SetContents"},"reason":{"type":"string","minLength":1,"maxLength":240},"confirmed":{"type":"boolean","const":true}},
         "required": ["commandId","positionId","expectedRevision","expectedInspectionVersion","action","referenceId","sourceLocationId","confirmedSourceLocationCode","destinationLocationId","confirmedDestinationLocationCode","assessment","reason","confirmed"]
       },
       "FinishedDispositionEvidence": {
         "type": "object",
         "additionalProperties": false,
-        "properties": {"action":{"type":"string","enum":["loss","recover","release"]},"referenceId":{"type":"string","format":"uuid"},"assessment":{"type":"string","enum":["missing","match","damaged","uncertain"]},"observedContents":{"$ref":"#/components/schemas/SetContents"},"state":{"type":"string","enum":["lost","quarantined","available"]},"lossId":{"type":"string","format":"uuid"}},
+        "properties": {"reducedOfferId":{"type":"string","format":"uuid"},"reducedDraftVersion":{"type":"integer","format":"int32","minimum":1},"action":{"type":"string","enum":["loss","recover","release"]},"referenceId":{"type":"string","format":"uuid"},"assessment":{"type":"string","enum":["missing","match","damaged","uncertain"]},"observedContents":{"$ref":"#/components/schemas/SetContents"},"state":{"type":"string","enum":["lost","quarantined","available"]},"lossId":{"type":"string","format":"uuid"}},
         "required": ["action","referenceId","assessment","state","lossId"]
       },
       "FinishedDispositionStatus": {
