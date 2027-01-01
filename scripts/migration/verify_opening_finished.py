@@ -45,8 +45,14 @@ def check_finished_draft(owner, position, output):
     require(price["currency"] == "JPY" and price["currency_minor_digits"] == "0" and price["known_draft_value_minor"] == "1499")
     # The consumed opening pieces do not transfer their listing to the finished set.
     route = f"{history}/comparison?offerId={offer}&inventoryId="
+    # The opening listing also has saved buyer evidence. Earlier clients cannot
+    # display that warning. Keep their ordinary no-history comparison working.
+    owner.call(route + "999", headers=DRAFT_HEADERS, expected=426)
+    owner.call(route + "998", headers=DRAFT_HEADERS)
+    capabilities = {**DRAFT_HEADERS, "X-BrickVault-Finished-Ownership": "1"}
     for inventory_id, admitted in (("999", True), ("998", False)):
-        comparison = owner.call(route + inventory_id, headers=DRAFT_HEADERS)
+        comparison = owner.call(route + inventory_id, headers=capabilities)
+        require(("buyer_review_required" in comparison["issues"]) == admitted)
         require(("opening_stock_listing" in comparison["issues"]) == admitted)
         require(comparison["lot"] is None and comparison["owners"] == [])
         require("price_currency_unverified" in comparison["issues"])
