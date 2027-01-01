@@ -4,10 +4,11 @@ import { explain } from './api'
 import { time } from './presentation'
 import { money } from './receiving'
 import { actionLabels, readOrder, type OrderDetail } from './fulfillmentOrders'
-import { balanceStates, custodyActions, custodyPath, readCustody, type Custody, type CustodyCommand, type CustodyTarget } from './fulfillmentCustody'
+import { balanceStates, custodyActions, custodyPath, matchesFinishedSources, readCustody, type Custody, type CustodyCommand, type CustodyTarget } from './fulfillmentCustody'
 import FulfillmentPending from './FulfillmentPending.vue'
 import FulfillmentCustodyForm from './FulfillmentCustodyForm.vue'
 import OpeningPicks from './OpeningPicks.vue'
+import FinishedFulfillmentSource from './FinishedFulfillmentSource.vue'
 import type { components } from './schema'
 import { useFulfillmentCommand } from './useFulfillmentCommand'
 
@@ -41,6 +42,7 @@ const custodyAction = computed(() => {
   return sources.some(s => s.inTote) ? 'opening-inspect' : 'opening-review'
 })
 const totalRemaining = computed(() => page.value?.sources.reduce((total, row) => total+row.quantity,0) ?? 0)
+const finishedLines = computed(() => detail.value?.lines.filter(line => line.finished) ?? [])
 
 watch([() => props.workspaceId, () => props.orderId], () => {
   page.value = undefined
@@ -57,12 +59,27 @@ watch([() => props.workspaceId, () => props.orderId, () => props.connected, () =
   try {
     const [result, order] = await Promise.all([readCustody(props.workspaceId, props.orderId),readOrder(props.workspaceId, props.orderId)])
     if (!active) return
-    if (order.order.revision !== result.orderRevision || !!order.protection !== !!result.protectedOpening)
-      throw new Error('The order changed during this read. Refresh custody.')
+    if (order.order.revision !== result.orderRevision || !!order.protection !== !!result.protectedOpening ||
+        !matchesFinishedSources(order, result)) {
+      page.value = undefined
+      detail.value = undefined
+      selected.value = undefined
+      error.value = 'The order and custody records disagree. Refresh custody to verify the current reservations.'
+      return
+    }
+    const target = selected.value
+    if (target && 'source' in target && result.finished?.some(row => row.inventoryId === target.source.inventoryId))
+      selected.value = undefined
     page.value = result
     detail.value = order
   } catch (e) {
-    if (active) { error.value = explain(e); emit('failure',e) }
+    if (active) {
+      page.value = undefined
+      detail.value = undefined
+      selected.value = undefined
+      error.value = explain(e)
+      emit('failure',e)
+    }
   } finally { if (active) loading.value = false }
 }, { immediate:true })
 
@@ -116,6 +133,8 @@ function confirmed(id: string) {
           <strong>{{ actionLabels[custodyAction] ?? custodyAction }}</strong>
           <p v-if="page.opening">Order revision {{ page.orderRevision }} · Opening custody version {{ page.opening.version }}</p>
           <p v-else-if="detail.protection">{{ detail.protection.quantity }} reserved in bin {{ detail.protection.binCode }} · Order revision {{ page.orderRevision }}</p>
+          <p v-else-if="page.finished">Order revision {{ page.orderRevision }} · Custody version {{ page.version }}
+            <span v-if="page.sources.length"> · {{ totalRemaining }} reserved in receipt bins</span></p>
           <p v-else>{{ totalRemaining }} reserved in bins · Order revision {{ page.orderRevision }} · Custody version {{ page.version }}</p>
           <p v-if="detail.order.pickup" class="warning">Local pickup requires operator review.</p>
           <p v-if="page.protectedOpening" class="warning" role="status">Opening stock is reserved. Keep the pieces in their bin. Picking, packing and carrier handoff are on hold.</p>
@@ -123,11 +142,20 @@ function confirmed(id: string) {
           <p v-else-if="!page.current" class="warning">Review the current order contents and buyer reservations before picking or packing.</p>
         </div>
       </section>
+      <section v-if="page.finished" class="panel" aria-label="Finished item reservations">
+        <header class="panel-head"><h2>Finished item reservations</h2>
+          <a :href="'#order-discovery/' + orderId + '/customer-demand'">Review buyer demand</a></header>
+        <article v-for="line in finishedLines" :key="line.inventoryId" class="body">
+          <h3>{{ line.itemNumber || 'Historical lot' }} · Lot {{ line.inventoryId }}</h3>
+          <p>{{ line.quantity }} ordered · {{ line.shortfall }} unbacked</p>
+          <FinishedFulfillmentSource v-if="line.finished" :source="line.finished" />
+        </article>
+      </section>
       <OpeningPicks v-if="page.opening" :page="page.opening" :disabled="!canWrite || !!selected" @confirm="saveOpening" @parcel="saveParcel" />
       <FulfillmentCustodyForm v-if="selected && !pending" :key="selected.action" :page="page" :target="selected" :disabled="!canWrite"
         @cancel="selected=undefined" @confirm="save" />
-      <section v-if="!page.protectedOpening && (!page.opening || page.sources.length)" class="panel" aria-label="Pick by bin">
-        <header class="panel-head"><h2>Pick by bin</h2><span>{{ totalRemaining }} remaining</span></header>
+      <section v-if="!page.protectedOpening && ((!page.opening && !page.finished) || page.sources.length)" class="panel" aria-label="Pick by bin">
+        <header class="panel-head"><h2>{{ page.finished ? 'Pick receipt units by bin' : 'Pick by bin' }}</h2><span>{{ totalRemaining }} remaining</span></header>
         <p v-if="!page.sources.length" class="empty">No remaining bin reservations.</p>
         <article class="body" v-for="s in page.sources" :key="s.inventoryId+'.'+s.positionId">
           <h3>{{ s.binCode }} · {{ s.itemName }}</h3>

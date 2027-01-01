@@ -30,7 +30,7 @@ internal sealed partial class FulfillmentCustody(NpgsqlDataSource db)
         return new(id,rev.Rev,rev.Version,rev.Status,rev.Reconciled && await CustomerDemand.Trusted(c,tx,id,token));
     }
 
-    internal async Task<FulfillmentCustodyPage> Get(string orderId,CancellationToken token)
+    internal async Task<FulfillmentCustodyPage> Get(string orderId,CancellationToken token, bool finishedSupported = false)
     {
         var id=Id(orderId);
         await using var c=await db.OpenConnectionAsync(token);
@@ -71,10 +71,15 @@ internal sealed partial class FulfillmentCustody(NpgsqlDataSource db)
                 r.GetString(5),Optional<DateTime>(r,6),Text(r,7),Optional<int>(r,8),r.GetInt32(9)),token,id);
         var amendments=await Rows(c,tx,"SELECT inventory_id,excess_quantity FROM brickvault.fulfillment_amendment_excess WHERE order_id=$1 ORDER BY inventory_id",
             r=>new FulfillmentAmendment(Decimal(r.GetInt64(0)),r.GetInt32(1)),token,id);
+        var finished = await FinishedFulfillmentSource.Read(c, tx, id, finishedSupported, token);
         var opening = await OpeningPicks.ForOrder(c, tx, id, token);
         var protectedStock = opening is null && await OpeningReservations.Protected(c, tx, id, token);
         var missingClaim = opening is null && !protectedStock && await OpeningPicks.ReferencesAdmittedLot(c, tx, id, token);
-        return new(orderId,order.Revision,order.Version,order.Status,order.Trusted,missingClaim,sources,balances,parcels,events,costs,reviews,amendments,opening) { ProtectedOpening = protectedStock };
+        return new(orderId,order.Revision,order.Version,order.Status,order.Trusted,missingClaim,sources,balances,parcels,events,costs,reviews,amendments,opening)
+        {
+            ProtectedOpening = protectedStock,
+            Finished = finished.Count == 0 ? null : finished
+        };
     }
 
     // The original accepted order line preserves the identity confirmed at pick even if catalog terms change later.

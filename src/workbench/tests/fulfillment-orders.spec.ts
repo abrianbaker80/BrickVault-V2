@@ -1,6 +1,123 @@
 import { expect } from '@playwright/test'
+import { randomUUID } from 'node:crypto'
+import type { components } from '../src/schema'
 import { signIn, audit } from './bin-fixture'
 import { test } from './trusted'
+
+type Schema = components['schemas']
+
+test('reviews finished units across order, custody and shipping and rejects mismatched reservation evidence', async ({ page }) => {
+  const orderId = '71061', path = '/api/v1/fulfillment/orders/' + orderId
+  const reserved: Schema['FinishedFulfillmentSource'] = { inventoryId: '9007199254740993', eventId: randomUUID(),
+    positionId: randomUUID(), locationId: randomUUID(), bindingId: randomUUID(), binCode: 'FIN-A01',
+    reserved: true, inspectionRequired: true, review: true }
+  const waiting: typeof reserved = { ...reserved, inventoryId: '9223372036854775807', eventId: randomUUID(),
+    bindingId: randomUUID(), positionId: randomUUID(), reserved: false, inspectionRequired: false, review: false }
+  const sources = [reserved, waiting]
+  let disagree = false, mixed = false, invalidQuantity = false
+  let delayOlder = true
+  let releaseOlder!: () => void
+  const older = new Promise<void>(resolve => { releaseOlder = resolve })
+  await page.route(url => url.pathname === path, async route => {
+    expect(route.request().headers()['x-brickvault-finished-fulfillment']).toBe('1')
+    const response = await route.fetch()
+    const detail: Schema['FulfillmentOrderDetail'] = await response.json()
+    const template = detail.lines[0]
+    detail.lines = sources.map(source => ({ ...template, inventoryId: source.inventoryId,
+      itemNumber: source.reserved ? 'HALL-100' : 'HALL-200', quantity: 2,
+      reserved: Number(source.reserved), shortfall: invalidQuantity ? 0 : 2 - Number(source.reserved),
+      reason: null, sources: [], finished: source }))
+    await route.fulfill({ response, json: detail })
+  })
+  await page.route(url => url.pathname === path + '/custody', async route => {
+    expect(route.request().headers()['x-brickvault-finished-fulfillment']).toBe('1')
+    const response = await route.fetch()
+    const custody: Schema['FulfillmentCustodyPage'] = await response.json()
+    custody.finished = [waiting, disagree ? { ...reserved, eventId: randomUUID() } : reserved]
+    await route.fulfill({ response, json: custody })
+  })
+  await page.route(url => url.pathname === path + '/shipping', async route => {
+    expect(route.request().headers()['x-brickvault-finished-fulfillment']).toBe('1')
+    const url = new URL(route.request().url())
+    const paging = url.searchParams.has('before')
+    // This synthetic cursor belongs only to the fixture. Derive both replies
+    // from the real first page before introducing a conflicting source.
+    url.searchParams.delete('before')
+    const response = await route.fetch({ url: url.href })
+    expect(response.status()).toBe(200)
+    const shipping: Schema['FulfillmentShippingPage'] = await response.json()
+    if (paging && delayOlder) {
+      await older
+      await route.fulfill({ status: 503, json: {} })
+      return
+    }
+    shipping.nextBefore = mixed && !paging ? randomUUID() : null
+    shipping.finished = sources
+    shipping.pickLines = mixed ? [{ lotId: paging ? reserved.inventoryId : '114', positionId: randomUUID(), bin: 'R-01',
+      item: 'LAB-114', name: 'Fixture plate', color: 0, condition: 'U', quantity: 1, variantDetails: '' }] : []
+    await route.fulfill({ response, json: shipping })
+  })
+  const writes: string[] = []
+  page.on('request', req => {
+    if (req.method() !== 'GET' && new URL(req.url()).pathname.startsWith('/api/v1/fulfillment/')) writes.push(req.url())
+  })
+  await page.goto('/#fulfillment/' + orderId)
+  await signIn(page)
+  const lines = page.getByRole('region', { name: 'Order lines' })
+  const held = lines.getByRole('article').filter({ hasText: reserved.inventoryId })
+  await expect(held).toContainText('2 ordered · 1 reserved · 1 unbacked')
+  await expect(held.getByRole('link', { name: 'Inspect finished item' })).toHaveAttribute('href', '#inventory/finished/' + reserved.positionId)
+  await expect(held.getByRole('link', { name: 'Bin FIN-A01' })).toHaveAttribute('href', '#locations/' + reserved.locationId)
+  await expect(lines.getByRole('article').filter({ hasText: waiting.inventoryId })).toContainText('Waiting for this finished unit.')
+  await page.getByRole('link', { name: 'Picking, packing and recovery' }).click()
+  const finished = page.getByRole('region', { name: 'Finished item reservations' })
+  await expect(finished).toContainText('Buyer reservation under review.')
+  await expect(finished).toContainText('Physical inspection required.')
+  await expect(finished.getByRole('button')).toHaveCount(0)
+  await expect(page.getByRole('region', { name: 'Pick by bin' })).toHaveCount(0)
+  disagree = true
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click()
+  await expect(page.getByRole('alert')).toContainText('The order and custody records disagree.')
+  await expect(finished).toHaveCount(0)
+  disagree = false
+  await page.getByRole('button', { name: 'Refresh custody' }).click()
+  await expect(finished).toContainText(reserved.inventoryId)
+  await page.getByRole('link', { name: 'Documents and shipping' }).click()
+  const shipment = page.getByRole('region', { name: 'Finished items for this shipment' })
+  await expect(shipment).toContainText('One finished unit is reserved for this buyer.')
+  await expect(shipment).toContainText('Waiting for this finished unit.')
+  const documents = page.getByRole('region', { name: 'Print documents' })
+  await expect(documents).toContainText('There are no pick-list lines.')
+  await expect(documents.getByRole('button', { name: 'Issue pick list' })).toHaveCount(0)
+  mixed = true
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click()
+  await expect(documents).toContainText('The pick list covers receipt stock.')
+  await expect(documents.getByRole('button', { name: 'Issue pick list' })).toBeVisible()
+  const earlier = page.getByRole('button', { name: 'Earlier documents' })
+  const pick = documents.getByRole('button', { name: 'Issue pick list' })
+  const pending = page.waitForRequest(request => request.url().includes('/shipping?before='))
+  await earlier.click()
+  await pending
+  await expect(pick).toBeDisabled()
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click()
+  await expect(pick).toBeEnabled()
+  const late = page.waitForResponse(response => response.url().includes('/shipping?before='))
+  releaseOlder()
+  await late
+  await expect(pick).toBeEnabled()
+  delayOlder = false
+  await earlier.click()
+  await expect(page.getByRole('alert')).toContainText('could not verify the server response')
+  await expect(documents).toHaveCount(0)
+  await page.getByRole('alert').getByRole('button', { name: 'Refresh' }).click()
+  await expect(pick).toBeEnabled()
+  invalidQuantity = true
+  await page.getByRole('link', { name: 'Order details', exact: true }).click()
+  await expect(page.getByRole('alert')).toContainText('could not verify the server response')
+  await expect(lines).toHaveCount(0)
+  expect(writes).toEqual([])
+})
+
 
 test('opens an exact order outside the current page and returns to the same filtered queue after picking review', async ({ page }) => {
   // Use the real queue's page-size option to exercise multiple pages in the four-order fixture.

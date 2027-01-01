@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch } from 'vue'
-import { explain, read } from './api'
+import { ContractFailure, explain, read } from './api'
+import { checkFinishedSources, sameFinishedSources } from './fulfillmentOrders'
+import FinishedFulfillmentSource from './FinishedFulfillmentSource.vue'
 import type { components } from './schema'
 import * as valid from './validators.cjs'
 import { time } from './presentation'
@@ -28,9 +30,10 @@ const parcel = computed(() => activeParcels.value.find(p => p.id === parcelId.va
 const revision = ref(0)
 const loading = ref(false)
 const moreBusy = ref(false)
+let snapshotVersion = 0
 const error = ref('')
 const notice = ref('')
-const ready = computed(() => props.enabled && !!page.value && !busy.value && !loading.value && !pending.value && !storageError.value)
+const ready = computed(() => props.enabled && !!page.value && !busy.value && !loading.value && !moreBusy.value && !pending.value && !storageError.value)
 const paper = ref('Letter')
 const carrier = ref(''), service = ref(''), purchase = ref(''), cost = ref(''), currency = ref('USD'), tracking = ref('')
 const file = shallowRef<File>()
@@ -67,7 +70,15 @@ function resetPostage() {
 }
 watch([parcelId, () => page.value?.revision, () => parcel.value?.packVersion, () => page.value?.addressReviewId], resetPostage)
 function failure(e: unknown) { error.value = explain(e); emit('failure', e) }
+function checkShipping(shipping: Shipping) {
+  const sources = shipping.finished ?? [], lots = checkFinishedSources(sources)
+  const positions = new Set(sources.map(row => row.positionId))
+  if (shipping.orderId !== props.orderId || shipping.pickLines.some(line => lots.has(line.lotId) || positions.has(line.positionId)))
+    throw new ContractFailure()
+}
 watch([() => props.connected, () => props.refreshKey, revision], async (_, __, cleanup) => {
+  ++snapshotVersion
+  moreBusy.value = false
   if (!props.connected) { loading.value = false; return }
   let active = true
   cleanup(() => { active = false })
@@ -80,7 +91,7 @@ watch([() => props.connected, () => props.refreshKey, revision], async (_, __, c
       read(route + 'refunds', valid.FulfillmentRefundPage, { headers })
     ])
     if (!active) return
-    if (shipping.orderId !== props.orderId) throw new Error('Unexpected shipping order.')
+    checkShipping(shipping)
     page.value = shipping; dispatch.value = steps; refunds.value = returns
     documents.value = shipping.documents; cursor.value = shipping.nextBefore
     if (!activeParcels.value.some(p => p.id === parcelId.value)) parcelId.value = activeParcels.value[0]?.id ?? ''
@@ -89,13 +100,29 @@ watch([() => props.connected, () => props.refreshKey, revision], async (_, __, c
   finally { if (active) loading.value = false }
 }, { immediate: true })
 async function more() {
-  if (!cursor.value || moreBusy.value || loading.value) return
-  const from = cursor.value, snapshot = page.value
+  if (!page.value || !cursor.value || moreBusy.value || loading.value || !props.connected) return
+  const from = cursor.value, snapshot = page.value, version = snapshotVersion
+  const current = () => version === snapshotVersion && snapshot === page.value && from === cursor.value
   moreBusy.value = true
   try {
     const next = await read(route + 'shipping?before=' + from, valid.FulfillmentShippingPage, { headers: { 'X-Workspace-Id': props.workspaceId } })
-    if (snapshot === page.value && from === cursor.value) { documents.value.push(...next.documents); cursor.value = next.nextBefore }
-  } catch(e) { failure(e) } finally { moreBusy.value = false }
+    if (!current()) return
+    checkShipping(next)
+    if (next.revision !== snapshot.revision || !sameFinishedSources(snapshot.finished ?? [], next.finished ?? [])) {
+      page.value = undefined
+      ++revision.value
+      return
+    }
+    documents.value.push(...next.documents); cursor.value = next.nextBefore
+  } catch(e) {
+    if (current()) {
+      page.value = undefined
+      cursor.value = undefined
+      failure(e)
+    }
+  } finally {
+    if (version === snapshotVersion) moreBusy.value = false
+  }
 }
 async function save(path: string, kind: string, body: object) {
   if (!ready.value) return
@@ -164,7 +191,17 @@ function confirmed(commandId: string) {
           <button v-if="parcel" :disabled="!ready || !page.shippingEligible" @click="issue('packing')">Issue packing slip</button>
         </div>
         <p v-if="page.openingStock && !page.shippingEligible" class="warning">Only saved copies are available. Check the current order and any carrier receipts before further work.</p>
+        <p v-else-if="page.finished && page.pickLines.length">The pick list covers {{ page.openingStock ? 'opening stock' : 'receipt stock' }}. Review the finished items separately.</p>
+        <p v-else-if="page.finished && !page.missingOpeningClaim && !page.protectedOpening">There are no pick-list lines. Review the finished items below.</p>
         <p v-else-if="!page.missingOpeningClaim && !page.protectedOpening && !page.pickLines.length">No pieces remain on this order’s pick list.</p>
+      </section>
+      <section v-if="page.finished" class="panel" aria-label="Finished items for this shipment">
+        <h2>Finished items for this shipment</h2>
+        <article v-for="source in page.finished" :key="source.inventoryId">
+          <h3>Lot {{ source.inventoryId }}</h3>
+          <FinishedFulfillmentSource :source="source" />
+        </article>
+        <a :href="'#order-discovery/' + orderId + '/customer-demand'">Review buyer demand and shortfalls</a>
       </section>
       <section v-if="parcel" class="panel" aria-label="Postage and tracking"><h2>Postage and tracking</h2>
         <p v-if="!page.shippingEligible || !page.destination" class="warning">Review the order before recording postage.</p>

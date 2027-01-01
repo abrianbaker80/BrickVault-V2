@@ -292,12 +292,15 @@ try
     api.MapPost("/fulfillment/opening-picks", (HttpContext c, CancellationToken ct) =>
         Save<OpeningPickCommand>(c, openingPicks.Save, ct));
     fulfillmentReads.MapGet("/orders", (string? filter,string? before,int? limit,CancellationToken ct) => fulfillment.Queue(filter,before,limit,ct));
-    fulfillmentReads.MapGet("/orders/{orderId}", (string orderId,string? before,CancellationToken ct) => fulfillment.Detail(orderId,before,ct));
+    fulfillmentReads.MapGet("/orders/{orderId}", (string orderId,string? before,HttpContext c,CancellationToken ct) =>
+        fulfillment.Detail(orderId, before, ct, c.Request.Headers[FinishedFulfillmentSource.Header] == "1"));
     api.MapPost("/fulfillment/address-reviews",(HttpContext c,CancellationToken ct)=>Save<FulfillmentAddressCommand>(c,fulfillment.ReviewAddress,ct));
-    fulfillmentReads.MapGet("/orders/{orderId}/custody",(string orderId,CancellationToken ct)=>custody.Get(orderId,ct));
+    fulfillmentReads.MapGet("/orders/{orderId}/custody",(string orderId,HttpContext c,CancellationToken ct) =>
+        custody.Get(orderId, ct, c.Request.Headers[FinishedFulfillmentSource.Header] == "1"));
     api.MapPost("/fulfillment/orders/{orderId}/custody/commands",(string orderId,HttpContext c,CancellationToken ct)=>
         Save<FulfillmentCommand>(c,(cmd,correlation,t)=>custody.Save(orderId,cmd,correlation,t),ct));
-    fulfillmentReads.MapGet("/orders/{orderId}/shipping",(string orderId,Guid? before,CancellationToken ct)=>shipping.Page(orderId,before,ct));
+    fulfillmentReads.MapGet("/orders/{orderId}/shipping",(string orderId,Guid? before,HttpContext c,CancellationToken ct) =>
+        shipping.Page(orderId, before, ct, c.Request.Headers[FinishedFulfillmentSource.Header] == "1"));
     fulfillmentReads.MapGet("/orders/{orderId}/refunds",(string orderId,CancellationToken ct)=>shipping.Refunds(orderId,ct));
     api.MapPost("/fulfillment/refund-reviews",(HttpContext c,CancellationToken ct)=>Save<FulfillmentRefundCommand>(c,shipping.ReviewRefund,ct));
     api.MapPost("/fulfillment/closures",(HttpContext c,CancellationToken ct)=>Save<FulfillmentClosureCommand>(c,shipping.CloseMissing,ct));

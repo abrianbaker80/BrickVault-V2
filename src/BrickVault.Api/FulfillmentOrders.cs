@@ -152,7 +152,7 @@ internal sealed class FulfillmentOrders(NpgsqlDataSource db)
         return receipt;
     }
 
-    internal async Task<FulfillmentOrderDetail> Detail(string orderId, string? before, CancellationToken token)
+    internal async Task<FulfillmentOrderDetail> Detail(string orderId, string? before, CancellationToken token, bool finishedSupported = false)
     {
         var id = Id(orderId);
         await using var connection = await db.OpenConnectionAsync(token);
@@ -178,7 +178,7 @@ internal sealed class FulfillmentOrders(NpgsqlDataSource db)
             opening.Add(new(protection.InventoryId,protection.Quantity,protection.Quantity,0,0,0));
         var matched = action is "opening-pick" or "opening-pack" or "opening-packed" or "opening-handoff"
             or "opening-count-review" or "opening-dispatch" or "opening-sent" or "opening-closed" or "opening-dispatch-review";
-        var lines = await Lines(connection, tx, id, revision, matched ? opening : [], token);
+        var lines = await Lines(connection, tx, id, revision, matched ? opening : [], finishedSupported, token);
         // Only unresolved lines and opening claims need a shared comparison.
         // Keep the receipt, reservation and shipping projections unchanged.
         IReadOnlyList<OpeningDemandReview> demand = !matched && (opening.Count > 0 ||
@@ -192,7 +192,7 @@ internal sealed class FulfillmentOrders(NpgsqlDataSource db)
     }
 
     private static async Task<IReadOnlyList<FulfillmentOrderLine>> Lines(NpgsqlConnection connection, NpgsqlTransaction tx,
-        long orderId, OrderRevision? revision, IReadOnlyList<OpeningReservation> matched, CancellationToken token)
+        long orderId, OrderRevision? revision, IReadOnlyList<OpeningReservation> matched, bool finishedSupported, CancellationToken token)
     {
         var open = await Rows(connection, tx, """
             SELECT inventory_id,allocated,shortfall,reason FROM brickvault.fulfillment_line_obligations WHERE order_id=$1
@@ -207,13 +207,15 @@ internal sealed class FulfillmentOrders(NpgsqlDataSource db)
             WHERE b.order_id=$1 ORDER BY p.location_code,p.id
             """, r => (Id:r.GetInt64(0).ToString(CultureInfo.InvariantCulture), Position:new FulfillmentSourcePosition(
                 r.GetGuid(1), r.GetGuid(2), r.GetGuid(3), r.GetGuid(4), r.GetString(5), r.GetInt32(6))), token, orderId)).ToLookup(r => r.Id,r=>r.Position);
+        var finished = (await FinishedFulfillmentSource.Read(connection, tx, orderId, finishedSupported, token))
+            .ToDictionary(source => source.InventoryId);
         var accepted = (revision?.Lines ?? []).ToDictionary(l => l.InventoryId);
         return accepted.Keys.Union(byLot.Keys).Select(id =>
         {
             var line = accepted.GetValueOrDefault(id);
             var demand = byLot.GetValueOrDefault(id);
             return new FulfillmentOrderLine(id,line?.ItemNumber,line?.ItemType,line?.ColorId,line?.Condition,line?.Completeness,line?.Description,line?.UnitPrice,line?.CurrencyCode,
-                line?.Quantity ?? 0,demand.Reserved,demand.Short,demand.Reason,sources[id].ToList());
+                line?.Quantity ?? 0,demand.Reserved,demand.Short,demand.Reason,sources[id].ToList(),finished.GetValueOrDefault(id));
         }).ToList();
     }
 

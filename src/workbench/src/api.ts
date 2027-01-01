@@ -296,7 +296,7 @@ export async function readFinishedEstimate(workspaceId: string, positionId: stri
   return estimate
 }
 
-function isMarketplaceId(id: string) {
+export function isMarketplaceId(id: string) {
   return /^[1-9]\d{0,18}$/.test(id) && BigInt(id) <= 9223372036854775807n
 }
 
@@ -685,7 +685,8 @@ async function request(path: string, options: RequestInit = {}) {
     headers: { Accept: 'application/json', ...options.headers, 'X-BV-Bin-Locks': '1', 'X-BV-Storage-Rules': '1',
       'X-BrickVault-Price-Scale': '1', 'X-BrickVault-Receipt-Precision': '1',
       'X-BrickVault-Set-Contents': '1', 'X-BrickVault-Finished-Stock': '1', 'X-BrickVault-Finished-Inspections': '1',
-      'X-BrickVault-Finished-Drafts': '1', 'X-BrickVault-Finished-Ownership': '1', 'X-BrickVault-Finished-Buyers': '1', 'X-BrickVault-Finished-Dispositions': '1', 'X-BrickVault-Project-Opening-Custody': '1',
+      'X-BrickVault-Finished-Drafts': '1', 'X-BrickVault-Finished-Ownership': '1', 'X-BrickVault-Finished-Buyers': '1',
+      'X-BrickVault-Finished-Fulfillment': '1', 'X-BrickVault-Finished-Dispositions': '1', 'X-BrickVault-Project-Opening-Custody': '1',
       'X-BrickVault-Project-Opening-Use': '1', 'X-BrickVault-Project-Opening-Finished': '1',
       'X-BrickVault-Invoice-Components': '1', 'X-BrickVault-Invoice-Allocation': '1',
       'X-BrickVault-Buyer-Demand': '1', 'X-BrickVault-Fulfillment-Stock': '1' }
@@ -735,7 +736,7 @@ function openingMills(value: string) {
   if (!/^(?:0|[1-9]\d{0,15})(?:\.\d{1,3}0*)?$/.test(value)) throw new ContractFailure()
   return scaledMinor(value)
 }
-const emptyId = '00000000-0000-0000-0000-000000000000'
+export const emptyId = '00000000-0000-0000-0000-000000000000'
 function checkPosition(positions: Set<string>, positionId: string) {
   const key = positionId.toLowerCase()
   if (!uuid.test(key) || key === emptyId || positions.has(key)) throw new ContractFailure()
