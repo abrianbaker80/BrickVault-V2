@@ -1,0 +1,149 @@
+<script setup lang="ts">
+import { computed, nextTick, ref, shallowRef, watch } from 'vue'
+import { explain, readFinishedDrafts, type Catalog, type FinishedDraftCommand, type StockPage, type TransferControls } from './api'
+import { partDescription } from './buildProjects'
+import { money, parseMoney } from './receiving'
+import { contentLabel } from './setContents'
+import { time } from './presentation'
+import { useBinRegistry } from './useBinRegistry'
+
+type Position = NonNullable<StockPage['finished']>['rows'][number]
+const props = defineProps<{ position: Position; controls: TransferControls; current: boolean; catalog: Catalog[] }>()
+const emit = defineEmits<{ failure: [reason: unknown]; refresh: [] }>()
+const history = shallowRef<Awaited<ReturnType<typeof readFinishedDrafts>>>()
+const cursors = ref<number[]>([]), before = computed(() => cursors.value.at(-1))
+const loading = ref(false), error = ref(''), saving = ref(false), rejected = ref(false), historyOpen = ref(false)
+const reviewing = shallowRef<{ key: string; action: 'create' | 'withdraw'; price?: number; currency: string; offerId: string }>()
+const code = ref(''), currency = ref('USD'), price = ref(''), reason = ref(''), confirmed = ref(false)
+const labelInput = ref<HTMLInputElement>(), startButton = ref<HTMLButtonElement>()
+const bins = useBinRegistry(() => [code.value.trim()])
+const location = computed(() => bins.rows.value.get(props.position.locationId)?.location)
+const active = computed(() => props.position.draft?.action === 'create' ? props.position.draft : undefined)
+const catalog = computed(() => props.catalog.find(row => row.id === props.position.catalog.id))
+const eligible = computed(() => bins.isActive(props.position.locationId) && catalog.value?.integrationEligible &&
+  catalog.value.revision === props.position.catalog.revision && !(props.position.inspection?.current && props.position.inspection.reviewRequired) &&
+  (!props.position.disposition || props.position.disposition.state === 'available'))
+const key = computed(() => {
+  const page = history.value, row = props.position
+  if (!props.current || !page || loading.value || !bins.confirmed.value || page.positionId !== row.positionId ||
+      page.locationId !== row.locationId || location.value?.code !== row.binCode ||
+      page.inspectionVersion !== (row.inspection?.version ?? 0) || page.draftVersion !== (row.draft?.version ?? 0)) return
+  if (!before.value && row.draft) {
+    const last = page.rows[0]
+    if (!last || last.action !== row.draft.action || last.offerId !== row.draft.offerId ||
+        last.currency !== row.draft.currency || last.unitPriceMinor !== row.draft.unitPriceMinor) return
+  }
+  return JSON.stringify([row.positionId, page.revision, page.inspectionVersion, page.draftVersion, location.value.revision,
+    row.catalog.revision, catalog.value?.revision, row.disposition?.state, eligible.value])
+})
+watch([() => props.current, () => props.position, before], async (_, __, cleanup) => {
+  let current = true
+  cleanup(() => { current = false })
+  history.value = undefined
+  error.value = ''
+  loading.value = props.current
+  if (!props.current) return
+  try {
+    const result = await readFinishedDrafts(props.controls.workspaceId, props.position.positionId, before.value)
+    if (current) history.value = result
+  } catch (problem) {
+    if (current) { error.value = explain(problem); emit('failure', problem) }
+  } finally { if (current) loading.value = false }
+}, { immediate: true })
+const canReview = computed(() => !!key.value && !before.value && props.controls.enabled && !props.controls.pending &&
+  (!!active.value || eligible.value))
+const minor = computed(() => {
+  if (reviewing.value?.action === 'withdraw') return reviewing.value.price
+  if (!/^[A-Z]{3}$/.test(currency.value)) return
+  try { return parseMoney(price.value, currency.value) } catch { return }
+})
+const canSave = computed(() => !!reviewing.value && canReview.value && reviewing.value.key === key.value &&
+  !saving.value && !rejected.value && !!minor.value && confirmed.value && !!reason.value.trim() &&
+  !/\p{Cc}/u.test(reason.value) && bins.matches(location.value, code.value.trim()) && !bins.pending(code.value.trim()))
+watch([code, currency, price, reason], () => { confirmed.value = false }, { flush: 'sync' })
+
+async function open() {
+  if (!canReview.value || !key.value) return
+  const prior = active.value
+  reviewing.value = { key: key.value, action: prior ? 'withdraw' : 'create', price: prior?.unitPriceMinor,
+    currency: prior?.currency ?? 'USD', offerId: prior?.offerId ?? crypto.randomUUID() }
+  code.value = price.value = reason.value = ''
+  currency.value = reviewing.value.currency
+  confirmed.value = rejected.value = false
+  await nextTick()
+  labelInput.value?.focus()
+}
+async function close() {
+  reviewing.value = undefined
+  await nextTick()
+  startButton.value?.focus()
+}
+async function submit() {
+  const draft = reviewing.value, page = history.value, p = props.position
+  if (!draft || !page || !canSave.value || !minor.value) return
+  const body: FinishedDraftCommand = { commandId: draft.action === 'create' ? draft.offerId : crypto.randomUUID(),
+    positionId: p.positionId, expectedRevision: page.revision, expectedInspectionVersion: page.inspectionVersion,
+    expectedDraftVersion: page.draftVersion, action: draft.action, offerId: draft.offerId, locationId: p.locationId,
+    confirmedLocationCode: code.value.trim(), catalogId: p.catalog.id, catalogRevision: p.catalog.revision,
+    ...(p.setContents ? { setContents: p.setContents } : {}), currency: currency.value, unitPriceMinor: minor.value,
+    reason: reason.value.trim(), confirmed: true }
+  saving.value = true
+  try {
+    const saved = await props.controls.dispatch({ kind: 'finished-draft', workspaceId: props.controls.workspaceId, body })
+    if (saved || props.controls.pending) await close()
+    else rejected.value = true
+  } finally { saving.value = false }
+}
+const labels = { create: 'Draft backed', withdraw: 'Backing withdrawn', loss: 'Backing reduced on loss' } as const
+</script>
+
+<template>
+  <section aria-label="Finished item draft" class="draft-panel">
+    <h3>Draft offer</h3>
+    <p v-if="loading" role="status">Checking draft backing…</p>
+    <p v-if="error" role="alert">{{ error }} <button type="button" @click="emit('refresh')">Refresh draft</button></p>
+    <p v-if="active">{{ position.inspection?.current && position.inspection.reviewRequired ? 'Backing suspended for review' : 'One unit backs this draft' }} ·
+      {{ money(active.unitPriceMinor, active.currency) }} · Offer {{ active.offerId }}</p>
+    <button v-if="!reviewing" ref="startButton" type="button" :disabled="!canReview" @click="open">
+      {{ active ? 'Withdraw draft backing' : 'Create draft offer' }}
+    </button>
+    <form v-if="reviewing" @submit.prevent="submit">
+      <strong>{{ position.catalog.itemNumber }} · {{ position.catalog.name }}</strong>
+      <p>{{ partDescription(position.catalog) }} · Catalog revision {{ position.catalog.revision }}</p>
+      <p v-if="position.setContents">{{ contentLabel(position.setContents) }}</p>
+      <p>{{ reviewing.action === 'create' ? 'Reserve this one finished item for an unpublished draft.' : 'Release the unit from this draft offer.' }}</p>
+      <p v-if="rejected || (!loading && current && reviewing.key !== key)" role="alert">The records changed. Cancel and refresh this item before confirming.</p>
+      <fieldset :disabled="saving || rejected || controls.pending">
+        <label>Confirm draft bin label · {{ position.binCode }}<input ref="labelInput" v-model="code" required maxlength="48" autocomplete="off" /></label>
+        <template v-if="reviewing.action === 'create'">
+          <label>Selling currency<input v-model="currency" required maxlength="3" pattern="[A-Z]{3}" /></label>
+          <label>Unit price ({{ currency }})<input v-model="price" required inputmode="decimal" maxlength="24" /></label>
+          <small v-if="price && !minor">Enter a positive price in the currency’s minor-unit precision.</small>
+        </template>
+        <label>Draft reason<input v-model="reason" required maxlength="240" /></label>
+        <label><input v-model="confirmed" type="checkbox" required /> I confirm the item, contents and draft terms</label>
+      </fieldset>
+      <div><button type="button" :disabled="saving" @click="close">Cancel</button>
+        <button type="submit" :disabled="!canSave">{{ reviewing.action === 'create' ? 'Confirm draft offer' : 'Confirm withdrawal' }}</button></div>
+    </form>
+    <details v-if="history?.draftVersion" :open="historyOpen" @toggle="historyOpen = ($event.target as HTMLDetailsElement).open"><summary>Draft offer history</summary>
+      <ul><li v-for="entry in history.rows" :key="entry.commandId">
+        <strong>{{ labels[entry.action] }} · Version {{ entry.version }}</strong>
+        <span>{{ money(entry.unitPriceMinor, entry.currency) }} · {{ entry.locationCode }} · {{ time(entry.recordedAt) }}</span>
+        <span v-if="entry.setContents">{{ contentLabel(entry.setContents) }}</span>
+        <span>{{ entry.reason }}</span><small>Offer {{ entry.offerId }} · Receipt {{ entry.correlationId }}</small>
+      </li></ul>
+      <button v-if="before" type="button" :disabled="!!reviewing" @click="cursors.pop()">Newer draft entries</button>
+      <button v-if="history.nextBefore" type="button" :disabled="!!reviewing" @click="cursors.push(history.nextBefore!)">Older draft entries</button>
+    </details>
+  </section>
+</template>
+
+<style scoped>
+.draft-panel, fieldset, form, li { display: grid; gap: .55rem; min-width: 0 }
+.draft-panel { border-top: 1px solid var(--line); padding-block: .7rem; overflow-wrap: anywhere }
+h3, p { margin: 0 }
+button { justify-self: start }
+input:not([type=checkbox]) { display: block; max-width: 100% }
+ul { padding-inline-start: 1.1rem }
+</style>

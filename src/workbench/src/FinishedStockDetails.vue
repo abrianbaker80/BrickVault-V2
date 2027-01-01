@@ -15,6 +15,7 @@ defineProps<{ row: FinishedPosition; linkToPosition?: boolean }>()
     <p v-if="row.setContents">{{ contentLabel(row.setContents) }}</p>
     <p v-if="row.disposition?.state === 'lost'"><strong>Lost · 0 on hand</strong> · Last recorded bin {{ row.binCode }}</p>
     <p v-else-if="row.disposition?.state === 'quarantined'"><strong>Quarantined</strong> · 1 unlisted unit in {{ row.binCode }}</p>
+    <p v-else-if="row.draft?.action === 'create'">1 unit in {{ row.binCode }} · {{ row.inspection?.current && row.inspection.reviewRequired ? 'Draft backing suspended for review' : 'Backs one unpublished draft offer' }}</p>
     <p v-else>1 unlisted unit · {{ row.binCode }}</p>
     <FinishedInspectionSummary v-if="row.inspection" :inspection="row.inspection" :disposition="row.disposition" />
     <small v-if="!linkToPosition">Position ID {{ row.positionId }}</small>
