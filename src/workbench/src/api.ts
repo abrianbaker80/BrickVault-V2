@@ -685,8 +685,8 @@ async function request(path: string, options: RequestInit = {}) {
     headers: { Accept: 'application/json', ...options.headers, 'X-BV-Bin-Locks': '1', 'X-BV-Storage-Rules': '1',
       'X-BrickVault-Price-Scale': '1', 'X-BrickVault-Receipt-Precision': '1',
       'X-BrickVault-Set-Contents': '1', 'X-BrickVault-Finished-Stock': '1', 'X-BrickVault-Finished-Inspections': '1',
-      'X-BrickVault-Finished-Drafts': '1', 'X-BrickVault-Finished-Ownership': '1', 'X-BrickVault-Finished-Buyers': '1',
-      'X-BrickVault-Finished-Fulfillment': '1', 'X-BrickVault-Finished-Dispositions': '1', 'X-BrickVault-Project-Opening-Custody': '1',
+      'X-BrickVault-Finished-Drafts': '1', 'X-BrickVault-Finished-Ownership': '1', 'X-BrickVault-Finished-Buyers': '2',
+      'X-BrickVault-Finished-Fulfillment': '2', 'X-BrickVault-Finished-Dispositions': '1', 'X-BrickVault-Project-Opening-Custody': '1',
       'X-BrickVault-Project-Opening-Use': '1', 'X-BrickVault-Project-Opening-Finished': '1',
       'X-BrickVault-Invoice-Components': '1', 'X-BrickVault-Invoice-Allocation': '1',
       'X-BrickVault-Buyer-Demand': '1', 'X-BrickVault-Fulfillment-Stock': '1' }
@@ -762,7 +762,7 @@ function verifyBinStock(page: BinTransferSnapshot, id: string, supported: boolea
   if (page.finishedInventory?.length === 0) throw new ContractFailure()
   for (const row of page.finishedInventory ?? []) {
     checkFinished(row, positions)
-    if (row.locationId !== id || row.binCode !== page.location.code) throw new ContractFailure()
+    if (row.buyer?.toteCode || row.locationId !== id || row.binCode !== page.location.code) throw new ContractFailure()
     physical++
   }
   if (physical !== page.physicalOnHand || backed !== page.backedQuantity ||
@@ -903,7 +903,7 @@ function verifyRegister(page: StockPage, query: StockQuery) {
   for (const row of finished) {
     checkFinished(row, positions)
     if ((query.positionId && query.positionId !== row.positionId) ||
-        (query.locationId && query.locationId !== row.locationId) ||
+        (query.locationId && (query.locationId !== row.locationId || row.buyer?.toteCode)) ||
         (query.itemType && row.catalog.itemType !== query.itemType) ||
         (bins.has(row.locationId) && bins.get(row.locationId) !== row.binCode)) throw new ContractFailure()
     bins.set(row.locationId, row.binCode)

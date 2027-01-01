@@ -269,14 +269,14 @@ watch([() => props.workspaceId, () => props.refreshKey, range, refresh], async (
         <div class="finance-table">
           <table>
             <thead><tr><th scope="col">Finished item</th><th scope="col">Build project</th>
-              <th scope="col">Bin</th><th scope="col">Material basis</th></tr></thead>
+              <th scope="col">Location</th><th scope="col">Material basis</th></tr></thead>
             <tbody><tr v-for="row in report.finishedInventory" :key="row.positionId">
               <th scope="row"><a :href="'#inventory/finished/' + row.positionId">{{ row.catalog.itemNumber }} · {{ row.catalog.name }}</a>
                 <small>{{ partDescription(row.catalog) }}</small></th>
               <td><a :href="'#projects/' + row.projectId">{{ row.projectName }}</a></td>
-              <td>{{ row.binCode }}
+              <td><template v-if="row.toteCode">Tote {{ row.toteCode }} · Source bin {{ row.binCode }}</template><template v-else>{{ row.binCode }}</template>
                 <strong v-if="row.disposition?.state === 'quarantined'"> · In quarantine</strong>
-                <small v-else-if="row.disposition">Recovered · Unlisted</small>
+                <small v-else-if="row.disposition">Recovered</small>
                 <FinishedInspectionSummary v-if="row.inspection" :inspection="row.inspection" :disposition="row.disposition" />
               </td>
               <td><div v-for="cost in row.costs" :key="cost.currency" class="finished-cost">

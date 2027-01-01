@@ -393,14 +393,15 @@ onBeforeUnmount(() => {
           <tr v-else-if="finished" :class="{ inspecting: id === finishedId }">
             <td>
               <a class="row-link" :data-position="id" :href="'#inventory/finished/' + id" :aria-current="id === finishedId || undefined"
-                :aria-label="'Inspect finished item ' + finished.catalog.name + ' in ' + finished.binCode + ', position ' + id"
+                :aria-label="'Inspect finished item ' + finished.catalog.name + ' in ' + (finished.buyer?.toteCode ?? finished.binCode) + ', position ' + id"
                 @click.exact.prevent="inspect('finished/' + id)"><strong>{{ finished.catalog.name }}</strong>
                 <small>{{ finished.catalog.itemNumber }} · {{ partDescription(finished.catalog) }}</small></a>
-              <small class="bin-short">{{ finished.disposition?.state === 'lost' ? 'Last bin' : 'Bin' }} {{ finished.binCode }}</small>
+              <small v-if="finished.buyer?.toteCode" class="bin-short">Tote {{ finished.buyer.toteCode }} · Source bin {{ finished.binCode }}</small>
+              <small v-else class="bin-short">{{ finished.disposition?.state === 'lost' ? 'Last bin' : 'Bin' }} {{ finished.binCode }}</small>
               <small v-if="finished.setContents">{{ contentLabel(finished.setContents) }}</small>
               <small class="receipt-short"><a :href="'#projects/' + finished.projectId">Posted costs for {{ finished.projectName }}</a></small>
             </td>
-            <td class="bin-col"><span v-if="finished.disposition?.state === 'lost'">Last bin </span>{{ finished.binCode }}</td>
+            <td class="bin-col"><span v-if="finished.buyer?.toteCode">Tote {{ finished.buyer.toteCode }} · Source bin </span><span v-else-if="finished.disposition?.state === 'lost'">Last bin </span>{{ finished.binCode }}</td>
             <td class="receipt-col"><a :href="'#projects/' + finished.projectId">Posted costs for {{ finished.projectName }}</a></td>
             <td>
               <strong v-if="finished.disposition?.state === 'lost'">Lost · 0 on hand</strong>

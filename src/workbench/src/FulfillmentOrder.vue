@@ -187,7 +187,7 @@ async function save() {
         <header class="panel-head"><h2>Order lines</h2><a v-if="data.order.revision" :href="'#order-discovery/'+orderId+'/customer-demand'">Buyer reservations</a></header>
         <p v-if="!data.lines.length" class="empty">{{ data.order.revision ? 'No lines in the accepted order.' : 'Awaiting accepted order contents.' }}</p>
         <article v-for="line in data.lines" :key="line.inventoryId" class="body line">
-          <h3>{{ line.itemNumber || 'Historical lot' }} · Lot {{ line.inventoryId }}</h3>
+          <h3>{{ line.finished?.catalog?.itemNumber || line.itemNumber || 'Historical lot' }} · Lot {{ line.inventoryId }}</h3>
           <template v-if="line.finished">
             <p>{{ line.quantity }} ordered · {{ line.reserved }} reserved · {{ line.shortfall }} unbacked</p>
             <FinishedFulfillmentSource :source="line.finished" />
@@ -196,7 +196,7 @@ async function save() {
           <p v-else-if="data.openingDemandReviews.some(review => review.inventoryId === line.inventoryId)">{{ line.quantity }} ordered · See opening stock demand for shared coverage</p>
           <p v-else-if="data.openingReservations.length">{{ line.quantity }} ordered · {{ line.reserved }} reserved from receipts · {{ line.shortfall }} unbacked</p>
           <p v-else>{{ line.quantity }} ordered · {{ line.reserved }} reserved in bins · {{ line.shortfall }} unbacked</p>
-          <p>Color {{ line.colorId ?? 'unknown' }} · {{ line.condition==='N' ? 'New' : line.condition==='U' ? 'Used' : 'Condition unknown' }} · {{ line.unitPrice ?? 'Unknown price' }} {{ line.currencyCode }}</p>
+          <p v-if="line.itemNumber || !line.finished?.catalog">Color {{ line.colorId ?? 'unknown' }} · {{ line.condition==='N' ? 'New' : line.condition==='U' ? 'Used' : 'Condition unknown' }} · {{ line.unitPrice ?? 'Unknown price' }} {{ line.currencyCode }}</p>
           <p v-if="line.itemType === 'SET'">Set completeness · {{ line.completeness==='C' ? 'Complete' : line.completeness==='B' ? 'Incomplete' : line.completeness ?? 'Unknown' }}</p>
           <p v-if="line.description">{{ line.description }}</p>
           <p v-if="line.reason" class="warning">{{ line.finished ? ownershipReason(line.reason) : line.reason.replaceAll('_',' ') }}</p>

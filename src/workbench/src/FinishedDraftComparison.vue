@@ -116,7 +116,7 @@ watch([selected, attempt, () => props.verified, () => props.history], async ([in
         <h4>Local finished draft</h4>
         <p>{{ item.name }} · {{ item.itemType }} {{ item.itemNumber }}<template v-if="item.variant"> · Variant {{ item.variant }}</template></p>
         <p>Condition {{ item.condition }} · Completeness {{ item.completeness }} · Color {{ item.colorId ?? item.colorState }}</p>
-        <p>1 unit · {{ money(draft.unitPriceMinor, draft.currency) }} · {{ position.binCode }} · {{ position.projectName }}</p>
+        <p>1 unit · {{ money(draft.unitPriceMinor, draft.currency) }} · <template v-if="position.buyer?.toteCode">Tote {{ position.buyer.toteCode }} · Source bin </template>{{ position.binCode }} · {{ position.projectName }}</p>
         <p v-if="position.setContents">{{ contentLabel(position.setContents) }}</p>
         <p v-if="ownership?.rows[0]?.command.action === 'bind'">Description at linking · <span class="description">{{ description(ownership.rows[0].command.description) }}</span></p>
         <p v-else>Buyer-visible description · Unrecorded on this draft</p>

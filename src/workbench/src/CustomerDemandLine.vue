@@ -93,11 +93,12 @@ function submit() {
     </div>
     <section v-if="line.finished" class="source" aria-label="Finished item reservation">
       <h3>Finished item</h3>
-      <p v-if="line.finished.reserved">One finished unit is reserved for this buyer.</p>
+      <p v-if="line.finished.toteCode">One finished unit is reserved in tote {{ line.finished.toteCode }}. <a :href="'#fulfillment/' + orderId + '/custody'">Open order custody</a></p>
+      <p v-else-if="line.finished.reserved">One finished unit is reserved for this buyer.</p>
       <p v-else-if="line.status === 'active'">Waiting for this finished unit.</p>
       <p v-else>No finished unit is reserved for this buyer.</p>
       <a :href="'#inventory/finished/' + line.finished.positionId">Inspect finished item</a>
-      · <a :href="'#locations/' + line.finished.locationId">Bin {{ line.finished.binCode }}</a>
+      · <a :href="'#locations/' + line.finished.locationId">{{ line.finished.toteCode ? 'Source bin' : 'Bin' }} {{ line.finished.binCode }}</a>
     </section>
     <section v-for="position in line.positions" :key="position.positionId" class="source"
       :aria-label="'Receipt position ' + position.positionId">

@@ -1,6 +1,7 @@
 import { ContractFailure, emptyId, isMarketplaceId, read } from './api'
 import type { components } from './schema'
 import * as valid from './validators.cjs'
+import { contentKey } from './setContents'
 
 type Schema = components['schemas']
 export type AddressCommand = Schema['FulfillmentAddressCommand']
@@ -11,7 +12,9 @@ export function checkFinishedSources(rows: FinishedSource[]) {
   for (const row of rows) {
     if (!isMarketplaceId(row.inventoryId) || lots.has(row.inventoryId) || !row.binCode.trim() ||
         [row.eventId, row.positionId, row.bindingId, row.locationId].includes(emptyId) ||
-        (row.reserved && reservedPositions.has(row.positionId))) throw new ContractFailure()
+        (row.reserved && reservedPositions.has(row.positionId)) ||
+        Boolean(row.pickId) !== Boolean(row.toteCode) || (row.pickId && (!row.reserved || row.pickId === emptyId || !row.toteCode?.trim() || !row.catalog)) ||
+        (row.catalog?.itemType === 'set') !== !!row.setContents) throw new ContractFailure()
     lots.add(row.inventoryId)
     if (row.reserved) reservedPositions.add(row.positionId)
   }
@@ -25,11 +28,17 @@ export function sameFinishedSources(first: FinishedSource[], second: FinishedSou
     const match = expected.get(row.inventoryId)
     if (!match || match.eventId !== row.eventId || match.positionId !== row.positionId ||
         match.locationId !== row.locationId || match.binCode !== row.binCode || match.bindingId !== row.bindingId ||
-        match.reserved !== row.reserved || match.review !== row.review || match.inspectionRequired !== row.inspectionRequired)
+        match.reserved !== row.reserved || match.review !== row.review || match.inspectionRequired !== row.inspectionRequired ||
+        match.pickId !== row.pickId || match.toteCode !== row.toteCode || contentKey(match.setContents) !== contentKey(row.setContents) ||
+        !sameFinishedCatalog(match.catalog, row.catalog))
       return false
     expected.delete(row.inventoryId)
   }
   return true
+}
+function sameFinishedCatalog(a: FinishedSource['catalog'], b: FinishedSource['catalog']) {
+  if (!a || !b) return a === b
+  return (Object.keys(a) as (keyof typeof a)[]).every(key => a[key] === b[key])
 }
 export type FulfillmentQueue = Schema['FulfillmentQueue']
 export type QueueFilter = 'all' | 'ready' | 'review' | 'shortage' | 'pickup' | 'closed'
