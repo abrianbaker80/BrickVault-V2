@@ -55,7 +55,7 @@ watch([open, before, () => props.comparison, attempt, () => props.workspaceId, (
             <span>Last included in revision {{ row.lotRevision }} · Quantity {{ row.lotQuantity }} · {{ time(row.lotObservedAt) }}</span>
             <strong v-if="row.lotRevision < row.latestRevision">Removed from the latest saved revision</strong>
             <span v-if="row.reviewRequired || !['accepted', 'unchanged'].includes(row.latestRead)">
-              Review required · Latest order read: {{ row.latestRead }}
+              <strong v-if="row.reviewRequired">Review still open · </strong>Latest order read · {{ row.latestRead }}
             </span>
             <a :href="'#order-discovery/' + row.orderId + '/customer-demand'" :aria-label="'Buyer reservations for order ' + row.orderId">Buyer reservations</a>
           </li>

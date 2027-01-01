@@ -303,7 +303,9 @@ export async function readInventoryOrders(workspaceId: string, inventoryId: stri
       (page.rows.length !== 20 || page.nextBefore !== page.rows.at(-1)?.orderId))) throw new ContractFailure()
   let previous = before ? BigInt(before) : undefined
   for (const row of page.rows) {
-    if (!isId(row.orderId) || row.lotRevision > row.latestRevision) throw new ContractFailure()
+    if (!isId(row.orderId) || row.lotRevision > row.latestRevision ||
+        (row.reviewRequired && ['accepted', 'unchanged'].includes(row.latestRead)) ||
+        (!row.reviewRequired && ['review', 'interrupted'].includes(row.latestRead))) throw new ContractFailure()
     const id = BigInt(row.orderId)
     if (previous !== undefined && id >= previous) throw new ContractFailure()
     previous = id

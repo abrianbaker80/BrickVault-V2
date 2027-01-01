@@ -166,7 +166,7 @@ test('review and page the saved order revisions containing one simulator invento
   const firstId = 9223372036854775807n
   const rows = Array.from({ length: 20 }, (_, i) => row(String(firstId - BigInt(i))))
   rows[0] = { ...rows[0], lotRevision: 2, lotQuantity: 3, latestStatus: 'UPDATED', latestRead: 'pending' }
-  rows[1] = { ...rows[1], latestRead: 'unchanged', reviewRequired: true }
+  rows[1] = { ...rows[1], latestRead: 'stale', reviewRequired: true }
   const cursor = rows.at(-1)!.orderId
   const firstPage: Orders = { source: 'bricklink-simulator', inventoryId, asOf: '2026-11-22T15:30:00Z', rows, nextBefore: cursor }
   const lastPage: Orders = { ...firstPage, rows: [row('99')], nextBefore: null }
@@ -179,8 +179,9 @@ test('review and page the saved order revisions containing one simulator invento
   await expect(entries.first()).toContainText('Latest saved revision 3 · UPDATED')
   await expect(entries.first()).toContainText('Last included in revision 2 · Quantity 3')
   await expect(entries.first()).toContainText('Removed from the latest saved revision')
-  await expect(entries.first()).toContainText('Review required · Latest order read: pending')
-  await expect(entries.nth(1)).toContainText('Review required · Latest order read: unchanged')
+  await expect(entries.first()).toContainText('Latest order read · pending')
+  await expect(entries.first()).not.toContainText('Review still open')
+  await expect(entries.nth(1)).toContainText('Review still open · Latest order read · stale')
   await expect(entries.first().getByRole('link', { name: 'Buyer reservations for order ' + firstId })).toHaveAttribute('href',
     '#order-discovery/' + firstId + '/customer-demand')
   const lower = panel.getByRole('button', { name: 'Lower order numbers' })
