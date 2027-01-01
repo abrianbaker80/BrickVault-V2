@@ -8079,6 +8079,52 @@
         }
       }
     },
+    "/api/v1/marketplace/lot-ownership/orders": {
+      "get": {
+        "operationId": "inventoryOrders",
+        "description": "Trace a simulator inventory ID through saved order revisions. Highest order numbers first. One entry per order uses the last revision with that ID. History cannot identify a physical unit or authorize a sale.",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "inventoryId",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/DiscoveredOrderId"
+            }
+          },
+          {
+            "in": "query",
+            "name": "before",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/DiscoveredOrderId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InventoryOrderPage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/marketplace/lot-ownership": {
       "get": {
         "operationId": "lotOwnership",
@@ -11782,6 +11828,101 @@
           },
           "allocation": {
             "$ref": "#/components/schemas/ProjectResaleAllocation"
+          }
+        }
+      },
+      "InventoryOrderPage": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "source",
+          "asOf",
+          "inventoryId",
+          "rows",
+          "nextBefore"
+        ],
+        "properties": {
+          "source": {
+            "type": "string",
+            "const": "bricklink-simulator"
+          },
+          "asOf": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "inventoryId": {
+            "$ref": "#/components/schemas/DiscoveredOrderId"
+          },
+          "rows": {
+            "type": "array",
+            "maxItems": 20,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "orderId",
+                "lotRevision",
+                "lotQuantity",
+                "lotObservedAt",
+                "latestRevision",
+                "latestStatus",
+                "latestRead",
+                "reviewRequired"
+              ],
+              "properties": {
+                "orderId": {
+                  "$ref": "#/components/schemas/DiscoveredOrderId"
+                },
+                "lotRevision": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 1
+                },
+                "lotQuantity": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 1
+                },
+                "lotObservedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "latestRevision": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 1
+                },
+                "latestStatus": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "latestRead": {
+                  "type": "string",
+                  "enum": [
+                    "pending",
+                    "accepted",
+                    "unchanged",
+                    "stale",
+                    "review",
+                    "deferred",
+                    "interrupted"
+                  ]
+                },
+                "reviewRequired": {
+                  "type": "boolean"
+                }
+              }
+            }
+          },
+          "nextBefore": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DiscoveredOrderId"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
