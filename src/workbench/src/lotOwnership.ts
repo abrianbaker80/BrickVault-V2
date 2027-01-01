@@ -1,6 +1,11 @@
 import { label } from './presentation'
 
 const reviewReasons: Record<string, string> = {
+  finished_terms_changed: 'The order terms differ from the recorded finished offer.',
+  finished_price_unverified: 'The order price could not be verified against the finished offer.',
+  finished_acquisition_unverified: 'The evidence for when this buyer acquired the finished unit needs review.',
+  finished_inspection_required: 'The finished item needs a physical inspection.',
+  finished_binding_changed: 'The finished item’s recorded listing link changed.',
   complete_sweep_required: 'The lot needs evidence from the latest complete inventory sweep.',
   lot_not_observed: 'This lot was absent from the current complete sweep.',
   unknown_offer: 'The selected local offer could not be found.',

@@ -61,7 +61,7 @@ const ready = computed(() => props.current && !loading.value && !inspectionLoadi
 const canAct = computed(() => ready.value && props.controls.enabled && !props.controls.pending && !review.value)
 const state = computed(() => props.row.disposition?.state ?? 'available')
 const canInspect = computed(() => canAct.value && state.value !== 'lost')
-const canTransfer = computed(() => canAct.value && state.value === 'available' && !inspections.value?.reviewRequired && destinations.value.length > 0)
+const canTransfer = computed(() => canAct.value && !props.row.buyer && state.value === 'available' && !inspections.value?.reviewRequired && destinations.value.length > 0)
 const missingReference = computed(() => {
   const row = latestInspection.value
   if (row && props.row.inspection?.current && row.version === inspections.value?.inspectionVersion &&
@@ -70,6 +70,7 @@ const missingReference = computed(() => {
     return row.commandId
 })
 const dispositionAction = computed<DispositionAction | undefined>(() => {
+  if (props.row.buyer) return
   if (state.value === 'lost') return 'recover'
   if (missingReference.value && props.allowDraftLoss) return 'loss'
   if (state.value === 'quarantined') return 'release'
@@ -79,6 +80,7 @@ const canDispose = computed(() => canAct.value && !!dispositionReference.value &
   (dispositionAction.value === 'loss' || (dispositionAction.value === 'recover' && bins.destinations.value.length > 0) ||
     (dispositionAction.value === 'release' && !inspections.value?.reviewRequired)))
 const reviewedPositionCurrent = computed(() => ready.value && !!review.value &&
+  (review.value.action === 'inspect' || !props.row.buyer) &&
   history.value?.revision === review.value.revision && inspections.value?.inspectionVersion === review.value.inspectionVersion &&
   inspections.value?.reviewRequired === review.value.reviewRequired &&
   props.row.locationId === review.value.row.locationId && props.row.binCode === review.value.row.binCode &&
@@ -237,6 +239,7 @@ function movementLabel(event: NonNullable<HistoryPage['rows'][number]['dispositi
     The position and inspection records changed. Refresh to verify the current bin and revision.
     <button type="button" :disabled="!current" @click="emit('refresh')">Refresh position and histories</button>
   </p>
+  <p v-else-if="ready && row.buyer" role="status">Keep the reserved unit in this bin. You can still record a physical inspection.</p>
   <p v-else-if="ready && state === 'available' && !inspections?.reviewRequired && !destinations.length" role="status">No other active bin is available.</p>
   <div v-if="controls.pending">
     <button type="button" @click="emit('recovery')">Close inspector to review pending confirmations</button>

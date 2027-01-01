@@ -562,6 +562,10 @@ export function useWorkbench(page: Ref<string>) {
       if (expired(reason)) return
       if (reason instanceof ApiFailure && reason.status === 413 && reason.detail?.code === 'request_too_large') {
         await resolveSizeRejection(command, reason, firstAttempt)
+      } else if (reason instanceof ApiFailure && reason.status === 426 && reason.detail?.code === 'finished_buyers_upgrade_required') {
+        if (firstAttempt) { forget(command); loadPending() }
+        error.value = firstAttempt ? 'Refresh Workbench to review the finished item’s buyer reservation.' :
+          'The original command is pending. Reconnect to a compatible Workbench to verify its receipt.'
       } else if (command.kind === 'finished-ownership' && reason instanceof ApiFailure &&
           reason.status === 426 && reason.detail?.code === 'finished_ownership_upgrade_required') {
         if (firstAttempt) { forget(command); loadPending() }
@@ -677,7 +681,7 @@ export function useWorkbench(page: Ref<string>) {
             'bin_lock_conflict','bin_lock_stale','bin_lock_disabled','bin_lock_identity','bin_lock_state','bin_lock_archived','bin_lock_policy_stale',
             'location_archive_stock_changed','location_already_archived','location_label_mismatch','invalid_reference', 'duplicate_reference', 'invalid_receiving', 'duplicate_receiving_reference',
             'revision_conflict', 'command_mismatch', 'invoice_currency_mismatch', 'catalog_ineligible', 'catalog_reconfirmation_required', 'bin_confirmation_mismatch',
-            'quantity_unavailable', 'delivery_mismatch', 'backing_mismatch', 'invalid_transfer', 'transfer_source_mismatch', 'invalid_finished_inspection', 'invalid_finished_disposition', 'finished_review_required', 'invalid_finished_ownership', 'finished_ownership_conflict', 'invalid_finished_draft', 'finished_draft_conflict', 'finished_draft_reduction',
+            'quantity_unavailable', 'delivery_mismatch', 'backing_mismatch', 'invalid_transfer', 'transfer_source_mismatch', 'invalid_finished_inspection', 'invalid_finished_disposition', 'finished_review_required', 'invalid_finished_ownership', 'finished_ownership_conflict', 'finished_buyer_reserved', 'invalid_finished_draft', 'finished_draft_conflict', 'finished_draft_reduction',
             'station_evidence_unavailable', 'intake_identity_changed', 'intake_evidence_mismatch', 'intake_evidence_used', 'intake_weight_stale',
             'intake_label_not_minifigure', 'intake_label_station_missing', 'invalid_station_request',
             'transfer_bin_confirmation_mismatch', 'transfer_quantity_unavailable', 'transfer_backing_unavailable', 'transfer_all_backing_requires_full', 'unknown_location',

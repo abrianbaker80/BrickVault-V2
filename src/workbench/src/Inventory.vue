@@ -407,7 +407,8 @@ onBeforeUnmount(() => {
               <strong v-else-if="finished.disposition?.state === 'quarantined'">1 in quarantine</strong>
               <strong v-else-if="!finished.inspection?.reviewRequired">1 on hand</strong>
               <FinishedInspectionSummary v-if="finished.inspection" :inspection="finished.inspection" :disposition="finished.disposition" />
-              <small v-if="finished.draft?.action === 'create'">{{ finished.inspection?.current && finished.inspection.reviewRequired ? 'Draft backing suspended' : 'Backs one draft offer' }}</small>
+              <small v-if="finished.buyer">Reserved for <a :href="'#order-discovery/' + finished.buyer.orderId + '/customer-demand'">order {{ finished.buyer.orderId }}</a><span v-if="finished.buyer.review"> · Under review</span></small>
+              <small v-else-if="finished.draft?.action === 'create'">{{ finished.inspection?.current && finished.inspection.reviewRequired ? 'Draft backing suspended' : 'Backs one draft offer' }}</small>
               <small v-else>Unlisted finished item</small>
             </td>
           </tr>

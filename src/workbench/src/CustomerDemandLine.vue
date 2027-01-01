@@ -19,6 +19,8 @@ const region = ref<HTMLElement>()
 const lineTitle = computed(() => 'Buyer demand for lot ' + props.line.inventoryId)
 const reviewReason = computed(() => {
   const reason = props.line.reason
+  if (props.line.finished && reason === 'insufficient_backing') return 'The requested quantity exceeds the available finished unit.'
+  if (props.line.finished && reason === 'unverified_backing') return 'The finished unit’s backing needs verification.'
   if (reason === 'order_status_unverified') return 'The provider status needs review before the reservation can change.'
   if (reason === 'order_lot_unverified') return 'The sale lot could not be linked to a verified local offer.'
   if (reason === 'demand_intake_pending') return 'The accepted line is awaiting demand reconciliation.'
@@ -26,7 +28,7 @@ const reviewReason = computed(() => {
 })
 const stale = computed(() => !!selected.value && (selected.value.token !== props.line.selectionToken ||
   selected.value.revision !== props.revision))
-const valid = computed(() => props.enabled && !stale.value && selected.value && Number.isInteger(quantity.value) &&
+const valid = computed(() => props.enabled && !props.line.finished && !stale.value && selected.value && Number.isInteger(quantity.value) &&
   Number(quantity.value) >= selected.value.minimum && Number(quantity.value) <= selected.value.hold.remainingQuantity && reason.value.trim().length > 0)
 const ownershipLink = computed(() => '#order-discovery/' + props.orderId + '/revisions/' + props.line.sourceLineRevision +
   '/lots/' + props.line.inventoryId)
@@ -39,7 +41,7 @@ const releaseHoldName = computed(() => {
 
 async function choose(position: Position, hold: Hold) {
   const token = props.line.selectionToken
-  if (!props.enabled || !token || hold.minimumReleaseQuantity === null) return
+  if (!props.enabled || props.line.finished || !token || hold.minimumReleaseQuantity === null) return
   selected.value = { token, revision: props.revision, position, hold, minimum: hold.minimumReleaseQuantity }
   quantity.value = ''
   reason.value = ''
@@ -81,13 +83,22 @@ function submit() {
       <p v-if="!opening && (line.status === 'review' || reviewReason)" class="warning">{{ reviewReason || 'This buyer line needs review.' }}</p>
       <p v-if="line.protectedQuantity > line.quantity">The revised order requests {{ line.quantity }}.
         The protected quantity is {{ line.protectedQuantity }} pending review.</p>
-      <a v-if="line.sourceLineRevision !== null" :href="ownershipLink">View accepted lot {{ line.inventoryId }} and ownership evidence</a>
+      <a v-if="line.finished && line.sourceLineRevision !== null" :href="'#order-discovery/' + orderId + '/revisions/' + line.sourceLineRevision">View accepted order revision {{ line.sourceLineRevision }}</a>
+      <a v-else-if="line.sourceLineRevision !== null" :href="ownershipLink">View accepted lot {{ line.inventoryId }} and ownership evidence</a>
       <p v-if="line.offerId">Local offer {{ line.offerId }}</p>
       <dl v-if="line.intakeEventId || line.eventId" class="facts">
         <div v-if="line.intakeEventId"><dt>Original intake event ID</dt><dd>{{ line.intakeEventId }}</dd></div>
         <div v-if="line.eventId"><dt>Current demand event ID</dt><dd>{{ line.eventId }}</dd></div>
       </dl>
     </div>
+    <section v-if="line.finished" class="source" aria-label="Finished item reservation">
+      <h3>Finished item</h3>
+      <p v-if="line.finished.reserved">One finished unit is reserved for this buyer.</p>
+      <p v-else-if="line.status === 'active'">Waiting for this finished unit.</p>
+      <p v-else>No finished unit is reserved for this buyer.</p>
+      <a :href="'#inventory/finished/' + line.finished.positionId">Inspect finished item</a>
+      · <a :href="'#locations/' + line.finished.locationId">Bin {{ line.finished.binCode }}</a>
+    </section>
     <section v-for="position in line.positions" :key="position.positionId" class="source"
       :aria-label="'Receipt position ' + position.positionId">
       <h3>Bin {{ position.locationCode }}</h3>
@@ -147,7 +158,7 @@ function submit() {
         <div><dt>Recorded</dt><dd><time :datetime="line.lastHoldRelease.recordedAt">{{ time(line.lastHoldRelease.recordedAt) }}</time></dd></div>
       </dl>
     </section>
-    <form v-if="selected" class="reassign" @submit.prevent="submit">
+    <form v-if="selected && !line.finished" class="reassign" @submit.prevent="submit">
       <h3 ref="formHeading" tabindex="-1">Release pieces from {{ selected.hold.purpose }}</h3>
       <p v-if="selected.hold.project">Current project · <strong>{{ selected.hold.project.currentName }}</strong>
         · Revision {{ selected.hold.project.currentRevision }}<br />Project ID {{ selected.hold.project.id }}</p>

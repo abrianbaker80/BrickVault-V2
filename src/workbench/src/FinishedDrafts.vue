@@ -40,7 +40,7 @@ const key = computed(() => {
         last.currency !== row.draft.currency || last.unitPriceMinor !== row.draft.unitPriceMinor) return
   }
   return JSON.stringify([row.positionId, page.revision, page.inspectionVersion, page.draftVersion, location.value.revision,
-    row.catalog.revision, catalog.value?.revision, row.disposition?.state, eligible.value, ownership.value?.ownershipVersion])
+    row.catalog.revision, catalog.value?.revision, row.disposition?.state, eligible.value, ownership.value?.ownershipVersion, row.buyer?.bindingId, row.buyer?.revision])
 })
 watch([() => props.current, () => props.position, before] as const, async ([, , cursor], previous, cleanup) => {
   let current = true
@@ -63,13 +63,13 @@ watch([() => props.current, () => props.position, before] as const, async ([, , 
       throw new ContractFailure()
     history.value = result
     ownership.value = decisions
-    emit('lossAllowed', props.position, !bound.value)
+    emit('lossAllowed', props.position, !bound.value && !props.position.buyer)
   } catch (problem) {
     if (current) { error.value = explain(problem); emit('failure', problem) }
   } finally { if (current) loading.value = false }
 }, { immediate: true })
 const canReview = computed(() => !!key.value && !before.value && props.controls.enabled && !props.controls.pending &&
-  !bound.value && (!!active.value || eligible.value))
+  !props.position.buyer && !bound.value && (!!active.value || eligible.value))
 const estimateOffer = ref<string>(), estimateAttempt = ref(0)
 const estimate = shallowRef<Awaited<ReturnType<typeof readFinishedEstimate>>>()
 const estimateError = ref(''), estimating = ref(false)
@@ -152,10 +152,10 @@ const labels = { create: 'Draft backed', withdraw: 'Backing withdrawn', loss: 'B
     <h3>Draft offer</h3>
     <p v-if="loading" role="status">Checking draft backing…</p>
     <p v-if="error" role="alert">{{ error }} <span v-if="history">Showing the last verified history.</span> <button type="button" @click="emit('refresh')">Refresh draft</button></p>
-    <p v-if="active">{{ position.inspection?.current && position.inspection.reviewRequired ? 'Backing suspended for review' : 'One unit backs this draft' }} ·
+    <p v-if="active">{{ position.buyer ? 'Buyer-reserved unit' : position.inspection?.current && position.inspection.reviewRequired ? 'Backing suspended for review' : 'One unit backs this draft' }} ·
       {{ money(active.unitPriceMinor, active.currency) }} · Offer {{ active.offerId }}</p>
     <p v-if="bound"><strong>Linked simulator inventory {{ bound.command.inventoryId }}</strong> ·
-      Retire the link after a verified stockroom read before withdrawing backing or posting a loss.</p>
+      <template v-if="!position.buyer">Retire the link after a verified stockroom read before withdrawing backing or posting a loss.</template></p>
     <FinishedOwnershipHistoryPanel v-if="ownership?.ownershipVersion" :latest="ownership" :workspace-id="controls.workspaceId"
       :current="current && !loading && !error" @failure="emit('failure', $event)" />
     <section v-if="showEstimate && active" aria-label="Draft price estimate">

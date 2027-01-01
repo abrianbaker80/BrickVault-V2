@@ -141,7 +141,7 @@ watch([selected, attempt, () => props.verified, () => props.history], async ([in
         </template>
         <p>Comparison as of {{ time(result.asOf) }}.</p>
       </div>
-      <FinishedOwnershipForm v-if="history.ownershipSupported && ownership && selected && selected === entered" :key="selected"
+      <FinishedOwnershipForm v-if="!position.buyer && history.ownershipSupported && ownership && selected && selected === entered" :key="selected"
         :position="position" :ownership="ownership" :comparison="verified ? result : undefined" :controls="controls"
         @refresh="emit('refresh')" />
       <InventoryOrders v-if="history.inventoryOrdersSupported && selected && selected === entered" :key="selected" :workspace-id="workspaceId"

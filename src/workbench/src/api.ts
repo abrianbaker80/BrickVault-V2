@@ -296,9 +296,12 @@ export async function readFinishedEstimate(workspaceId: string, positionId: stri
   return estimate
 }
 
+function isMarketplaceId(id: string) {
+  return /^[1-9]\d{0,18}$/.test(id) && BigInt(id) <= 9223372036854775807n
+}
+
 export async function readInventoryOrders(workspaceId: string, inventoryId: string, before?: string) {
-  const isId = (id: string) => /^[1-9]\d{0,18}$/.test(id) && BigInt(id) <= 9223372036854775807n
-  if (!isId(inventoryId) || (before !== undefined && !isId(before))) throw new ContractFailure()
+  if (!isMarketplaceId(inventoryId) || (before !== undefined && !isMarketplaceId(before))) throw new ContractFailure()
   const query = new URLSearchParams({ inventoryId })
   if (before) query.set('before', before)
   const page = await read('marketplace/lot-ownership/orders?' + query, valid.InventoryOrderPage,
@@ -307,7 +310,7 @@ export async function readInventoryOrders(workspaceId: string, inventoryId: stri
       (page.rows.length !== 20 || page.nextBefore !== page.rows.at(-1)?.orderId))) throw new ContractFailure()
   let previous = before ? BigInt(before) : undefined
   for (const row of page.rows) {
-    if (!isId(row.orderId) || row.lotRevision > row.latestRevision ||
+    if (!isMarketplaceId(row.orderId) || row.lotRevision > row.latestRevision ||
         (row.reviewRequired && ['accepted', 'unchanged'].includes(row.latestRead)) ||
         (!row.reviewRequired && ['review', 'interrupted'].includes(row.latestRead))) throw new ContractFailure()
     const id = BigInt(row.orderId)
@@ -682,7 +685,7 @@ async function request(path: string, options: RequestInit = {}) {
     headers: { Accept: 'application/json', ...options.headers, 'X-BV-Bin-Locks': '1', 'X-BV-Storage-Rules': '1',
       'X-BrickVault-Price-Scale': '1', 'X-BrickVault-Receipt-Precision': '1',
       'X-BrickVault-Set-Contents': '1', 'X-BrickVault-Finished-Stock': '1', 'X-BrickVault-Finished-Inspections': '1',
-      'X-BrickVault-Finished-Drafts': '1', 'X-BrickVault-Finished-Ownership': '1', 'X-BrickVault-Finished-Dispositions': '1', 'X-BrickVault-Project-Opening-Custody': '1',
+      'X-BrickVault-Finished-Drafts': '1', 'X-BrickVault-Finished-Ownership': '1', 'X-BrickVault-Finished-Buyers': '1', 'X-BrickVault-Finished-Dispositions': '1', 'X-BrickVault-Project-Opening-Custody': '1',
       'X-BrickVault-Project-Opening-Use': '1', 'X-BrickVault-Project-Opening-Finished': '1',
       'X-BrickVault-Invoice-Components': '1', 'X-BrickVault-Invoice-Allocation': '1',
       'X-BrickVault-Buyer-Demand': '1', 'X-BrickVault-Fulfillment-Stock': '1' }
@@ -853,6 +856,8 @@ function verifyOpeningCounts(page: OpeningCountPage, positionId: string, { befor
 function checkFinished(row: Schema['FinishedPosition'], positions: Set<string>) {
   checkPosition(positions, row.positionId)
   checkDisposition(row.disposition)
+  if (row.buyer && (!isMarketplaceId(row.buyer.orderId) || !isMarketplaceId(row.buyer.inventoryId) ||
+      row.buyer.bindingId === emptyId || row.draft?.action !== 'create')) throw new ContractFailure()
   if (!row.catalog.integrationEligible || row.locationId === emptyId || row.projectId === emptyId ||
       (row.disposition?.state === 'lost' && row.inspection?.current) ||
       (row.catalog.itemType === 'set') !== !!row.setContents) throw new ContractFailure()
@@ -1064,12 +1069,17 @@ export const api = {
   async customerDemand(workspaceId: string, orderId: string) {
     const page = await read('marketplace/orders/' + encodeURIComponent(orderId) + '/customer-demand', valid.CustomerDemandPage,
       { headers: { 'X-Workspace-Id': workspaceId, 'X-BrickVault-Project-Holds': '1' } })
-    if (page.orderId !== orderId || new Set(page.lines.map(line => line.inventoryId)).size !== page.lines.length)
+    if (!isMarketplaceId(orderId) || page.orderId !== orderId || new Set(page.lines.map(line => line.inventoryId)).size !== page.lines.length)
       throw new ContractFailure()
     for (const line of page.lines) {
+      if (!isMarketplaceId(line.inventoryId)) throw new ContractFailure()
+      if (line.finished && (line.finished.positionId === emptyId || line.finished.locationId === emptyId ||
+          !line.bindingId || line.bindingId === emptyId || !line.offerId || line.offerId === emptyId ||
+          line.positions.length || line.selectionToken !== null || line.backedQuantity !== Number(line.finished.reserved)))
+        throw new ContractFailure()
       if (line.shortfallQuantity !== Math.max(0, line.quantity - line.backedQuantity) ||
           line.protectedQuantity < line.backedQuantity || (line.status === 'active' && line.protectedQuantity !== line.quantity) ||
-          (line.status === 'active' && line.positions.reduce((total, position) => total + position.buyerReservedQuantity, 0) !== line.backedQuantity) ||
+          (!line.finished && line.status === 'active' && line.positions.reduce((total, position) => total + position.buyerReservedQuantity, 0) !== line.backedQuantity) ||
           (line.selectionToken !== null && (line.status !== 'active' || !line.shortfallQuantity)) ||
           new Set(line.positions.map(position => position.positionId)).size !== line.positions.length ||
           line.positions.some(position => position.buyerReservedQuantity > position.totalBuyerReservedQuantity ||
@@ -1967,6 +1977,10 @@ export function explain(error: unknown, locations: Location[] = []) {
       return 'Bin '+bin+' has room for '+room+(room===1?' more piece.':' more pieces.')+' This placement would add '+requested+
         (requested===1?' piece to ':' pieces to ')+capacity.physicalQuantity+' present with a limit of '+capacity.pieceLimit+'. Reference '+error.detail.correlationId+'.'
     }
+    if (error.detail?.code === 'finished_buyers_upgrade_required')
+      return 'Update Workbench to read finished item buyer reservations. Reference ' + error.detail.correlationId + '.'
+    if (error.detail?.code === 'finished_buyer_reserved')
+      return 'This finished item is reserved for a buyer. Review the current order before moving it. Reference ' + error.detail.correlationId + '.'
     if (error.detail) return error.message + ' Reference ' + error.detail.correlationId + '.'
     if (error.status === 401) return 'Sign in to access the workspace.'
     if (error.status === 403) return 'Access was denied. Check your session and try again.'
