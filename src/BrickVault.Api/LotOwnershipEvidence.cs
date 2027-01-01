@@ -36,11 +36,8 @@ internal sealed partial class LotOwnership
         else if (observation.Lot is null) reasons.Add("lot_not_observed");
         if (history.Any(binding => binding.RetiredAt is null)) reasons.Add("lot_already_bound");
         // Finished stock and admitted openings never become receipt-backed offers.
-        await using var otherOrigin = Query(connection, tx, """
-            SELECT 1 FROM brickvault.finished_ownership_events WHERE inventory_id=$1
-            UNION ALL SELECT 1 FROM brickvault.opening_stock_scopes WHERE listing=$1::text LIMIT 1
-            """, inventoryId);
-        if (await otherOrigin.ExecuteScalarAsync(token) is not null) reasons.Add("lot_has_other_owner");
+        await using var otherOrigin = Query(connection, tx, "SELECT brickvault.non_receipt_listing($1)", inventoryId);
+        if (await otherOrigin.ExecuteScalarAsync(token) is true) reasons.Add("lot_has_other_owner");
         if (offerId.HasValue && selected is null) reasons.Add("unknown_offer");
         if (selected is not null && offer is not null)
         {

@@ -48,6 +48,16 @@ FROM brickvault.finished_ownership_events b LEFT JOIN brickvault.finished_owners
     ON r.position_id=b.position_id AND r.version=b.version::bigint+1 AND r.action='retire'
 WHERE b.action='bind';
 
+-- The receipt publisher also checks candidates after a simulator create.
+-- Expose one conflict flag without granting the worker either stock ledger.
+CREATE FUNCTION brickvault.non_receipt_listing(lot bigint) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $$
+    SELECT EXISTS (SELECT FROM brickvault.finished_ownership_events WHERE inventory_id=lot)
+        OR EXISTS (SELECT FROM brickvault.opening_stock_scopes WHERE listing=lot::text)
+$$;
+REVOKE ALL ON FUNCTION brickvault.non_receipt_listing(bigint) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION brickvault.non_receipt_listing(bigint) TO bv_api,bv_worker;
+
 -- An accepted order may name the listing even before demand processing
 -- catches up. An uncertain refresh cannot turn a known obligation into a release.
 CREATE FUNCTION brickvault.finished_buyer_review(lot bigint) RETURNS boolean
