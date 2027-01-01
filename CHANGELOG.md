@@ -2,6 +2,8 @@
 
 ## M8.5 workflow completion
 
+- [Link a finished unit to a simulator listing](docs/verification/m8-5-build-projects.md#confirm-a-finished-listing-link) after confirming the bin and buyer-visible contents. Retire the link separately after a stockroom check. Competing offers and unresolved customer orders keep the unit protected.
+
 - [Review saved orders for a simulator listing](docs/verification/m8-5-build-projects.md#review-saved-orders-for-a-listing) from a finished draft. Open the last revision containing that lot, check for later amendments and follow buyer reservations separately.
 
 - [Compare a finished item draft with a simulator listing](docs/verification/m8-5-build-projects.md#compare-a-finished-draft-with-a-simulator-lot) in Inventory. Check the observed price, quantity, description, stockroom status and ownership history. Incomplete or outdated reads leave the listing details hidden.

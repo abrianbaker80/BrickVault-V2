@@ -93,6 +93,10 @@ internal sealed class FinishedDispositions(NpgsqlDataSource db)
             await tx.CommitAsync(token);
             return receipt;
         }
+        catch (PostgresException ex) when (ex.ConstraintName == "finished_ownership_conflict")
+        {
+            throw LotOwnership.FinishedConflict();
+        }
         catch (PostgresException ex) when (ex.ConstraintName == "finished_draft_reduction")
         {
             throw new Fault(409, "finished_draft_reduction", "Review the active offer and confirm its reduction with this loss.");

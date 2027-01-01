@@ -126,6 +126,7 @@ const inspectorOpen = computed(() => Boolean(selected.value || selectedLot.value
 const finishedId = computed(() => /^finished\/([a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12})$/.exec(selected.value)?.[1])
 const finishedPosition = shallowRef<FinishedPosition>()
 const draftSupported = ref(false)
+const lossDecision = shallowRef<{ position: FinishedPosition; allowed: boolean }>()
 watch(finishedId, () => { transferLayout.value = undefined })
 const positionError = ref(''), positionLoading = ref(false), retryPosition = ref(0)
 const inspectorTitle = computed(() => selectedLot.value ? 'Receipt lot inspector' :
@@ -454,8 +455,9 @@ onBeforeUnmount(() => {
           <FinishedStockDetails v-if="finishedPosition" :row="finishedPosition" class="finished-inspector">
             <FinishedDrafts v-if="draftSupported" :key="'draft-' + controls.workspaceId + finishedId"
               :position="finishedPosition" :catalog="workspace.catalog" :controls="controls" :current="connected && !positionLoading && !positionError"
-              @failure="emit('failure', $event)" @refresh="refreshFinished" />
+              @failure="emit('failure', $event)" @refresh="refreshFinished" @loss-allowed="(position, allowed) => lossDecision = { position, allowed }" />
             <FinishedTransfer :key="controls.workspaceId + '/' + finishedId" :row="finishedPosition" :controls="controls"
+              :allow-draft-loss="finishedPosition.draft?.action !== 'create' || (lossDecision?.position === finishedPosition && lossDecision.allowed)"
               :connected="connected" :checking="positionLoading" :current="connected && !positionLoading && !positionError"
               @failure="emit('failure', $event)" @refresh="refreshFinished" @recovery="close"
               @editing="transferLayout = $event ? compact : undefined" />

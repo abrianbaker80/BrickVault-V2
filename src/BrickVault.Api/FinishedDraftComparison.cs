@@ -14,21 +14,21 @@ internal sealed record FinishedDraftComparison(string Source, DateTime AsOf, Gui
 internal sealed partial class LotOwnership
 {
     internal async Task<FinishedDraftComparison> CompareFinished(Guid positionId, Guid offerId, string inventoryId,
-        CancellationToken token)
+        CancellationToken token, bool ownershipSupported)
     {
         if (!OrderRevisions.ParseOrderId(inventoryId, out var id))
             throw new Fault(400, "invalid_inventory_id", "Enter the simulator listing’s positive inventory ID.");
         await using var connection = await db.OpenConnectionAsync(token);
         await using var tx = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
         var asOf = await LocationRegistry.BeginRead(connection, tx, token);
-        var draft = await FinishedDrafts.Active(connection, tx, positionId, offerId, token);
+        var draft = await FinishedDrafts.Active(connection, tx, positionId, offerId, token, id);
         var attempt = await InventoryObservations.SelectAttempt(connection, tx, null, token);
-        var owners = await Rows(connection, tx, """
-            SELECT b.offer_id,b.effective_at,r.retired_at
-            FROM brickvault.sim_lot_bindings b
-            LEFT JOIN brickvault.sim_lot_binding_retirements r ON r.binding_id=b.id
-            WHERE b.inventory_id=$1 ORDER BY b.effective_at DESC,b.id
-            """, r => new FinishedLotOwner(r.GetGuid(0), r.GetDateTime(1), Optional<DateTime>(r, 2)), token, id);
+        var history = await Rows(connection, tx, """
+            SELECT offer_id,effective_at,retired_at,position_id FROM brickvault.sim_listing_ownership
+            WHERE inventory_id=$1 ORDER BY effective_at DESC,id
+            """, r => (Owner: new FinishedLotOwner(r.GetGuid(0), r.GetDateTime(1), Optional<DateTime>(r, 2)),
+                Finished: !r.IsDBNull(3)), token, id);
+        var owners = history.Select(row => row.Owner).ToArray();
 
         // A missing stockroom read cannot prove absence. Never fall back to
         // earlier data or compare a sweep that began before the last local change.
@@ -53,6 +53,15 @@ internal sealed partial class LotOwnership
         if (await opening.ExecuteScalarAsync(token) is not null) issues.Add("opening_stock_listing");
         if (owners.Any(o => o.RetiredAt is null)) issues.Add("lot_already_bound");
         if (owners.Any(o => o.OfferId != offerId)) issues.Add("lot_has_other_owner");
+        await using var another = Query(connection, tx, """
+            SELECT 1 FROM brickvault.current_finished_ownership WHERE offer_id=$1 AND inventory_id<>$2 AND action='bind'
+            """, offerId, id);
+        if (await another.ExecuteScalarAsync(token) is not null) issues.Add("offer_already_bound");
+        await using var buyer = Query(connection, tx, "SELECT brickvault.finished_buyer_review($1)", id);
+        if (await buyer.ExecuteScalarAsync(token) is true) issues.Add("buyer_review_required");
+        if (!ownershipSupported && (history.Any(row => row.Finished) ||
+            issues.Contains("offer_already_bound") || issues.Contains("buyer_review_required")))
+            throw new Fault(426, "finished_ownership_upgrade_required", "Update Workbench to review finished listing ownership.");
         if (draft.Currency != "USD") issues.Add("price_currency_unverified");
         if (lot is not null) issues.AddRange(FinishedDifferences(draft.Catalog, draft.Currency, draft.Price, lot));
 

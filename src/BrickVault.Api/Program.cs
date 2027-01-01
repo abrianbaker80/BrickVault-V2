@@ -323,6 +323,16 @@ try
     api.MapGet("/workspace", (HttpContext c, CancellationToken ct) =>
         references.Workspace(ct, c.Request.Query["audit"] == "all", SetContentsContract.Negotiate(c), PurchaseInvoices.Negotiate(c)));
     api.MapPost("/catalog", (HttpContext c, CancellationToken ct) => Save<CatalogCommand>(c, references.Save, ct));
+    api.MapPost("/finished-drafts/ownership", (HttpContext c, CancellationToken ct) =>
+    {
+        LotOwnership.RequireOwnership(c);
+        return Save<FinishedOwnershipCommand>(c, lotOwnership.SaveFinished, ct, 32 * 1024);
+    });
+    api.MapGet("/finished-drafts/{positionId:guid}/ownership", (Guid positionId, int? before, HttpContext c, CancellationToken ct) =>
+    {
+        LotOwnership.RequireOwnership(c);
+        return lotOwnership.FinishedHistory(positionId, before, ct);
+    });
     api.MapPost("/finished-drafts", (HttpContext c, CancellationToken ct) =>
     {
         ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
@@ -337,6 +347,7 @@ try
         c.Response.Headers["X-BrickVault-Finished-Estimate"] = "1";
         c.Response.Headers["X-BrickVault-Finished-Comparison"] = "1";
         c.Response.Headers["X-BrickVault-Inventory-Orders"] = "1";
+        c.Response.Headers[LotOwnership.FinishedHeader] = "1";
         return finishedDrafts.History(positionId, before, ct);
     });
     api.MapGet("/finished-drafts/{positionId:guid}/comparison", (Guid positionId, Guid offerId, string inventoryId,
@@ -344,7 +355,7 @@ try
     {
         ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
         FinishedDrafts.Require(c);
-        return lotOwnership.CompareFinished(positionId, offerId, inventoryId, ct);
+        return lotOwnership.CompareFinished(positionId, offerId, inventoryId, ct, c.Request.Headers[LotOwnership.FinishedHeader] == "1");
     });
     api.MapGet("/finished-drafts/{positionId:guid}/estimate", (Guid positionId, Guid offerId, HttpContext c, CancellationToken ct) =>
     {

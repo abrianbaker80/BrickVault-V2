@@ -115,6 +115,183 @@
         }
       }
     },
+    "/api/v1/finished-drafts/ownership": {
+      "post": {
+        "operationId": "saveFinishedOwnership",
+        "description": "Bind one existing public simulator listing after inspection or retire the link after verifying the same unit in the stockroom. Creates no marketplace work.",
+        "parameters": [
+          {
+            "name": "X-BrickVault-Finished-Drafts",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            },
+            "required": true
+          },
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-BV-Location-Contract",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "2"
+              ]
+            }
+          },
+          {
+            "name": "X-BrickVault-Finished-Ownership",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            },
+            "required": true
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FinishedOwnershipCommand"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Finished listing decision recorded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FinishedOwnershipReceipt"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/finished-drafts/{positionId}/ownership": {
+      "get": {
+        "operationId": "finishedOwnershipHistory",
+        "description": "Latest finished ownership version and append-only decisions. Use nextBefore for earlier events.",
+        "parameters": [
+          {
+            "name": "X-BrickVault-Finished-Drafts",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            },
+            "required": true
+          },
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "in": "path",
+            "name": "positionId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "before",
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 2
+            }
+          },
+          {
+            "name": "X-BrickVault-Finished-Ownership",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            },
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Finished listing decisions",
+            "headers": {
+              "X-BrickVault-Inventory-Orders": {
+                "description": "The simulator listing can be traced through stored order revisions.",
+                "schema": {
+                  "type": "string",
+                  "const": "1"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FinishedOwnershipHistory"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/finished-drafts": {
       "post": {
         "operationId": "saveFinishedDraft",
@@ -241,6 +418,7 @@
           "200": {
             "description": "Finished draft history",
             "headers": {
+              "X-BrickVault-Finished-Ownership": { "schema": { "type": "string", "const": "1" } },
               "X-BrickVault-Inventory-Orders": {
                 "description": "The simulator listing can be traced through stored order revisions.",
                 "schema": { "type": "string", "const": "1" }
@@ -338,8 +516,19 @@
     "/api/v1/finished-drafts/{positionId}/comparison": {
       "get": {
         "operationId": "compareFinishedDraft",
-        "description": "Compare a specific active finished draft with one stored simulator inventory observation. Only a complete latest sweep after local draft and custody evidence can supply a lot. A comparison never creates ownership or confirms set contents.",
+        "description": "Compare a specific active finished draft with one stored simulator inventory observation. Only a complete latest sweep after local draft, custody and ownership changes can supply a lot. A comparison never creates ownership or confirms set contents.",
         "parameters": [
+          {
+            "name": "X-BrickVault-Finished-Ownership",
+            "in": "header",
+            "description": "Send 1 to review finished links and buyer warnings. Comparisons requiring these capabilities return 426 for older clients.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
+          },
           {
             "name": "X-BrickVault-Finished-Drafts",
             "in": "header",
@@ -11938,6 +12127,219 @@
           }
         }
       },
+      "FinishedOwnershipCommand": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "commandId",
+          "positionId",
+          "expectedRevision",
+          "expectedInspectionVersion",
+          "expectedDraftVersion",
+          "action",
+          "confirmedLocationCode",
+          "locationId",
+          "catalogId",
+          "catalogRevision",
+          "reason",
+          "offerId",
+          "currency",
+          "unitPriceMinor",
+          "confirmed",
+          "expectedOwnershipVersion",
+          "sweepId",
+          "inventoryId",
+          "description"
+        ],
+        "properties": {
+          "commandId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "positionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "expectedRevision": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483646
+          },
+          "expectedInspectionVersion": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "expectedDraftVersion": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1,
+            "maximum": 2147483646
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "bind",
+              "retire"
+            ]
+          },
+          "confirmedLocationCode": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 48
+          },
+          "locationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "catalogId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "catalogRevision": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          },
+          "setContents": {
+            "$ref": "#/components/schemas/SetContents"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 240
+          },
+          "offerId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "currency": {
+            "type": "string",
+            "pattern": "^[A-Z]{3}$"
+          },
+          "unitPriceMinor": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100000000
+          },
+          "confirmed": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
+          "expectedOwnershipVersion": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0,
+            "maximum": 2147483646
+          },
+          "sweepId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "inventoryId": {
+            "$ref": "#/components/schemas/DiscoveredOrderId"
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 4096
+          }
+        }
+      },
+      "FinishedOwnershipReceipt": {
+        "type": "object",
+        "properties": {
+          "commandId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "entityId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "finished-ownership"
+            ]
+          },
+          "correlationId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "commandId",
+          "entityId",
+          "revision",
+          "kind",
+          "correlationId"
+        ],
+        "additionalProperties": false
+      },
+      "FinishedOwnershipHistory": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "positionId",
+          "ownershipVersion",
+          "rows"
+        ],
+        "properties": {
+          "positionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "ownershipVersion": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "rows": {
+            "type": "array",
+            "maxItems": 25,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "command",
+                "version",
+                "correlationId",
+                "recordedAt"
+              ],
+              "properties": {
+                "command": {
+                  "$ref": "#/components/schemas/FinishedOwnershipCommand"
+                },
+                "version": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 1
+                },
+                "correlationId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "recordedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              }
+            }
+          },
+          "nextBefore": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          }
+        }
+      },
       "FinishedDraftComparison": {
         "type": "object",
         "additionalProperties": false,
@@ -12096,6 +12498,8 @@
                 "lot_already_bound",
                 "lot_has_other_owner",
                 "opening_stock_listing",
+                "offer_already_bound",
+                "buyer_review_required",
                 "catalog_identity_mismatch",
                 "set_contents_unverified",
                 "description_review_required",

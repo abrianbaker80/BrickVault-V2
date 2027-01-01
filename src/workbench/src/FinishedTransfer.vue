@@ -22,7 +22,7 @@ type Review = {
   inspectionVersion: number; reviewRequired: boolean; referenceId?: string
 }
 const props = defineProps<{
-  row: FinishedPosition; controls: TransferControls; connected: boolean; current: boolean; checking: boolean
+  row: FinishedPosition; controls: TransferControls; connected: boolean; current: boolean; checking: boolean; allowDraftLoss: boolean
 }>()
 const emit = defineEmits<{ failure: [reason: unknown]; refresh: []; recovery: []; editing: [active: boolean] }>()
 const bins = useBinRegistry()
@@ -71,7 +71,7 @@ const missingReference = computed(() => {
 })
 const dispositionAction = computed<DispositionAction | undefined>(() => {
   if (state.value === 'lost') return 'recover'
-  if (missingReference.value) return 'loss'
+  if (missingReference.value && props.allowDraftLoss) return 'loss'
   if (state.value === 'quarantined') return 'release'
 })
 const dispositionReference = computed(() => dispositionAction.value === 'loss' ? missingReference.value : props.row.disposition?.commandId)

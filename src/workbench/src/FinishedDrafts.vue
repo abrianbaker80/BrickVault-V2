@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, shallowRef, watch } from 'vue'
-import { ApiFailure, ContractFailure, explain, readFinishedDrafts, readFinishedEstimate, type Catalog, type FinishedDraftCommand, type StockPage, type TransferControls } from './api'
+import { ApiFailure, ContractFailure, explain, readFinishedDrafts, readFinishedEstimate, readFinishedOwnership, type Catalog, type FinishedDraftCommand, type FinishedOwnershipHistory, type StockPage, type TransferControls } from './api'
+import FinishedOwnershipHistoryPanel from './FinishedOwnershipHistoryPanel.vue'
 import ResaleShareResult from './ResaleShareResult.vue'
 import FinishedDraftComparison from './FinishedDraftComparison.vue'
 import { partDescription } from './buildProjects'
@@ -11,8 +12,11 @@ import { useBinRegistry } from './useBinRegistry'
 
 type Position = NonNullable<StockPage['finished']>['rows'][number]
 const props = defineProps<{ position: Position; controls: TransferControls; current: boolean; catalog: Catalog[] }>()
-const emit = defineEmits<{ failure: [reason: unknown]; refresh: [] }>()
+const emit = defineEmits<{ failure: [reason: unknown]; refresh: []; lossAllowed: [position: Position, allowed: boolean] }>()
 const history = shallowRef<Awaited<ReturnType<typeof readFinishedDrafts>>>()
+const ownership = shallowRef<FinishedOwnershipHistory>()
+const lastOwnership = computed(() => ownership.value?.rows[0])
+const bound = computed(() => lastOwnership.value?.command.action === 'bind' ? lastOwnership.value : undefined)
 const cursors = ref<number[]>([]), before = computed(() => cursors.value.at(-1))
 const loading = ref(false), error = ref(''), saving = ref(false), rejected = ref(false), historyOpen = ref(false)
 const reviewing = shallowRef<{ key: string; action: 'create' | 'withdraw'; price?: number; currency: string; offerId: string }>()
@@ -36,7 +40,7 @@ const key = computed(() => {
         last.currency !== row.draft.currency || last.unitPriceMinor !== row.draft.unitPriceMinor) return
   }
   return JSON.stringify([row.positionId, page.revision, page.inspectionVersion, page.draftVersion, location.value.revision,
-    row.catalog.revision, catalog.value?.revision, row.disposition?.state, eligible.value])
+    row.catalog.revision, catalog.value?.revision, row.disposition?.state, eligible.value, ownership.value?.ownershipVersion])
 })
 watch([() => props.current, () => props.position, before] as const, async ([, , cursor], previous, cleanup) => {
   let current = true
@@ -46,16 +50,26 @@ watch([() => props.current, () => props.position, before] as const, async ([, , 
   if (cursor !== previous[2]) history.value = undefined
   error.value = ''
   loading.value = props.current
+  emit('lossAllowed', props.position, false)
   if (!props.current) return
   try {
     const result = await readFinishedDrafts(props.controls.workspaceId, props.position.positionId, before.value)
-    if (current) history.value = result
+    if (!current) return
+    const decisions = result.ownershipSupported && result.draftVersion
+      ? await readFinishedOwnership(props.controls.workspaceId, props.position.positionId) : undefined
+    if (!current) return
+    const latest = decisions?.rows[0]?.command
+    if (latest?.action === 'bind' && (!active.value || active.value.offerId !== latest.offerId))
+      throw new ContractFailure()
+    history.value = result
+    ownership.value = decisions
+    emit('lossAllowed', props.position, !bound.value)
   } catch (problem) {
     if (current) { error.value = explain(problem); emit('failure', problem) }
   } finally { if (current) loading.value = false }
 }, { immediate: true })
 const canReview = computed(() => !!key.value && !before.value && props.controls.enabled && !props.controls.pending &&
-  (!!active.value || eligible.value))
+  !bound.value && (!!active.value || eligible.value))
 const estimateOffer = ref<string>(), estimateAttempt = ref(0)
 const estimate = shallowRef<Awaited<ReturnType<typeof readFinishedEstimate>>>()
 const estimateError = ref(''), estimating = ref(false)
@@ -140,6 +154,10 @@ const labels = { create: 'Draft backed', withdraw: 'Backing withdrawn', loss: 'B
     <p v-if="error" role="alert">{{ error }} <span v-if="history">Showing the last verified history.</span> <button type="button" @click="emit('refresh')">Refresh draft</button></p>
     <p v-if="active">{{ position.inspection?.current && position.inspection.reviewRequired ? 'Backing suspended for review' : 'One unit backs this draft' }} ·
       {{ money(active.unitPriceMinor, active.currency) }} · Offer {{ active.offerId }}</p>
+    <p v-if="bound"><strong>Linked simulator inventory {{ bound.command.inventoryId }}</strong> ·
+      Retire the link after a verified stockroom read before withdrawing backing or posting a loss.</p>
+    <FinishedOwnershipHistoryPanel v-if="ownership?.ownershipVersion" :latest="ownership" :workspace-id="controls.workspaceId"
+      :current="current && !loading && !error" @failure="emit('failure', $event)" />
     <section v-if="showEstimate && active" aria-label="Draft price estimate">
       <button type="button" :aria-expanded="estimateOffer === active.offerId" :disabled="!estimateKey && !estimateOffer"
         @click="estimateOffer = estimateOffer === active.offerId ? undefined : active.offerId">
@@ -156,8 +174,8 @@ const labels = { create: 'Draft backed', withdraw: 'Backing withdrawn', loss: 'B
     <FinishedDraftComparison v-if="history?.comparisonSupported && !before && active &&
         !(position.inspection?.current && position.inspection.reviewRequired) &&
         (!position.disposition || position.disposition.state === 'available')" :key="active.offerId"
-      :position="position" :draft="active" :history="history" :workspace-id="controls.workspaceId"
-      :verified="!!key && !!eligible && !controls.pending" @failure="emit('failure', $event)" @refresh="emit('refresh')" />
+      :position="position" :draft="active" :history="history" :workspace-id="controls.workspaceId" :controls="controls" :ownership="ownership"
+      :verified="!!key && (!!eligible || (!!bound && bins.isActive(position.locationId))) && !controls.pending" @failure="emit('failure', $event)" @refresh="emit('refresh')" />
     <button v-if="!reviewing" ref="startButton" type="button" :disabled="!canReview" @click="open">
       {{ active ? 'Withdraw draft backing' : 'Create draft offer' }}
     </button>

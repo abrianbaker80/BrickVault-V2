@@ -4,7 +4,7 @@ A marketplace inventory ID identifies a listing. BrickVault's offer ID identifie
 
 ## Confirm a lot
 
-These steps apply to receipt-backed offers. For a finished build, use [Compare a simulator lot](m8-5-build-projects.md#compare-a-finished-draft-with-a-simulator-lot) in Inventory. This read-only check leaves ownership unchanged.
+These steps apply to receipt-backed offers. For a finished build, use [Compare a simulator lot](m8-5-build-projects.md#compare-a-finished-draft-with-a-simulator-lot) in Inventory. This read-only check leaves ownership unchanged. Use the separate [finished listing confirmation](m8-5-build-projects.md#confirm-a-finished-listing-link) after inspection.
 
 1. Sign in and open **BrickLink inventory**. Select a lot from the latest complete observation. A newer incomplete sweep needs a complete recheck before a new binding can be confirmed.
 2. Select a local offer and choose **Compare selected offer**. Compare its catalog identity, condition, color, completeness and inspected contents with the observed lot. For a set, explicitly confirm whether the listing includes its original box and printed instructions. The seller's description is visible beside the local evidence. Workbench shows the dated simulator listing price and the local offer price separately. Earlier inventory observations without price evidence remain unknown. The local price requires a verified currency scale. BrickLink's set completeness field identifies complete, incomplete or sealed sets. It does not establish whether the instructions or box are present. [BrickLink inventory representation](https://static.bricklink.com/alpha/default/api_wiki.html)
