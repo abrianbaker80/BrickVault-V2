@@ -1940,6 +1940,8 @@ def verify(port, *, profile="routine", projects=()):
         qualify_lot_workspace(lab, port, init, Browser, run_workbench_tests, include_recovery=include_recovery)
         from verify_set_lot_readback import qualify_set_lot_readback
         qualify_set_lot_readback(lab, port, init, Browser, run_workbench_tests)
+        from verify_finished_comparison import qualify_finished_comparison
+        qualify_finished_comparison(lab, port, Browser)
         from verify_customer_demand import qualify_customer_demand
         qualify_customer_demand(lab, port, init, Browser, run_workbench_tests, include_recovery=include_recovery)
         from verify_withdrawals import verify_legacy_allocation

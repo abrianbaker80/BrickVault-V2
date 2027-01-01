@@ -158,6 +158,17 @@ Open **Inventory**, inspect the finished item and choose **Estimate purchase sha
 
 The read-only estimate requires the current position and offer IDs. Workbench checks the returned project, offer, draft version, stock revision, inspection version, currency and total. Verify with `FinishedDraftEstimateTests.cs`, `finished-share.spec.ts` and `python -B scripts/migration/verify_opening_finished.py --workbench` on a disposable release.
 
+## Compare a finished draft with a simulator lot
+
+Open **Inventory**, inspect the finished item and choose **Compare a simulator lot** under its active draft. Enter the simulator inventory ID from **BrickLink inventory** and choose **Compare stored lot**. The comparison reads saved observations. It makes no request to the simulator or the live store.
+
+1. Check the start time of the latest attempt. Both the public and stockroom reads must have succeeded. The attempt must have started after the draft and the latest transfer, inspection or change in availability. If the attempt is incomplete or too old, collect a new observation before comparing again. A missing ID in a qualifying read is reported separately. Older reads cannot fill gaps.
+2. Check the item, condition, completeness, color, bin and one-unit quantity. Compare the observed USD price, buyer-visible description and observation time with the draft. A missing price stays unknown. A different currency requires separate verification. For sets, confirm the box and printed instructions individually. Even a matching description cannot verify those contents.
+3. Review current and retired ownership and any link to opening inventory. Consuming the original pieces never transfers their listing ID to the build. Change the ID while a response is pending and verify the earlier result stays hidden. Withdraw and replace the draft and check that the selection clears.
+4. Check that the comparison creates no link, publication, reservation, financial entry or job. It grants no permission to sell. [Receipt-backed lot confirmation](m4-lot-ownership.md#confirm-a-lot) applies only to receipt offers.
+
+Run `python -B scripts/foundation/verify_finished_comparison.py` against a disposable release with loopback simulators. Use `python -B scripts/migration/verify_opening_finished.py` to check original listing IDs after consumption. The focused service and Workbench tests are `FinishedDraftComparisonTests.cs` and `finished-comparison.spec.ts`.
+
 ## Move a finished item
 
 Open **Inventory** and inspect the finished item. Compare the project and its inspected contents with the item in your hand. Confirm the current bin and read the latest transfer if a move is in doubt. The initial stock revision is 1. Each transfer advances that revision independently of the plan and its source purchases.
@@ -356,4 +367,4 @@ The supported format is the V1 parts wanted list in UTF-8 XML, up to 512 KiB and
 
 ## Remaining W03 work
 
-Keep customer claims and active listings protected. Repeat the finished loss and inspected recovery checks with opening and receipt materials in the integrated order workflow. Carry the verified draft through listing ownership, buyer allocation, picking, handoff and return. Reconcile the shipped output with D28 purchase revenue, D17 fee shares and a dated correction without rewriting earlier facts. Supplier orders and unplaced receipts stay out of coverage. Pick a Brick sourcing remains a separate X10 decision. Keep customer priority and explicit choices about existing holds throughout.
+Keep customer claims and active listings protected. Repeat the finished loss and inspected recovery checks with opening and receipt materials in the integrated order workflow. Require a separate ownership confirmation for the finished unit and protect it for the correct buyer. Verify picking, handoff and return. Reconcile the shipped output with D28 purchase revenue, D17 fee shares and a dated correction without rewriting earlier facts. Supplier orders and unplaced receipts stay out of coverage. Pick a Brick sourcing remains a separate X10 decision. Keep customer priority and explicit choices about existing holds throughout.

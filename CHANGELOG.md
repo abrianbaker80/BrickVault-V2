@@ -2,6 +2,8 @@
 
 ## M8.5 workflow completion
 
+- [Compare a finished item draft with a simulator listing](docs/verification/m8-5-build-projects.md#compare-a-finished-draft-with-a-simulator-lot) in Inventory. Check the observed price, quantity, description, stockroom status and ownership history. Incomplete or outdated reads leave the listing details hidden.
+
 - [Estimate each purchase’s share of a finished item’s draft price](docs/verification/m8-5-build-projects.md#estimate-a-finished-draft-by-purchase) using the pieces actually used and their latest allocated charges. See why an amount stays unallocated before treating it as an expected return.
 
 - [Create a draft offer for a finished item](docs/verification/m8-5-build-projects.md#create-a-finished-item-draft) in Inventory. Check the contents and price, move the unit with its draft or withdraw the backing. A confirmed loss closes the selected draft. Recovery leaves it closed.

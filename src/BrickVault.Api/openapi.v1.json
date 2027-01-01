@@ -329,6 +329,83 @@
         }
       }
     },
+    "/api/v1/finished-drafts/{positionId}/comparison": {
+      "get": {
+        "operationId": "compareFinishedDraft",
+        "description": "Compare a specific active finished draft with one stored simulator inventory observation. Only a complete latest sweep after local draft and custody evidence can supply a lot. A comparison never creates ownership or confirms set contents.",
+        "parameters": [
+          {
+            "name": "X-BrickVault-Finished-Drafts",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            },
+            "required": true
+          },
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "in": "path",
+            "name": "positionId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offerId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "inventoryId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,18}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Read-only finished draft and simulator listing evidence",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FinishedDraftComparison"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/finished-dispositions": {
       "post": {
         "operationId": "recordFinishedDisposition",
@@ -11705,6 +11782,177 @@
           },
           "allocation": {
             "$ref": "#/components/schemas/ProjectResaleAllocation"
+          }
+        }
+      },
+      "FinishedDraftComparison": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "positionId",
+          "projectId",
+          "offerId",
+          "draftVersion",
+          "stockRevision",
+          "inspectionVersion",
+          "source",
+          "asOf",
+          "locationId",
+          "catalogId",
+          "catalogRevision",
+          "setContents",
+          "currency",
+          "unitPriceMinor",
+          "inventoryId",
+          "attempt",
+          "lot",
+          "owners",
+          "issues"
+        ],
+        "properties": {
+          "positionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "projectId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "offerId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "draftVersion": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          },
+          "stockRevision": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          },
+          "inspectionVersion": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "source": {
+            "type": "string",
+            "const": "bricklink-simulator"
+          },
+          "asOf": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "locationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "catalogId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "catalogRevision": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          },
+          "setContents": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SetContents"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "currency": {
+            "type": "string",
+            "pattern": "^[A-Z]{3}$"
+          },
+          "unitPriceMinor": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100000000
+          },
+          "inventoryId": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "attempt": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InventorySweepSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "lot": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ObservedInventoryLot"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "owners": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "offerId",
+                "effectiveAt",
+                "retiredAt"
+              ],
+              "properties": {
+                "offerId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "effectiveAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "retiredAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                }
+              }
+            }
+          },
+          "issues": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "enum": [
+                "no_sweep",
+                "incomplete_sweep",
+                "sweep_predates_item",
+                "lot_not_observed",
+                "lot_already_bound",
+                "lot_has_other_owner",
+                "opening_stock_listing",
+                "catalog_identity_mismatch",
+                "set_contents_unverified",
+                "description_review_required",
+                "stockroom_only",
+                "quantity_mismatch",
+                "price_currency_unverified",
+                "observed_price_unknown",
+                "unit_price_mismatch"
+              ]
+            }
           }
         }
       },

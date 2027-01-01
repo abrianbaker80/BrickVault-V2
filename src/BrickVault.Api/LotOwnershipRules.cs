@@ -8,11 +8,20 @@ namespace BrickVault.Api;
 internal static class LotOwnershipRules
 {
     internal static bool SameVariant(ObservedInventoryLot lot, LotOwnershipOffer offer) =>
-        offer.Variant is null && lot.ItemNumber == offer.ItemNumber && LocalItemType(lot.ItemType) == offer.ItemType &&
-        (lot.Condition switch { "N" => "new", "U" => "used", _ => null }) == offer.Condition &&
-        ((offer.ColorState == "known" && offer.ColorId == lot.ColorId) ||
-         (offer.ColorState == "not-applicable" && offer.ItemType == "set" && lot.ColorId == 0)) &&
-        (lot.Completeness switch { "C" => "complete", "B" => "incomplete", null => "not-applicable", _ => null }) == offer.Completeness;
+        SameVariant(lot, offer.Variant, offer.ItemNumber, offer.ItemType, offer.Condition,
+            offer.ColorState, offer.ColorId, offer.Completeness);
+
+    internal static bool SameVariant(ObservedInventoryLot lot, CatalogRow catalog) =>
+        SameVariant(lot, catalog.Variant, catalog.ItemNumber, catalog.ItemType, catalog.Condition,
+            catalog.ColorState, catalog.ColorId, catalog.Completeness);
+
+    private static bool SameVariant(ObservedInventoryLot lot, string? variant, string itemNumber, string itemType,
+        string condition, string colorState, int? colorId, string completeness) =>
+        variant is null && lot.ItemNumber == itemNumber && LocalItemType(lot.ItemType) == itemType &&
+        (lot.Condition switch { "N" => "new", "U" => "used", _ => null }) == condition &&
+        ((colorState == "known" && colorId == lot.ColorId) ||
+         (colorState == "not-applicable" && itemType == "set" && lot.ColorId == 0)) &&
+        (lot.Completeness switch { "C" => "complete", "B" => "incomplete", null => "not-applicable", _ => null }) == completeness;
 
     private static string? LocalItemType(string kind) => kind switch
     {

@@ -335,7 +335,15 @@ try
         FinishedDrafts.Require(c);
         c.Response.Headers[FinishedDrafts.Header] = "1";
         c.Response.Headers["X-BrickVault-Finished-Estimate"] = "1";
+        c.Response.Headers["X-BrickVault-Finished-Comparison"] = "1";
         return finishedDrafts.History(positionId, before, ct);
+    });
+    api.MapGet("/finished-drafts/{positionId:guid}/comparison", (Guid positionId, Guid offerId, string inventoryId,
+        HttpContext c, CancellationToken ct) =>
+    {
+        ((Session)c.Items[typeof(Session)]!).RequireWorkspace(c.Request.Headers);
+        FinishedDrafts.Require(c);
+        return lotOwnership.CompareFinished(positionId, offerId, inventoryId, ct);
     });
     api.MapGet("/finished-drafts/{positionId:guid}/estimate", (Guid positionId, Guid offerId, HttpContext c, CancellationToken ct) =>
     {
