@@ -187,9 +187,9 @@ def exercise(instance, owner, store, simulator_port, *, mixed):
             native = ordinary_pick(owner, FIRST, native_position, TOTE)
             picked = submit(owner, native)
             payload = {key: native[key] for key in ("inventoryId", "positionId", "itemNumber", "colorId", "condition", "quantity", "toteCode")}
-            submit(owner, request(custody(owner), "pack", pickId=picked["entityId"], parcelId=parcel,
-                                  parcelLabel=PARCEL, **payload))
-            assert find_parcel(custody(owner), parcel)["packVersion"] == 1
+            native_pack = submit(owner, request(custody(owner), "pack", pickId=picked["entityId"],
+                                                parcelId=parcel, parcelLabel=PARCEL, **payload))
+            assert find_parcel(custody(owner), parcel)["packVersion"] == native_pack["revision"] == 2
 
         page, row = source(owner)
         pick = submit(owner, finished_command(page, row, "finished-pick"))
@@ -202,7 +202,10 @@ def exercise(instance, owner, store, simulator_port, *, mixed):
         assert submit(owner, command) == packed
         submit(owner, dict(command, parcelLabel="CHANGED-REPLAY"), expected=409)
         submit(owner, dict(command, commandId=make_id()), expected=409)
-        version = 2 if mixed else 1
+        # The manifest uses the order custody revision of its last movement,
+        # including picks before this pack and changes to the same parcel.
+        version = packed["revision"]
+        assert version == (4 if mixed else 2)
         quantity = 2 if mixed else 1
         page, row = check_parcel(owner, parcel, version=version, quantity=quantity, pack_id=packed["entityId"])
         check_packed_stock(owner, draft, costs)
@@ -246,8 +249,9 @@ def exercise(instance, owner, store, simulator_port, *, mixed):
         submit(owner, before_cancel, expected=409)
         submit(owner, restore_command(page, row), expected=409)
         parcel_before = find_parcel(page, parcel)
-        submit(owner, unpack(page, row))
-        after, unpacked_row = check_parcel(owner, parcel, version=parcel_before["packVersion"] + 1,
+        recovered = submit(owner, unpack(page, row))
+        assert recovered["revision"] > parcel_before["packVersion"]
+        after, unpacked_row = check_parcel(owner, parcel, version=recovered["revision"],
                                            quantity=parcel_before["packedQuantity"] - 1)
         assert after["balances"] == page["balances"], after
         submit(owner, restore_command(after, unpacked_row))
