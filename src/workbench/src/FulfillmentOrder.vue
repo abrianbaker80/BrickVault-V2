@@ -5,6 +5,8 @@ import { actionLabels, addressLabels, readOrder, type OrderDetail, type AddressC
 import { useFulfillmentCommand } from './useFulfillmentCommand'
 import FulfillmentPending from './FulfillmentPending.vue'
 import OpeningDemand from './OpeningDemand.vue'
+import FinishedFulfillmentSource from './FinishedFulfillmentSource.vue'
+import { ownershipReason } from './lotOwnership'
 import { time } from './presentation'
 
 const props = defineProps<{ workspaceId: string; orderId: string; refreshKey: number; csrf: string; enabled: boolean }>()
@@ -186,14 +188,18 @@ async function save() {
         <p v-if="!data.lines.length" class="empty">{{ data.order.revision ? 'No lines in the accepted order.' : 'Awaiting accepted order contents.' }}</p>
         <article v-for="line in data.lines" :key="line.inventoryId" class="body line">
           <h3>{{ line.itemNumber || 'Historical lot' }} · Lot {{ line.inventoryId }}</h3>
-          <p v-if="matchedOpening">{{ line.quantity }} ordered · {{ line.reserved }} reserved across bins, totes and parcels</p>
+          <template v-if="line.finished">
+            <p>{{ line.quantity }} ordered · {{ line.reserved }} reserved · {{ line.shortfall }} unbacked</p>
+            <FinishedFulfillmentSource :source="line.finished" />
+          </template>
+          <p v-else-if="matchedOpening">{{ line.quantity }} ordered · {{ line.reserved }} reserved across bins, totes and parcels</p>
           <p v-else-if="data.openingDemandReviews.some(review => review.inventoryId === line.inventoryId)">{{ line.quantity }} ordered · See opening stock demand for shared coverage</p>
           <p v-else-if="data.openingReservations.length">{{ line.quantity }} ordered · {{ line.reserved }} reserved from receipts · {{ line.shortfall }} unbacked</p>
           <p v-else>{{ line.quantity }} ordered · {{ line.reserved }} reserved in bins · {{ line.shortfall }} unbacked</p>
           <p>Color {{ line.colorId ?? 'unknown' }} · {{ line.condition==='N' ? 'New' : line.condition==='U' ? 'Used' : 'Condition unknown' }} · {{ line.unitPrice ?? 'Unknown price' }} {{ line.currencyCode }}</p>
           <p v-if="line.itemType === 'SET'">Set completeness · {{ line.completeness==='C' ? 'Complete' : line.completeness==='B' ? 'Incomplete' : line.completeness ?? 'Unknown' }}</p>
           <p v-if="line.description">{{ line.description }}</p>
-          <p v-if="line.reason" class="warning">{{ line.reason.replaceAll('_',' ') }}</p>
+          <p v-if="line.reason" class="warning">{{ line.finished ? ownershipReason(line.reason) : line.reason.replaceAll('_',' ') }}</p>
           <ul v-if="line.sources.length"><li v-for="source in line.sources" :key="source.positionId">
             {{ source.quantity }} in <a :href="'#inventory/'+source.positionId">bin {{ source.locationCode }}</a> ·
             <a :href="'#inventory/lot/'+source.deliveryId">Receipt layer {{ source.deliveryId }}</a>

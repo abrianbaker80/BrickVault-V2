@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch } from 'vue'
-import { explain, read } from './api'
+import { ContractFailure, explain, read } from './api'
+import { checkFinishedSources, sameFinishedSources } from './fulfillmentOrders'
+import FinishedFulfillmentSource from './FinishedFulfillmentSource.vue'
 import type { components } from './schema'
 import * as valid from './validators.cjs'
 import { time } from './presentation'
@@ -67,6 +69,12 @@ function resetPostage() {
 }
 watch([parcelId, () => page.value?.revision, () => parcel.value?.packVersion, () => page.value?.addressReviewId], resetPostage)
 function failure(e: unknown) { error.value = explain(e); emit('failure', e) }
+function checkShipping(shipping: Shipping) {
+  const sources = shipping.finished ?? [], lots = checkFinishedSources(sources)
+  const positions = new Set(sources.map(row => row.positionId))
+  if (shipping.orderId !== props.orderId || shipping.pickLines.some(line => lots.has(line.lotId) || positions.has(line.positionId)))
+    throw new ContractFailure()
+}
 watch([() => props.connected, () => props.refreshKey, revision], async (_, __, cleanup) => {
   if (!props.connected) { loading.value = false; return }
   let active = true
@@ -80,7 +88,7 @@ watch([() => props.connected, () => props.refreshKey, revision], async (_, __, c
       read(route + 'refunds', valid.FulfillmentRefundPage, { headers })
     ])
     if (!active) return
-    if (shipping.orderId !== props.orderId) throw new Error('Unexpected shipping order.')
+    checkShipping(shipping)
     page.value = shipping; dispatch.value = steps; refunds.value = returns
     documents.value = shipping.documents; cursor.value = shipping.nextBefore
     if (!activeParcels.value.some(p => p.id === parcelId.value)) parcelId.value = activeParcels.value[0]?.id ?? ''
@@ -94,7 +102,13 @@ async function more() {
   moreBusy.value = true
   try {
     const next = await read(route + 'shipping?before=' + from, valid.FulfillmentShippingPage, { headers: { 'X-Workspace-Id': props.workspaceId } })
-    if (snapshot === page.value && from === cursor.value) { documents.value.push(...next.documents); cursor.value = next.nextBefore }
+    if (!snapshot || snapshot !== page.value || from !== cursor.value) return
+    checkShipping(next)
+    if (!sameFinishedSources(snapshot.finished ?? [], next.finished ?? [])) {
+      ++revision.value
+      return
+    }
+    documents.value.push(...next.documents); cursor.value = next.nextBefore
   } catch(e) { failure(e) } finally { moreBusy.value = false }
 }
 async function save(path: string, kind: string, body: object) {
@@ -164,7 +178,17 @@ function confirmed(commandId: string) {
           <button v-if="parcel" :disabled="!ready || !page.shippingEligible" @click="issue('packing')">Issue packing slip</button>
         </div>
         <p v-if="page.openingStock && !page.shippingEligible" class="warning">Only saved copies are available. Check the current order and any carrier receipts before further work.</p>
+        <p v-else-if="page.finished && page.pickLines.length">The pick list covers {{ page.openingStock ? 'opening stock' : 'receipt stock' }}. Review the finished items separately.</p>
+        <p v-else-if="page.finished && !page.missingOpeningClaim && !page.protectedOpening">There are no pick-list lines. Review the finished items below.</p>
         <p v-else-if="!page.missingOpeningClaim && !page.protectedOpening && !page.pickLines.length">No pieces remain on this order’s pick list.</p>
+      </section>
+      <section v-if="page.finished" class="panel" aria-label="Finished items for this shipment">
+        <h2>Finished items for this shipment</h2>
+        <article v-for="source in page.finished" :key="source.inventoryId">
+          <h3>Lot {{ source.inventoryId }}</h3>
+          <FinishedFulfillmentSource :source="source" />
+        </article>
+        <a :href="'#order-discovery/' + orderId + '/customer-demand'">Review buyer demand and shortfalls</a>
       </section>
       <section v-if="parcel" class="panel" aria-label="Postage and tracking"><h2>Postage and tracking</h2>
         <p v-if="!page.shippingEligible || !page.destination" class="warning">Review the order before recording postage.</p>

@@ -1,10 +1,36 @@
-import { ContractFailure, read } from './api'
+import { ContractFailure, emptyId, isMarketplaceId, read } from './api'
 import type { components } from './schema'
 import * as valid from './validators.cjs'
 
 type Schema = components['schemas']
 export type AddressCommand = Schema['FulfillmentAddressCommand']
 export type OrderDetail = Schema['FulfillmentOrderDetail']
+export type FinishedSource = Schema['FinishedFulfillmentSource']
+export function checkFinishedSources(rows: FinishedSource[]) {
+  const lots = new Set<string>(), reservedPositions = new Set<string>()
+  for (const row of rows) {
+    if (!isMarketplaceId(row.inventoryId) || lots.has(row.inventoryId) || !row.binCode.trim() ||
+        [row.eventId, row.positionId, row.bindingId, row.locationId].includes(emptyId) ||
+        (row.reserved && reservedPositions.has(row.positionId))) throw new ContractFailure()
+    lots.add(row.inventoryId)
+    if (row.reserved) reservedPositions.add(row.positionId)
+  }
+  return lots
+}
+
+export function sameFinishedSources(first: FinishedSource[], second: FinishedSource[]) {
+  if (first.length !== second.length) return false
+  const expected = new Map(first.map(row => [row.inventoryId, row]))
+  for (const row of second) {
+    const match = expected.get(row.inventoryId)
+    if (!match || match.eventId !== row.eventId || match.positionId !== row.positionId ||
+        match.locationId !== row.locationId || match.binCode !== row.binCode || match.bindingId !== row.bindingId ||
+        match.reserved !== row.reserved || match.review !== row.review || match.inspectionRequired !== row.inspectionRequired)
+      return false
+    expected.delete(row.inventoryId)
+  }
+  return true
+}
 export type FulfillmentQueue = Schema['FulfillmentQueue']
 export type QueueFilter = 'all' | 'ready' | 'review' | 'shortage' | 'pickup' | 'closed'
 export const actionLabels: Record<string, string> = {
@@ -92,6 +118,14 @@ export async function readOrder(workspace: string, orderId: string, before?: str
       result.openingReservations.some(row => row.inBin + row.inTote + row.packed !== row.reserved) ||
       new Set(result.lines.map(line => line.inventoryId)).size !== result.lines.length) throw new ContractFailure()
   checkOpeningDemand(result)
+  checkFinishedSources(result.lines.flatMap(line => line.finished ? [line.finished] : []))
+  for (const line of result.lines) {
+    const source = line.finished
+    if (!source) continue
+    if (source.inventoryId !== line.inventoryId || line.sources.length || line.quantity < 0 || line.shortfall < 0 ||
+        line.reserved !== Number(source.reserved) ||
+        (!source.review && line.shortfall !== Math.max(0, line.quantity - line.reserved))) throw new ContractFailure()
+  }
   const held = result.protection
   if (!!held !== (result.order.nextAction === 'opening-protected') ||
       (held && (result.reservationChoices.length || !result.openingReservations.some(

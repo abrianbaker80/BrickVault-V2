@@ -8780,6 +8780,7 @@
           }
         },
         "parameters": [
+          {"name":"X-BrickVault-Finished-Fulfillment","in":"header","schema":{"type":"string","enum":["1"]},"description":"Required when finished item fulfillment sources are present."},
           {
             "name": "orderId",
             "in": "path",
@@ -9182,6 +9183,7 @@
           }
         },
         "parameters": [
+          {"name":"X-BrickVault-Finished-Fulfillment","in":"header","schema":{"type":"string","enum":["1"]},"description":"Required when finished item fulfillment sources are present."},
           {
             "name": "orderId",
             "in": "path",
@@ -9292,6 +9294,7 @@
           }
         },
         "parameters": [
+          {"name":"X-BrickVault-Finished-Fulfillment","in":"header","schema":{"type":"string","enum":["1"]},"description":"Required when finished item fulfillment sources are present."},
           {
             "name": "orderId",
             "in": "path",
@@ -30286,6 +30289,21 @@
         },
         "additionalProperties": false
       },
+      "FinishedFulfillmentSource": {
+        "type":"object","additionalProperties":false,
+        "required":["inventoryId","eventId","positionId","locationId","binCode","bindingId","reserved","inspectionRequired","review"],
+        "properties":{
+          "inventoryId":{"$ref":"#/components/schemas/DiscoveredOrderId"},
+          "eventId":{"type":"string","format":"uuid"},
+          "positionId":{"type":"string","format":"uuid"},
+          "locationId":{"type":"string","format":"uuid"},
+          "binCode":{"type":"string","minLength":1},
+          "bindingId":{"type":"string","format":"uuid"},
+          "reserved":{"type":"boolean"},
+          "inspectionRequired":{"type":"boolean"},
+          "review":{"type":"boolean"}
+        }
+      },
       "FulfillmentOrderLine": {
         "type": "object",
         "required": [
@@ -30305,6 +30323,7 @@
           "sources"
         ],
         "properties": {
+          "finished":{"$ref":"#/components/schemas/FinishedFulfillmentSource"},
           "inventoryId": {
             "type": "string"
           },
@@ -31334,6 +31353,7 @@
           "openingParcels"
         ],
         "properties": {
+          "finished":{"type":"array","minItems":1,"items":{"$ref":"#/components/schemas/FinishedFulfillmentSource"}},
           "protectedOpening": {
             "type": "boolean"
           },
@@ -33078,6 +33098,7 @@
           "amendments"
         ],
         "properties": {
+          "finished":{"type":"array","minItems":1,"items":{"$ref":"#/components/schemas/FinishedFulfillmentSource"}},
           "protectedOpening": {
             "type": "boolean"
           },

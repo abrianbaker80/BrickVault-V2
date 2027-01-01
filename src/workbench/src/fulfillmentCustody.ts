@@ -1,6 +1,7 @@
 import { ContractFailure, read } from './api'
 import type { components } from './schema'
 import * as valid from './validators.cjs'
+import { sameFinishedSources, type OrderDetail } from './fulfillmentOrders'
 
 type Schema = components['schemas']
 export type Custody = Schema['FulfillmentCustodyPage']
@@ -24,6 +25,12 @@ export const balanceStates: Record<string,string> = {
   recovery: 'Awaiting recovery', quarantine: 'Quarantined'
 }
 export function custodyPath(orderId: string) { return 'fulfillment/orders/' + encodeURIComponent(orderId) + '/custody' }
+export function matchesFinishedSources(order: OrderDetail, page: Custody) {
+  const expected = order.lines.flatMap(line => line.finished ? [line.finished] : [])
+  const lots = new Set(expected.map(row => row.inventoryId)), positions = new Set(expected.map(row => row.positionId))
+  return sameFinishedSources(expected, page.finished ?? []) &&
+    !page.sources.some(row => lots.has(row.inventoryId) || positions.has(row.positionId))
+}
 export async function readCustody(workspaceId: string, orderId: string) {
   const page = await read(custodyPath(orderId), valid.FulfillmentCustodyPage, { headers: { 'X-Workspace-Id':workspaceId } })
   if (page.orderId !== orderId || new Set(page.parcels.map(p => p.id)).size !== page.parcels.length) throw new ContractFailure()
