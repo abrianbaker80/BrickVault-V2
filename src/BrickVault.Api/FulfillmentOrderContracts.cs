@@ -26,7 +26,9 @@ internal sealed record FulfillmentSourcePosition(Guid PositionId, Guid PurchaseI
     string LocationCode, int Quantity);
 internal sealed record FulfillmentOrderLine(string InventoryId, string? ItemNumber, string? ItemType, int? ColorId, string? Condition, string? Completeness,
     string? Description, string? UnitPrice, string? CurrencyCode, int Quantity, int Reserved, int Shortfall, string? Reason,
-    IReadOnlyList<FulfillmentSourcePosition> Sources);
+    IReadOnlyList<FulfillmentSourcePosition> Sources,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    FinishedFulfillmentSource? Finished = null);
 internal sealed record OpeningReservation(string InventoryId, int Reserved, int InBin, int InTote, int Packed, int Shipped);
 internal sealed record OpeningDemandOrder(string OrderId, int? Revision, int? RequestedQuantity, long ProtectedQuantity,
     long? IncrementalQuantity, IReadOnlyList<string> Blockers);
