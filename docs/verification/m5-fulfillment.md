@@ -14,9 +14,19 @@ To verify, open a filtered queue, move to another page and look up a number outs
 
 Open a simulator order with a [finished item reservation](m8-5-build-projects.md#reserve-a-finished-item-for-a-buyer). Compare its listing ID, bin and reservation on the order, **Pick and pack**, and **Shipping**. Check a competing buyer separately. A waiting line has no unit to pick. A missing-item inspection requires review while the previous buyer's reservation stays protected.
 
-On an order with a purchased item and a finished build, follow each source separately. Only the purchased item has a receipt position. The pick document identifies the separate finished items and lists the receipt bins. Keep the build in its bin. Physical picking of finished builds remains open.
+On an order with a purchased item and a finished build, follow each source separately. Only the purchased item has a receipt position. The pick document identifies the separate finished items and lists the receipt bins. Use the finished reservation itself to pick the build.
 
 Run `python -B scripts/foundation/verify_finished_reservations.py` on an isolated release. Verify that a mixed pick document labels the exclusion, shows the receipt bin and omits the finished bin. Check the document through the signed-in read route. No printing or provider access is needed.
+
+## Pick a finished build and inspect its return
+
+1. In **Pick and pack**, find **Finished item reservations**. Confirm the order and listing. Choose **Pick finished item**. Check the position against the original build, scan the source bin and enter the order's tote. Confirm the item number, variant, color, condition and completeness. For a set, check the original box and printed instructions separately.
+2. Choose **Confirm finished pick** once. A mixed order must use the same tote for receipt stock and the build. Another order cannot use that tote, including with different capitalization. If the response is interrupted, resolve the pending confirmation before repeating a physical action.
+3. Verify that the source bin gained one space. **Inventory**, buyer demand and **Financials** still show the same unit in custody. In the positions CSV the physical row contributes one to `finished_custody_units`, zero to `bin_units` and zero to `buyer_reserved_in_bins`. The original material costs remain unchanged. No sale has occurred. Packing and handoff of this unit remain pending.
+4. Choose **Inspect and return finished item** to undo a pick. Confirm the exact tote, original bin and identity again. Record the reason and inspection evidence. Choose **Confirm inspected return** only if the condition and contents match and the unit is sellable. A damaged, uncertain or mismatched item stays protected in its tote. A full, archived or incompatible bin blocks the return.
+5. On an active order, verify the buyer keeps the unit in its bin. Repeat after a verified cancellation or line removal. A waiting buyer can receive this reservation only after the inspected return. An unresolved order change keeps buyer protection in place.
+
+Run `python -B scripts/foundation/verify_finished_picks.py` on a disposable release. Repeat stale, wrong-tote, wrong-bin and mismatched set checks. Check the Firefox workflow in `fulfillment-orders.spec.ts`, including an interrupted response. Schema 80 adds finished custody evidence to existing order events. Older clients must upgrade to view a picked unit.
 
 ## Pick and pack
 

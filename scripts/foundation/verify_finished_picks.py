@@ -134,6 +134,35 @@ def queue_line(owner, order, reason):
     assert row["reason"] == reason, row
 
 
+def verify_full_bin(owner, draft, binding):
+    # The original space can be filled by someone else while the build is out.
+    page, source = finished_source(owner, FIRST, draft, binding)
+    receipt = save(owner, FIRST, finished_command(page, source, "finished-pick"))
+    page, source = finished_source(owner, FIRST, draft, binding, pick=receipt["entityId"])
+    undo = restore_command(page, source)
+    location = draft["locationId"]
+
+    def limit(pieces):
+        before = owner.call(f"locations/{location}/capacity", headers=HEADERS)["bin"]
+        write(owner, "locations/capacities", before["location"]["revision"],
+              locationId=location, pieceLimit=pieces, reason="Fictional shelf capacity")
+
+    limit(1)
+    purchase = write(owner, "receiving/purchases", 0, reference="SHELF-FILL", source="Fictional supplier",
+                     currency="USD", orderedQuantity=1, pendingChargeMinor=None)["entityId"]
+    delivery = write(owner, "receiving/deliveries", 1, purchaseId=purchase, catalogId=draft["catalogId"],
+                     quantity=1, reference="SHELF-FILL", itemCostMinor=300, setContents=CONTENTS)["entityId"]
+    write(owner, "receiving/putaway", 2, purchaseId=purchase, deliveryId=delivery, catalogId=draft["catalogId"],
+          locationId=location, confirmedLocationCode=BIN, quantity=1, setContents=CONTENTS)
+    denied = save(owner, FIRST, undo, expected=409)
+    assert denied["code"] == "location_capacity_exceeded", denied
+    unchanged, _ = finished_source(owner, FIRST, draft, binding, pick=receipt["entityId"])
+    assert unchanged["version"] == page["version"]
+    limit(2)
+    save(owner, FIRST, restore_command(page, source))
+    assert owner.call(f"locations/{location}/capacity", headers=HEADERS)["bin"]["physicalQuantity"] == 2
+
+
 def verify_mixed(instance, owner, store, port):
     draft, binding, _ = make_listing(instance, owner, store, port)
     shared_lot, other_lot = LOT + 1, LOT + 2
@@ -199,6 +228,7 @@ def verify_mixed(instance, owner, store, port):
     page, source = finished_source(owner, FIRST, draft, binding, pick=repicked["entityId"])
     save(owner, FIRST, restore_command(page, source))
     assert stock_facts(instance) == baseline
+    verify_full_bin(owner, draft, binding)
     assert all(method == "GET" and peer == "127.0.0.1" for method, _, peer in orders.requests)
     no_writes(store)
 
