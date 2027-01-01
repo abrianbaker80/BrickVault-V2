@@ -30,9 +30,10 @@ const parcel = computed(() => activeParcels.value.find(p => p.id === parcelId.va
 const revision = ref(0)
 const loading = ref(false)
 const moreBusy = ref(false)
+let snapshotVersion = 0
 const error = ref('')
 const notice = ref('')
-const ready = computed(() => props.enabled && !!page.value && !busy.value && !loading.value && !pending.value && !storageError.value)
+const ready = computed(() => props.enabled && !!page.value && !busy.value && !loading.value && !moreBusy.value && !pending.value && !storageError.value)
 const paper = ref('Letter')
 const carrier = ref(''), service = ref(''), purchase = ref(''), cost = ref(''), currency = ref('USD'), tracking = ref('')
 const file = shallowRef<File>()
@@ -76,6 +77,8 @@ function checkShipping(shipping: Shipping) {
     throw new ContractFailure()
 }
 watch([() => props.connected, () => props.refreshKey, revision], async (_, __, cleanup) => {
+  ++snapshotVersion
+  moreBusy.value = false
   if (!props.connected) { loading.value = false; return }
   let active = true
   cleanup(() => { active = false })
@@ -97,19 +100,29 @@ watch([() => props.connected, () => props.refreshKey, revision], async (_, __, c
   finally { if (active) loading.value = false }
 }, { immediate: true })
 async function more() {
-  if (!cursor.value || moreBusy.value || loading.value) return
-  const from = cursor.value, snapshot = page.value
+  if (!page.value || !cursor.value || moreBusy.value || loading.value || !props.connected) return
+  const from = cursor.value, snapshot = page.value, version = snapshotVersion
+  const current = () => version === snapshotVersion && snapshot === page.value && from === cursor.value
   moreBusy.value = true
   try {
     const next = await read(route + 'shipping?before=' + from, valid.FulfillmentShippingPage, { headers: { 'X-Workspace-Id': props.workspaceId } })
-    if (!snapshot || snapshot !== page.value || from !== cursor.value) return
+    if (!current()) return
     checkShipping(next)
-    if (!sameFinishedSources(snapshot.finished ?? [], next.finished ?? [])) {
+    if (next.revision !== snapshot.revision || !sameFinishedSources(snapshot.finished ?? [], next.finished ?? [])) {
+      page.value = undefined
       ++revision.value
       return
     }
     documents.value.push(...next.documents); cursor.value = next.nextBefore
-  } catch(e) { failure(e) } finally { moreBusy.value = false }
+  } catch(e) {
+    if (current()) {
+      page.value = undefined
+      cursor.value = undefined
+      failure(e)
+    }
+  } finally {
+    if (version === snapshotVersion) moreBusy.value = false
+  }
 }
 async function save(path: string, kind: string, body: object) {
   if (!ready.value) return

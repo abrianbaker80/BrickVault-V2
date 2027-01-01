@@ -15,6 +15,9 @@ test('reviews finished units across order, custody and shipping and rejects mism
     bindingId: randomUUID(), positionId: randomUUID(), reserved: false, inspectionRequired: false, review: false }
   const sources = [reserved, waiting]
   let disagree = false, mixed = false, invalidQuantity = false
+  let delayOlder = true
+  let releaseOlder!: () => void
+  const older = new Promise<void>(resolve => { releaseOlder = resolve })
   await page.route(url => url.pathname === path, async route => {
     expect(route.request().headers()['x-brickvault-finished-fulfillment']).toBe('1')
     const response = await route.fetch()
@@ -37,8 +40,15 @@ test('reviews finished units across order, custody and shipping and rejects mism
     expect(route.request().headers()['x-brickvault-finished-fulfillment']).toBe('1')
     const response = await route.fetch()
     const shipping: Schema['FulfillmentShippingPage'] = await response.json()
+    const paging = new URL(route.request().url()).searchParams.has('before')
+    if (paging && delayOlder) {
+      await older
+      await route.fulfill({ status: 503, json: {} })
+      return
+    }
+    shipping.nextBefore = mixed && !paging ? randomUUID() : null
     shipping.finished = sources
-    shipping.pickLines = mixed ? [{ lotId: '114', positionId: randomUUID(), bin: 'R-01',
+    shipping.pickLines = mixed ? [{ lotId: paging ? reserved.inventoryId : '114', positionId: randomUUID(), bin: 'R-01',
       item: 'LAB-114', name: 'Fixture plate', color: 0, condition: 'U', quantity: 1, variantDetails: '' }] : []
     await route.fulfill({ response, json: shipping })
   })
@@ -78,6 +88,24 @@ test('reviews finished units across order, custody and shipping and rejects mism
   await page.getByRole('button', { name: 'Refresh', exact: true }).click()
   await expect(documents).toContainText('The pick list covers receipt stock.')
   await expect(documents.getByRole('button', { name: 'Issue pick list' })).toBeVisible()
+  const earlier = page.getByRole('button', { name: 'Earlier documents' })
+  const pick = documents.getByRole('button', { name: 'Issue pick list' })
+  const pending = page.waitForRequest(request => request.url().includes('/shipping?before='))
+  await earlier.click()
+  await pending
+  await expect(pick).toBeDisabled()
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click()
+  await expect(pick).toBeEnabled()
+  const late = page.waitForResponse(response => response.url().includes('/shipping?before='))
+  releaseOlder()
+  await late
+  await expect(pick).toBeEnabled()
+  delayOlder = false
+  await earlier.click()
+  await expect(page.getByRole('alert')).toContainText('could not verify the server response')
+  await expect(documents).toHaveCount(0)
+  await page.getByRole('alert').getByRole('button', { name: 'Refresh' }).click()
+  await expect(pick).toBeEnabled()
   invalidQuantity = true
   await page.getByRole('link', { name: 'Order details', exact: true }).click()
   await expect(page.getByRole('alert')).toContainText('could not verify the server response')
