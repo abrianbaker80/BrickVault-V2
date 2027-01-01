@@ -312,7 +312,8 @@ export async function readFinishedComparison(workspaceId: string, positionId: st
         flags.has('stockroom_only') !== lot.isStockRoom || flags.has('quantity_mismatch') !== (lot.quantity !== 1) ||
         flags.has('observed_price_unknown') !== (lot.unitPrice == null) ||
         flags.has('set_contents_unverified') !== !!result.setContents ||
-        flags.has('description_review_required') !== !!lot.description.trim()) throw new ContractFailure()
+        // Unicode White_Space matches the API. JS trim also removes the format character U+FEFF.
+        flags.has('description_review_required') !== /\P{White_Space}/u.test(lot.description)) throw new ContractFailure()
   } else if (issues.some(issue => ['catalog_identity_mismatch', 'set_contents_unverified', 'description_review_required',
     'stockroom_only', 'quantity_mismatch', 'observed_price_unknown', 'unit_price_mismatch'].includes(issue))) throw new ContractFailure()
   return result

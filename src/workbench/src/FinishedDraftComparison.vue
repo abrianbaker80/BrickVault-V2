@@ -42,6 +42,10 @@ function age(value: string, asOf: string) {
   const days = Math.floor(hours / 24)
   return days + (days === 1 ? ' day earlier' : ' days earlier')
 }
+function description(value: string) {
+  if (!value) return 'None recorded'
+  return /^[\p{White_Space}\p{Cf}]+$/u.test(value) ? 'Only spaces or invisible characters recorded' : value
+}
 function observedCompleteness(value: string | null) {
   if (value === 'C') return 'Complete (C)'
   if (value === 'B') return 'Incomplete (B)'
@@ -115,7 +119,7 @@ watch([selected, attempt, () => props.verified, () => props.history], async ([in
           <p>{{ result.lot.itemType }} {{ result.lot.itemNumber }} · {{ result.lot.scope === 'Y' ? 'Public (Y)' : 'Stockroom A (S)' }}</p>
           <p>Condition {{ result.lot.condition === 'N' ? 'New (N)' : 'Used (U)' }} · Completeness {{ observedCompleteness(result.lot.completeness) }} · Color {{ result.lot.colorId }}</p>
           <p>Quantity {{ result.lot.quantity }} · Unit price {{ result.lot.unitPrice ? 'USD ' + result.lot.unitPrice : 'Unrecorded' }}</p>
-          <p>Buyer-visible description · {{ result.lot.description || 'None recorded' }}</p>
+          <p>Buyer-visible description · <span class="description">{{ description(result.lot.description) }}</span></p>
           <p v-if="observation">Scope observed {{ time(observation) }} ({{ age(observation, result.asOf) }})</p>
         </template>
         <p v-if="item.itemType === 'set' && result.lot">Box and instructions require separate physical confirmation.</p>
@@ -135,6 +139,7 @@ watch([selected, attempt, () => props.verified, () => props.history], async ([in
 
 <style scoped>
 .comparison, .evidence, label { display: grid; gap: .4rem; min-width: 0 }
+.description { white-space: pre-wrap; unicode-bidi: isolate }
 .evidence { border-inline-start: .2rem solid var(--line); padding-inline-start: .7rem; overflow-wrap: anywhere }
 form { display: flex; flex-wrap: wrap; align-items: end; gap: .55rem }
 button { justify-self: start }

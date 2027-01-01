@@ -71,6 +71,13 @@ test('compare the stored simulator lot and discard observations when the invento
   await expect(panel).toContainText('Retired')
   await expect(panel).toContainText('less than a minute earlier')
 
+  // The server treats a byte order mark as a format character, not whitespace.
+  await page.route(endpoint, route => route.fulfill({ json: { ...observed,
+    lot: { ...observed.lot!, description: '\uFEFF' } } }), { times: 1 })
+  await compare.click()
+  await expect(panel).toContainText('Only spaces or invisible characters recorded')
+  await expect(panel).toContainText('Review the listing’s buyer-visible description.')
+  await expect(panel).toContainText('Quantity 2 · Unit price USD 9.9500')
   for (const inconsistent of [
     { ...observed, issues: [...observed.issues, 'incomplete_sweep'] },
     { ...observed, issues: observed.issues.filter(issue => issue !== 'set_contents_unverified') },
