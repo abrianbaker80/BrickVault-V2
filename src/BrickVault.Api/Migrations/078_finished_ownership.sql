@@ -218,6 +218,7 @@ CREATE TRIGGER reject_finished_ownership_job BEFORE INSERT OR UPDATE OF command_
 REVOKE ALL ON brickvault.finished_ownership_events,brickvault.current_finished_ownership,brickvault.sim_listing_ownership
     FROM PUBLIC,bv_api,bv_worker;
 GRANT SELECT ON brickvault.finished_ownership_events,brickvault.current_finished_ownership,brickvault.sim_listing_ownership TO bv_api;
+GRANT SELECT (id,inventory_id,offer_id,retired_at) ON brickvault.sim_listing_ownership TO bv_worker;
 GRANT INSERT (command_id,position_id,version,action,offer_id,draft_version,stock_revision,inspection_version,
     location_id,location_code,sweep_id,inventory_id,description,set_contents,reason)
     ON brickvault.finished_ownership_events TO bv_api;

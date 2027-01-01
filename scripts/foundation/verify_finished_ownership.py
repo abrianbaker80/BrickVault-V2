@@ -1,6 +1,8 @@
 """Qualify finished listing ownership against a built release and disposable simulator."""
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+from threading import Barrier
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
@@ -15,6 +17,7 @@ from verify_finished_comparison import (BIN, CONTENTS, FACTS, HEADERS as DRAFT_H
 from verify_focused import isolated_instance
 from verify_lot_ownership import LOTS, command as bind_command, signed_in
 from verify_market_observations import observe
+from verify_management_exports import download
 from verify_order_discovery import scan
 from verify_order_revisions import collect
 from verify_publication import simulator
@@ -123,6 +126,11 @@ def verify_lifecycle(instance, owner, store, port):
     bind_event, = active["rows"]
     assert active["ownershipVersion"] == bind_event["version"] == 1, active
     assert bind_event["command"] == bind and bind_event["correlationId"] == receipt["correlationId"], bind_event
+    exported, = [row for row in download(owner, "offers") if row["offer_id"] == draft["offerId"]]
+    source, = [row for row in download(owner, "offer-backing") if row["offer_id"] == draft["offerId"]]
+    assert exported["simulator_lot_id"] == source["simulator_lot_id"] == str(LOT)
+    assert exported["binding_id"] == bind["commandId"] and not exported["origin_purchase_id"]
+    assert source["position_id"] == position and source["backed_units"] == "1" and not source["purchase_id"]
     linked = compare(owner, draft)
     assert "offer_already_bound" not in linked["issues"], linked
     active_owner, = linked["owners"]
@@ -156,6 +164,8 @@ def verify_lifecycle(instance, owner, store, port):
     assert retired_event["command"] == retire and retired_event["version"] == 2, retired_event
     assert retired_event["correlationId"] == retired_receipt["correlationId"] and retired_event["recordedAt"], retired_event
     assert owner.call(history_url + "?before=2", headers=HEADERS)["rows"] == [bind_event]
+    exported, = [row for row in download(owner, "offers") if row["offer_id"] == draft["offerId"]]
+    assert not exported["simulator_lot_id"] and not exported["binding_id"] and exported["backed_units"] == "1"
     inactive = compare(owner, draft)
     retired_owner, = inactive["owners"]
     assert retired_owner["offerId"] == draft["offerId"] and retired_owner["retiredAt"], inactive
@@ -221,8 +231,39 @@ def verify_buyer_and_loss(instance, owner, store, port):
     no_writes(store)
 
 
+def verify_race(instance, owner, store, port):
+    second = signed_in(type(owner), instance)
+    _, draft = build_draft(owner)
+    owner.call("finished-drafts", "POST", draft, headers=HEADERS, expected=(200, 201))
+    _, purchase, placement = receive(owner, draft["catalogId"], "RACE-1", setContents=CONTENTS)
+    offer = write(owner, "receiving/offers", placement["revision"], purchaseId=purchase,
+                  catalogId=draft["catalogId"], currency="USD", unitPriceMinor=PRICE,
+                  backing=[dict(placementId=placement["entityId"], quantity=1)], setContents=CONTENTS)["entityId"]
+    show_lot(store, description=DESCRIPTION)
+    bind = decision(draft, sweep(instance, port))
+    selection = second.call(f"{LOTS}?inventoryId={LOT}&offerId={offer}", headers=HEADERS)
+    assert not selection["reasons"] and selection["selectionToken"]
+    regular = bind_command(selection, offer, CONTENTS)
+    barrier = Barrier(2, timeout=10)
+
+    def compete(client, path, command):
+        barrier.wait()
+        return client.call(path, "POST", command, headers=HEADERS, expected=(200, 201, 409))
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = [pool.submit(compete, owner, OWNERSHIP, bind), pool.submit(compete, second, LOTS + "/bind", regular)]
+        finished, received = (task.result() for task in results)
+    assert ("commandId" in finished) != ("commandId" in received), (finished, received)
+    evidence, = compare(owner, draft)["owners"]
+    assert evidence["offerId"] == (draft["offerId"] if "commandId" in finished else offer)
+    assert not evidence.get("retiredAt")
+    assert instance.sql("SELECT count(*) FROM brickvault.sim_listing_ownership WHERE retired_at IS NULL").strip() == "1"
+    no_writes(store)
+
+
 def qualify_finished_ownership(lab, port, browser):
-    for name, exercise in (("finished-ownership", verify_lifecycle), ("finished-buyer", verify_buyer_and_loss)):
+    for name, exercise in (("finished-ownership", verify_lifecycle), ("finished-buyer", verify_buyer_and_loss),
+                           ("finished-race", verify_race)):
         store = PublicationStore()
         with simulator(store) as simulator_port, isolated_instance(lab, name, port) as instance:
             exercise(instance, signed_in(browser, instance), store, simulator_port)

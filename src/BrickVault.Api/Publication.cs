@@ -49,7 +49,7 @@ internal sealed partial class Publication(NpgsqlDataSource db)
         var reading = (await Rows(connection, tx, """
             SELECT evidence,observed_at FROM brickvault.sim_publication_reads WHERE complete ORDER BY observed_at DESC,id LIMIT 1
             """, row => (Listings: Read<PublicationListing[]>(row, 0)!, At: (DateTime?)row.GetDateTime(1)), token)).SingleOrDefault();
-        var active = await Rows(connection, tx, "SELECT inventory_id::text FROM brickvault.current_sim_lot_bindings",
+        var active = await Rows(connection, tx, "SELECT inventory_id::text FROM brickvault.sim_listing_ownership WHERE retired_at IS NULL",
             row => row.GetString(0), token);
         await tx.CommitAsync(token);
         var known = active.ToHashSet();

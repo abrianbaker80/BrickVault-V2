@@ -267,8 +267,8 @@ internal sealed class InventoryReconciliation(NpgsqlDataSource db, MarketplaceAd
         await Migration.CheckWithin(connection, tx, token);
         var identities = reading.Listings.Select(lot => long.Parse(lot.InventoryId!, CultureInfo.InvariantCulture)).ToArray();
         var bindings = (await Rows(connection, tx, """
-            SELECT b.inventory_id::text,b.id,b.offer_id FROM brickvault.sim_lot_bindings b
-            WHERE b.inventory_id=ANY($1::bigint[]) AND NOT EXISTS(SELECT 1 FROM brickvault.sim_lot_binding_retirements r WHERE r.binding_id=b.id)
+            SELECT inventory_id::text,id,offer_id FROM brickvault.sim_listing_ownership
+            WHERE inventory_id=ANY($1::bigint[]) AND retired_at IS NULL
             """, r => (InventoryId: r.GetString(0), Binding: (Guid?)r.GetGuid(1), Offer: (Guid?)r.GetGuid(2)), token, identities))
             .ToDictionary(row => row.InventoryId);
         var evidence = reading.Listings.Select(lot =>
