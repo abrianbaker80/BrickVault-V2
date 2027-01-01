@@ -148,6 +148,16 @@ The positions export counts a backed unit once even with multiple cost currencie
 
 Send `X-BrickVault-Finished-Drafts: 1` for finished draft history and changes. Create and withdraw require current stock, inspection and draft revisions. Historical losses carry the selected offer and its prior version only when they reduced a draft. Use `finished-drafts.spec.ts` for the browser workflow and `FinishedDraftTests.cs` for conflicting writes. In the disposable opening scenarios verify currency precision, export totals, client compatibility and recovery.
 
+## Estimate a finished draft by purchase
+
+Open **Inventory**, inspect the finished item and choose **Estimate purchase shares** under its active draft. The price comes from that draft. Each purchase’s weight comes from the original material cost of the exact pieces used plus its allocated charges and discounts. The planning estimate uses reserved pieces. The finished estimate uses the permanent consumption record, even after the remaining stock moves.
+
+- For a fictional USD 100 draft built with USD 15 and USD 5 of material from two purchases, expect USD 75 and USD 25. Add USD 10 freight attributable to the second purchase’s consumed pieces. Refresh and check for USD 50 each. The draft price stays USD 100.
+- Keep the entire amount unallocated if any opening pieces contributed, a source is uncertain, a cost or charge is incomplete, currencies differ, any purchase has negative material cost or the total cost is zero. For a mixed build with a declared opening basis, verify the cost still appears in inventory valuation.
+- Change the draft while an estimate is loading. Verify the earlier result cannot reappear under the new offer. A disputed count, archived bin, obsolete catalog revision or closed offer prevents a fresh estimate. Neither calculation nor refresh creates a sale, recognized profit, invoice charge or stock movement.
+
+The read-only estimate requires the current position and offer IDs. Workbench checks the returned project, offer, draft version, stock revision, inspection version, currency and total. Verify with `FinishedDraftEstimateTests.cs`, `finished-share.spec.ts` and `python -B scripts/migration/verify_opening_finished.py --workbench` on a disposable release.
+
 ## Move a finished item
 
 Open **Inventory** and inspect the finished item. Compare the project and its inspected contents with the item in your hand. Confirm the current bin and read the latest transfer if a move is in doubt. The initial stock revision is 1. Each transfer advances that revision independently of the plan and its source purchases.
