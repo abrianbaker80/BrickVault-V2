@@ -76,9 +76,11 @@ function submit() {
       <div v-if="opening"><dt>Reserved in opening stock</dt><dd>{{ opening }}</dd></div>
       <div v-else-if="line.protectedQuantity !== line.quantity"><dt>Protected obligation</dt><dd>{{ line.protectedQuantity }}</dd></div>
       <div v-if="!opening"><dt>Reserved for this line</dt><dd>{{ line.backedQuantity }}</dd></div>
+      <div v-if="line.shippedQuantity"><dt>Handed to carrier</dt><dd>{{ line.shippedQuantity }}</dd></div>
       <div v-if="!opening"><dt>Buyer shortfall</dt><dd>{{ line.shortfallQuantity }}</dd></div>
     </dl>
     <div class="line-status">
+      <a v-if="line.shippedQuantity" :href="'#fulfillment/' + orderId + '/custody'">Review shipment and returns</a>
       <p v-if="line.status === 'cancelled'">This buyer line has been canceled.</p>
       <p v-if="!opening && (line.status === 'review' || reviewReason)" class="warning">{{ reviewReason || 'This buyer line needs review.' }}</p>
       <p v-if="line.protectedQuantity > line.quantity">The revised order requests {{ line.quantity }}.

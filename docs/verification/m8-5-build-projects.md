@@ -402,10 +402,12 @@ After packing, [record any purchased postage](m5-fulfillment.md#record-postage-f
 
 ## Verify a returned build with opening materials
 
-Run `python -B scripts/migration/verify_opening_finished.py` on a disposable release. Follow the mixed build from completion to an inspected return. Two opening pieces at USD 0.001 each and one purchased piece at USD 1 give the build a material cost of USD 1.002. The buyer's order competes with another order for the same unit.
+Run `python -B scripts/migration/verify_opening_finished.py` on a disposable release. Follow the mixed build from completion to an inspected return. Two opening pieces at USD 0.001 each and one purchased piece at USD 1 give the build a material cost of USD 1.002. Two orders compete for the same unit.
+
+Before picking, record a missing unit and replay the inspection. Verify that the first buyer keeps the reservation and the second remains one short. The listing stays linked and picking is blocked. When the item is found, verify it in its original bin and explicitly close the review. Resume picking for the first buyer.
 
 1. At carrier handoff, the unit leaves inventory. The order shows one shipment and USD 1.002 of cost. The opening pieces have a declared cost but no identified purchase, so the full USD 19.50 sale stays unallocated.
-2. [Receive the exact build](m5-fulfillment.md#receive-a-shipped-build). The original position returns to quarantine with the same USD 1.002 of materials. Replaying the receipt leaves one returned unit. Neither order claims it.
+2. [Receive the exact build](m5-fulfillment.md#receive-a-shipped-build). The original position returns to quarantine with the same USD 1.002 of materials. Replaying the receipt leaves one returned unit. In **Buyer demand**, the first order still shows one unit handed to the carrier and no shortage. The second buyer remains one short. The inspection belongs to the returned stock.
 3. Record USD 0.30 freight against the three-piece purchase after receipt. The build's share is USD 0.10 in inventory. Check that the report keeps the original sale, zero net sold cost and no new sale allocation.
 4. Reject a transfer while the review is open. After an explicit matching inspection, reject the stale confirmation and accept the new transfer once. Replay the original receipt. Check the new bin, original order link, costs and absence of an active draft.
 

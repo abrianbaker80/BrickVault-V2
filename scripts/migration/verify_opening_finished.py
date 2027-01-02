@@ -260,6 +260,20 @@ def check_mixed_return(lab):
             share, = shares
             require(share["basis"] == "unallocated" and Decimal(share["amount"]) == Decimal("19.50"))
 
+        def check_buyers():
+            # Neither receipt nor inspection can displace a shipped claim or
+            # erase the other buyer's shortfall while status readback is pending.
+            for order in (ship.FIRST, ship.SECOND):
+                line, = owner.call(f"marketplace/orders/{order}/customer-demand", headers=headers)["lines"]
+                require(line["inventoryId"] == str(compare.LOT) and line["quantity"] == 1)
+                require(line["backedQuantity"] == 0 and not line.get("finished"))
+                if order == ship.FIRST:
+                    require(line["status"] == "active" and line["reason"] is None)
+                    require(line["shippedQuantity"] == 1 and line["shortfallQuantity"] == 0)
+                else:
+                    require(line["status"] == "review" and line["reason"] == "finished_source_shipped")
+                    require(not line.get("shippedQuantity") and line["shortfallQuantity"] == 1)
+
         original, = report()["finishedInventory"]
         cost, = original["costs"]
         require(cost["knownItemMinor"] == "100.2" and cost["openingItemMinor"] == "0.2")
@@ -269,7 +283,27 @@ def check_mixed_return(lab):
             for order in (ship.FIRST, ship.SECOND):
                 result = ship.collect(lab, order_port, order_id=order)
                 require(result["status"] == "accepted")
+        # The physical review must protect the first buyer until the unit
+        # is found. A zero count alone must never reassign the reservation.
+        missing = dict(commandId=unique_id(), positionId=position, locationId=shelf, confirmedLocationCode=compare.BIN,
+                       expectedRevision=1, expectedInspectionVersion=0, countedQuantity=0, assessment="missing",
+                       reason="Training shelf empty", closeReview=False)
+        saved = owner.call("finished-inspections", "POST", missing, headers=headers)
+        require(owner.call("finished-inspections", "POST", missing, headers=headers) == saved)
         page, unit = ship.source(owner)
+        require(unit["inspectionRequired"] and unit["review"])
+        ship.submit(owner, ship.finished_command(page, unit, "finished-pick"), expected=409)
+        for order, reserved in ((ship.FIRST, 1), (ship.SECOND, 0)):
+            line, = owner.call(f"marketplace/orders/{order}/customer-demand", headers=headers)["lines"]
+            require(line["inventoryId"] == str(compare.LOT) and line["quantity"] == 1)
+            require(line["backedQuantity"] == reserved and line["shortfallQuantity"] == 1 - reserved)
+            require(line["reason"] == "finished_inspection_required")
+        match = dict(missing, commandId=unique_id(), expectedInspectionVersion=1, countedQuantity=1,
+                     assessment="match", observedContents=CONTENTS, reason="Found and checked the train",
+                     closeReview=True)
+        owner.call("finished-inspections", "POST", match, headers=headers)
+        page, unit = ship.source(owner)
+        require(not unit["inspectionRequired"] and not unit["review"])
         ship.submit(owner, ship.finished_command(page, unit, "finished-pick"))
         parcel = unique_id()
         pack = ship.submit(owner, ship.pack(owner, parcel))
@@ -285,6 +319,7 @@ def check_mixed_return(lab):
         sale = report()
         require(not sale.get("finishedInventory"))
         verify_sale(sale, "-1.002", 0)
+        check_buyers()
 
         command = ship.request(ship._custody(owner, headers), "finished-return", finishedPackId=pack["entityId"],
                                finishedEventId=sent["entityId"], positionId=position, inventoryId=str(compare.LOT),
@@ -298,6 +333,7 @@ def check_mixed_return(lab):
         returned, = after["finishedInventory"]
         require(returned["costs"] == [cost] and returned["inspection"]["reviewRequired"])
         verify_sale(after, "0", 1)
+        check_buyers()
 
         # One of three purchased units was used. Only its share of freight
         # belongs to this build. The invoice became effective after receipt.
@@ -319,9 +355,7 @@ def check_mixed_return(lab):
         require(moved["binCode"] == "REVIEW-OK" and moved["costs"] == item["costs"])
         require(not moved["inspection"]["reviewRequired"] and moved["returnOrderId"] == str(ship.FIRST))
         require(lab.sql("SELECT count(*) FROM brickvault.current_finished_drafts WHERE active") == "0")
-        for order in (ship.FIRST, ship.SECOND):
-            lines = owner.call(f"marketplace/orders/{order}/customer-demand", headers=headers)["lines"]
-            require(not any(row["backedQuantity"] for row in lines))
+        check_buyers()
         ship.no_writes(store)
     print("Verified mixed build cost, unallocated sale, inspected return and post-return freight.", flush=True)
 

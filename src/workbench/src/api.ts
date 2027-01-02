@@ -1076,12 +1076,12 @@ export const api = {
       throw new ContractFailure()
     for (const line of page.lines) {
       if (!isMarketplaceId(line.inventoryId)) throw new ContractFailure()
-      if (line.finished && (line.finished.positionId === emptyId || line.finished.locationId === emptyId ||
+      if (line.finished && (line.shippedQuantity || line.finished.positionId === emptyId || line.finished.locationId === emptyId ||
           (line.finished.parcelLabel && !line.finished.toteCode) || (line.finished.toteCode && !line.finished.reserved) ||
           !line.bindingId || line.bindingId === emptyId || !line.offerId || line.offerId === emptyId ||
           line.positions.length || line.selectionToken !== null || line.backedQuantity !== Number(line.finished.reserved)))
         throw new ContractFailure()
-      if (line.shortfallQuantity !== Math.max(0, line.quantity - line.backedQuantity) ||
+      if (line.shortfallQuantity !== Math.max(0, line.quantity - line.backedQuantity - (line.shippedQuantity ?? 0)) ||
           line.protectedQuantity < line.backedQuantity || (line.status === 'active' && line.protectedQuantity !== line.quantity) ||
           (!line.finished && line.status === 'active' && line.positions.reduce((total, position) => total + position.buyerReservedQuantity, 0) !== line.backedQuantity) ||
           (line.selectionToken !== null && (line.status !== 'active' || !line.shortfallQuantity)) ||
