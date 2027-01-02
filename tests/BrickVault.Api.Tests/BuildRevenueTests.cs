@@ -9,6 +9,34 @@ public sealed class BuildRevenueTests
     private static readonly Guid Third = Guid.Parse("00000003-0000-0000-0000-000000000003");
 
     [Fact]
+    public void EarlierEffectiveInvoicePreservesTheOriginalPostingAndCorrectsItsSuccessor()
+    {
+        var start=new DateTime(2026,1,1,0,0,0,DateTimeKind.Utc);
+        var later=new FinancialReports.Change<(decimal A,decimal B)>(start.AddDays(2),start.AddDays(2),Second,(0,1));
+        var backdated=new FinancialReports.Change<(decimal A,decimal B)>(start.AddDays(1),start.AddDays(4),First,(1,0));
+        FinancialReports.Distribution Project(IEnumerable<(decimal A,decimal B)> changes)
+        {
+            var rows=changes.ToArray();
+            var amount=FinancialMoney.Allocate(19.50m,[2+rows.Sum(r=>r.A),1+rows.Sum(r=>r.B)],"USD")!;
+            return new("allocated",[(First,amount[0]),(Second,amount[1])]);
+        }
+        var entries=FinancialReports.Schedule(start,Third,new[]{backdated,later},Project);
+        Assert.Equal(4,entries.Count);
+        Assert.Equal(Second,entries[1].Cause);
+        Assert.Equal(-3.25m,entries[1].Value.Amounts.Single(x=>x.Purchase==First).Amount);
+        Assert.Equal(First,entries[2].Cause);
+        Assert.Equal(start.AddDays(1),entries[2].At);
+        Assert.Equal(start.AddDays(2),entries[3].At);
+        Assert.Equal(start.AddDays(4),entries[3].Recorded);
+        decimal ShareThrough(int day) => entries.Where(e=>e.At<=start.AddDays(day))
+            .SelectMany(e=>e.Value.Amounts).Where(x=>x.Purchase==First).Sum(x=>x.Amount);
+        Assert.Equal(13m,ShareThrough(0));
+        Assert.Equal(14.62m,ShareThrough(1));
+        Assert.Equal(11.70m,ShareThrough(2));
+        Assert.Equal(19.50m,entries.SelectMany(e=>e.Value.Amounts).Sum(x=>x.Amount));
+    }
+
+    [Fact]
     public void CorrectionsIncludeUnallocatedMerchandiseAndPreserveExactSalePrecision()
     {
         (Guid? Purchase, decimal Amount)[] split = [(First,13.0001m),(Second,6.5m)];

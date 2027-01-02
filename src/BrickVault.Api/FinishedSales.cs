@@ -18,8 +18,48 @@ internal sealed partial class FinancialReports
         internal DateTime ApplyAt(DateTime handoff) => Effective > handoff ? Effective : handoff;
     }
     private sealed record UsedCharge(Guid Allocation, Guid Delivery, decimal? Minor);
-    internal sealed record SplitAt(DateTime At, DateTime Recorded, Guid Cause, BuildRevenue.Sale Sale);
-    private sealed record FinishedHistory(FinancialFact Line, List<SplitAt> Splits, bool MissingBasis);
+    internal sealed record SplitAt(DateTime At, DateTime Recorded, Guid Cause, Distribution Value);
+    internal sealed record Distribution(string Reason, IReadOnlyList<(Guid? Purchase, decimal Amount)> Amounts);
+    internal sealed record Change<T>(DateTime At, DateTime Recorded, Guid Cause, T Value);
+
+    // Record time determines what was known when we posted each difference.
+    // Effective time determines which reporting periods that difference affects.
+    // A backdated entry can touch several existing boundaries. Preserve their
+    // prior postings and add only the change to the difference at each one.
+    internal static List<SplitAt> Schedule<T>(DateTime at, Guid id, IEnumerable<Change<T>> changes,
+        Func<IEnumerable<T>,Distribution> project)
+    {
+        var known = new List<Change<T>>();
+        var first = project([]);
+        var entries = new List<SplitAt> { new(at,at,id,first) };
+        var levels = new SortedList<DateTime,Distribution> { [at]=first };
+        foreach (var group in changes.GroupBy(c=>(c.Recorded,c.Cause)).OrderBy(g=>g.Key.Recorded).ThenBy(g=>g.Key.Cause))
+        {
+            known.AddRange(group);
+            var dates = group.Select(c=>c.At).Distinct().Order().ToArray();
+            foreach (var day in dates)
+            {
+                if (day<at) throw new InvalidOperationException("An adjustment precedes its original entry.");
+                if (levels.ContainsKey(day)) continue;
+                levels.Add(day,first);
+                levels[day]=levels.Values[levels.IndexOfKey(day)-1];
+            }
+            (Guid? Purchase,decimal Amount)[] previous = [];
+            for (var i=levels.IndexOfKey(dates[0]);i<levels.Count;i++)
+            {
+                var day=levels.Keys[i];
+                var current=project(known.Where(c=>c.At<=day).Select(c=>c.Value));
+                var delta=Difference(levels[day].Amounts,current.Amounts).ToArray();
+                var posting=Difference(previous,delta).ToArray();
+                if (posting.Length>0)
+                    entries.Add(new(day,group.Key.Recorded,group.Key.Cause,new(current.Reason,posting)));
+                levels[day]=current;
+                previous=delta;
+            }
+        }
+        return entries;
+    }
+    private sealed record FinishedHistory(FinancialFact Line, List<SplitAt> Splits, bool MissingBasis, string[] Currencies);
     private sealed record SaleHistory(List<FinishedHistory> Units, List<FinancialFact> Direct, List<FinancialFact> Attributed);
 
     // A purchase and the explicitly unallocated bucket participate in exactly
@@ -101,87 +141,90 @@ internal sealed partial class FinancialReports
             """, r => new UsedCharge(r.GetGuid(0),r.GetGuid(1),Optional<decimal>(r,2)),token,s.Position))
             .ToLookup(row => row.Allocation);
 
-        // One physical cost fact for the unit. A distinct attribution fact
-        // carries each proven purchase cost without manufacturing shipments.
+        // Separate physical unit coverage from known money. Missing basis
+        // never erases a verified cost, even in a different currency.
         var materials = use.Materials.Select(m => (m.Currency, Cost: Parse(m.ItemCostMinor)))
             .Concat(openings.Select(m => (m.Currency, Cost: Parse(m.ItemCostMinor)))).ToArray();
         var incomplete = materials.Any(m => !m.Cost.HasValue) || use.Materials.Any(m => m.UntrackedMaterials);
+        var currencies = materials.Select(m=>m.Currency).Distinct().ToArray();
         if (s.At >= start)
         {
             history.Direct.Add(line);
+            var complete = !incomplete && currencies.Length==1 && currencies[0]==s.Currency;
+            if (!complete)
+                history.Direct.Add(line with { Kind="cost-of-goods", Amount=null,
+                    Evidence="Unit basis is incomplete or spans different currencies" });
             foreach (var group in materials.GroupBy(m => m.Currency).OrderBy(g => g.Key,StringComparer.Ordinal))
             {
-                var amount = group.Any(m => !m.Cost.HasValue) ? null : Receipt(group.Sum(m => m.Cost), group.Key);
-                history.Direct.Add(line with { Kind="cost-of-goods", Currency=group.Key, Amount=-amount,
-                    Quantity=group.Key==s.Currency ? 1 : 0, Evidence="Original material cost of the shipped build" });
-            }
-            if (materials.All(m => m.Currency != s.Currency))
-                history.Direct.Add(line with { Kind="cost-of-goods", Amount=null, Evidence="Material cost is in a different currency" });
-            foreach (var source in sources.Where(m => m.SourceVerified).GroupBy(m => (m.PurchaseId,m.Currency)))
-                history.Attributed.Add(line with { Kind="cost-of-goods", Basis="allocated", PurchaseId=source.Key.PurchaseId,
-                    Currency=source.Key.Currency, Amount=-Receipt(source.Sum(m => m.ItemMinor), source.Key.Currency),
-                    Quantity=null, Evidence="Original consumed receipt costs for the shipped build" });
-        }
-        var adjustments = new Dictionary<(Guid Delivery,Guid Purchase),decimal>();
-        var residuals = new Dictionary<Guid,decimal?>();
-        var missing = false;
-        void Apply(Charge charge)
-        {
-            residuals[charge.Component] = residuals.GetValueOrDefault(charge.Component,0m) + charge.Residual;
-            if (!charge.Allocation) return;
-            foreach (var cost in applied[charge.Id])
-            {
-                if (cost.Minor is null) missing = true;
-                var key = (cost.Delivery,charge.Purchase);
-                adjustments[key] = adjustments.GetValueOrDefault(key) + cost.Minor.GetValueOrDefault();
-                var at = charge.ApplyAt(s.At);
-                if (at >= start && cost.Minor != 0)
-                    history.Direct.Add(line with { Kind="landed-cost-adjustment", OccurredAt=at,
-                        DateBasis=charge.Original(s.At) ? "custody-event" : "invoice-adjustment",
-                        EvidenceId=charge.Id, ExternalReference=s.Pack.ToString(), PurchaseId=charge.Purchase,
-                        DeliveryId=cost.Delivery, Amount=-Receipt(cost.Minor,charge.Currency), Currency=charge.Currency,
-                        Quantity=null, Evidence="Supplier adjustment on consumed material slots" });
+                var amount = Known(group.Select(m => m.Cost));
+                if (amount.HasValue)
+                    history.Direct.Add(line with { Kind="cost-of-goods", Currency=group.Key, Amount=-Receipt(amount,group.Key),
+                        Quantity=complete ? 1 : 0, Evidence="Known material cost of the shipped build" });
+                var attributed=0m;
+                foreach (var source in sources.Where(m=>m.Currency==group.Key && m.SourceVerified)
+                    .GroupBy(m=>m.PurchaseId).OrderBy(g=>g.Key))
+                {
+                    var cost=source.Sum(m=>m.ItemMinor);
+                    attributed+=cost;
+                    history.Attributed.Add(line with { Kind="cost-of-goods", Basis="allocated", PurchaseId=source.Key,
+                        Currency=group.Key, Amount=-Receipt(cost,group.Key),
+                        Quantity=null, Evidence="Original consumed receipt costs for the shipped build" });
+                }
+                if (amount>attributed || group.Any(m=>!m.Cost.HasValue))
+                    history.Attributed.Add(line with { Kind="cost-of-goods", Basis="unallocated", Currency=group.Key,
+                        Amount=amount>attributed ? -Receipt(amount-attributed,group.Key) : null,
+                        Quantity=null, Evidence="Material cost without a verified source purchase" });
             }
         }
-        bool IncompleteCharges() => missing || residuals.Values.Any(value => value != 0);
-        BuildRevenue.Sale Current()
+        foreach (var charge in charges.Where(x=>x.Allocation && x.ApplyAt(s.At)>=start))
         {
+            foreach (var cost in applied[charge.Id].Where(x=>x.Minor!=0))
+                history.Direct.Add(line with { Kind="landed-cost-adjustment", OccurredAt=charge.ApplyAt(s.At),
+                    DateBasis=charge.Original(s.At) ? "custody-event" : "invoice-adjustment",
+                    EvidenceId=charge.Id, ExternalReference=s.Pack.ToString(), PurchaseId=charge.Purchase,
+                    DeliveryId=cost.Delivery, Amount=-Receipt(cost.Minor,charge.Currency), Currency=charge.Currency,
+                    Quantity=null, Evidence="Supplier adjustment on consumed material slots" });
+        }
+
+        var original=charges.Where(x=>x.Original(s.At)).ToArray();
+        bool MissingCharges(IEnumerable<Charge> active) =>
+            active.GroupBy(x=>x.Component).Any(group=>group.Any(x=>!x.Residual.HasValue) || group.Sum(x=>x.Residual)!=0) ||
+            active.Any(x=>x.Allocation && applied[x.Id].Any(row=>!row.Minor.HasValue));
+        Distribution Project(IEnumerable<Charge> subsequent)
+        {
+            var active = original.Concat(subsequent).ToArray();
+            var adjustments=active.Where(x=>x.Allocation)
+                .SelectMany(x=>applied[x.Id].Select(row=>(row.Delivery,x.Purchase,Minor:row.Minor.GetValueOrDefault())))
+                .ToArray();
+            var assignments=adjustments.GroupBy(x=>(x.Delivery,x.Purchase)).ToDictionary(g=>g.Key,g=>g.Sum(x=>x.Minor));
+            var deliveries=adjustments.GroupBy(x=>x.Delivery).ToDictionary(g=>g.Key,g=>g.Sum(x=>x.Minor));
+            var complete=!MissingCharges(active);
             var parts = sources.Select(m => m with {
-                AdjustmentMinor=adjustments.GetValueOrDefault((m.DeliveryId,m.PurchaseId)) }).ToArray();
-            var seen = new HashSet<Guid>();
+                AdjustmentMinor=assignments.GetValueOrDefault((m.DeliveryId,m.PurchaseId)) }).ToArray();
+            // Reconciliation totals each delivery once across all consumed positions.
             var basis = use.Materials.Select(m => m with {
-                AdjustmentsComplete=!IncompleteCharges(),
-                AdjustmentMinor=seen.Add(m.DeliveryId) ?
-                    adjustments.Where(p => p.Key.Delivery == m.DeliveryId).Sum(p => p.Value).ToString(CultureInfo.InvariantCulture) : "0"
+                AdjustmentsComplete=complete,
+                AdjustmentMinor=deliveries.Remove(m.DeliveryId,out var amount) ?
+                    amount.ToString(CultureInfo.InvariantCulture) : "0"
             }).ToArray();
-            return BuildRevenue.SplitMerchandise(s.Amount,s.Currency,basis,parts,openings.Count>0);
+            var sale=BuildRevenue.SplitMerchandise(s.Amount,s.Currency,basis,parts,openings.Count>0);
+            return new(sale.Reason,Shares(sale).ToArray());
         }
-        foreach (var charge in charges.Where(x => x.Original(s.At))) Apply(charge);
-        var prior = Current();
-        var splits = new List<SplitAt> { new(s.At,s.At,s.Pack,prior) };
-        void Attribute(Guid? purchase, decimal amount, SplitAt split, bool original)
+        var splits=Schedule(s.At,s.Pack,charges.Where(x=>!x.Original(s.At))
+            .Select(x=>new Change<Charge>(x.ApplyAt(s.At),x.Recorded,x.Id,x)),Project);
+        foreach (var split in splits.Where(x=>x.At>=start))
         {
-            if (split.At < start) return;
-            history.Attributed.Add(line with { Basis=purchase.HasValue ? "allocated" : "unallocated",
-                PurchaseId=purchase, Amount=amount, OccurredAt=split.At, Quantity=null,
-                DateBasis=original ? "carrier-handoff" : "invoice-adjustment",
-                ExternalReference=split.Cause.ToString(),
-                Evidence=original ? "Finished sale by material cost · "+split.Sale.Reason :
-                    "Dated difference in finished sale by material cost · "+split.Sale.Reason });
+            var initial=ReferenceEquals(split,splits[0]);
+            foreach (var row in split.Value.Amounts)
+                history.Attributed.Add(line with { Basis=row.Purchase.HasValue ? "allocated" : "unallocated",
+                    PurchaseId=row.Purchase, Amount=row.Amount, OccurredAt=split.At, Quantity=null,
+                    DateBasis=initial ? "carrier-handoff" : "invoice-adjustment",
+                    ExternalReference=split.Cause.ToString(),
+                    Evidence=(initial ? "Finished sale by material cost · " : "Dated difference in finished sale by material cost · ")+split.Value.Reason });
         }
-        foreach (var share in Shares(prior)) Attribute(share.Purchase,share.Amount,splits[0],true);
-        foreach (var change in charges.Where(x => !x.Original(s.At))
-            .GroupBy(x => (At:x.ApplyAt(s.At),x.Recorded,x.Id)).OrderBy(g=>g.Key.At).ThenBy(g=>g.Key.Recorded).ThenBy(g=>g.Key.Id))
-        {
-            foreach (var charge in change) Apply(charge);
-            var next = Current();
-            var split = new SplitAt(change.Key.At,change.Key.Recorded,change.Key.Id,next);
-            foreach (var diff in Difference(Shares(prior),Shares(next))) Attribute(diff.Purchase,diff.Amount,split,false);
-            splits.Add(split);
-            prior = next;
-        }
-        history.Units.Add(new(line,splits,incomplete || IncompleteCharges()));
+        history.Units.Add(new(line,splits,incomplete || MissingCharges(charges),currencies));
     }
+
 }
 
 internal sealed partial class BuildProjects

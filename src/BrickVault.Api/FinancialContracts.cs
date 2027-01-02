@@ -11,6 +11,7 @@ internal sealed record FinancialFact(
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Guid? FinishedPackId { get; init; }
+    internal DateTime? KnownAt { get; init; }
     internal DateTime? AllocateBefore { get; init; }
     internal DateTime? MerchandiseThrough { get; init; }
 }

@@ -85,10 +85,23 @@ internal sealed partial class FinancialReports(NpgsqlDataSource db)
         facts.AddRange(commercial.Where(row=>row.OccurredAt>=start));
         var ids = FactOrders(facts.Concat(history.Attributed));
         var coverage = await Coverage(connection,tx,ids,end,token);
-        foreach (var unit in history.Units.Where(u=>u.MissingBasis))
-            for(var index=0;index<coverage.Count;index++)
-                if (coverage[index].OrderId==unit.Line.OrderId)
-                    coverage[index]=coverage[index] with {MissingBasis=true};
+        foreach (var order in history.Units.GroupBy(u=>u.Line.OrderId!))
+        {
+            var materialCurrencies=order.SelectMany(u=>u.Currencies).Distinct().ToArray();
+            var multiple=materialCurrencies.Concat(order.Select(u=>u.Line.Currency!)).Distinct().Count()>1;
+            var basisMissing=order.Any(u=>u.MissingBasis);
+            var witness=coverage.FirstOrDefault(row=>row.OrderId==order.Key);
+            if (witness is null) continue;
+            foreach(var currency in materialCurrencies)
+                if (!coverage.Any(row=>row.OrderId==order.Key && row.Currency==currency))
+                    coverage.Add(witness with {Currency=currency});
+            for (var index=0;index<coverage.Count;index++)
+            {
+                var row=coverage[index];
+                if (row.OrderId==order.Key)
+                    coverage[index]=row with {MissingBasis=row.MissingBasis || basisMissing,CrossCurrency=row.CrossCurrency || multiple};
+            }
+        }
         return (asOf,facts,ids,OrderTotals(facts,coverage,commercial),commercial,history);
     }
 

@@ -9302,6 +9302,7 @@
           }
         },
         "parameters": [
+          {"name":"X-BrickVault-Handoff-Labels","in":"header","schema":{"type":"string","enum":["1"]},"description":"Required with Finished-Handoff 1 and Finished-Fulfillment 3 to confirm the selected document and manifest for a finished parcel."},
           {"name":"X-BrickVault-Finished-Handoff","in":"header","schema":{"type":"string","enum":["1"]},"description":"Support finished units at handoff and dated purchase allocations."},
           {"name":"X-BrickVault-Finished-Return-Review","in":"header","schema":{"type":"string","enum":["1"]},"description":"Support an identified finished return held for inspection and its buyer-protection evidence."},
           {"name":"X-BrickVault-Finished-Buyers","in":"header","schema":{"type":"string","enum":["1","2","3"]},"description":"Version 2 supports buyer reservations in finished custody. Version 3 supports packed finished units."},

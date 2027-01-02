@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
+from time import monotonic, sleep
 
 from inventory_simulator import running_simulator
 from order_simulator import SimulatedOrders
@@ -21,11 +22,12 @@ from verify_finished_parcels import (
 from verify_finished_picks import custody_route, finished_command, ordinary_pick, receipt_lot, request, save
 from verify_finished_reservations import order_read
 from verify_focused import isolated_instance
-from verify_fulfillment_shipping import fetch_document
+from verify_fulfillment_custody import after_admission_busy
+from verify_fulfillment_shipping import assert_drive_thru_wire, fetch_document
 from verify_lot_ownership import signed_in
 from verify_order_discovery import scan
 from verify_order_revisions import collect
-from verify_publication import simulator
+from verify_publication import operator, simulator, writes
 
 
 LEGACY_HEADERS = {**PARCEL_HEADERS, "X-BrickVault-Handoff-Labels": "1",
@@ -246,6 +248,54 @@ def _check_unknown_basis(owner, finance, pack_id):
     assert "unknown-cost" in unallocated["evidence"], unallocated
 
 
+def _verify_finished_dispatch(instance, owner, store, simulator_port, orders, draft, begin):
+    store.set_shipping_documents(*orders.documents[FIRST])
+    before = _totals(_report(owner, begin))
+    operator(instance, "configure-publication", "--simulator-port", str(simulator_port))
+    try:
+        deadline = monotonic() + 65
+        while True:
+            steps = owner.call(f"fulfillment/orders/{FIRST}/dispatch", headers=HEADERS)["steps"]
+            if len(steps) == 3 and all(row["state"] == "confirmed" for row in steps):
+                break
+            if monotonic() >= deadline:
+                raise AssertionError([(row["kind"], row["state"], row["reason"]) for row in steps])
+            sleep(0.3)
+
+        assert_drive_thru_wire(store, FIRST, TRACKING)
+        # The collector requires a new, matching revision for the header and
+        # items. Leave all order fields exactly as the simulated store saved them.
+        with store.lock:
+            meta, items = store.shipping_documents[FIRST]
+            meta["simulator_revision"] = items["meta"]["simulator_revision"] = 2
+        for expected in ("accepted", "unchanged"):
+            observed = after_admission_busy(
+                lambda key: collect(instance, simulator_port, key, order_id=FIRST),
+                lambda result: (result["status"], result["reason"]) == ("deferred", "admission-busy"),
+            )
+            assert (observed["status"], observed["revision"]) == (expected, 2), observed
+        status_id, = [s["id"] for s in steps if s["kind"] == "status"]
+        deadline = monotonic() + 65
+        while True:
+            current = owner.call(f"fulfillment/orders/{FIRST}/dispatch", headers=HEADERS)
+            if any(event["stepId"] == status_id and event["state"] == "confirmed" and
+                   event["evidenceOrderRevision"] == 2 for event in current["events"]):
+                break
+            if monotonic() >= deadline:
+                raise AssertionError("Missing dispatch confirmation against the shipped revision.")
+            sleep(0.3)
+        assert {s["id"] for s in current["steps"]} == {s["id"] for s in steps}
+        assert all(s["state"] == "confirmed" for s in current["steps"])
+        order = owner.call(f"fulfillment/orders/{FIRST}", headers=HEADERS)["order"]
+        assert (order["providerStatus"], order["nextAction"]) == ("SHIPPED", "closed"), order
+        _no_live_reservation(owner, draft, begin)
+        assert _totals(_report(owner, begin)) == before
+    finally:
+        operator(instance, "disable-publication")
+    prefix = f"/api/store/v1/orders/{FIRST}"
+    assert [path for _, path, _ in writes(store)] == [prefix, prefix + "/status", prefix + "/drive_thru"]
+
+
 def _exercise(instance, owner, store, simulator_port, *, mixed, unknown_roof=False, out_of_order=False):
     if unknown_roof:
         draft, bound_at, purchases = mixed_listing(instance, owner, store, simulator_port, unknown_roof=True)
@@ -350,6 +400,8 @@ def _exercise(instance, owner, store, simulator_port, *, mixed, unknown_roof=Fal
             _adjust_allocations(instance, owner, purchases, native_purchase, packed["entityId"], page["orderRevision"], handoff_id)
         assert orders.requests and all(method == "GET" and peer == "127.0.0.1" for method, _, peer in orders.requests)
     no_writes(store)
+    if not mixed and not unknown_roof:
+        _verify_finished_dispatch(instance, owner, store, simulator_port, orders, draft, begin)
 
 
 def qualify_finished_shipments(lab, port, browser):

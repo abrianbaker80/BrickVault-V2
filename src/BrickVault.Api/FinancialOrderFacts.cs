@@ -107,7 +107,7 @@ internal sealed partial class FinancialReports
                 Utc(r.GetFieldValue<DateOnly>(3)), "settlement-effective", r.GetString(4),
                 r.GetDecimal(5) * (Fee(r.GetString(8)) ? -1 : 1), r.GetGuid(0), r.GetString(7),
                 r.GetString(6), Id(r.GetInt64(1)), r.GetInt32(2))
-                { AllocateBefore=SettlementAllocationCutoff(r.GetFieldValue<DateOnly>(3),r.GetDateTime(9)) }, token,
+                { KnownAt=r.GetDateTime(9),AllocateBefore=SettlementAllocationCutoff(r.GetFieldValue<DateOnly>(3),r.GetDateTime(9)) }, token,
                 start,end,Nullable(NpgsqlTypes.NpgsqlDbType.Array | NpgsqlTypes.NpgsqlDbType.Bigint,pastFees));
 
     // Date-only statement evidence can use earlier same-day sales already

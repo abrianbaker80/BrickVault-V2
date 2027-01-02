@@ -174,48 +174,38 @@ internal sealed partial class FinancialReports
                     result.Add(fact with { Basis="unallocated", Evidence="No complete same-currency merchandise reconciliation by the effective evidence cutoff" });
                 continue;
             }
-            var sales = units.ToDictionary(u=>u.Line.EvidenceId,u=>u.Splits[0].Sale);
-            IEnumerable<(Guid? Purchase,decimal Amount)> Charges()
+            // Freeze the eligible lines at recognition. Only the purchase mix
+            // of those finished lines can change later.
+            bool KnownThen(SplitAt change) => fact.AllocateBefore is { } cutoff
+                ? change.At<cutoff && change.Recorded<=fact.KnownAt
+                : change.At<=fact.OccurredAt && change.Recorded<=fact.OccurredAt;
+            var changes=units.SelectMany(unit=>unit.Splits.Skip(1)).ToArray();
+            var initial=lines.Select(row=>(Purchase:row.PurchaseId,Amount:row.Amount!.Value))
+                .Concat(units.SelectMany(unit=>unit.Splits[0].Value.Amounts))
+                .Concat(changes.Where(KnownThen).SelectMany(x=>x.Value.Amounts)).ToArray();
+            Distribution Charges(IEnumerable<SplitAt> later)
             {
-                var weights = lines.Select(line => (Purchase:line.PurchaseId,Amount:line.Amount!.Value))
-                    .Concat(sales.Values.SelectMany(Shares)).Where(row=>row.Amount>0)
+                var weights=initial.Concat(later.SelectMany(x=>x.Value.Amounts))
                     .GroupBy(row=>row.Purchase).OrderBy(g=>g.Key)
-                    .Select(g=>new Weight(g.Key,g.Sum(row=>row.Amount))).ToArray();
-                var split = weights.Length==0 ? null : Allocate(fact.Amount!.Value,weights.Select(w=>w.Amount),fact.Currency);
-                if (split is null) return [(null, fact.Amount!.Value)];
-                return weights.Select((w,i)=>(w.PurchaseId,split[i]));
+                    .Select(g=>new Weight(g.Key,g.Sum(row=>row.Amount))).Where(w=>w.Amount!=0).ToArray();
+                if (weights.Any(w=>w.Amount<0)) throw new InvalidOperationException("Negative merchandise allocation.");
+                var split=weights.Length==0 ? null : Allocate(fact.Amount!.Value,weights.Select(w=>w.Amount),fact.Currency);
+                if (split is null) return new("Unverified share",[(null,fact.Amount!.Value)]);
+                return new("Shared by merchandise",weights.Select((w,i)=>(w.PurchaseId,split[i])).ToArray());
             }
-            void Record(Guid? purchase,decimal amount,SplitAt? correction)
+            var scheduled=Schedule(fact.OccurredAt,fact.EvidenceId,changes.Where(x=>!KnownThen(x))
+                .Select(x=>new Change<SplitAt>(x.At<fact.OccurredAt ? fact.OccurredAt : x.At,x.Recorded,x.Cause,x)),Charges);
+            foreach(var split in scheduled.Where(x=>x.At>=start))
             {
-                var at=correction?.At ?? fact.OccurredAt;
-                if (at<start) return;
-                result.Add(fact with { Basis=purchase.HasValue ? "allocated" : "unallocated",PurchaseId=purchase,
-                    Amount=amount,OccurredAt=at,DateBasis=correction is null ? fact.DateBasis : "invoice-adjustment",
-                    Evidence=correction is not null ? "Dated difference in shared charge after finished sale reallocation"
-                        : purchase.HasValue ? $"Share of same-currency merchandise reconciled at {proof.OccurredAt:O}"
-                        : "Merchandise has no linked supplier purchase or exact share",
-                    ExternalReference=correction?.Cause.ToString() ?? fact.ExternalReference ?? fact.EvidenceId.ToString() });
-            }
-            // Only evidence known at the original fee/coupon date enters its
-            // initial weights. A later change moves the difference, including
-            // the null-purchase bucket, across the same fixed set of lines.
-            var later = units.SelectMany(u=>u.Splits.Skip(1).Select(stamp=>(Pack:u.Line.EvidenceId,Stamp:stamp)))
-                .GroupBy(x=>(x.Stamp.At,x.Stamp.Recorded,x.Stamp.Cause))
-                .OrderBy(g=>g.Key.At).ThenBy(g=>g.Key.Recorded).ThenBy(g=>g.Key.Cause).ToArray();
-            bool KnownThen(SplitAt stamp) => fact.AllocateBefore is { } cutoff
-                ? stamp.At<cutoff && stamp.Recorded<=cutoff
-                : stamp.At<=fact.OccurredAt && stamp.Recorded<=fact.OccurredAt;
-            foreach(var entry in later.SelectMany(g=>g).Where(x=>KnownThen(x.Stamp))) sales[entry.Pack]=entry.Stamp.Sale;
-            var prior=Charges().ToArray();
-            foreach(var row in prior) Record(row.Purchase,row.Amount,null);
-            foreach(var group in later.Where(g=>!KnownThen(g.First().Stamp)))
-            {
-                foreach(var entry in group) sales[entry.Pack]=entry.Stamp.Sale;
-                var next=Charges().ToArray();
-                var stamp=group.First().Stamp;
-                if (stamp.At<fact.OccurredAt) stamp=stamp with {At=fact.OccurredAt};
-                foreach(var row in Difference(prior,next)) Record(row.Purchase,row.Amount,stamp);
-                prior=next;
+                var original=ReferenceEquals(split,scheduled[0]);
+                foreach(var row in split.Value.Amounts)
+                    result.Add(fact with { Basis=row.Purchase.HasValue ? "allocated" : "unallocated",
+                        PurchaseId=row.Purchase, Amount=row.Amount, OccurredAt=split.At,
+                        DateBasis=original ? fact.DateBasis : "invoice-adjustment",
+                        Evidence=!original ? "Dated difference in shared charge after finished sale reallocation"
+                            : row.Purchase.HasValue ? $"Share of same-currency merchandise reconciled at {proof.OccurredAt:O}"
+                            : "Merchandise has no linked supplier purchase or exact share",
+                        ExternalReference=original ? fact.ExternalReference ?? fact.EvidenceId.ToString() : split.Cause.ToString() });
             }
         }
         return result;
