@@ -321,7 +321,8 @@ def qualify_custody(instance, browser, prepare_parcel, *, before_pick=None, afte
             wrong_document = first_document
         handoff = request(71060, "handoff", postageDocumentId=document, expectedPackVersion=version, **fields)
         # A frozen transaction snapshot cannot prove a label is still current
-        # after waiting for another writer. Reject even a currently valid pair.
+        # after waiting for another writer. The existing reservation trigger
+        # runs before the postage check, even for a currently valid pair.
         if index == 0:
             instance.sql(f"""
                 BEGIN ISOLATION LEVEL REPEATABLE READ;
@@ -335,7 +336,7 @@ def qualify_custody(instance, browser, prepare_parcel, *, before_pick=None, afte
                     RAISE EXCEPTION 'Handoff accepted an obsolete snapshot';
                 EXCEPTION WHEN check_violation THEN
                     GET STACKED DIAGNOSTICS failed_constraint = CONSTRAINT_NAME;
-                    IF failed_constraint IS DISTINCT FROM 'current_postage_required' THEN RAISE; END IF;
+                    IF failed_constraint IS DISTINCT FROM 'opening_reservation_stale' THEN RAISE; END IF;
                 END $$;
                 ROLLBACK;
             """, role="bv_api")
