@@ -67,7 +67,7 @@ async function train(page: Page, paged = false) {
   await load.click()
   await expect(panel).toContainText('0 counted of ' + (paged ? 13 : 4) + ' expected')
   await expect(apply).toBeDisabled()
-  return { f, before, url, wheels, driver, spare, purchaseId, purchaseIds, position, components,
+  return { f, catalogId, before, url, wheels, driver, spare, purchaseId, purchaseIds, position, components,
     panel, resale, submit, apply, button, line, output, charge }
 }
 
@@ -169,6 +169,60 @@ test('review expected items, resume actual counts and bin choices, post exactly 
   await expect(line(1).getByLabel('Counted')).toHaveValue('')
   await expect(line(3)).toHaveCount(0)
   await expect(apply).toBeDisabled()
+})
+
+test('uses only the saved edition on a different receipt and prices its own actual count', async ({ page }) => {
+  const { f, catalogId, panel, resale, button, line, output, apply, submit, purchaseId } = await train(page)
+  await button('Remember contents for this set').click()
+  await expect(panel).toContainText('Saved one set’s expected contents')
+  await line(1).getByLabel('Counted').fill('1')
+  await line(2).getByLabel('Counted').fill('0')
+  await apply.click()
+  await output(1).getByRole('combobox', { name: 'Output bin', exact: true }).selectOption(f.b.id)
+  await output(1).getByLabel('Confirm output bin code').fill(f.b.code)
+  await output(1).getByLabel('Output cost basis').selectOption('known')
+  await output(1).getByLabel('Assigned cost').fill('5.001')
+  await button('Save progress').click()
+  await expect(panel).toContainText('Count saved on this browser')
+
+  const next = await f.write('receiving/purchases', 0, { reference: 'NEXT-' + f.a.code, source: 'Next supplier',
+    currency: 'USD', orderedQuantity: 1, pendingChargeMinor: null })
+  const setContents = { includesBox: false, includesInstructions: false }
+  const deliveryId = await f.write('receiving/deliveries', 1, { purchaseId: next, reference: 'Second carton',
+    catalogId, quantity: 1, itemCostMinor: 725, setContents })
+  const position = await f.write('receiving/putaway', 2, { purchaseId: next, deliveryId, catalogId, quantity: 1,
+    locationId: f.a.id, confirmedLocationCode: f.a.code, setContents })
+  const before = await purchases(page, [purchaseId, next])
+  await page.goto('/' + partOutLink(position))
+  await button('Use saved contents').click()
+  await expect(panel).toContainText('0 counted of 4 expected')
+  await expect(line(1).getByLabel('Counted')).toHaveValue('')
+  await expect(line(2).getByLabel('Counted')).toHaveValue('')
+  await page.getByText('Compare intact and part-out resale', { exact: true }).click()
+  await expect(resale).toContainText('Adjusted cost · USD 7.25')
+  await expect(resale.getByRole('checkbox', { name: /verified the factory seal/ })).toHaveCount(0)
+  await resale.getByLabel('Quote source').fill('Fictional comparison')
+  await resale.getByLabel('Observed on').fill('2025-01-01')
+  await resale.getByLabel('Intact price per set').fill('10')
+  await resale.getByLabel(/Unit quote W-/).fill('3')
+  await resale.getByLabel(/Unit quote D-/).fill('2')
+  const compare = resale.getByRole('button', { name: 'Compare reviewed quantities' })
+  await compare.click()
+  await expect(resale).toContainText('Parts would bring USD 1.00 more.')
+  await line(1).getByLabel('Counted').fill('2')
+  await line(2).getByLabel('Counted').fill('1')
+  await expect(resale).not.toContainText('would bring')
+  await compare.click()
+  await expect(resale).toContainText('An intact sale would bring USD 2.00 more.')
+  await apply.click()
+  for (const row of [output(1), output(2)]) {
+    await expect(row.getByRole('combobox', { name: 'Output bin', exact: true })).toHaveValue('')
+    await expect(row.getByLabel('Confirm output bin code')).toHaveValue('')
+    await row.getByLabel('Output cost basis').selectOption('known')
+    await expect(row.getByLabel('Assigned cost')).toHaveValue('')
+  }
+  await expect(submit).toBeDisabled()
+  expect(await purchases(page, [purchaseId, next])).toEqual(before)
 })
 
 test('a newer receipt invalidates a saved count and unresolved freight suppresses adjusted cost', async ({ page }) => {
