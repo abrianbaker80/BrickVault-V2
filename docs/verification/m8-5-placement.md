@@ -49,9 +49,27 @@ For an approved offline review, use the [isolated capture procedure](m8-offline-
 2. Review every leaf, including empty bins, and distinguish it from an archived location, parent or placeholder. Resolve conflicting aliases, repeated drawer slots, stale paths and unknown addresses against physical labels. The report compares the cabinet found in the hierarchy with the second path segment used for legacy ranking. A mismatch requires review. Never resolve a conflict by guessing which label wins.
 3. A local mixing override of false means separation. A missing override inherits the workspace policy. An absent shared setting uses the legacy fallback. The report maps each explicit combination of permitted types. Missing type flags, no permitted types, unsupported settings or precision and bins accepting neither condition require review. The report reads only the five shared placement settings. A workstation’s preferred suggestion count remains separate.
 4. Confirm the catalog mapping before using a lock. A color preference has no lock authority. Review category estimates alongside the original dimensions and height rules. Loose packing falls back to the base efficiency, then 65%. A category estimate alone cannot establish a physical measurement.
-5. This report has no apply operation. Keep the current V2 policy and records unchanged. A later replay must independently verify the catalog, locations, eligibility, scores and explanations in an isolated copy. Keep actual measurements and operator acceptance separate from fictional results.
+5. This report has no apply operation. Keep the current V2 policy and records unchanged. [Compare the reviewed layout](#compare-a-reviewed-layout) with an isolated V2 copy before accepting a mapping. Keep actual measurements and operator acceptance separate from fictional results.
 
 The [fictional verification](../../scripts/migration/verify_storage_review.py) runs in a new disposable PostgreSQL cluster through the ordinary offline migration checks. It changes only its synthetic fixture to exercise drift and ambiguous mappings.
+
+## Compare a reviewed layout
+
+Run `python -B scripts/migration/verify_placement_comparison.py` against the local test release. The script creates a disposable store with three fictional bins. It checks the ordering below, then restricts the second bin to sets. The comparison must identify its changed storage type, the refusal, the new explanation and its removal from the shortlist.
+
+| Bin for one 10 mm cube | Current fill | Projected fill | Direct score | Suggestion score | Expected explanation |
+| --- | ---: | ---: | ---: | ---: | --- |
+| One identical piece in a 20 mm cube | 19.23% | 38.46% | 535 | 550 | Consolidation and proximity |
+| Empty 9.75 × 20 × 20 mm bin | 0% | 39.45% | 35 | 115 | Check physical clearance at the next slot |
+| Empty bin without measurements | Unknown | Unknown | 15 | 85 | Check fit by hand |
+
+For a private rehearsal, keep the original [storage review](../../scripts/migration/storage_review.py) inactive. Prepare the comparison case independently of V2's recommendations. The [fictional case](../../scripts/migration/verify_placement_comparison.py) shows the input fields. Pin the release recorded on the source review, opening plan digest and digest of the whole review. Map the selected source part to a confirmed V2 catalog ID and revision. For every active bin include the registered location ID, revision, physical quantity and expected individual check. Record the expected shortlist and its reasons separately. Cabinet preference applies only to the ranked list. A bin missing from a limited list may still accept a direct placement.
+
+Call [compare_placement](../../scripts/migration/placement_comparison.py) with the review, case and signed-in GET reader for the isolated copy. The reader checks both the individual bins and Add Part with fit details. Explicit lock and alias mappings use the source restriction or alias ID as key. A lock requires the reviewed catalog ID and color ID. An alias requires the reviewed spelling. A color preference cannot stand in for a lock. The comparison has no apply operation.
+
+- **Unresolved** means a required mapping, supported rule or reliable read was missing, or the evidence changed between reads. Resolve it before relying on a result.
+- **Different** names the affected field with the one-based position after sorting active bin codes in uppercase or the suggestion rank. Inspect the private records to resolve the difference.
+- **Match** applies to this item, quantity, mapped locations and recorded expectations. Keep the case, evidence digests and independently verified target release together. Inspect category height, packing mode, upright orientation and separate-space settings independently. The comparison checks their effects in this case but does not certify those settings. A match cannot establish physical clearance, prove that all catalog mappings are correct or authorize publication.
 
 ## What to verify
 

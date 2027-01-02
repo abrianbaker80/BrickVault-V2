@@ -2,6 +2,8 @@
 
 ## M8.5 workflow completion
 
+- [Compare a reviewed storage layout](docs/verification/m8-5-placement.md#compare-a-reviewed-layout) with individual bin checks and ranked Add Part suggestions in a disposable store. The comparison reports rule, occupancy, score and explanation differences without activating imported settings.
+
 - [Hold a damaged finished build or a set with different contents](docs/verification/m5-fulfillment.md#hold-a-returned-build-for-inspection). Workbench records its bin and opens a linked inspection. The original buyer keeps the reservation during investigation.
 
 - [Return an inspected finished build to another bin](docs/verification/m5-fulfillment.md#return-a-finished-build-to-another-bin) when the original shelf has filled up. Both the custody history and the next pick reflect the confirmed destination.

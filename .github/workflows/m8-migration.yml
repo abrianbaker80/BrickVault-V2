@@ -103,6 +103,8 @@ jobs:
           python -B scripts/foundation/setup.py
           .tools/dotnet/dotnet restore src/BrickVault.Api --locked-mode
           .tools/dotnet/dotnet publish src/BrickVault.Api -c Release --no-restore -o .tools/foundation/release
+      - name: Compare reviewed storage with actual placement recommendations
+        run: python -B scripts/migration/verify_placement_comparison.py
       - name: Verify protected opening project associations
         run: python -B scripts/migration/verify_project_opening_links.py
       - name: Reserve and release off-sale opening stock for a project
