@@ -24,7 +24,10 @@ def _fit(row):
     require(row["allowed"] or not row["verified"])
     integer(row["score"], 0)
     require(isinstance(row["reasons"], list) and all(isinstance(r, str) and r.strip() for r in row["reasons"]))
-    return {key: row[key] for key in ("allowed", "verified", "score", "reasons")}
+    for key in ("currentFill", "projectedFill"):
+        value = row[key]
+        require(value is None or (type(value) in (int, float) and 0 <= value < 1e26))
+    return {key: row[key] for key in ("allowed", "verified", "score", "reasons", "currentFill", "projectedFill")}
 
 
 def _validate(review, case):
@@ -39,7 +42,7 @@ def _validate(review, case):
     uuid_string(case["catalog_id"])
     settings = review["settings"]
     require(all(v["source"] in ("stored", "absent") and v["value"] is not None for v in settings.values()))
-    # The practical-volume fallback has no equivalent in a measured-only review.
+    # A volume-disabled case needs its own reviewed interpretation.
     require(settings["location_practical_volume_mode"]["value"] is True)
     parts = _index(review["parts"], "source")
     part = parts[case["part"]]
@@ -55,6 +58,7 @@ def _validate(review, case):
         target = case["bins"][key]
         location = uuid_string(target["location_id"])
         require(location not in targets and integer(target["revision"]) <= 2**31 - 1)
+        integer(target["physical_quantity"], 0)
         targets[location] = key
         _fit(target["check"])
     # A preference never authorizes a lock. Require explicit part/color links
@@ -83,10 +87,11 @@ def _validate(review, case):
     require(len(aliases) == len(case.get("aliases", {})))
     shortlist = case["shortlist"]
     require(isinstance(shortlist, list) and len(shortlist) <= case["limit"])
-    require(len(_index(shortlist, "source")) == len(shortlist))
+    _index(shortlist, "source")
     for row in shortlist:
         require(case["bins"][row["source"]]["check"]["allowed"] and _fit(row["fit"])["allowed"])
         require(integer(row["matching_quantity"], 0) <= integer(row["physical_quantity"], 0))
+        require(row["physical_quantity"] == case["bins"][row["source"]]["physical_quantity"])
     return bins, part, targets, locks, aliases
 
 
@@ -101,13 +106,15 @@ def _read(get, case, targets, aliases):
     checks, registry = {}, {}
     for location, source in targets.items():
         page = get(f"locations/{location}/capacity")
-        require(page["complete"] is True and page["bin"]["location"]["id"] == location)
+        require(page["complete"] is True and page["scope"] == "location-capacity")
+        require(page["bin"]["location"]["id"] == location)
         registry[source] = page["bin"]
         checks[source] = get("storage-rules/check?" + urlencode(dict(params, locationId=location)))
     label_targets = {}
     for key, alias in aliases.items():
         found = get("locations/lookup?" + urlencode(dict(label=alias["label"])))
         require(found["complete"] is True and not found["bin"]["archived"] and not found["isCanonical"])
+        require(found["matchedLabel"].upper() == alias["label"].upper())
         label_targets[key] = found["bin"]["location"]["id"]
     suggestions = get("receiving/intake/add-part/bins?" + urlencode(dict(params, limit=case["limit"], includeFit="true")))
     require(isinstance(suggestions["bins"], list) and len(suggestions["bins"]) <= case["limit"])
@@ -125,7 +132,8 @@ def _compare(review, case, evidence, bins, part, targets, locks, aliases):
     indices = {source: i for i, source in enumerate(case["bins"], 1)}
 
     def compare(field, expected, actual, source=None):
-        if type(expected) is not type(actual) or expected != actual:
+        numeric = type(expected) in (int, float) and type(actual) in (int, float)
+        if expected != actual or (not numeric and type(expected) is not type(actual)):
             differences.append(dict(field=field, bin=indices.get(source)))
 
     def measures(row, actual, source=None):
@@ -159,6 +167,7 @@ def _compare(review, case, evidence, bins, part, targets, locks, aliases):
         require(actual["archived"] is False and actual["location"]["revision"] == expected["revision"])
         require(actual["location"]["code"].upper() == row["code"].upper())
         compare("pieceLimit", row["piece_limit"], actual["capacity"]["pieceLimit"], source)
+        compare("occupancy", expected["physical_quantity"], actual["physicalQuantity"], source)
         stored = profiles[location]
         measures(row, stored, source)
         for key, value in dict(**row["address"], storageType=row["storage_profile"], sortOrder=row["sort_order"],

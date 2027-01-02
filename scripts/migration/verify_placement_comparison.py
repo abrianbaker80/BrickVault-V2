@@ -126,21 +126,29 @@ def verify_placement_comparison(instance, owner):
         _fit(115, False, [tolerance, addresses[1], next_slot, good_fill, front]),
         _fit(85, False, [unmeasured, addresses[2], nearby, front]),
     )
+    # 10 mm cubed at 65% occupies 1000 / 0.65 cubic millimeters.
+    # B01 starts at one unit in 8000 mm³. B02 is empty with 3900 mm³.
+    for local, suggestion, current, projected in zip(checks, ranked, (19.23, 0, None),
+                                                      (38.46, 39.45, None), strict=True):
+        for fit in (local, suggestion):
+            fit.update(currentFill=current, projectedFill=projected)
     case = dict(review_sha256=digest(review), release=review["release"], plan_sha256=review["plan_sha256"],
                 part=review["parts"][0]["source"], catalog_id=catalog_id, catalog_revision=1, quantity=1, limit=25,
-                bins={row["source"]: dict(location_id=location, revision=1, check=check)
-                      for row, location, check in zip(source_bins, location_ids, checks, strict=True)},
+                bins={row["source"]: dict(location_id=location, revision=1, physical_quantity=units, check=check)
+                      for row, location, check, units in zip(source_bins, location_ids, checks, (1, 0, 0), strict=True)},
                 shortlist=[dict(source=row["source"], fit=fit, matching_quantity=quantity, physical_quantity=quantity)
                            for row, fit, quantity in zip(source_bins, ranked, (1, 0, 0), strict=True)])
     matching = compare_placement(review, case, get)
     assert matching["status"] == "match" and not matching["differences"], matching
 
-    # Changing a single live bin type removes it from the shortlist. The source
+    # Changing a single fixture bin type removes it from the shortlist. The source
     # capture, case, physical count and catalog revision are the same.
     changed = dict(profiles[1], storageType="set")
     assert post("storage-rules/bins", expectedVersion=1, **changed)["version"] == 2
     different = compare_placement(review, case, get)
-    assert different["status"] == "different" and different["differences"], different
+    assert different["status"] == "different", different
+    fields = {d["field"] for d in different["differences"] if d["bin"] == 2}
+    assert {"storageType", "check.allowed", "check.reasons", "missing_suggestion"} <= fields, different
     print("Placement comparison verified. Cabinet sequencing, a clearance check, unmeasured fit and rule drift.")
 
 

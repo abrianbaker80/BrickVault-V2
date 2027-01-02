@@ -1,4 +1,4 @@
-"""Preflight failures on invented storage evidence must not read target inventory."""
+"""Fictional mapping, resolution, comparison and drift checks."""
 
 from copy import deepcopy
 import unittest
@@ -48,9 +48,9 @@ def review_for(tables):
 
 
 def comparison_case(review):
-    fit = dict(allowed=True, verified=True, score=0, reasons=["Measured fit"])
+    fit = dict(allowed=True, verified=True, score=0, reasons=["Measured fit"], currentFill=0, projectedFill=2)
     bins = {source_id("locations", n): dict(location_id=target_id("locations", n), revision=1,
-                                             check=deepcopy(fit)) for n in (4, 5)}
+                                             physical_quantity=0, check=deepcopy(fit)) for n in (4, 5)}
     return dict(review_sha256=digest(review), release=RELEASE, plan_sha256=PLAN,
                 part=source_id("parts", 11), catalog_id=target_id("catalog", 11), catalog_revision=1,
                 quantity=1, limit=25, bins=bins,
@@ -164,7 +164,7 @@ class PlacementReadTests(unittest.TestCase):
                      for key in (4, 5)]
         self.lock = dict(locationId=self.bins[0]["id"], part=dict(catalogId=catalog, colorId=3))
         self.alias = self.bins[0]
-        self.fit = dict(allowed=True, verified=True, score=0, reasons=["Measured fit"])
+        self.fit = dict(allowed=True, verified=True, score=0, reasons=["Measured fit"], currentFill=0.0, projectedFill=2.0)
         self.suggestions = [dict(location=row, fit=deepcopy(self.fit), matchingQuantity=0,
                                  physicalQuantity=0) for row in self.bins]
         self.reads = []
@@ -214,6 +214,17 @@ class PlacementReadTests(unittest.TestCase):
         self.assertEqual(result["status"], "different")
         self.assertEqual({d["field"] for d in result["differences"]},
                          {"alias", "lock.color", "rank", "suggestion.reasons"})
+
+    def test_projected_fill_and_physical_occupancy_are_independent(self):
+        self.fit["projectedFill"] = 7.25
+        self.case["shortlist"].pop()
+        self.suggestions.pop()
+        right = list(self.case["bins"])[1]
+        self.case["bins"][right]["physical_quantity"] = 2
+        result = self.compare()
+        self.assertEqual(result["status"], "different")
+        self.assertIn(dict(bin=2, field="occupancy"), result["differences"])
+        self.assertIn(dict(bin=2, field="check.projectedFill"), result["differences"])
 
     def test_omitted_bin_is_not_classified_as_forbidden(self):
         self.suggestions.pop()
