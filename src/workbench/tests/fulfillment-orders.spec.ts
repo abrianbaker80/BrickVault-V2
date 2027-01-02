@@ -15,6 +15,21 @@ test('recovers a finished pick, packs the exact set, then unpacks and restores i
     positionId: randomUUID(), locationId: randomUUID(), binCode: 'FIN-03', bindingId: randomUUID(), reserved: true,
     inspectionRequired: false, review: false, catalog, setContents: { includesBox: false, includesInstructions: true } }
   const tote = 'TRAIN-TOTE-07', pickId = randomUUID()
+  const returnBin = {id:randomUUID(), revision:1, code:'RETURN-ALT', name:'Training return shelf'}
+  const alias = 'TRAIN-RETURN'
+  let restored: Schema['FulfillmentHistory'] | undefined
+  await page.route(url => url.pathname === '/api/v1/locations/lookup', async route => {
+    const raw = new URL(route.request().url()).searchParams.get('label')!
+    const original = raw === source.binCode, archived = raw === 'CLOSED-BIN'
+    const location = original ? {...returnBin, id:source.locationId, code:source.binCode}
+      : archived ? {...returnBin, code:raw} : returnBin
+    const value: Schema['LocationLabelLookup'] = {scope:'location-label-lookup', complete:true,
+      asOf:new Date().toISOString(), matchedLabel:raw, isCanonical:raw === location.code,
+      bin:{location, archived, archivedAt:archived ? new Date().toISOString() : null,
+        archiveEventId:archived ? randomUUID() : null, physicalQuantity:0, positionCount:0,
+        capacity:{pieceLimit:null, remainingQuantity:null, overCapacityQuantity:0}}}
+    await route.fulfill({json:value})
+  })
   test.setTimeout(90_000)
   const existingParcel = { id: randomUUID(), label: 'TRAIN-PARCEL-01', toteCode: tote, packVersion: 1, packedQuantity: 1, handoffEventId: null }
   const otherParcel = { ...existingParcel, id: randomUUID(), label: 'TRAIN-PARCEL-02', toteCode: 'OTHER-TOTE' }
@@ -40,6 +55,7 @@ test('recovers a finished pick, packs the exact set, then unpacks and restores i
   await page.route(url => url.pathname === path + '/custody', async route => {
     const response = await route.fetch()
     const value: Schema['FulfillmentCustodyPage'] = await response.json()
+    if (restored) value.events = [restored, ...value.events]
     Object.assign(value, { orderRevision: revision, version: commands.length, current: revision === 1,
       providerStatus: revision === 1 ? 'PAID' : 'CANCELLED', finished: [current()], parcels: parcels() })
     await route.fulfill({ response, json: value })
@@ -56,8 +72,9 @@ test('recovers a finished pick, packs the exact set, then unpacks and restores i
     expect(req.headers()['x-brickvault-finished-buyers']).toBe('3')
     expect(cmd).toMatchObject({ expectedOrderRevision: revision, expectedVersion: commands.length,
       positionId: source.positionId, inventoryId: source.inventoryId, finishedBindingId: source.bindingId,
-      finishedEventId: eventId, itemNumber: catalog.itemNumber, condition: 'U', binCode: source.binCode,
+      finishedEventId: eventId, itemNumber: catalog.itemNumber, condition: 'U', binCode: cmd.action === 'finished-restore' ? alias : source.binCode,
       toteCode: tote, quantity: 1, finishedSetContents: source.setContents })
+    if (cmd.action !== 'finished-restore') expect(cmd).not.toHaveProperty('destinationLocationId')
     if (cmd.action === 'finished-pick' || cmd.action === 'finished-restore') expect(cmd).not.toHaveProperty('parcelId')
     expect(cmd).not.toHaveProperty('colorId')
     commands.push(cmd)
@@ -80,8 +97,12 @@ test('recovers a finished pick, packs the exact set, then unpacks and restores i
         expect(cmd).toMatchObject({ finishedPackId: packId, reason: 'Order canceled' })
       }
     } else {
-      expect(cmd).toMatchObject({ action: 'finished-restore', pickId, inspection: 'sellable',
+      expect(cmd).toMatchObject({ action: 'finished-restore', pickId, inspection: 'sellable', destinationLocationId:returnBin.id,
         reason: 'Order canceled', evidence: 'Checked edition, condition and instructions' })
+      restored = {id:randomUUID(), commandId:cmd.commandId, version:commands.length, orderRevision:revision,
+        action:cmd.action, inventoryId:source.inventoryId, positionId:source.positionId, parcelId:null, toteCode:tote,
+        reason:cmd.reason!, evidence:cmd.evidence!, recordedAt:new Date().toISOString(), observedCondition:'U',
+        binCode:alias, destinationLocationId:returnBin.id}
       picked = false
     }
     await route.fulfill({ json: { commandId: cmd.commandId, entityId: randomUUID(), kind: 'fulfillment-custody',
@@ -179,10 +200,40 @@ test('recovers a finished pick, packs the exact set, then unpacks and restores i
   await restore.getByLabel('Tote code').fill('OTHER-TOTE')
   await expect(save).toBeDisabled()
   await restore.getByLabel('Tote code').fill(tote)
+  await expect(save).toBeEnabled()
+  await restore.getByLabel('Finished return destination').selectOption({label:'Another registered bin'})
+  await expect(save).toBeDisabled()
+  const lookup = restore.getByLabel('Find finished return bin by label')
+  const find = restore.getByRole('button', {name:'Look up finished return bin'})
+  await lookup.fill(source.binCode)
+  await find.click()
+  await expect(restore.getByRole('status')).toContainText('This is the original bin')
+  await lookup.fill('CLOSED-BIN')
+  await find.click()
+  await expect(restore.getByRole('status')).toContainText('Choose an active registered bin')
+  await expect(save).toBeDisabled()
+  await lookup.fill(alias)
+  await find.click()
+  await expect(restore.getByRole('status')).toContainText(returnBin.name)
+  const scan = restore.getByLabel('Confirm finished return bin label')
+  await scan.fill(source.binCode)
+  await expect(save).toBeDisabled()
+  await scan.fill(returnBin.code)
+  await expect(save).toBeEnabled()
+  await scan.fill(alias)
+  await expect(save).toBeEnabled()
+  await lookup.fill(returnBin.code)
+  await expect(scan).toHaveValue('')
+  await expect(save).toBeDisabled()
+  await lookup.fill(alias)
+  await find.click()
+  await expect(restore.getByRole('status')).toContainText(alias)
+  await scan.fill(alias)
   await save.click()
   await expect(restore).toHaveCount(0)
   // The form closes before the readback of both custody and order completes.
   await expect(page.getByRole('region', { name: 'Order custody' })).toContainText('Custody version 4')
+  await expect(page.getByRole('region',{name:'Custody history'}).getByRole('link',{name:alias})).toHaveAttribute('href', '#locations/' + returnBin.id)
   expect(commands.map(cmd => cmd.action)).toEqual(['finished-pick', 'finished-pack', 'finished-unpack', 'finished-restore'])
 })
 

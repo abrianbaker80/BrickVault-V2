@@ -1,5 +1,8 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { api, explain } from './api'
+import { sameLabel, validLabel } from './binLabels'
+import { capacityLabel } from './binCapacity'
 import { partDescription } from './buildProjects'
 import type { Custody, CustodyCommand, FinishedAction } from './fulfillmentCustody'
 import { sameFinishedSources, type FinishedSource } from './fulfillmentOrders'
@@ -29,6 +32,40 @@ const title = { 'finished-pick': 'Pick finished item', 'finished-restore': 'Insp
 const heading = ref<HTMLElement>()
 onMounted(() => heading.value?.focus())
 const position = ref(''), bin = ref(''), tote = ref(''), number = ref(''), variant = ref(''), color = ref('')
+const alternate = ref(false), lookupLabel = ref(''), lookupNotice = ref(''), looking = ref(false)
+const returnBin = shallowRef<Awaited<ReturnType<typeof api.lookupLabel>>>()
+let lookupVersion = 0
+function clearReturnBin() {
+  ++lookupVersion
+  returnBin.value = undefined
+  lookupNotice.value = ''
+  looking.value = false
+  bin.value = ''
+}
+watch([alternate, lookupLabel], clearReturnBin, { flush: 'sync' })
+watch(() => props.page, () => { if (alternate.value) clearReturnBin() }, { flush: 'sync' })
+onBeforeUnmount(() => ++lookupVersion)
+async function findReturnBin() {
+  if (!restore || !alternate.value || !validLabel(lookupLabel.value) || looking.value || props.disabled || stale.value) return
+  clearReturnBin()
+  const request = lookupVersion
+  looking.value = true
+  try {
+    const found = await api.lookupLabel(lookupLabel.value)
+    if (request !== lookupVersion || stale.value) return
+    if (!found.complete || found.bin.archived) lookupNotice.value = 'Choose an active registered bin and look up its label again.'
+    else if (found.bin.location.id === original.locationId) lookupNotice.value = 'This is the original bin. Select Original bin or look up a different bin.'
+    else returnBin.value = found
+  } catch (error) {
+    if (request === lookupVersion) lookupNotice.value = explain(error)
+  } finally { if (request === lookupVersion) looking.value = false }
+}
+const binConfirmed = computed(() => {
+  if (!alternate.value) return bin.value === original.binCode
+  const found = returnBin.value
+  return restore && !!found &&
+    (sameLabel(bin.value, found.matchedLabel) || sameLabel(bin.value, found.bin.location.code))
+})
 const condition = ref(''), identity = ref(false), sellable = ref(false), reason = ref(''), evidence = ref('')
 const box = ref<Presence>(''), instructions = ref<Presence>('')
 const observed = computed(() => recordedContents(box.value, instructions.value))
@@ -39,7 +76,7 @@ const correctCustody = computed(() => {
 })
 const valid = computed(() => !props.disabled && !stale.value && original.reserved && identity.value && parcelValid.value &&
   correctCustody.value && (!unpack || !!reason.value.trim()) &&
-  position.value.trim().toLowerCase() === original.positionId.toLowerCase() && bin.value === original.binCode &&
+  position.value.trim().toLowerCase() === original.positionId.toLowerCase() && binConfirmed.value &&
   !!tote.value.trim() && tote.value.trim() === tote.value && !/\p{Cc}/u.test(tote.value) &&
   number.value === item.itemNumber && (!item.variant || variant.value === item.variant) &&
   (item.colorId == null || color.value === String(item.colorId)) &&
@@ -57,6 +94,7 @@ function confirm() {
     ...(original.setContents ? { finishedSetContents: observed.value } : {}),
     ...(original.pickId ? { pickId: original.pickId } : {}),
     ...(parcelAction ? { parcelLabel: label.value, parcelId: unpack ? original.parcelId : destination.value?.id ?? crypto.randomUUID() } : {}),
+    ...(restore && alternate.value ? { destinationLocationId: returnBin.value!.bin.location.id } : {}),
     ...(unpack ? { finishedPackId: original.packId, reason: reason.value.trim() } : {}),
     ...(restore ? { inspection: 'sellable', reason: reason.value.trim(), evidence: evidence.value.trim() } : {})
   })
@@ -74,7 +112,18 @@ function confirm() {
       <p v-if="stale" role="alert">The order, reservation or custody changed. Close this form and review the current unit.</p>
       <fieldset :disabled="disabled || stale">
         <label>Confirm finished position ID<input v-model="position" required maxlength="36" autocomplete="off"></label>
-        <label>Confirm source bin label<input v-model="bin" required maxlength="48" autocomplete="off"></label>
+        <template v-if="restore">
+          <label>Finished return destination<select v-model="alternate"><option :value="false">Original bin</option>
+            <option :value="true">Another registered bin</option></select></label>
+          <template v-if="alternate">
+            <label>Find finished return bin by label<input v-model="lookupLabel" @keydown.enter.prevent="findReturnBin" maxlength="48" spellcheck="false" autocomplete="off"></label>
+            <button type="button" :disabled="!validLabel(lookupLabel) || looking" @click="findReturnBin">Look up finished return bin</button>
+            <p v-if="looking || lookupNotice" role="status">{{ lookupNotice || 'Looking up return bin...' }}</p>
+            <p v-if="returnBin" role="status">{{ returnBin.bin.location.code }} / {{ returnBin.bin.location.name }} / {{ capacityLabel(returnBin.bin) }}
+              <template v-if="!returnBin.isCanonical"> / Matched label {{ returnBin.matchedLabel }}</template></p>
+          </template>
+        </template>
+        <label>{{ alternate ? 'Confirm finished return bin label' : 'Confirm source bin label' }}<input v-model="bin" required maxlength="48" autocomplete="off"></label>
         <label>Tote code<input v-model="tote" required maxlength="64" autocomplete="off"></label>
         <template v-if="parcelAction">
           <label>Confirm order number<input v-model="confirmedOrder" required inputmode="numeric" autocomplete="off"></label>

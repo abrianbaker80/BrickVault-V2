@@ -32145,6 +32145,8 @@
           "observedCondition"
         ],
         "properties": {
+          "binCode":{"type":"string","minLength":1,"description":"Witnessed return label for a finished-restore event."},
+          "destinationLocationId":{"type":"string","format":"uuid","description":"Registered alternate bin used for this finished return."},
           "id": {
             "type": "string",
             "format": "uuid"
@@ -33454,6 +33456,7 @@
             "format": "uuid"
           },
           "destinationLocationId": {
+            "description":"For finished-restore, supply only when returning to a different registered bin. Confirm that bin's physical label in binCode.",
             "type": [
               "string",
               "null"
