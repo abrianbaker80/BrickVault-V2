@@ -52,7 +52,11 @@ internal sealed record FulfillmentParcel(Guid Id,string Label,string ToteCode,in
     public IReadOnlyList<HandoffLabel>? HandoffLabels { get; init; }
 }
 internal sealed record FulfillmentHistory(Guid Id,Guid? CommandId,int Version,int OrderRevision,string Action,string? InventoryId,
-    Guid? PositionId,Guid? ParcelId,string? ToteCode,string? Reason,string? Evidence,DateTime RecordedAt,string? ObservedCondition);
+    Guid? PositionId,Guid? ParcelId,string? ToteCode,string? Reason,string? Evidence,DateTime RecordedAt,string? ObservedCondition,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    string? BinCode = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    Guid? DestinationLocationId = null);
 internal sealed record FulfillmentCost(Guid EventId,Guid PickId,Guid PositionId,Guid DeliveryId,Guid PurchaseId,Guid ParcelId,
     string Action,string Currency,int Quantity,decimal? ItemCostMinor);
 internal sealed record FulfillmentAmendment(string InventoryId,int ExcessQuantity);

@@ -42,7 +42,9 @@ internal sealed partial class FulfillmentCustody
             (cmd.PickId.HasValue && source.ToteCode != tote) || (forward && source.Review) ||
             source.PackId != cmd.FinishedPackId ||
             (unpacking && (source.ParcelId != cmd.ParcelId || source.ParcelLabel != cmd.ParcelLabel))) throw Stale();
-        if (cmd.BinCode != source.BinCode || cmd.ItemNumber != item.ItemNumber || cmd.ColorId != item.ColorId ||
+        // An alternate restore confirms the destination label under the database
+        // lock. The original bin is already witnessed by the exact loose pick.
+        if ((!cmd.DestinationLocationId.HasValue && cmd.BinCode != source.BinCode) || cmd.ItemNumber != item.ItemNumber || cmd.ColorId != item.ColorId ||
             (cmd.Condition == "U" ? "used" : "new") != item.Condition || cmd.FinishedSetContents != source.SetContents)
             throw Blocked("Check the exact build, bin, item, color, condition and set contents before moving it.");
         if (packing) await ConfirmParcel(c, tx, order, cmd, tote, token);
@@ -52,11 +54,11 @@ internal sealed partial class FulfillmentCustody
         await using var add = Query(c, tx, """
             INSERT INTO brickvault.fulfillment_events(id,command_id,order_id,order_revision,revision,kind,
                 inventory_id,tote_code,bin_code,observed_condition,finished_position_id,finished_demand_id,
-                finished_pick_id,finished_contents,reason,evidence,parcel_id,finished_pack_id)
-            VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
+                finished_pick_id,finished_contents,reason,evidence,parcel_id,finished_pack_id,destination_location_id)
+            VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)
             """, eventId, cmd.CommandId, order.Id, order.Revision, checked(order.Version+1), cmd.Action, lot,
             tote, cmd.BinCode, cmd.Condition, position, demand, Uuid(cmd.PickId), SetContents.Parameter(cmd.FinishedSetContents),
-            Str(cmd.Reason), Str(cmd.Evidence), Uuid(cmd.ParcelId), Uuid(cmd.FinishedPackId));
+            Str(cmd.Reason), Str(cmd.Evidence), Uuid(cmd.ParcelId), Uuid(cmd.FinishedPackId), Uuid(cmd.DestinationLocationId));
         await add.ExecuteNonQueryAsync(token);
         if (restoring && order.Trusted)
             await CustomerDemand.ReleaseRestored(c, tx, order.Id, order.Revision, lot, demand, binding, token);

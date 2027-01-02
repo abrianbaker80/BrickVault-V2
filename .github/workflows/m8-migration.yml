@@ -49,6 +49,7 @@ on:
       - 'src/BrickVault.Api/Migrations/081_finished_parcels.sql'
       - 'src/BrickVault.Api/Migrations/082_handoff_labels.sql'
       - 'src/BrickVault.Api/Migrations/083_finished_postage.sql'
+      - 'src/BrickVault.Api/Migrations/084_finished_return_bins.sql'
 permissions:
   contents: read
 jobs:
