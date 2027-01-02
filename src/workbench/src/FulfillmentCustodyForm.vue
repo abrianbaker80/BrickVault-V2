@@ -11,10 +11,31 @@ const emit = defineEmits<{ confirm: [CustodyCommand]; cancel: [] }>()
 const revision = props.page.orderRevision
 const version = props.page.version
 const originalOrder = props.page.orderId
-const stale = computed(() => props.page.orderRevision !== revision || props.page.version !== version || props.page.orderId !== originalOrder)
+const handoff = props.target.action === 'handoff' ? props.target.parcel : undefined
+const currentParcel = computed(() => handoff && props.page.parcels.find(p => p.id === handoff.id))
+const stale = computed(() => props.page.orderRevision !== revision || props.page.version !== version || props.page.orderId !== originalOrder ||
+  (handoff && (!currentParcel.value || currentParcel.value.packVersion !== handoff.packVersion ||
+    currentParcel.value.label !== handoff.label || currentParcel.value.toteCode !== handoff.toteCode ||
+    currentParcel.value.packedQuantity !== handoff.packedQuantity || !!currentParcel.value.handoffEventId)))
+const postageId = ref('')
+const candidates = computed(() => {
+  const current = new Map(currentParcel.value?.handoffLabels?.map(label => [label.documentId, label]))
+  return (handoff?.handoffLabels ?? []).filter(saved => {
+    const row = current.get(saved.documentId)
+    return row && row.carrier === saved.carrier && row.service === saved.service &&
+      row.trackingNumber === saved.trackingNumber && row.purchaseReference === saved.purchaseReference
+  })
+})
+const postage = computed(() => candidates.value.find(row => row.documentId === postageId.value))
+const labelChanged = ref(false)
+watch(candidates, () => {
+  if (postageId.value && !postage.value) {
+    postageId.value = ''
+    labelChanged.value = true
+  }
+}, { flush: 'sync' })
 const subject = computed(() => 'source' in props.target ? props.target.source : 'balance' in props.target ? props.target.balance : undefined)
 const balance = computed(() => 'balance' in props.target ? props.target.balance : undefined)
-const handoff = computed(() => 'parcel' in props.target ? props.target.parcel : undefined)
 const shipping = computed(() => props.target.action === 'pack' || props.target.action === 'handoff')
 const parcels = computed(() => props.page.parcels.filter(p => !p.handoffEventId && p.toteCode === balance.value?.toteCode))
 const quantityLimit = computed(() => {
@@ -69,11 +90,13 @@ function confirm() {
     return
   }
   if (shipping.value && order.value !== originalOrder) { message.value = 'The entered order number differs from this order.'; return }
-  const expectedTote = balance.value?.toteCode ?? handoff.value?.toteCode
+  const expectedTote = balance.value?.toteCode ?? handoff?.toteCode
   if (expectedTote && tote.value !== expectedTote) { message.value = 'The entered tote differs from the recorded tote.'; return }
   if (action === 'handoff' && 'parcel' in target) {
     if (label.value !== target.parcel.label) { message.value = 'The scanned label differs from the selected parcel.'; return }
-    emit('confirm', { ...base, parcelId:target.parcel.id, parcelLabel:label.value, toteCode:tote.value, ...note })
+    if (!postage.value || !handoff) { message.value = 'Select the current postage label attached to this parcel.'; return }
+    emit('confirm', { ...base, parcelId:handoff.id, parcelLabel:label.value, toteCode:tote.value,
+      postageDocumentId:postage.value.documentId, expectedPackVersion:handoff.packVersion, ...note })
     return
   }
   const row = subject.value
@@ -150,6 +173,23 @@ function confirm() {
             <option v-for="p in parcels" :key="p.id" :value="p.id">{{ p.label }} · {{ p.packedQuantity }} packed</option>
           </select></label>
           <label v-if="shipping || balance?.parcelLabel">Confirm parcel label<input required maxlength="64" v-model="label"></label>
+          <template v-if="handoff">
+            <p v-if="labelChanged && !postage" role="status" class="warning">The selected postage label changed. Check the label attached to the parcel again.</p>
+            <label v-if="candidates.length">Postage label on this parcel<select required v-model="postageId">
+              <option value="">Choose the label attached to the parcel</option>
+              <option v-for="candidate in candidates" :key="candidate.documentId" :value="candidate.documentId">
+                {{ candidate.carrier }} / {{ candidate.service }} / {{ candidate.trackingNumber }} / {{ candidate.purchaseReference }}
+              </option>
+            </select></label>
+            <p v-else class="warning">No current postage label is available in this confirmation.
+              <a :href="'#fulfillment/' + originalOrder + '/shipping'">Review shipping documents and postage</a>,
+              then reopen custody to check the current labels.</p>
+            <dl v-if="postage" class="label-details">
+              <dt>Carrier and service</dt><dd>{{ postage.carrier }} / {{ postage.service }}</dd>
+              <dt>Tracking number</dt><dd>{{ postage.trackingNumber }}</dd>
+              <dt>Purchase reference</dt><dd>{{ postage.purchaseReference }}</dd>
+            </dl>
+          </template>
           <label v-if="target.action === 'recover'">Inspection result<select v-model="inspection" required>
             <option value="">Choose result</option><option value="sellable">Sellable, listed condition and accessories verified in the selected bin</option>
             <option value="quarantine">Quarantine, further inspection required</option>
@@ -163,7 +203,7 @@ function confirm() {
           </label>
         </div>
         <p v-if="message" role="alert" class="warning">{{ message }}</p>
-        <button class="primary" type="submit">{{ custodyActions[target.action] }}</button>
+        <button class="primary" type="submit" :disabled="!!handoff && !postage">{{ custodyActions[target.action] }}</button>
       </fieldset>
       <p v-if="stale" role="alert" class="warning">Custody or order contents changed. Close this form and review the current quantities.</p>
       <button class="cancel" type="button" @click="emit('cancel')">Close confirmation</button>
@@ -174,4 +214,5 @@ function confirm() {
 <style scoped>
 .custody-form{display:grid;gap:12px;padding:16px}.fields{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(min(190px,100%),1fr));margin-bottom:14px}
 label{display:grid;gap:4px;font-weight:550}fieldset{min-width:0;padding:0;border:0}.cancel{justify-self:start}input,select{width:100%;min-width:0}
+.label-details{margin:0;overflow-wrap:anywhere}.label-details dt{font-weight:550}.label-details dd{margin:0 0 .35rem}
 </style>

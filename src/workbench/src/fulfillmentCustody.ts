@@ -1,4 +1,4 @@
-import { ContractFailure, read } from './api'
+import { ContractFailure, emptyId, read } from './api'
 import type { components } from './schema'
 import * as valid from './validators.cjs'
 import { checkFinishedSources, checkFinishedParcels, sameFinishedSources, type OrderDetail } from './fulfillmentOrders'
@@ -37,6 +37,15 @@ export function matchesFinishedSources(order: OrderDetail, page: Custody) {
 export async function readCustody(workspaceId: string, orderId: string) {
   const page = await read(custodyPath(orderId), valid.FulfillmentCustodyPage, { headers: { 'X-Workspace-Id':workspaceId } })
   if (page.orderId !== orderId || new Set(page.parcels.map(p => p.id)).size !== page.parcels.length) throw new ContractFailure()
+  const documents = new Set<string>()
+  for (const parcel of page.parcels) {
+    for (const label of parcel.handoffLabels ?? []) {
+      if (documents.has(label.documentId) || label.documentId === emptyId ||
+          !label.carrier.trim() || !label.service.trim() || !label.trackingNumber.trim() || !label.purchaseReference.trim())
+        throw new ContractFailure()
+      documents.add(label.documentId)
+    }
+  }
   checkFinishedSources(page.finished ?? [])
   checkFinishedParcels(page.finished ?? [], page.parcels)
   return page

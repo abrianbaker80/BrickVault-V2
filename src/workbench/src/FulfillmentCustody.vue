@@ -196,7 +196,7 @@ function confirmed(id: string) {
         :disabled="!canWrite || (['finished-pick','finished-pack'].includes(finishedSelection.action) && !canAdvanceFinished(finishedSelection.source))"
         @cancel="finishedSelection=undefined" @confirm="save" />
       <OpeningPicks v-if="page.opening" :page="page.opening" :disabled="!canWrite || selecting" @confirm="saveOpening" @parcel="saveParcel" />
-      <FulfillmentCustodyForm v-if="selected && !pending" :key="selected.action" :page="page" :target="selected" :disabled="!canWrite"
+      <FulfillmentCustodyForm v-if="selected && !pending" :key="selected.action" :page="page" :target="selected" :disabled="!canWrite || (selected.action === 'handoff' && !canPickPack)"
         @cancel="selected=undefined" @confirm="save" />
       <section v-if="!page.protectedOpening && ((!page.opening && !page.finished) || page.sources.length)" class="panel" aria-label="Pick by bin">
         <header class="panel-head"><h2>{{ page.finished ? 'Pick receipt units by bin' : 'Pick by bin' }}</h2><span>{{ totalRemaining }} remaining</span></header>
