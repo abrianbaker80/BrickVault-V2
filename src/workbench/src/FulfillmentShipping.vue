@@ -28,6 +28,10 @@ const parcelId = ref('')
 const activeParcels = computed(() => page.value?.parcels.filter(p => !p.handoffEventId && p.packedQuantity > 0) ?? [])
 const parcel = computed(() => activeParcels.value.find(p => p.id === parcelId.value))
 const containsFinished = computed(() => !!parcel.value && page.value?.finished?.some(row => row.parcelId === parcel.value!.id))
+function finishedReview(shipping: Shipping, id: string) {
+  return shipping.finished?.some(row => row.parcelId === id && (row.review || !row.reserved || row.inspectionRequired))
+}
+const reviewParcel = computed(() => !!page.value && !!parcel.value && finishedReview(page.value, parcel.value.id))
 const revision = ref(0)
 const loading = ref(false)
 const moreBusy = ref(false)
@@ -47,9 +51,11 @@ function historicalParcel(record: PostageRecord) {
   if (current?.missingOpeningClaim || current?.protectedOpening) return true
   if (!current || !record.parcelId) return false
   if (record.packVersion !== current.parcels.find(p => p.id === record.parcelId)?.packVersion) return true
-  return current.openingStock && (!current.shippingEligible ||
-    record.orderRevision !== current.revision || record.addressReviewId !== current.addressReviewId ||
-    !activeParcels.value.some(p => p.id === record.parcelId))
+  if (finishedReview(current, record.parcelId)) return true
+  if (current.openingStock || current.finished?.some(row => row.parcelId === record.parcelId))
+    return !current.shippingEligible || record.orderRevision !== current.revision ||
+      record.addressReviewId !== current.addressReviewId || !activeParcels.value.some(p => p.id === record.parcelId)
+  return false
 }
 const previousPostage = computed(() => {
   const rows = documents.value.filter(d => d.postageId && d.parcelId === parcelId.value)
@@ -144,6 +150,7 @@ function basis() {
     expectedPackVersion: parcel.value?.packVersion, expectedAddressReviewId: page.value!.addressReviewId }
 }
 function issue(kind: 'pick'|'packing') {
+  if (kind === 'packing' && (!page.value?.shippingEligible || !parcel.value || reviewParcel.value)) return
   const b = basis()
   return save('documents', 'document', { ...b, kind, format: paper.value, parcelId: kind === 'pick' ? null : b.parcelId,
     expectedPackVersion: kind === 'pick' ? null : b.expectedPackVersion, expectedPickBasis: kind === 'pick' ? page.value!.pickBasis : null })
@@ -192,8 +199,9 @@ function confirmed(commandId: string) {
         <label v-if="activeParcels.length">Packed parcel<select v-model="parcelId"><option v-for="p in activeParcels" :key="p.id" :value="p.id">{{ p.label }} · {{ p.packedQuantity }} packed</option></select></label>
         </div><div v-if="!page.missingOpeningClaim && !page.protectedOpening" class="print-actions">
           <button v-if="page.pickLines.length" :disabled="!ready || (page.openingStock && !page.shippingEligible)" @click="issue('pick')">Issue pick list</button>
-          <button v-if="parcel" :disabled="!ready || !page.shippingEligible" @click="issue('packing')">Issue packing slip</button>
+          <button v-if="parcel" :disabled="!ready || !page.shippingEligible || reviewParcel" @click="issue('packing')">Issue packing slip</button>
         </div>
+        <p v-if="reviewParcel" class="warning">Resolve the finished item review before issuing a packing slip.</p>
         <p v-if="page.openingStock && !page.shippingEligible" class="warning">Only saved copies are available. Check the current order and any carrier receipts before further work.</p>
         <p v-else-if="page.finished && page.pickLines.length">The pick list covers {{ page.openingStock ? 'opening stock' : 'receipt stock' }}. Review the finished items separately.</p>
         <p v-else-if="page.finished && !page.missingOpeningClaim && !page.protectedOpening">There are no pick-list lines. Review the finished items below.</p>

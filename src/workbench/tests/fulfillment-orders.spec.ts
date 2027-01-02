@@ -178,9 +178,52 @@ test('recovers a finished pick, packs the exact set, then unpacks and restores i
   await restore.getByLabel('Tote code').fill(tote)
   await save.click()
   await expect(restore).toHaveCount(0)
+  // The form closes before the readback of both custody and order completes.
+  await expect(page.getByRole('region', { name: 'Order custody' })).toContainText('Custody version 4')
   expect(commands.map(cmd => cmd.action)).toEqual(['finished-pick', 'finished-pack', 'finished-unpack', 'finished-restore'])
 })
 
+
+test('a finished-only parcel keeps its version through cancellation but its packing slip becomes historical', async ({ page }) => {
+  const id = '71061'
+  const parcel = { id: randomUUID(), label: 'TRAIN-PARCEL-04', toteCode: 'TRAIN-TOTE', packVersion: 2,
+    packedQuantity: 1, handoffEventId: null }
+  const item: Schema['FinishedFulfillmentSource'] = {
+    inventoryId: '10101', eventId: randomUUID(), positionId: randomUUID(), locationId: randomUUID(), binCode: 'FIN-03',
+    bindingId: randomUUID(), reserved: true, inspectionRequired: false, review: false,
+    pickId: randomUUID(), toteCode: parcel.toteCode, packId: randomUUID(), parcelId: parcel.id, parcelLabel: parcel.label,
+    catalog: { id: randomUUID(), revision: 1, itemType: 'set', itemNumber: 'HALL-100', name: 'Training hall',
+      variant: null, colorId: null, colorState: 'not-applicable', condition: 'used', completeness: 'complete',
+      source: 'Training catalog', license: 'operator-owned', mapping: 'confirmed', integrationEligible: true },
+    setContents: { includesBox: false, includesInstructions: true }
+  }
+  const slip: Schema['ShippingDocumentRow'] = { id: randomUUID(), kind: 'packing', format: 'Letter',
+    parcelId: parcel.id, orderRevision: 1, packVersion: parcel.packVersion, addressReviewId: null,
+    issuedAt: new Date().toISOString(), digest: 'a'.repeat(64), postageId: null, carrier: null, service: null,
+    purchaseReference: null, actualCost: null, currency: null, trackingNumber: null, labelAvailable: false }
+  let revision = 1
+  await page.route(url => url.pathname === '/api/v1/fulfillment/orders/' + id + '/shipping', async route => {
+    const response = await route.fetch()
+    expect(response.status()).toBe(200)
+    const page: Schema['FulfillmentShippingPage'] = await response.json()
+    await route.fulfill({ response, json: { ...page, revision, addressReviewId: null, shippingEligible: true,
+      finished: [item], parcels: [parcel], pickLines: [], documents: [slip], nextBefore: null } })
+  })
+  await page.goto('/#fulfillment/' + id + '/shipping')
+  await signIn(page)
+  const issue = page.getByRole('button', { name: 'Issue packing slip' })
+  const history = page.getByRole('region', { name: 'Issued documents' })
+  await expect(issue).toBeEnabled()
+  await expect(history).toContainText(parcel.label)
+  await expect(history).not.toContainText('Historical copy only')
+  revision++
+  item.eventId = randomUUID()
+  item.review = true
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click()
+  await expect(history).toContainText('Historical copy only')
+  await expect(issue).toBeDisabled()
+  await expect(page.getByText('Resolve the finished item review before issuing a packing slip.')).toBeVisible()
+})
 
 test('reviews finished units across order, custody and shipping and rejects mismatched reservation evidence', async ({ page }) => {
   const orderId = '71061', path = '/api/v1/fulfillment/orders/' + orderId
