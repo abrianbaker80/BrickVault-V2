@@ -304,6 +304,24 @@ def order_handover(stack, sql):
                 late_status=late["data"]["status"], blocked_notice=digest(late_notice) if denied else None)
 
 
+def _restart_disabled(instance):
+    assert publication_status(instance)["status"] == "disabled"
+    try:
+        start(instance)
+    except (OSError, RuntimeError) as error:
+        unavailable = []
+        for offset, role in enumerate(("gateway", "API", "PostgreSQL")):
+            port = instance.port + offset
+            try:
+                probe_listener("127.0.0.1", port)
+            except OSError:
+                unavailable.append(f"{role} (127.0.0.1:{port})")
+        detail = ", ".join(unavailable) if unavailable else "none detected"
+        error.add_note(f"Loopback listeners unavailable after the restart failed: {detail}.")
+        raise
+    assert publication_status(instance)["status"] == "disabled"
+
+
 def exercise(stack, sql, instance):
     store = Market()
     identity = store.store_id
@@ -362,11 +380,12 @@ def exercise(stack, sql, instance):
     assert writes(store) == [LEGACY]
     print("Legacy simulator drained. In-flight and unverified writes both blocked transfer.", flush=True)
 
+    # Occupy the foundation listeners before opening the next simulator endpoint.
+    _restart_disabled(instance)
     create, port = issue(3, "v2", CREATE)
     request(old, identity, LEGACY, 403)
     request(stale_v2, identity, CREATE, 403)
     blocked(create, "legacy", LEGACY)
-    start(instance)
     client = signed_in(Browser, instance)
     command, _ = submit(client, offer, "create", targetQuantity=1, terms=terms)
     operator(instance, "configure-publication", "--simulator-port", str(port))
@@ -385,9 +404,8 @@ def exercise(stack, sql, instance):
     # The old listener is frozen before switching the supervised worker to
     # the new endpoint. Wait for a stopped supervisor before queuing work.
     stop(instance)
-    start(instance)
+    _restart_disabled(instance)
     client = signed_in(Browser, instance)
-    assert publication_status(instance)["status"] == "disabled"
     store.inject("drop")
     intent, _ = submit(client, offer, "quantity", quantityDelta=1)
     operator(instance, "configure-publication", "--simulator-port", str(update))
@@ -401,7 +419,7 @@ def exercise(stack, sql, instance):
     journal = Journal(sql)
     assert journal.history()[-1]["state"] == "unknown"
     blocked(change, "legacy", LEGACY)
-    start(instance)
+    _restart_disabled(instance)
     client = signed_in(Browser, instance)
     assert client.call(f"{PAGE}/{intent}")["attemptId"] == lost["attemptId"]
     request(update, identity, adjust, 403)
