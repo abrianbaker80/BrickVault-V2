@@ -67,7 +67,8 @@ def _orders(bound_at, native_lot):
     order_read(orders, SECOND, ordered_at + timedelta(microseconds=1), 1)
     header, items = orders.documents[FIRST]
     subtotal = "39.0000" if native_lot else "19.5000"
-    header["data"]["cost"].update(subtotal=subtotal, grand_total=subtotal, coupon="0.0000")
+    header["data"]["cost"].update(subtotal=subtotal, grand_total="33.0000" if native_lot else subtotal,
+                                  coupon="6.0000" if native_lot else "0.0000", shipping="0.0000")
     orders.set_documents(FIRST, header, items)
     return orders
 
@@ -88,12 +89,11 @@ def _no_live_reservation(owner, draft, begin):
     assert owner.call(f"locations/{draft['locationId']}/capacity", headers=HEADERS)["bin"]["physicalQuantity"] == 0
 
 
-def _freight(owner, purchase_id):
+def _invoice(owner, purchase_id, day, kind):
     purchase, = [row for row in owner.call(CURRENT, headers=HEADERS)["purchases"] if row["id"] == purchase_id]
-    day = datetime.now(timezone.utc).date().isoformat()
     command = dict(commandId=make_id(), expectedRevision=purchase["revision"], purchaseId=purchase_id,
-                   componentKind="freight", amountMinor=100, currency="USD", amountScaleVersion=1,
-                   source="Fictional roof freight after handoff", effectiveDate=day)
+                   componentKind=kind, amountMinor=100, currency="USD", amountScaleVersion=1,
+                   source="Fictional roof " + kind + " after handoff", effectiveDate=day)
     route = "receiving/invoice-components"
     saved = owner.call(route, "POST", command, headers=HEADERS, expected=(200, 201))
     assert owner.call(route, "POST", command, headers=HEADERS) == saved
@@ -101,11 +101,25 @@ def _freight(owner, purchase_id):
     return day
 
 
-def _adjust_allocations(instance, owner, begin, purchases, native_purchase, pack_id, order_revision):
+def _adjust_allocations(instance, owner, purchases, native_purchase, pack_id, order_revision, handoff_id):
+    # As in the supplier-date lab, give the real fictional movements a prior
+    # report date. Only the disposable instance clock evidence is moved.
+    instance.sql("""
+        UPDATE brickvault.audit SET occurred_at=occurred_at-interval '3 days'
+            WHERE command_id IN (SELECT command_id FROM brickvault.deliveries);
+        UPDATE brickvault.fulfillment_events SET recorded_at=recorded_at-interval '2 days';
+    """, role="bv_migrator")
+    today = datetime.now(timezone.utc).date()
+    begin = today - timedelta(days=2)
+    yesterday = today - timedelta(days=1)
+
+    def period(day):
+        return owner.call(f"financials?from={day}&through={day}", headers=HEADERS)
+
     frame, roof = (next(row["purchaseId"] for row in purchases if row["purchaseReference"] == ref)
                    for ref in ("PARCEL-FRAME", "PARCEL-ROOF"))
     fee = dict(commandId=make_id(), orderId=str(FIRST), expectedRevision=order_revision, kind="payment-fee",
-               currency="USD", amount=6, effectiveDate=datetime.now(timezone.utc).date().isoformat(),
+               currency="USD", amount=6, effectiveDate=begin.isoformat(),
                externalReference="FICTIONAL-TRAIN-FEE", evidence="Fictional reconciled payment statement")
     owner.call("financials/settlement", "POST", fee, headers=HEADERS, expected=(200, 201))
     original = _report(owner, begin)
@@ -117,7 +131,10 @@ def _adjust_allocations(instance, owner, begin, purchases, native_purchase, pack
     assert not _allocations(original, fee["commandId"], "payment-fee", adjustments=True)
     frozen = row_signatures(instance, instance.database, (*MOVEMENT_TABLES, "project_consumption_inputs",
                                                        "financial_settlement_entries"))
-    invoice_day = _freight(owner, roof)
+    assert _allocations(original, handoff_id, "discount") == original_fee
+    assert Decimal(_totals(original)["knownDiscount"]) == -6
+    old_period = period(begin)
+    invoice_day = _invoice(owner, roof, yesterday.isoformat(), "freight")
     revised = _report(owner, begin)
     repeated = _report(owner, begin)
     assert repeated["facts"] == revised["facts"] and repeated["orderTotals"] == revised["orderTotals"]
@@ -141,6 +158,23 @@ def _adjust_allocations(instance, owner, begin, purchases, native_purchase, pack
         total = by_purchase[purchase_id]
         assert (Decimal(total["knownMerchandise"]), Decimal(total["knownFees"])) == (
             Decimal(merchandise), Decimal(fee_total)), total
+    assert _allocations(revised, handoff_id, "discount", adjustments=True) == fee_delta
+    change = period(yesterday)
+    assert _allocations(change, pack_id, "merchandise", adjustments=True) == merchandise_delta
+    assert _allocations(change, fee["commandId"], "payment-fee", adjustments=True) == fee_delta
+    assert _allocations(change, handoff_id, "discount", adjustments=True) == fee_delta
+    assert _totals(change)["shippedQuantity"] == 0 and _totals(change)["knownMerchandise"] is None
+    assert _totals(change)["knownFees"] is None and Decimal(_totals(change)["knownCostOfGoods"]) == -1
+    _invoice(owner, roof, today.isoformat(), "discount")
+    credit = period(today)
+    assert _allocations(credit, pack_id, "merchandise", adjustments=True) == {p: -n for p, n in merchandise_delta.items()}
+    for event, kind in ((fee["commandId"], "payment-fee"), (handoff_id, "discount")):
+        assert _allocations(credit, event, kind, adjustments=True) == {p: -n for p, n in fee_delta.items()}
+    for day, prior in ((begin, old_period), (yesterday, change)):
+        reread = period(day)
+        assert _totals(reread) == _totals(prior)
+        assert [r for r in reread["facts"] if r.get("orderId") == str(FIRST)] == [
+            r for r in prior["facts"] if r.get("orderId") == str(FIRST)]
     assert row_signatures(instance, instance.database, tuple(frozen)) == frozen
 
 
@@ -235,10 +269,10 @@ def _exercise(instance, owner, store, simulator_port, *, mixed):
         assert Decimal(totals["knownPostage"]) == Decimal("-4.875") and totals["shippedQuantity"] == quantity, totals
         assert _allocations(finance, packed["entityId"], "merchandise") == {
             p["purchaseId"]: Decimal(p["share"]) for p in purchases}, finance["facts"]
-        if mixed:
-            _adjust_allocations(instance, owner, begin, purchases, native_purchase, packed["entityId"], page["orderRevision"])
         assert row_signatures(instance, instance.database, MOVEMENT_TABLES) == {
             table: after[table] for table in MOVEMENT_TABLES}
+        if mixed:
+            _adjust_allocations(instance, owner, purchases, native_purchase, packed["entityId"], page["orderRevision"], handoff_id)
         assert orders.requests and all(method == "GET" and peer == "127.0.0.1" for method, _, peer in orders.requests)
     no_writes(store)
 

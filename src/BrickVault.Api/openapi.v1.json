@@ -9251,6 +9251,7 @@
           }
         },
         "parameters": [
+          {"name":"X-BrickVault-Finished-Handoff","in":"header","schema":{"type":"string","enum":["1"]},"description":"Support finished units at handoff and dated purchase allocations."},
           {"name":"X-BrickVault-Finished-Return-Review","in":"header","schema":{"type":"string","enum":["1"]},"description":"Support an identified finished return held for inspection and its buyer-protection evidence."},
           {"name":"X-BrickVault-Finished-Return-Bins","in":"header","schema":{"type":"string","enum":["1"]},"description":"Include the witnessed label and any alternate destination on finished return history."},
           {"name":"X-BrickVault-Handoff-Labels","in":"header","schema":{"type":"string","enum":["1"]},"description":"Review eligible postage documents and select the label attached to a receipt parcel."},
@@ -9301,6 +9302,7 @@
           }
         },
         "parameters": [
+          {"name":"X-BrickVault-Finished-Handoff","in":"header","schema":{"type":"string","enum":["1"]},"description":"Support finished units at handoff and dated purchase allocations."},
           {"name":"X-BrickVault-Finished-Return-Review","in":"header","schema":{"type":"string","enum":["1"]},"description":"Support an identified finished return held for inspection and its buyer-protection evidence."},
           {"name":"X-BrickVault-Finished-Buyers","in":"header","schema":{"type":"string","enum":["1","2","3"]},"description":"Version 2 supports buyer reservations in finished custody. Version 3 supports packed finished units."},
           {"name":"X-BrickVault-Finished-Fulfillment","in":"header","schema":{"type":"string","enum":["2","3"]},"description":"Required for finished-pick and finished-restore. Version 3 supports packed finished units."},
@@ -10059,6 +10061,7 @@
           }
         },
         "parameters": [
+          {"name":"X-BrickVault-Finished-Handoff","in":"header","schema":{"type":"string","enum":["1"]},"description":"Support finished units at handoff and dated purchase allocations."},
           {"name":"X-BrickVault-Finished-Buyers","in":"header","schema":{"type":"string","enum":["1","2","3"]},"description":"Version 2 supports valued finished units in buyer totes. Version 3 supports packed finished units."},
           {"name":"X-BrickVault-Project-Opening-Use","in":"header","schema":{"type":"string","enum":["1"]},"description":"Understand permanent personal use of opening pieces."},
           {"name":"X-BrickVault-Project-Opening-Finished","in":"header","schema":{"type":"string","enum":["1"]},"description":"Understand opening pieces transferred to finished resale stock."},
@@ -14045,6 +14048,7 @@
       "FinancialFact": {
         "type": "object",
         "properties": {
+          "finishedPackId":{"type":"string","format":"uuid","description":"Exact finished pack from the carrier manifest."},
           "kind": {
             "type": "string"
           },
@@ -33336,6 +33340,7 @@
           "amendments"
         ],
         "properties": {
+          "finishedHandoff":{"type":"boolean","const":true,"description":"Negotiated support for finished shipping with an exact postage manifest."},
           "finishedReturnReview":{"type":"boolean","const":true,"description":"Negotiated support for returning a positively identified finished unit under buyer protection for inspection."},
           "finished":{"type":"array","minItems":1,"items":{"$ref":"#/components/schemas/FinishedFulfillmentSource"}},
           "finishedReturnBins":{"type":"boolean","description":"Server supports alternate inspected return bins on negotiated custody reads."},

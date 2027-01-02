@@ -71,7 +71,7 @@ const settlementOrder = computed(() => {
 })
 const openingBins = computed(() => new Map(report.value?.openingInventory.map(row => [row.positionId, row.binCode] as const)))
 function openingLine(row: Fact) {
-  return row.basis === 'realized' && row.orderId !== null && row.purchaseId === null &&
+  return !row.finishedPackId && row.basis === 'realized' && row.orderId !== null && row.purchaseId === null &&
     (row.kind === 'merchandise' || row.kind === 'cost-of-goods')
 }
 function unassigned(row: Fact, batches: boolean) {
@@ -370,6 +370,7 @@ watch([() => props.workspaceId, () => props.refreshKey, range, refresh], async (
               <td><template v-if="openingLine(row) || row.kind === 'finished-opening-material' || row.kind === 'personal-opening-material'">
                   <strong>Opening stock</strong><span v-if="row.positionId && openingBins.has(row.positionId)"> · {{ openingBins.get(row.positionId) }}</span><br>
                 </template>
+                <small v-if="row.finishedPackId">Finished build · pack {{ row.finishedPackId }}</small>
                 <small v-if="row.amountPrecision === 'opening-declaration'">Owner-declared opening basis</small>
                 {{ row.evidence }}<small>{{ row.externalReference }}</small><small>{{ row.evidenceId }}</small></td>
               <td><a v-if="row.orderId" :href="'#fulfillment/' + row.orderId">Order {{ row.orderId }}</a>

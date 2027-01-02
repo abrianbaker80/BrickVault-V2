@@ -47,7 +47,7 @@ Use `X-BrickVault-Finished-Return-Review: 1` to request the additional evidence 
 ## Pack and unpack a finished build
 
 1. In **Pick and pack**, find the picked build. Check its position and the tote. Verify the item and set contents again. Choose an existing parcel from this order and tote, or enter a new parcel label. Confirm one build. Verify that it now appears in the parcel, with the same remaining quantity and material cost on hand.
-2. In **Shipping**, prepare a packing slip. Use a fictional order containing both a purchased item and a finished set. Verify each lot, condition, box, printed instructions and quantity. A set with no applicable color has a dash in the color column. Check the exact parcel label and version. Keep the parcel on hand. You can [record purchased postage](#record-postage-for-a-finished-build). Carrier handoff remains on hold for parcels containing finished builds.
+2. In **Shipping**, prepare a packing slip. Use a fictional order containing both a purchased item and a finished set. Verify each lot, condition, box, printed instructions and quantity. A set with no applicable color has a dash in the color column. Check the exact parcel label and version. Keep the parcel on hand. You can [record purchased postage](#record-postage-for-a-finished-build). After verifying the exact label, follow [carrier handoff for a finished build](#hand-a-finished-build-to-the-carrier).
 3. Unpack the finished unit by confirming the original tote and parcel, checking the physical identity and recording the reason. Verify that the unit is back in its tote under the same buyer. Check the parcel quantity and version. Repack the same unit. The old slip remains in history. Generate a fresh slip for the current contents even if the total returned to the same number.
 4. Repeat with a cancellation while packed. The build stays in its parcel until unpacked. Unpack it and complete the [inspected return](#pick-a-finished-build-and-inspect-its-return). Verify the waiting buyer receives the unit only after the inspection. Handle any purchased pieces in recovery separately.
 
@@ -70,7 +70,7 @@ Schema 83 ties each confirmation to its order revision, destination review and p
 4. Check a build with USD 2.00 of known material and one component of unknown cost. The inventory report keeps the known USD 2.00 and flags the incomplete basis. All USD 19.50 of the sale stays unallocated. An opening component without a purchase or an incomplete invoice also prevents allocation.
 5. Unpack the build and repack it in the same parcel. The first pack’s estimate must be unavailable. Cancel the order and verify that the operator can inspect and return the unit but cannot use either pack to review a sale.
 
-Run `python -B scripts/foundation/verify_finished_parcels.py` to check the exact shares, repeat reads and rejected old packs on the isolated release. Compare the command, financial, custody and marketplace records before and after each read. The estimate uses D28 material weights and preserves the accepted amount. Revenue, cost of goods sold, D17 order fees and settlement are outside this preview. The carrier handoff restriction still applies.
+Run `python -B scripts/foundation/verify_finished_parcels.py` to check the exact shares, repeat reads and rejected old packs on the isolated release. Compare the command, financial, custody and marketplace records before and after each read. The estimate uses D28 material weights and preserves the accepted amount. Revenue, cost of goods sold, D17 order fees and settlement are outside this preview. Only a confirmed shipment recognizes this sale.
 
 ## Pick and pack
 
@@ -86,7 +86,15 @@ For a parcel of purchased stock, open **Record carrier handoff** in custody. Mat
 
 For verification, record two fictional postage purchases on the same parcel. Reconfirm the second purchase. Check that only its current document and the first purchase are available. Choose the first, confirm handoff and verify its tracking number in dispatch. Check that a changed selection cannot replay an earlier command. A different parcel, superseded confirmation, old packing version or changed destination must not remove stock or queue dispatch.
 
-Schema 82 preserves prior handoffs and their original dispatch evidence. New receipt handoffs require the selected document and exact pack version. Clients can request the current choices with `X-BrickVault-Handoff-Labels: 1` on the custody read. Opening parcels retain their existing confirmation workflow. A parcel containing a finished build remains on hold.
+Schema 82 preserves prior handoffs and their original dispatch evidence. New receipt handoffs require the selected document and exact pack version. Clients can request the current choices with `X-BrickVault-Handoff-Labels: 1` on the custody read. Opening parcels retain their existing confirmation workflow. A parcel containing a finished build requires the corresponding buyer and pack evidence.
+
+## Hand a finished build to the carrier
+
+Use **Pick and pack → Parcels** for a finished build alone or packed with purchased units. Check that the attached tracking label belongs to the current contents and buyer. After the carrier takes the parcel, choose **Record carrier handoff**, scan the tote and parcel, select the attached postage label and record the evidence. If the label or reservation changed, reopen custody and verify the contents and postage again. If the response is lost, use **Check saved command** before retrying.
+
+The parcel keeps its original manifest and printable slip. Confirm the finished item has left on-hand inventory, the original buyer no longer reserves it and another buyer cannot claim it. Check that dispatch has exactly one tracking task and that completion and Drive Thru follow the normal order rules. Review the [dated sale and supplier adjustments](m6-pricing-and-profit.md#trace-a-finished-sale).
+
+Run `python -B scripts/foundation/verify_finished_shipments.py` on a disposable release. Check the legacy hold, stale label, pack version and buyer, exact retry and conflicting command. Schema 86 records one immutable row per finished pack alongside the same parcel event and purchased stock movements. Both custody reads and writes require `X-BrickVault-Finished-Fulfillment: 3`, `X-BrickVault-Handoff-Labels: 1` and `X-BrickVault-Finished-Handoff: 1` for this workflow. A post-shipment physical return requires its own receipt and inspection. Never unpack a shipped parcel to model a return.
 
 ## Dispatch and recovery
 

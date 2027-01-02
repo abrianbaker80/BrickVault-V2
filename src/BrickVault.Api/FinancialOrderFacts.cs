@@ -94,17 +94,21 @@ internal sealed partial class FinancialReports
             """, r => new FinancialFact("refund", r.GetString(8) == "observed" ? "realized" : "coverage",
                 r.GetDateTime(3), "refund-observed", String(r,4), -Optional<decimal>(r,5), r.GetGuid(0),
                 r.GetString(7), String(r,6), Id(r.GetInt64(1)), r.GetInt32(2)), token, start, end));
-        facts.AddRange(await Rows(c, tx, """
+        facts.AddRange(await Settlements(c,tx,DateOnly.FromDateTime(start),DateOnly.FromDateTime(end),token));
+        return facts;
+    }
+
+    private static Task<List<FinancialFact>> Settlements(NpgsqlConnection c,NpgsqlTransaction tx,DateOnly start,
+        DateOnly end,CancellationToken token,long[]? pastFees=null) => Rows(c,tx,"""
             SELECT id,order_id,revision,effective_date,currency,amount,external_reference,evidence,kind,recorded_at
             FROM brickvault.financial_settlement_entries WHERE effective_date >= $1 AND effective_date < $2
+                AND ($3::bigint[] IS NULL OR (order_id=ANY($3) AND kind IN ('marketplace-fee','payment-fee','other-expense')))
             """, r => new FinancialFact(r.GetString(8), r.GetString(8) == "pass-through" ? "pass-through" : "realized",
                 Utc(r.GetFieldValue<DateOnly>(3)), "settlement-effective", r.GetString(4),
                 r.GetDecimal(5) * (Fee(r.GetString(8)) ? -1 : 1), r.GetGuid(0), r.GetString(7),
                 r.GetString(6), Id(r.GetInt64(1)), r.GetInt32(2))
                 { AllocateBefore=SettlementAllocationCutoff(r.GetFieldValue<DateOnly>(3),r.GetDateTime(9)) }, token,
-                DateOnly.FromDateTime(start), DateOnly.FromDateTime(end)));
-        return facts;
-    }
+                start,end,Nullable(NpgsqlTypes.NpgsqlDbType.Array | NpgsqlTypes.NpgsqlDbType.Bigint,pastFees));
 
     // Date-only statement evidence can use earlier same-day sales already
     // witnessed when it was saved, never a subsequent amended handoff.
@@ -138,6 +142,14 @@ internal sealed partial class FinancialReports
                     LEFT JOIN LATERAL(SELECT line FROM jsonb_array_elements(used.evidence->'lines') line
                         WHERE line->>'inventoryId'=m.inventory_id::text) observed ON true
                     WHERE m.order_id=e.order_id AND m.shipped AND m.custody_revision<=e.revision
+                    UNION ALL
+                    SELECT s.inventory_id,1,observed.line
+                    FROM brickvault.finished_shipments s
+                    JOIN brickvault.fulfillment_events h ON h.id=s.handoff_id
+                    JOIN brickvault.sim_order_revisions used ON used.order_id=h.order_id AND used.revision=h.order_revision
+                    LEFT JOIN LATERAL(SELECT line FROM jsonb_array_elements(used.evidence->'lines') line
+                        WHERE line->>'inventoryId'=s.inventory_id::text) observed ON true
+                    WHERE h.order_id=e.order_id AND h.revision<=e.revision
                 ), amounts AS (
                     SELECT inventory_id,sum(quantity) sent,sum(quantity*(line->>'unitPrice')::numeric) revenue,
                         bool_and(coalesce((line->>'unitPrice')::numeric>=0 AND line->>'currencyCode'=r.evidence->'cost'->>'currencyCode',false)) known

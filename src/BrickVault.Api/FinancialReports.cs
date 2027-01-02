@@ -31,8 +31,8 @@ internal sealed partial class FinancialReports(NpgsqlDataSource db)
         await Migration.CheckWithin(connection, tx, token);
         var opening = new List<FinancialOpeningPosition>();
         await foreach (var row in OpeningValuation.Read(connection, tx, token)) opening.Add(row.Position);
-        var (asOf,facts,orderIds,orders,commercial) = await ReadOrders(connection,tx,start,end,token);
-        var attributed = await AllocateShared(connection, tx, facts, commercial,orderIds, end, token);
+        var (asOf,facts,orderIds,orders,commercial,history) = await ReadOrders(connection,tx,start,end,token);
+        var attributed = await AllocateShared(connection, tx, facts, commercial,orderIds, start, end, history,token);
         var (purchases, batches) = LayerTotals(facts, attributed, orders);
         var totals = CurrencyTotals(orders);
         facts.AddRange(attributed);
@@ -58,19 +58,19 @@ internal sealed partial class FinancialReports(NpgsqlDataSource db)
         await using var connection = await db.OpenConnectionAsync(token);
         await using var tx = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead,token);
         await Migration.CheckWithin(connection,tx,token);
-        var (asOf,_,_,totals,_) = await ReadOrders(connection,tx,start,end,token);
+        var (asOf,_,_,totals,_,_) = await ReadOrders(connection,tx,start,end,token);
         await tx.CommitAsync(token);
         return (asOf,totals);
     }
 
     private static async Task<(DateTime AsOf,List<FinancialFact> Facts,long[] OrderIds,List<FinancialOrderTotal> Totals,
-        List<FinancialFact> Commercial)> ReadOrders(NpgsqlConnection connection,NpgsqlTransaction tx,DateTime start,
+        List<FinancialFact> Commercial,SaleHistory History)> ReadOrders(NpgsqlConnection connection,NpgsqlTransaction tx,DateTime start,
             DateTime end,CancellationToken token)
     {
         await using var clock = Query(connection,tx,"SELECT transaction_timestamp()");
         var asOf = (DateTime)(await clock.ExecuteScalarAsync(token))!;
         var facts = await OrderFacts(connection,tx,start,end,token);
-        long[] FactOrders() => facts.Where(f=>f.OrderId is not null)
+        static long[] FactOrders(IEnumerable<FinancialFact> source) => source.Where(f=>f.OrderId is not null)
             .Select(f=>long.Parse(f.OrderId!,CultureInfo.InvariantCulture)).Distinct().ToArray();
         // A statement can confirm a coupon today while its own cash evidence
         // belongs to the statement's earlier effective period.
@@ -78,12 +78,18 @@ internal sealed partial class FinancialReports(NpgsqlDataSource db)
             SELECT DISTINCT order_id FROM brickvault.financial_settlement_entries
             WHERE kind='pass-through' AND amount>0 AND recorded_at >= $1 AND recorded_at < $2
             """,r=>r.GetInt64(0),token,start,end);
-        var candidates = FactOrders().Union(observed).ToArray();
+        var history = await FinishedSales(connection,tx,start,end,FactOrders(facts).Union(observed).ToArray(),token);
+        facts.AddRange(history.Direct);
+        var candidates = FactOrders(facts.Concat(history.Attributed)).Union(observed).ToArray();
         var commercial = candidates.Length == 0 ? [] : await OrderTerms(connection,tx,end,token,candidates);
         facts.AddRange(commercial.Where(row=>row.OccurredAt>=start));
-        var ids = FactOrders();
+        var ids = FactOrders(facts.Concat(history.Attributed));
         var coverage = await Coverage(connection,tx,ids,end,token);
-        return (asOf,facts,ids,OrderTotals(facts,coverage,commercial),commercial);
+        foreach (var unit in history.Units.Where(u=>u.MissingBasis))
+            for(var index=0;index<coverage.Count;index++)
+                if (coverage[index].OrderId==unit.Line.OrderId)
+                    coverage[index]=coverage[index] with {MissingBasis=true};
+        return (asOf,facts,ids,OrderTotals(facts,coverage,commercial),commercial,history);
     }
 
     internal async Task<Receipt> RecordSettlement(FinancialSettlementCommand cmd, Guid correlation, CancellationToken token)

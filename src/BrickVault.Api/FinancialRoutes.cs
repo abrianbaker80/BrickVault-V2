@@ -36,6 +36,9 @@ internal static class FinancialRoutes
         {
             ((Session)context.Items[typeof(Session)]!).RequireWorkspace(context.Request.Headers);
             var report = await reports.Read(from, through, token);
+            if (report.Facts.Any(row => row.FinishedPackId.HasValue)
+                && context.Request.Headers["X-BrickVault-Finished-Handoff"].ToString() != "1")
+                throw new Fault(426,"finished_handoff_upgrade_required","Update Workbench to review finished sales.");
             OpeningProjectCustody.Check(context, report.OpeningInventory);
             if (report.HasFinishedDispositions) FinishedDispositions.Require(context);
             if (report.FinishedInventory is { Count: > 0 }) FinishedStock.Require(context);

@@ -299,11 +299,15 @@ try
     fulfillmentReads.MapGet("/orders/{orderId}", (string orderId,string? before,HttpContext c,CancellationToken ct) =>
         fulfillment.Detail(orderId, before, ct, FinishedFulfillmentSource.Version(c)));
     api.MapPost("/fulfillment/address-reviews",(HttpContext c,CancellationToken ct)=>Save<FulfillmentAddressCommand>(c,fulfillment.ReviewAddress,ct));
+    static bool FinishedHandoff(HttpContext c) =>
+        c.Request.Headers["X-BrickVault-Finished-Handoff"].ToString() == "1" &&
+        c.Request.Headers["X-BrickVault-Handoff-Labels"].ToString() == "1" &&
+        FinishedFulfillmentSource.Version(c) >= 3;
     fulfillmentReads.MapGet("/orders/{orderId}/custody",(string orderId,HttpContext c,CancellationToken ct) =>
         custody.Get(orderId, ct, FinishedFulfillmentSource.Version(c),
             c.Request.Headers["X-BrickVault-Handoff-Labels"].ToString() == "1",
             c.Request.Headers["X-BrickVault-Finished-Return-Bins"].ToString() == "1",
-            c.Request.Headers["X-BrickVault-Finished-Return-Review"].ToString() == "1"));
+            c.Request.Headers["X-BrickVault-Finished-Return-Review"].ToString() == "1", FinishedHandoff(c)));
     fulfillmentReads.MapGet("/orders/{orderId}/finished/{packId:guid}/sale-shares",
         (string orderId, Guid packId, HttpContext c, CancellationToken ct) =>
             custody.SaleShares(orderId, packId, FinishedFulfillmentSource.Version(c), ct));
@@ -314,7 +318,7 @@ try
              (cmd.Action is "finished-pick" or "finished-restore" && FinishedFulfillmentSource.Version(c) < 2) ||
              (cmd.Action is "finished-pack" or "finished-unpack" && FinishedFulfillmentSource.Version(c) < 3))
                 ? throw new Fault(426, "finished_fulfillment_upgrade_required", "Update Workbench to move finished units.")
-                : custody.Save(orderId,cmd,correlation,t),ct));
+                : custody.Save(orderId,cmd,correlation,t,FinishedHandoff(c)),ct));
     fulfillmentReads.MapGet("/orders/{orderId}/shipping",(string orderId,Guid? before,HttpContext c,CancellationToken ct) =>
     {
         const string header = "X-BrickVault-Finished-Postage";

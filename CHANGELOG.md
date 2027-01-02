@@ -2,6 +2,8 @@
 
 ## M8.5 workflow completion
 
+- [Hand finished builds to the carrier](docs/verification/m5-fulfillment.md#hand-a-finished-build-to-the-carrier) alone or alongside purchased stock. Track [purchase shares and later supplier corrections](docs/verification/m6-pricing-and-profit.md#trace-a-finished-sale) without changing the original sale.
+
 - [Check local prices across a set](docs/verification/m8-5-set-resale.md). A component needing catalog review no longer prevents later components from contributing to the priced subtotal.
 
 - [Suggest an alternate bin for a finished return](docs/verification/m8-5-placement.md#suggest-a-return-bin). Workbench shows fit and space, checks the selected bin and keeps the physical label scan separate.

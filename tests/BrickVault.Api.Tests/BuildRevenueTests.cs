@@ -8,6 +8,31 @@ public sealed class BuildRevenueTests
     private static readonly Guid Second = Guid.Parse("00000002-0000-0000-0000-000000000002");
     private static readonly Guid Third = Guid.Parse("00000003-0000-0000-0000-000000000003");
 
+    [Fact]
+    public void CorrectionsIncludeUnallocatedMerchandiseAndPreserveExactSalePrecision()
+    {
+        (Guid? Purchase, decimal Amount)[] split = [(First,13.0001m),(Second,6.5m)];
+        (Guid? Purchase, decimal Amount)[] unresolved = [(null,19.5001m)];
+        var reverse = FinancialReports.Difference(split,unresolved).ToArray();
+        Assert.Equal(3,reverse.Length);
+        Assert.Equal(0m,reverse.Sum(row=>row.Amount));
+        Assert.Contains(reverse, row=>row.Purchase==First && row.Amount==-13.0001m);
+        Assert.Contains(reverse, row=>row.Purchase==null && row.Amount==19.5001m);
+        Assert.Equal(reverse.Select(row=>(row.Purchase,-row.Amount)),FinancialReports.Difference(unresolved,split));
+        Assert.Empty(FinancialReports.Difference(split,split.Reverse()));
+        Assert.Throws<InvalidOperationException>(() => FinancialReports.Difference(split,[(First,19.50m)]).ToArray());
+    }
+
+    [Fact]
+    public void DatedFeeCorrectionsLeaveAnUnrelatedPurchasesShareAlone()
+    {
+        var delta=FinancialReports.Difference([(First,-2m),(Second,-1m),(Third,-3m)],
+            [(First,-1.5m),(Second,-1.5m),(Third,-3m)]).ToArray();
+        Assert.Equal(2,delta.Length);
+        Assert.Contains(delta,row=>row.Purchase==First && row.Amount==0.5m);
+        Assert.Contains(delta,row=>row.Purchase==Second && row.Amount==-0.5m);
+    }
+
     [Theory]
     [InlineData("USD")]
     [InlineData("JPY")]
