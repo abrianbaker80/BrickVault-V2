@@ -31,11 +31,20 @@ Run `python -B scripts/foundation/verify_finished_picks.py` on a disposable rele
 ## Pack and unpack a finished build
 
 1. In **Pick and pack**, find the picked build. Check its position and the tote. Verify the item and set contents again. Choose an existing parcel from this order and tote, or enter a new parcel label. Confirm one build. Verify that it now appears in the parcel, with the same remaining quantity and material cost on hand.
-2. In **Shipping**, prepare a packing slip. Use a fictional order containing both a purchased item and a finished set. Verify each lot, condition, box, printed instructions and quantity. A set with no applicable color has a dash in the color column. Check the exact parcel label and version. Keep the parcel on hand. Postage and carrier handoff of parcels containing finished builds remain disabled pending integrated shipping.
+2. In **Shipping**, prepare a packing slip. Use a fictional order containing both a purchased item and a finished set. Verify each lot, condition, box, printed instructions and quantity. A set with no applicable color has a dash in the color column. Check the exact parcel label and version. Keep the parcel on hand. You can [record purchased postage](#record-postage-for-a-finished-build). Carrier handoff remains on hold for parcels containing finished builds.
 3. Unpack the finished unit by confirming the original tote and parcel, checking the physical identity and recording the reason. Verify that the unit is back in its tote under the same buyer. Check the parcel quantity and version. Repack the same unit. The old slip remains in history. Generate a fresh slip for the current contents even if the total returned to the same number.
 4. Repeat with a cancellation while packed. The build stays in its parcel until unpacked. Unpack it and complete the [inspected return](#pick-a-finished-build-and-inspect-its-return). Verify the waiting buyer receives the unit only after the inspection. Handle any purchased pieces in recovery separately.
 
-Run `python -B scripts/foundation/verify_finished_parcels.py` against the isolated release. Compare finished-only and mixed parcels. Check stale commands, stale slips, duplicate submissions, interrupted confirmations and the server-side handoff and postage restrictions. Schema 81 records each unpack against the exact packing event. The order custody revision of the last change to a parcel is its manifest version.
+Run `python -B scripts/foundation/verify_finished_parcels.py` against the isolated release. Compare finished-only and mixed parcels. Check stale commands, stale slips, duplicate submissions, interrupted confirmations and the server-side handoff and postage checks. Schema 81 records each unpack against the exact packing event. The order custody revision of the last change to a parcel is its manifest version.
+
+## Record postage for a finished build
+
+1. In **Shipping**, select an active parcel. Review the destination, parcel contents and buyer reservation. Record postage already purchased outside Workbench. Enter the carrier, service, reference, currency, actual cost and tracking number. Attach the original PDF if available. Confirm the destination. Recording postage leaves the whole parcel in custody.
+2. Check the issued postage record and label. Reopening the document must show the same contents, tracking number and price. A second submission with the same command returns the original receipt.
+3. Unpack and repack the build. Review the historical document and compare it with the current packing slip. If the same paid label still applies, select it and confirm the destination again. Verify two distinct confirmations, one purchase and the same saved PDF. A stale pack or changed buyer reservation requires fresh evidence.
+4. Repeat with a cancellation or a unit under review. Do not confirm postage. Keep the label and prior confirmation as history. Recover the unit through the inspected return workflow. Verify that recording a label alone neither dispatches tracking nor recognizes revenue or postage in order profit.
+
+Schema 83 ties each confirmation to its order revision, destination review and pack version. Each finished entry records the pack, output position, buyer event and listing assignment. The shipping read uses `X-BrickVault-Finished-Postage: 1` to request these details. Workbench must understand the new evidence to read an order with finished postage history.
 
 ## Review a packed sale by purchase
 
