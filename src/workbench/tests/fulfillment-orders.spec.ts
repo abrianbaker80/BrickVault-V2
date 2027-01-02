@@ -250,6 +250,109 @@ test('recovers a finished pick, packs the exact set, then unpacks and restores i
 })
 
 
+for (const outcome of ['damaged part', 'damaged set', 'different set contents'] as const) {
+  test('holds a positively identified finished return under buyer protection: ' + outcome, async ({page}) => {
+    const orderId = '71061', path = '/api/v1/fulfillment/orders/' + orderId
+    const set = outcome !== 'damaged part', damaged = outcome !== 'different set contents'
+    const toteCode = 'TRAIN-HOLD', pickId = randomUUID(), reviewId = randomUUID()
+    const expectedContents = {includesBox:true, includesInstructions:true}
+    const observedContents = {includesBox:false, includesInstructions:true}
+    const catalog: Schema['CatalogRow'] = {id:randomUUID(), revision:1, itemType:set ? 'set' : 'part',
+      itemNumber:'TRAIN-HOLD-1', name:'Training build', variant:'Edition B', condition:'used', completeness:'complete',
+      colorState:set ? 'not-applicable' : 'known', colorId:set ? null : 4,
+      source:'Training catalog', license:'operator-owned', mapping:'confirmed', integrationEligible:true}
+    const source: Schema['FinishedFulfillmentSource'] = {inventoryId:'81003', positionId:randomUUID(),
+      locationId:randomUUID(), binCode:'RETURN-04', eventId:randomUUID(), bindingId:randomUUID(),
+      reserved:true, review:false, inspectionRequired:false, catalog, ...(set ? {setContents:expectedContents} : {})}
+    let supported = false, receipt: Schema['FulfillmentHistory'] | undefined
+    const current = () => receipt ? {...source, review:true, inspectionRequired:true} : {...source, pickId, toteCode}
+    await page.route(url => url.pathname === path, async route => {
+      const response = await route.fetch(), order: Schema['FulfillmentOrderDetail'] = await response.json()
+      Object.assign(order.order, {revision:1, providerStatus:'PAID', pickup:false, nextAction:'review-line'})
+      order.lines = [{...order.lines[0], quantity:1, reserved:1, shortfall:0, inventoryId:source.inventoryId,
+        sources:[], reason:receipt ? 'finished_inspection_required' : 'finished_pack_required', finished:current()}]
+      await route.fulfill({response, json:order})
+    })
+    await page.route(url => url.pathname === path + '/custody', async route => {
+      expect(route.request().headers()['x-brickvault-finished-return-review']).toBe('1')
+      const response = await route.fetch(), custody: Schema['FulfillmentCustodyPage'] = await response.json()
+      if (supported) custody.finishedReturnReview = true
+      else delete custody.finishedReturnReview
+      Object.assign(custody,{orderRevision:1, version:receipt ? 3 : 2, providerStatus:'PAID', current:true, finished:[current()],
+        events:receipt ? [receipt] : [], parcels:[]})
+      await route.fulfill({response, json:custody})
+    })
+    await page.route(url => url.pathname === path + '/custody/commands', async route => {
+      expect(route.request().headers()['x-brickvault-finished-return-review']).toBe('1')
+      const cmd: Schema['FulfillmentCommand'] = route.request().postDataJSON()
+      expect(receipt).toBeUndefined()
+      expect(cmd).toMatchObject({action:'finished-restore', inspection:'quarantine', quantity:1, pickId, positionId:source.positionId,
+        expectedOrderRevision:1, expectedVersion:2, finishedEventId:source.eventId, finishedBindingId:source.bindingId,
+        inventoryId:source.inventoryId, toteCode, binCode:source.binCode, itemNumber:catalog.itemNumber,
+        reason:'Hold for inspection', evidence:'Checked the returned build', condition:damaged ? 'damaged' : 'U'})
+      expect(cmd).not.toHaveProperty('destinationLocationId')
+      if (set) expect(cmd.finishedSetContents).toEqual(observedContents)
+      else { expect(cmd).not.toHaveProperty('finishedSetContents'); expect(cmd.colorId).toBe(4) }
+      receipt = {id:randomUUID(), commandId:cmd.commandId, version:3, orderRevision:1, action:cmd.action,
+        inventoryId:source.inventoryId, positionId:source.positionId, parcelId:null, toteCode, binCode:source.binCode,
+        observedCondition:cmd.condition!, reason:cmd.reason!, evidence:cmd.evidence!, recordedAt:new Date().toISOString(),
+        finishedReviewId:reviewId, ...(set ? {finishedObservedContents:observedContents} : {})}
+      await route.fulfill({json:{commandId:cmd.commandId, entityId:receipt.id, kind:'fulfillment-custody', revision:3, correlationId:randomUUID()}})
+    })
+    await page.goto('/#fulfillment/' + orderId + '/custody')
+    await signIn(page)
+    const records = page.getByRole('region', {name:'Finished item reservations'})
+    await records.getByRole('button', {name:'Inspect and return finished item'}).click()
+    const form = page.getByRole('region', {name:'Inspect and return finished item'}), decision = form.getByLabel('Finished return decision')
+    await expect(decision).toHaveCount(0)
+    supported = true
+    await page.getByRole('button', {name:'Refresh',exact:true}).click()
+    await expect(decision).toHaveValue('sellable')
+    await decision.selectOption('quarantine')
+    const confirm = form.getByRole('button', {name:'Confirm held return'}), condition = form.getByLabel('Confirm condition')
+    await form.getByLabel('Confirm finished position ID').fill(source.positionId)
+    await form.getByLabel('Confirm source bin label').fill(source.binCode)
+    await form.getByLabel('Tote code').fill(toteCode)
+    await form.getByLabel('Confirm item number').fill(catalog.itemNumber)
+    await form.getByLabel('Confirm variant').fill('Edition B')
+    if (!set) await form.getByLabel('Confirm color ID').fill('4')
+    await expect(condition.getByRole('option',{name:/unverified/i})).toHaveCount(0)
+    await condition.selectOption('U')
+    await form.getByRole('checkbox',{name:/I checked one physical unit/}).check()
+    await form.getByLabel('Return reason').fill('Hold for inspection')
+    await form.getByLabel('Inspection evidence').fill('Checked the returned build')
+    const consent = form.getByRole('checkbox',{name:/Keep it under buyer protection/})
+    if (set) {
+      await form.getByLabel('Original box observed').selectOption('yes')
+      await form.getByLabel('Printed instructions observed').selectOption('yes')
+    }
+    await consent.check()
+    await expect(confirm).toBeDisabled()
+    if (damaged) await condition.selectOption('damaged')
+    if (set) {
+      await form.getByLabel('Original box observed').selectOption('')
+      await consent.check()
+      await expect(confirm).toBeDisabled()
+      await form.getByLabel('Original box observed').selectOption('no')
+    }
+    await form.getByLabel('Confirm variant').fill('Wrong edition')
+    await consent.check()
+    await expect(confirm).toBeDisabled()
+    await form.getByLabel('Confirm variant').fill('Edition B')
+    await expect(consent).not.toBeChecked()
+    await expect(confirm).toBeDisabled()
+    await consent.check()
+    await confirm.click()
+    const history = page.getByRole('region',{name:'Custody history'})
+    await expect(history).toContainText(reviewId)
+    await expect(history.getByRole('link',{name:'Open finished item inspections'})).toHaveAttribute('href','#inventory/finished/'+source.positionId)
+    if (set) await expect(history).toContainText('No box')
+    await expect(records).toContainText('One finished unit is reserved for this buyer.')
+    await expect(records).toContainText('Physical inspection required.')
+    await expect(records.getByRole('button',{name:/pick|pack|return/i})).toHaveCount(0)
+  })
+}
+
 test('a finished-only parcel keeps its version through cancellation but its packing slip becomes historical', async ({ page }) => {
   const id = '71061'
   const parcel = { id: randomUUID(), label: 'TRAIN-PARCEL-04', toteCode: 'TRAIN-TOTE', packVersion: 2,

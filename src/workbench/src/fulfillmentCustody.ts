@@ -46,6 +46,11 @@ export async function readCustody(workspaceId: string, orderId: string) {
       documents.add(label.documentId)
     }
   }
+  for (const event of page.events) {
+    if (event.finishedReviewId && (!page.finishedReturnReview || event.finishedReviewId === emptyId ||
+        event.action !== 'finished-restore' || !event.positionId || event.positionId === emptyId)) throw new ContractFailure()
+    if (event.finishedObservedContents && !event.finishedReviewId) throw new ContractFailure()
+  }
   checkFinishedSources(page.finished ?? [])
   checkFinishedParcels(page.finished ?? [], page.parcels)
   return page

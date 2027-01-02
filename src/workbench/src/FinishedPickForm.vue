@@ -72,6 +72,26 @@ const binConfirmed = computed(() => {
 const condition = ref(''), identity = ref(false), sellable = ref(false), reason = ref(''), evidence = ref('')
 const box = ref<Presence>(''), instructions = ref<Presence>('')
 const observed = computed(() => recordedContents(box.value, instructions.value))
+const decision = ref<'sellable' | 'quarantine'>('sellable')
+const held = computed(() => restore && props.page.finishedReturnReview === true && decision.value === 'quarantine')
+const holdConfirmed = ref(false)
+watch(() => props.page.finishedReturnReview, supported => { if (!supported) decision.value = 'sellable' })
+watch(decision, () => {
+  identity.value = false
+  sellable.value = false
+  holdConfirmed.value = false
+  if (condition.value === 'damaged') condition.value = ''
+}, { flush:'sync' })
+watch([position, bin, tote, number, color, variant, identity, condition, box, instructions, reason, evidence], () => {
+  holdConfirmed.value = false
+}, { flush:'sync' })
+const inspectionMatches = computed(() => {
+  const expected = item.condition === 'new' ? 'N' : item.condition === 'used' ? 'U' : undefined
+  if (original.setContents && !observed.value) return false
+  const contentsMatch = contentKey(original.setContents) === contentKey(observed.value)
+  if (held.value) return condition.value === 'damaged' || (condition.value === expected && !contentsMatch)
+  return condition.value === expected && contentsMatch
+})
 const correctCustody = computed(() => {
   if (action === 'finished-pick') return !original.pickId
   if (!original.pickId || tote.value !== original.toteCode) return false
@@ -83,9 +103,8 @@ const valid = computed(() => !props.disabled && !stale.value && original.reserve
   !!tote.value.trim() && tote.value.trim() === tote.value && !/\p{Cc}/u.test(tote.value) &&
   number.value === item.itemNumber && (!item.variant || variant.value === item.variant) &&
   (item.colorId == null || color.value === String(item.colorId)) &&
-  condition.value === (item.condition === 'new' ? 'N' : item.condition === 'used' ? 'U' : undefined) &&
-  (!original.setContents || contentKey(original.setContents) === contentKey(observed.value)) &&
-  (!restore || (sellable.value && !!reason.value.trim() && !!evidence.value.trim())))
+  inspectionMatches.value &&
+  (!restore || ((held.value ? holdConfirmed.value : sellable.value) && !!reason.value.trim() && !!evidence.value.trim())))
 
 function confirm() {
   if (!valid.value) return
@@ -99,7 +118,7 @@ function confirm() {
     ...(parcelAction ? { parcelLabel: label.value, parcelId: unpack ? original.parcelId : destination.value?.id ?? crypto.randomUUID() } : {}),
     ...(restore && alternate.value ? { destinationLocationId: returnBin.value!.bin.location.id } : {}),
     ...(unpack ? { finishedPackId: original.packId, reason: reason.value.trim() } : {}),
-    ...(restore ? { inspection: 'sellable', reason: reason.value.trim(), evidence: evidence.value.trim() } : {})
+    ...(restore ? { inspection: held.value ? 'quarantine' : 'sellable', reason: reason.value.trim(), evidence: evidence.value.trim() } : {})
   })
 }
 </script>
@@ -141,20 +160,28 @@ function confirm() {
         <label>Confirm item number<input v-model="number" required maxlength="64" autocomplete="off"></label>
         <label v-if="item.variant">Confirm variant<input v-model="variant" required maxlength="64" autocomplete="off"></label>
         <label v-if="item.colorId != null">Confirm color ID<input v-model="color" required inputmode="numeric" autocomplete="off"></label>
-        <label>Confirm condition<select v-model="condition" required><option value="">Select condition</option><option value="N">New</option><option value="U">Used</option></select></label>
+        <template v-if="restore && page.finishedReturnReview">
+          <label>Finished return decision<select v-model="decision">
+            <option value="sellable">Return an exact, sellable match</option>
+            <option value="quarantine">Hold an identified item for inspection</option>
+          </select></label>
+          <p v-if="held">Record the damage or different set contents. Leave any unidentified unit in the tote. The buyer keeps the reservation while the item is under review.</p>
+        </template>
+        <label>Confirm condition<select v-model="condition" required><option value="">Select condition</option><option value="N">New</option><option value="U">Used</option><option v-if="held" value="damaged">Damaged</option></select></label>
         <template v-if="original.setContents">
           <label>Original box observed<select v-model="box" required><option value="">Select</option><option value="yes">Present</option><option value="no">Absent</option></select></label>
           <label>Printed instructions observed<select v-model="instructions" required><option value="">Select</option><option value="yes">Present</option><option value="no">Absent</option></select></label>
         </template>
-        <label class="check"><input v-model="identity" type="checkbox">I checked one physical unit against this identity, including completeness, color and {{ item.variant ? 'variant ' + item.variant : 'the absence of a variant' }}.</label>
+        <label class="check"><input v-model="identity" type="checkbox">I checked one physical unit against {{ held ? 'the recorded position, item number, color and' : 'this identity, including completeness, color and' }} {{ item.variant ? 'variant ' + item.variant : 'the absence of a variant' }}.</label>
         <template v-if="restore">
-          <label class="check"><input v-model="sellable" type="checkbox">I inspected the unit and confirmed its condition and contents are sellable.</label>
+          <label v-if="!held" class="check"><input v-model="sellable" type="checkbox">I inspected the unit and confirmed its condition and contents are sellable.</label>
           <label>Return reason<input v-model="reason" required maxlength="500"></label>
           <label>Inspection evidence<textarea v-model="evidence" required maxlength="500" rows="2"></textarea></label>
+          <label v-if="held" class="check"><input v-model="holdConfirmed" type="checkbox">I confirmed the returned unit's identity and observed condition and contents. Keep it under buyer protection for inspection.</label>
         </template>
       </fieldset>
       <div class="buttons"><button type="button" @click="emit('cancel')">Cancel</button>
-        <button type="submit" :disabled="!valid">{{ restore ? 'Confirm inspected return' : pack ? 'Confirm finished pack' : unpack ? 'Confirm finished unpack' : 'Confirm finished pick' }}</button></div>
+        <button type="submit" :disabled="!valid">{{ held ? 'Confirm held return' : restore ? 'Confirm inspected return' : pack ? 'Confirm finished pack' : unpack ? 'Confirm finished unpack' : 'Confirm finished pick' }}</button></div>
     </form>
   </section>
 </template>
