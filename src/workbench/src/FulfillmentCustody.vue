@@ -12,6 +12,7 @@ import OpeningPicks from './OpeningPicks.vue'
 import FinishedFulfillmentSource from './FinishedFulfillmentSource.vue'
 import FinishedOrderShares from './FinishedOrderShares.vue'
 import FinishedPickForm from './FinishedPickForm.vue'
+import FinishedShipmentReturn from './FinishedShipmentReturn.vue'
 import { contentLabel } from './setContents'
 import { ownershipReason } from './lotOwnership'
 import type { components } from './schema'
@@ -24,6 +25,10 @@ const shippedBuilds = computed(() => page.value?.parcels.some(p => p.shippedBuil
 const finishedSelection = shallowRef<{source: FinishedSource; action: FinishedAction}>()
 const loading = ref(false), error = ref(''), message = ref(''), refresh = ref(0)
 const conditionNames: Record<string,string> = { N:'New', U:'Used', damaged:'Damaged', unverified:'Unable to verify' }
+const restockStates: Record<string, string> = {
+  'awaiting-read': 'Awaiting marketplace check', 'read-unverified': 'Check unverified',
+  missing: 'Listing missing', 'review-listing': 'Review listing', 'observed-zero': 'Zero observed'
+}
 const journal = useFulfillmentCommand(props)
 const { submit, pending, busy, storageError } = journal
 const canWrite = computed(() => props.connected && props.enabled && !error.value && !loading.value && !busy.value && !storageError.value && !pending.value)
@@ -51,7 +56,8 @@ const custodyAction = computed(() => {
 const totalRemaining = computed(() => page.value?.sources.reduce((total, row) => total+row.quantity,0) ?? 0)
 const finishedLines = computed(() => detail.value?.lines.filter(line => line.finished) ?? [])
 const sharesPack = ref<string>()
-const selecting = computed(() => !!selected.value || !!finishedSelection.value)
+const returnPack = ref<string>()
+const selecting = computed(() => !!selected.value || !!finishedSelection.value || !!returnPack.value)
 watch([page, detail, selecting, loading, busy, pending, () => props.connected, () => props.refreshKey,
   () => props.orderId, () => props.workspaceId], () => { sharesPack.value = undefined }, { flush: 'sync' })
 function canAdvanceFinished(source: FinishedSource) {
@@ -68,9 +74,15 @@ watch([() => props.workspaceId, () => props.orderId], () => {
   detail.value = undefined
   selected.value = undefined
   finishedSelection.value = undefined
+  returnPack.value = undefined
   message.value = ''
 }, { immediate:true })
 watch([() => props.workspaceId, () => props.orderId, () => props.connected, () => props.refreshKey, refresh], async (_, __, clean) => {
+  // A return proof and its physical scan belong to a single custody snapshot.
+  if (returnPack.value) {
+    returnPack.value = undefined
+    message.value = 'Custody refreshed. Review the parcel before receiving a return.'
+  }
   if (!props.connected) { loading.value = false; return }
   let active = true
   clean(() => { active = false })
@@ -115,6 +127,17 @@ watch([() => props.workspaceId, () => props.orderId, () => props.connected, () =
 
 async function save(command: CustodyCommand) {
   if (!canWrite.value) return
+  if (command.action === 'finished-return') {
+    const current = page.value
+    const parcel = current?.parcels.find(row => row.id === command.parcelId)
+    const unit = parcel?.shippedBuilds?.find(row => row.packId === returnPack.value)
+    if (!current?.finishedReturns || !parcel || !unit || unit.returned ||
+        command.expectedOrderRevision !== current.orderRevision || command.expectedVersion !== current.version ||
+        command.finishedPackId !== unit.packId || command.finishedEventId !== unit.handoffId ||
+        command.parcelLabel !== parcel.label || command.inventoryId !== unit.inventoryId ||
+        command.positionId !== unit.positionId || command.itemNumber !== unit.itemNumber ||
+        command.trackingNumber !== unit.trackingNumber) return
+  }
   if (command.action === 'handoff') {
     const target = selected.value
     const current = page.value
@@ -127,7 +150,7 @@ async function save(command: CustodyCommand) {
   }
   try {
     const saved = await submit(custodyPath(props.orderId)+'/commands','fulfillment-custody',command)
-    message.value = 'Custody recorded. Receipt ' + saved.commandId
+    message.value = (command.action === 'finished-return' ? 'Received into quarantine. Receipt ' : 'Custody recorded. Receipt ') + saved.commandId
     selected.value = undefined
     finishedSelection.value = undefined
   } catch (e) {
@@ -136,7 +159,7 @@ async function save(command: CustodyCommand) {
     message.value=explain(e)
     emit('failure',e)
   }
-  finally { ++refresh.value }
+  finally { returnPack.value = undefined; ++refresh.value }
 }
 async function saveOpening(command: Omit<components['schemas']['OpeningPickCommand'], 'commandId'>) {
   if (!canWrite.value || !page.value?.opening) return
@@ -160,6 +183,7 @@ async function saveParcel(command: Omit<components['schemas']['OpeningPackComman
 
 function confirmed(id: string) {
   message.value = 'Saved receipt confirmed. ' + id
+  returnPack.value = undefined
   selected.value = undefined
   finishedSelection.value = undefined
   ++refresh.value
@@ -242,7 +266,8 @@ function confirmed(id: string) {
       </section>
       <section v-if="(!page.opening && !page.protectedOpening) || page.balances.length" class="panel" aria-label="Stock custody and handoff">
         <header class="panel-head"><h2>Stock custody and handoff</h2></header>
-        <p v-if="!page.balances.length && !page.finished?.some(source => source.pickId)" class="empty">No units in totes, parcels or recovery.</p>
+        <p v-if="!page.balances.length && shippedBuilds" class="empty">See Parcels for shipped builds and their returns.</p>
+        <p v-else-if="!page.balances.length && !page.finished?.some(source => source.pickId)" class="empty">No units in totes, parcels or recovery.</p>
         <p v-else-if="!page.balances.length" class="empty">Picked finished units are shown under Finished item reservations.</p>
         <article class="body" v-for="b in page.balances" :key="[b.pickId,b.state,b.parcelId].join('.')">
           <h3>{{ balanceStates[b.state] ?? b.state }} · {{ b.quantity }} {{ b.itemName }}</h3>
@@ -276,6 +301,28 @@ function confirmed(id: string) {
                 <p>Finished position {{ unit.positionId }}</p>
                 <p>Pack {{ unit.packId }}</p>
               </details>
+              <div v-if="unit.returned" class="return-record">
+                <strong>{{ unit.returned.reviewRequired ? 'In quarantine · Inspection required' : 'Returned · Inspection recorded' }}</strong>
+                <p>Received <time :datetime="unit.returned.receivedAt">{{ time(unit.returned.receivedAt) }}</time>
+                  in <a :href="'#locations/' + unit.returned.locationId">{{ unit.returned.binCode }}</a></p>
+                <p>Received condition · {{ conditionNames[unit.returned.condition] }}
+                  <template v-if="unit.returned.observedContents"> · {{ contentLabel(unit.returned.observedContents) }}</template></p>
+                <p>Reason · {{ unit.returned.reason }}</p>
+                <p>Evidence · {{ unit.returned.evidence }}</p>
+                <p>Marketplace restock review · {{ restockStates[unit.returned.restockReview] ?? unit.returned.restockReview }}</p>
+                <p>Receiving the item does not issue a refund or relist it.</p>
+                <div class="buttons">
+                  <a :href="'#inventory/finished/' + unit.positionId">Open finished item inspections</a>
+                  <a :href="route + '/shipping'">Review refunds</a>
+                </div>
+              </div>
+              <template v-else-if="page.finishedReturns && !pending">
+                <FinishedShipmentReturn v-if="returnPack === unit.packId" :page="page" :parcel="p" :unit="unit"
+                  :disabled="!canWrite" @cancel="returnPack = undefined" @confirm="save" />
+                <div v-else-if="!selecting" class="buttons">
+                  <button :disabled="!canWrite" @click="returnPack = unit.packId">Receive finished return</button>
+                </div>
+              </template>
             </li>
           </ul>
           <div class="buttons"><a :href="route+'/shipping'">Shipping documents and postage</a>
@@ -327,6 +374,7 @@ function confirmed(id: string) {
 </template>
 
 <style scoped>
+.return-record{border-inline-start:2px solid var(--muted);padding-inline-start:.75rem;margin-top:.75rem}
 .custody{display:grid;gap:16px;overflow-wrap:anywhere}.links,.buttons{display:flex;gap:12px;flex-wrap:wrap;align-items:center}
 .body,.empty{padding:14px 16px}.body p+p,.body .buttons,.body>button,summary+form{margin-top:8px}.body h3{font-size:1em;margin:0 0 5px}article+article,.rows li+li{border-top:1px solid var(--line)}
 .rows{list-style:none;margin:0}.rows li{padding:8px 0}.body details{margin-top:12px}.body label{display:grid;gap:4px}.body form{display:grid;gap:8px;max-width:32rem}
