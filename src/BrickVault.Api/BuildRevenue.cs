@@ -27,6 +27,9 @@ internal interface IMaterialCost
 // which materials were received. Use the same cumulative boundaries as M6.
 internal static class BuildRevenue
 {
+    internal sealed record PurchaseAmount(Guid PurchaseId, string Reference, decimal MaterialMinor, decimal Share);
+    internal sealed record Sale(decimal Merchandise, decimal Unallocated, string Reason, IReadOnlyList<PurchaseAmount> Purchases);
+
     internal sealed record PurchaseCost(Guid PurchaseId, string Reference, decimal ItemMinor, decimal AdjustmentMinor);
 
     // A posted receipt can have several checked-out positions from the same
@@ -68,9 +71,23 @@ internal static class BuildRevenue
     }
 
     internal static ProjectResaleAllocation SplitCosts(int saleMinor, string currency,
-        IReadOnlyList<IMaterialCost> receipts, IReadOnlyList<MaterialContribution> contributions)
+        IReadOnlyList<IMaterialCost> receipts, IReadOnlyList<MaterialContribution> contributions, bool opening = false)
     {
-        ProjectResaleAllocation Unallocated(string reason) => new(currency, saleMinor, saleMinor, reason, []);
+        var unit = FinancialMoney.Unit(currency);
+        var sale = SplitMerchandise(saleMinor / unit, currency, receipts, contributions, opening);
+        var rows = sale.Purchases.Select(row => new ProjectPurchaseShare(row.PurchaseId, row.Reference,
+            row.MaterialMinor.ToString("0.###", CultureInfo.InvariantCulture), checked((int)(row.Share * unit)))).ToArray();
+        return new(currency, saleMinor, checked((int)(sale.Unallocated * unit)), sale.Reason, rows);
+    }
+
+    // An accepted price is already in major units and may be more precise
+    // than a draft price. Keep that precision through the last allocation.
+    internal static Sale SplitMerchandise(decimal merchandise, string currency, IReadOnlyList<IMaterialCost> receipts,
+        IReadOnlyList<MaterialContribution> contributions, bool opening)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(merchandise);
+        Sale Unallocated(string reason) => new(merchandise, merchandise, reason, []);
+        if (opening) return Unallocated("unverified-source");
         if (receipts.Any(r => r.Currency != currency)) return Unallocated("different-currencies");
         if (receipts.Any(r => r.ItemCostMinor is null)) return Unallocated("unknown-cost");
         if (receipts.Any(r => r.UntrackedMaterials)) return Unallocated("unverified-source");
@@ -81,13 +98,11 @@ internal static class BuildRevenue
         var purchases = costs.Select(row => new { Id = row.PurchaseId, row.Reference, Cost = row.ItemMinor + row.AdjustmentMinor }).ToArray();
         if (purchases.Any(row => row.Cost < 0)) return Unallocated("negative-cost");
         if (purchases.All(row => row.Cost == 0)) return Unallocated("no-cost");
-        var unit = FinancialMoney.Unit(currency);
-        var shares = FinancialMoney.Allocate(saleMinor / unit, purchases.Select(row => row.Cost), currency);
+        var shares = FinancialMoney.Allocate(merchandise, purchases.Select(row => row.Cost), currency);
         if (shares is null) return Unallocated("unverified-source");
-        var rows = purchases.Select((row, index) => new ProjectPurchaseShare(row.Id, row.Reference,
-            row.Cost.ToString("0.###", CultureInfo.InvariantCulture), checked((int)(shares[index] * unit)))).ToArray();
-        if (rows.Sum(row => row.ShareMinor) != saleMinor) throw new InvalidOperationException("Unbalanced build revenue.");
-        return new(currency, saleMinor, 0, "allocated", rows);
+        var rows = purchases.Select((row, index) => new PurchaseAmount(row.Id, row.Reference, row.Cost, shares[index])).ToArray();
+        if (rows.Sum(row => row.Share) != merchandise) throw new InvalidOperationException("Unbalanced build revenue.");
+        return new(merchandise, 0, "allocated", rows);
     }
 }
 
