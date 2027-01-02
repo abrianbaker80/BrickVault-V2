@@ -10075,6 +10075,7 @@
         },
         "parameters": [
           {"name":"X-BrickVault-Finished-Handoff","in":"header","schema":{"type":"string","enum":["1"]},"description":"Support finished units at handoff and dated purchase allocations."},
+          {"name":"X-BrickVault-Finished-Returns","in":"header","schema":{"type":"string","enum":["1"]},"description":"Review the original order and quarantine of returned finished inventory."},
           {"name":"X-BrickVault-Finished-Buyers","in":"header","schema":{"type":"string","enum":["1","2","3"]},"description":"Version 2 supports valued finished units in buyer totes. Version 3 supports packed finished units."},
           {"name":"X-BrickVault-Project-Opening-Use","in":"header","schema":{"type":"string","enum":["1"]},"description":"Understand permanent personal use of opening pieces."},
           {"name":"X-BrickVault-Project-Opening-Finished","in":"header","schema":{"type":"string","enum":["1"]},"description":"Understand opening pieces transferred to finished resale stock."},
@@ -12093,6 +12094,7 @@
         "required":["positionId","projectId","projectName","binCode","catalog","costs"],
         "dependentRequired":{"parcelLabel":["toteCode"]},
         "properties": {
+          "returnOrderId":{"type":"string","pattern":"^[1-9][0-9]{0,18}$"},
           "parcelLabel":{"type":"string","minLength":1,"maxLength":64},
           "toteCode":{"type":"string","minLength":1},
           "disposition": {"$ref":"#/components/schemas/FinishedDispositionStatus"},
@@ -32132,6 +32134,7 @@
         "required": ["handoffId","packId","positionId","inventoryId","itemNumber","itemName","condition","variantDetails","trackingNumber","orderRevision","handedAt"],
         "properties": {
           "returned":{"$ref":"#/components/schemas/FinishedShipmentReceipt"},
+          "colorId":{"type":"integer","minimum":0,"description":"If present, confirm this catalog color when receiving the build."},
           "setContents":{"$ref":"#/components/schemas/SetContents"},
           "handoffId": {"type":"string","format":"uuid"},
           "packId": {"type":"string","format":"uuid"},

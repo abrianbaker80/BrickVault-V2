@@ -11,7 +11,7 @@ const emit = defineEmits<{ cancel: []; confirm: [CustodyCommand] }>()
 const heading = ref<HTMLElement>()
 onMounted(() => heading.value?.focus())
 
-const order = ref(''), tracking = ref(''), item = ref(''), condition = ref('')
+const order = ref(''), tracking = ref(''), item = ref(''), color = ref(''), condition = ref('')
 const box = ref<Presence>(''), instructions = ref<Presence>('')
 const contents = computed(() => recordedContents(box.value, instructions.value))
 const bin = ref(''), lookupError = ref(''), looking = ref(false)
@@ -25,7 +25,7 @@ watch(bin, () => {
   looking.value = false
   lookupError.value = ''
 }, { flush: 'sync' })
-watch([order, tracking, item, condition, box, instructions, bin, destination, reason, evidence],
+watch([order, tracking, item, color, condition, box, instructions, bin, destination, reason, evidence],
   () => { confirmed.value = false }, { flush: 'sync' })
 
 const canCheck = computed(() => validLabel(bin.value) && !props.disabled && !looking.value)
@@ -46,7 +46,8 @@ async function checkBin() {
 }
 const ready = computed(() => !props.disabled && props.page.finishedReturns && !props.unit.returned &&
   order.value === props.page.orderId && tracking.value === props.unit.trackingNumber &&
-  item.value === props.unit.itemNumber && !!condition.value && (!props.unit.setContents || !!contents.value) &&
+  item.value === props.unit.itemNumber && (props.unit.colorId == null || color.value === String(props.unit.colorId)) &&
+  !!condition.value && (!props.unit.setContents || !!contents.value) &&
   !!destination.value && sameLabel(bin.value, destination.value.matchedLabel) &&
   !!reason.value.trim() && !!evidence.value.trim() && !/\p{Cc}/u.test(reason.value + evidence.value))
 function receive() {
@@ -55,7 +56,8 @@ function receive() {
   emit('confirm', { action: 'finished-return', expectedOrderRevision: page.orderRevision, expectedVersion: page.version,
     finishedPackId: unit.packId, finishedEventId: unit.handoffId, positionId: unit.positionId,
     inventoryId: unit.inventoryId, parcelId: parcel.id, parcelLabel: parcel.label, itemNumber: item.value,
-    trackingNumber: tracking.value, quantity: 1, destinationLocationId: destination.value.bin.location.id,
+    trackingNumber: tracking.value, ...(unit.colorId != null ? { colorId: unit.colorId } : {}),
+    quantity: 1, destinationLocationId: destination.value.bin.location.id,
     binCode: bin.value, condition: condition.value, ...(unit.setContents ? { finishedSetContents: contents.value } : {}),
     reason: reason.value.trim(), evidence: evidence.value.trim() })
 }
@@ -74,6 +76,10 @@ function receive() {
       <p v-if="tracking && tracking !== unit.trackingNumber">Tracking must match this parcel.</p>
       <label>Confirm item number<input v-model="item" required maxlength="128" autocomplete="off" spellcheck="false"></label>
       <p v-if="item && item !== unit.itemNumber">Check the item number against the original shipment.</p>
+      <template v-if="unit.colorId != null">
+        <label>Confirm color ID<input v-model="color" required inputmode="numeric" autocomplete="off"></label>
+        <p v-if="color && color !== String(unit.colorId)">Check the color against the original shipment.</p>
+      </template>
     </fieldset>
     <fieldset :disabled="disabled">
       <legend>Record what arrived</legend>
@@ -103,7 +109,7 @@ function receive() {
         <template v-if="!destination.isCanonical"> · Matched label {{ destination.matchedLabel }}</template>
         · {{ capacityLabel(destination.bin) }}</p>
       <label class="confirm"><input type="checkbox" v-model="confirmed" required :disabled="!ready">
-        I received this one finished item and placed it in the checked quarantine bin.</label>
+        I matched this unit to the shipment, including its variant and color, and placed it in the checked quarantine bin.</label>
     </fieldset>
     <div class="actions">
       <button type="button" @click="emit('cancel')">Cancel</button>

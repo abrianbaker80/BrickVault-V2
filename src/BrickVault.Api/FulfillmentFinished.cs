@@ -14,7 +14,7 @@ internal sealed partial class FulfillmentCustody
             cmd.FinishedEventId is not Guid handoff || cmd.ParcelId is not Guid parcel ||
             cmd.Condition is not ("N" or "U" or "damaged" or "unverified") ||
             cmd.FinishedBindingId.HasValue || cmd.PickId.HasValue || cmd.ToteCode is not null ||
-            cmd.ColorId.HasValue || cmd.SourceState is not null || cmd.Inspection is not null) throw Invalid();
+            cmd.SourceState is not null || cmd.Inspection is not null) throw Invalid();
         var reason = Required(cmd.Reason,240);
         var evidence = Required(cmd.Evidence,500);
         var label = Required(cmd.BinCode,48);
@@ -29,10 +29,10 @@ internal sealed partial class FulfillmentCustody
             JOIN brickvault.project_outputs o ON o.command_id=s.position_id
             WHERE s.order_id=$1 AND s.inventory_id=$2 AND s.position_id=$3 AND s.pack_id=$4
               AND s.handoff_id=$5 AND s.parcel_id=$6 AND p.label=$7 AND po.tracking_number=$8
-              AND o.catalog->>'itemNumber'=$9
+              AND o.catalog->>'itemNumber'=$9 AND (o.catalog->>'colorId')::integer IS NOT DISTINCT FROM $10
               AND NOT EXISTS (SELECT FROM brickvault.finished_returns r WHERE r.pack_id=s.pack_id)
             """,order.Id,lot,position,pack,handoff,parcel,Required(cmd.ParcelLabel),Required(cmd.TrackingNumber,150),
-            Required(cmd.ItemNumber,128));
+            Required(cmd.ItemNumber,128),Nullable(NpgsqlTypes.NpgsqlDbType.Integer,cmd.ColorId));
         if (await check.ExecuteScalarAsync(token) is null) throw Stale();
 
         await using var save = Query(c,tx,"""

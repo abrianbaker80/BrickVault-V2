@@ -177,3 +177,96 @@ LEFT JOIN LATERAL (
 ) last_read ON true;
 REVOKE ALL ON brickvault.finished_return_observations FROM PUBLIC,bv_worker;
 GRANT SELECT ON brickvault.finished_return_observations TO bv_api;
+
+-- Keep the dispatch basis at the last outbound custody revision. If an
+-- inbound receipt arrives between sending status and reading it back, the
+-- exact witnessed send must still match. Preserve all other fences from 050.
+CREATE OR REPLACE VIEW brickvault.fulfillment_dispatch_targets AS
+SELECT h.handoff_id,h.order_id,h.parcel_id,po.tracking_number,q.revision,
+    coalesce((SELECT max(a.simulator_revision) FROM brickvault.sim_order_read_attempts a
+        WHERE a.order_id=q.order_id AND a.revision=q.revision AND a.status IN ('accepted','unchanged')),r.simulator_revision) AS provider_revision,
+    q.contents_trusted AND q.address_state IN ('original','approved') AND NOT q.pickup AS eligible,
+    evidence.basis,evidence.prior_revision_basis,
+    NOT EXISTS(SELECT FROM brickvault.fulfillment_handoff_shipping prior
+        JOIN brickvault.fulfillment_shipping_documents doc ON doc.id=prior.document_id
+        WHERE prior.order_id=h.order_id AND (doc.revision<>q.revision OR doc.address_review_id IS DISTINCT FROM q.review_id))
+        AS all_documents_current,
+    q.contents_trusted AND q.address_state IN ('original','approved') AND NOT q.pickup
+        AND q.revision=d.revision AND q.review_id IS NOT DISTINCT FROM d.address_review_id AS current_basis,
+    q.provider_status AS local_status,
+    manifest.complete AS order_complete,
+    manifest.compatible_subset AND coalesce(
+      (CASE q.address_state WHEN 'approved' THEN q.approved_address WHEN 'original' THEN q.current_address END)
+        = coalesce(used_review.address,used_terms.terms->'address'),false) AS tracking_eligible,
+    handoff.revision AS handoff_sequence,tracking.predecessor,tracking.prefix,tracking.full_tracking,
+    tracking.prior_confirmed,tracking.all_confirmed,tracking.status_confirmed,
+    EXISTS(SELECT FROM brickvault.fulfillment_dispatch_steps step
+        JOIN brickvault.fulfillment_handoff_shipping shipped ON shipped.handoff_id=step.handoff_id
+        JOIN brickvault.fulfillment_dispatch_events fact ON fact.step_id=step.id
+        WHERE shipped.order_id=h.order_id AND fact.observed_drive_thru IS TRUE) AS notice_seen_sent,
+    (SELECT w.store_id FROM brickvault.fulfillment_shipped_revisions w
+        JOIN brickvault.fulfillment_dispatch_events sent ON sent.event_id=w.status_event_id
+        WHERE w.order_id=q.order_id AND w.revision=q.revision AND w.tracking=tracking.full_tracking
+          AND sent.evidence_basis=evidence.prior_revision_basis) AS witnessed_shipment_store
+FROM brickvault.fulfillment_handoff_shipping h
+JOIN brickvault.fulfillment_shipping_documents d ON d.id=h.document_id
+JOIN brickvault.fulfillment_postage po ON po.id=d.postage_id
+JOIN brickvault.dispatch_handoff_sequence handoff ON handoff.id=h.handoff_id
+JOIN brickvault.fulfillment_order_queue q ON q.order_id=h.order_id
+JOIN brickvault.sim_order_revisions r ON r.order_id=q.order_id AND r.revision=q.revision
+JOIN brickvault.fulfillment_order_terms used_terms ON used_terms.order_id=d.order_id AND used_terms.revision=d.revision
+LEFT JOIN brickvault.fulfillment_address_reviews used_review ON used_review.command_id=d.address_review_id
+CROSS JOIN LATERAL (
+    SELECT coalesce(string_agg(number,', ' ORDER BY sequence) FILTER(WHERE first_use AND sequence<handoff.revision),'') predecessor,
+        string_agg(number,', ' ORDER BY sequence) FILTER(WHERE first_use AND sequence<=handoff.revision) prefix,
+        string_agg(number,', ' ORDER BY sequence) FILTER(WHERE first_use) full_tracking,
+        coalesce(bool_and(tracked) FILTER(WHERE sequence<handoff.revision),true) prior_confirmed,
+        bool_and(tracked) all_confirmed,coalesce(bool_or(status_done),false) status_confirmed
+    FROM (
+        SELECT e.revision AS sequence,p.tracking_number AS number,ts.state='confirmed' AS tracked,
+            ss.state='confirmed' AS status_done,
+            row_number() OVER(PARTITION BY p.tracking_number COLLATE "C" ORDER BY e.revision)=1 AS first_use
+        FROM brickvault.fulfillment_handoff_shipping other
+        JOIN brickvault.dispatch_handoff_sequence e ON e.id=other.handoff_id
+        JOIN brickvault.fulfillment_shipping_documents doc ON doc.id=other.document_id
+        JOIN brickvault.fulfillment_postage p ON p.id=doc.postage_id
+        JOIN brickvault.fulfillment_dispatch_steps ts ON ts.handoff_id=other.handoff_id AND ts.kind='tracking'
+        LEFT JOIN brickvault.fulfillment_dispatch_steps ss ON ss.handoff_id=other.handoff_id AND ss.kind='status'
+        WHERE other.order_id=h.order_id
+    ) handed
+) tracking
+CROSS JOIN LATERAL (
+    WITH ordered AS (
+        SELECT (line->>'inventoryId')::bigint inventory_id,line FROM jsonb_array_elements(r.evidence->'lines') line
+    ), handed AS (
+        SELECT u.inventory_id,u.quantity,original.line FROM brickvault.dispatch_shipped_lines u
+        JOIN brickvault.fulfillment_handoff_shipping sh ON sh.handoff_id=u.event_id
+        JOIN brickvault.sim_order_revisions accepted ON accepted.order_id=u.order_id AND accepted.revision=u.order_revision
+        LEFT JOIN LATERAL (SELECT line FROM jsonb_array_elements(accepted.evidence->'lines') line
+            WHERE (line->>'inventoryId')::bigint=u.inventory_id) original ON true
+        WHERE sh.order_id=h.order_id AND u.order_id=sh.order_id
+    ), compared AS (
+        SELECT (o.line->>'quantity')::integer required,sum(u.quantity) shipped,
+            bool_and(u.line IS NOT NULL AND o.line IS NOT NULL AND
+                u.line-ARRAY['quantity','batch','line','unitPrice','currencyCode']=
+                o.line-ARRAY['quantity','batch','line','unitPrice','currencyCode']) identity_matches
+        FROM ordered o FULL JOIN handed u USING(inventory_id)
+        GROUP BY coalesce(o.inventory_id,u.inventory_id),o.line
+    )
+    SELECT coalesce(bool_and(coalesce(shipped=required AND identity_matches,false)),false) complete,
+        coalesce(bool_and(coalesce(shipped<=required AND identity_matches,false)) FILTER(WHERE shipped>0),false) compatible_subset
+    FROM compared
+) manifest
+CROSS JOIN LATERAL (
+    SELECT CASE WHEN h.opening_handoff_id IS NULL
+           THEN (SELECT max(v.revision) FROM brickvault.fulfillment_events v WHERE v.order_id=h.order_id AND v.kind<>'finished-return')
+           ELSE (SELECT max(v.version) FROM brickvault.opening_custody_versions v WHERE v.remote_order=h.order_id)
+           END AS custody_revision,
+        (SELECT string_agg(x.handoff_id::text,',' ORDER BY x.handoff_id)
+            FROM brickvault.fulfillment_handoff_shipping x WHERE x.order_id=h.order_id) handoffs
+) scope
+CROSS JOIN LATERAL (
+    SELECT max(digest) FILTER(WHERE revision=q.revision) basis,max(digest) FILTER(WHERE revision=q.revision-1) prior_revision_basis
+    FROM (SELECT v.revision,encode(sha256(convert_to(concat_ws('/',q.order_id,v.revision,coalesce(q.review_id::text,'original'),
+        scope.custody_revision,scope.handoffs),'UTF8')),'hex') digest FROM (VALUES(q.revision),(q.revision-1)) v(revision)) fingerprints
+) evidence;

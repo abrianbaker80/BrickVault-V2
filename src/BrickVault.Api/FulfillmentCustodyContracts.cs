@@ -55,6 +55,8 @@ internal sealed record ShippedBuild(Guid HandoffId, Guid PackId, Guid PositionId
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public SetContents? SetContents { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public int? ColorId { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public FinishedShipmentReceipt? Returned { get; init; }
 }
 internal sealed record FinishedShipmentReceipt(Guid Id, Guid LocationId, string BinCode, string Condition,

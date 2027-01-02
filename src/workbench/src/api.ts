@@ -897,7 +897,8 @@ function verifyRegister(page: StockPage, query: StockQuery) {
   if ((!query.finishedExceptions && !query.positionId && (shownLost || lost)) ||
       (query.finishedExceptions && (page.opening || page.rows.length ||
         page.matchingPositions !== (page.finished?.matchingPositions ?? 0) || page.matchingUnits !== page.matchingPositions - lost ||
-        finished.some(row => row.disposition?.state !== 'lost' && row.disposition?.state !== 'quarantined')))) throw new ContractFailure()
+        finished.some(row => row.disposition?.state !== 'lost' && row.disposition?.state !== 'quarantined' &&
+          !(row.returnOrderId && row.inspection?.reviewRequired))))) throw new ContractFailure()
   if (query.finishedReview && (page.opening || page.rows.length ||
       page.matchingPositions !== (page.finished?.matchingPositions ?? 0) || page.matchingUnits !== page.matchingPositions ||
       finished.some(row => !row.inspection?.current || !row.inspection.reviewRequired))) throw new ContractFailure()

@@ -104,15 +104,15 @@ Run `python -B scripts/foundation/verify_finished_shipments.py` on a disposable 
 
 ## Receive a shipped build
 
-1. With the returned unit in hand, [match the original shipment](#match-a-shipped-build) in **Pick and Pack → Parcels**. Choose **Receive finished return** on that unit. Confirm the order, original outbound tracking number and item number.
+1. With the returned unit in hand, [match the original shipment](#match-a-shipped-build) in **Pick and Pack → Parcels**. Choose **Receive finished return** on that unit. Confirm the order, original outbound tracking number, item number and color ID when applicable.
 2. Record the observed condition. For a set, check the box and printed instructions separately. Scan an active bin label and choose **Check bin**. Verify the resolved bin, record the reason and evidence, then confirm **Receive into quarantine**. If the response is lost, check the saved command before repeating the receipt.
-3. Reload the order. Compare the original shipment with what actually arrived. Check the scanned label and follow **Open finished item inspections**. One unit now occupies the bin. The other items on the parcel stay shipped. The returned unit has no active buyer or draft.
+3. Reload the order. Compare the original shipment with what actually arrived. Check the scanned label and follow **Open finished item inspections**. One unit now occupies the bin. The other items on the parcel stay shipped. The returned unit has no active buyer or draft. In **Inventory**, check **Lost or quarantined finished items**. The register and positions CSV each count one quarantined unit until the review closes.
 4. [Inspect the build](m8-5-build-projects.md#count-and-inspect-a-finished-item) before moving it. A discrepancy stays open until one complete unit matches the original contents and you explicitly close the review. Inventory links back to the order. The build remains unlisted after inspection.
 5. Check **Marketplace restock review** separately. A fresh targeted simulator read can show a positive quantity needing review, zero, a missing listing or an unverified result. None authorizes publication. Check [the dated cost reversal](m6-pricing-and-profit.md#trace-a-returned-build). Receiving the build never issues a refund or resends tracking or Drive Thru.
 
-Schema 87 links one receipt to the exact shipped pack, a mandatory inspection and a fresh listing check. Use the handoff headers above plus `X-BrickVault-Finished-Manifest: 1` and `X-BrickVault-Finished-Returns: 1` for custody. Include `X-BV-Location-Contract: 2` when receiving. An older client must update before reviewing an affected order or stock position.
+Schema 87 links one receipt to the exact shipped pack, a mandatory inspection and a fresh listing check. Use the handoff headers above plus `X-BrickVault-Finished-Manifest: 1` and `X-BrickVault-Finished-Returns: 1` for custody. Include `X-BV-Location-Contract: 2` when receiving. An older client must update before reviewing an affected order, stock position or finished inventory valuation.
 
-Run `python -B scripts/foundation/verify_finished_shipments.py` against a disposable release. Try competing receipts, an exact retry, conflicting evidence, wrong tracking and a mismatched bin. Verify both an original-bin return and an alternate label, one stock movement, the preserved shipment and the independent inspection. Confirm no extra simulator writes.
+Run `python -B scripts/foundation/verify_finished_shipments.py` against a disposable release. Try competing receipts, an exact retry, conflicting evidence, wrong tracking and a mismatched bin. Verify both an original-bin return and an alternate label, one stock movement, the preserved shipment and the independent inspection. Receive one build between the status send and the next shipped-order read. Confirm dispatch closes with the same evidence and no extra simulator writes.
 
 ## Dispatch and recovery
 

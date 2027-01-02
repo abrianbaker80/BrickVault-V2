@@ -79,7 +79,7 @@ internal sealed partial class FulfillmentCustody(NpgsqlDataSource db)
                        line.item_number,line.item_name,line.condition,line.variant_details,
                        po.tracking_number,e.order_revision,e.recorded_at,pick.finished_contents,
                        ret.id,ret.location_id,re.bin_code,re.observed_condition,ret.received_at,re.reason,re.evidence,
-                       stock.review_required,obs.state,re.finished_contents
+                       stock.review_required,obs.state,re.finished_contents,line.color_id
                 FROM brickvault.finished_shipments s
                 JOIN brickvault.fulfillment_packed_lines line USING(order_id,parcel_id,inventory_id,position_id)
                 JOIN brickvault.fulfillment_events e ON e.id=s.handoff_id
@@ -95,6 +95,7 @@ internal sealed partial class FulfillmentCustody(NpgsqlDataSource db)
                 """, r => new ShippedBuild(r.GetGuid(0),r.GetGuid(1),r.GetGuid(2),r.GetString(3),r.GetString(4),
                     r.GetString(5),r.GetString(6),r.GetString(7),r.GetString(8),r.GetInt32(9),r.GetDateTime(10))
                 {
+                    ColorId = includeFinishedReturns ? Optional<int>(r,22) : null,
                     SetContents = includeFinishedReturns ? SetContents.Read(r,11) : null,
                     Returned = !includeFinishedReturns || r.IsDBNull(12) ? null :
                         new FinishedShipmentReceipt(r.GetGuid(12),r.GetGuid(13),r.GetString(14),r.GetString(15),

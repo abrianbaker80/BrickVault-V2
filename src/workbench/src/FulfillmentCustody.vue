@@ -136,7 +136,7 @@ async function save(command: CustodyCommand) {
         command.finishedPackId !== unit.packId || command.finishedEventId !== unit.handoffId ||
         command.parcelLabel !== parcel.label || command.inventoryId !== unit.inventoryId ||
         command.positionId !== unit.positionId || command.itemNumber !== unit.itemNumber ||
-        command.trackingNumber !== unit.trackingNumber) return
+        command.colorId !== unit.colorId || command.trackingNumber !== unit.trackingNumber) return
   }
   if (command.action === 'handoff') {
     const target = selected.value
@@ -293,6 +293,7 @@ function confirmed(id: string) {
           <ul v-if="p.shippedBuilds" class="rows" aria-label="Finished items shipped">
             <li v-for="unit in p.shippedBuilds" :key="unit.packId">
               <strong>{{ unit.itemNumber }} · {{ unit.itemName }}</strong>
+              <p v-if="unit.colorId != null">Color ID {{ unit.colorId }}</p>
               <p>{{ conditionNames[unit.condition] }}<span v-if="unit.variantDetails"> · {{ unit.variantDetails }}</span></p>
               <p>Lot {{ unit.inventoryId }} · Tracking {{ unit.trackingNumber }}</p>
               <details>

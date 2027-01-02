@@ -6,7 +6,9 @@ from datetime import timedelta
 from decimal import Decimal
 
 from verify_finished_comparison import BIN, LOT
-from verify_inventory_reconciliation import collect, operator
+from verify_inventory_reconciliation import collect, detail
+from verify_management_exports import download
+from verify_publication import operator
 from verify_finished_parcels import write
 from verify_finished_picks import request, save
 from verify_finished_shipments import (
@@ -57,7 +59,7 @@ def check_customer_return(instance, owner, draft, parcel_id, begin, store, simul
     save(owner, FIRST, body, headers=MANIFEST_HEADERS, expected=426)
     for bad in (dict(trackingNumber="OTHER"), dict(finishedPackId=make_id()), dict(finishedEventId=make_id()),
                 dict(positionId=make_id()), dict(itemNumber="OTHER"), dict(parcelLabel="OTHER"),
-                dict(quantity=2), dict(binCode="UNKNOWN"), dict(finishedSetContents=None)):
+                dict(colorId=11), dict(quantity=2), dict(binCode="UNKNOWN"), dict(finishedSetContents=None)):
         post(dict(body, **bad), (400, 409))
     assert _custody(owner, HEADERS) == page
     assert capacity(destination) == 0
@@ -114,9 +116,23 @@ def check_customer_return(instance, owner, draft, parcel_id, begin, store, simul
     stock, = owner.call(registered, headers=HEADERS)["finished"]["rows"]
     assert stock["returnOrderId"] == str(FIRST) and stock["inspection"]["reviewRequired"]
     assert not stock.get("buyer") and not stock.get("draft")
-    assert any(r["positionId"] == position for r in report["finishedInventory"]), report["finishedInventory"]
+    value, = [r for r in report["finishedInventory"] if r["positionId"] == position]
+    assert value["returnOrderId"] == str(FIRST) and value["inspection"]["reviewRequired"]
+    owner.call(f"financials?from={begin}&through={begin}", headers=MANIFEST_HEADERS, expected=426)
     assert not any(line["backedQuantity"] for line in
                    owner.call(f"marketplace/orders/{SECOND}/customer-demand", headers=HEADERS)["lines"])
+    def check_quarantine(held):
+        exceptions = owner.call("inventory/positions?finishedExceptions=true", headers=HEADERS)
+        assert exceptions["matchingUnits"] == exceptions["matchingPositions"] == int(held)
+        if held:
+            exception, = exceptions["finished"]["rows"]
+            assert exception["positionId"] == position and exception["inspection"]["reviewRequired"]
+        physical = [r for r in download(owner, "positions") if r["position_id"] == position]
+        assert sum(int(r["bin_units"]) for r in physical) == 1
+        assert sum(int(r["quarantined_units"]) for r in physical) == int(held)
+        assert all(r["bin_units"] == "1" or r["quarantined_units"] == "0" for r in physical)
+
+    check_quarantine(True)
     inspect = f"finished-inspections/{position}"
     review = owner.call(inspect, headers=HEADERS)
     assert review["reviewRequired"]
@@ -127,6 +143,7 @@ def check_customer_return(instance, owner, draft, parcel_id, begin, store, simul
     owner.call("finished-inspections", "POST", dict(close, observedContents=observed), headers=HEADERS, expected=409)
     owner.call("finished-inspections", "POST", close, headers=HEADERS, expected=(200, 201))
     assert not unit(_custody(owner, HEADERS))[1]["returned"]["reviewRequired"]
+    check_quarantine(False)
     assert post(body) == success and capacity(destination) == 1
     assert instance.sql("SELECT count(*) FROM brickvault.current_finished_drafts WHERE active") == "0"
     assert row_signatures(instance, instance.database, FROZEN) == frozen
@@ -140,7 +157,14 @@ def check_customer_return(instance, owner, draft, parcel_id, begin, store, simul
         def restock():
             return unit(_custody(owner, HEADERS))[1]["returned"]["restockReview"]
 
-        assert restock() == "review-listing", restock()
+        # The abbreviated comparison lot lacks the stock room, tier and
+        # structured set fields required for a verified reconciliation.
+        assert restock() == "read-unverified", detail(owner, ticket)["attempt"]
+        assert detail(owner, ticket)["attempt"]["reason"] == "invalid-response"
+        with store.lock:
+            store.lots[LOT].update(stock_room_id=None, tiers=[], includes_box=True, includes_instructions=False)
+        positive = collect(instance, simulator_port, owner, str(LOT))
+        assert restock() == "review-listing", positive["attempt"]
         with store.lock:
             store.lots[LOT]["quantity"] = 0
         collect(instance, simulator_port, owner, str(LOT))

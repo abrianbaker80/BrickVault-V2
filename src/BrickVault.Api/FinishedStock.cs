@@ -130,7 +130,7 @@ internal static class FinishedStock
     {
         // A lost unit has an inspectable position and cost history but occupies no bin.
         var where = Filtered + (reviewOnly ? " AND o.review_required"
-            : exceptionsOnly ? " AND o.disposition_state IN ('lost','quarantined')"
+            : exceptionsOnly ? " AND (o.disposition_state IN ('lost','quarantined') OR (ret.id IS NOT NULL AND o.review_required))"
             : " AND ($5::uuid IS NOT NULL OR o.disposition_state IS DISTINCT FROM 'lost')");
         var (count, lost) = (await Rows(connection, tx,
             "SELECT count(*),count(*) FILTER (WHERE o.disposition_state='lost')" + where,

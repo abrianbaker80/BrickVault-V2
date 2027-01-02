@@ -49,7 +49,8 @@ def _custody(owner, headers=HEADERS):
 
 def _report(owner, begin):
     through = datetime.now(timezone.utc).date()
-    return owner.call(f"financials?from={begin}&through={through}", headers=HEADERS)
+    return owner.call(f"financials?from={begin}&through={through}",
+                      headers={**HEADERS, "X-BrickVault-Finished-Returns": "1"})
 
 
 def _totals(report, currency="USD"):
@@ -271,7 +272,7 @@ def _check_cross_currency_basis(owner, finance, pack_id):
     assert "different-currencies" in unallocated["evidence"], unallocated
 
 
-def _verify_finished_dispatch(instance, owner, store, simulator_port, orders, draft, begin):
+def _verify_finished_dispatch(instance, owner, store, simulator_port, orders, draft, begin, before_readback=None):
     store.set_shipping_documents(*orders.documents[FIRST])
     before = _totals(_report(owner, begin))
     manifest = _custody(owner, MANIFEST_HEADERS)["parcels"]
@@ -287,6 +288,12 @@ def _verify_finished_dispatch(instance, owner, store, simulator_port, orders, dr
             sleep(0.3)
 
         assert_drive_thru_wire(store, FIRST, TRACKING)
+        if before_readback:
+            # Receipt must not invalidate the exact witnessed status send.
+            before_readback()
+            from verify_finished_returns import HEADERS as return_headers
+            before = _totals(_report(owner, begin))
+            manifest = _custody(owner, return_headers)["parcels"]
         # The collector requires a new, matching revision for the header and
         # items. Leave all order fields exactly as the simulated store saved them.
         with store.lock:
@@ -312,9 +319,10 @@ def _verify_finished_dispatch(instance, owner, store, simulator_port, orders, dr
         assert all(s["state"] == "confirmed" for s in current["steps"])
         order = owner.call(f"fulfillment/orders/{FIRST}", headers=HEADERS)["order"]
         assert (order["providerStatus"], order["nextAction"]) == ("SHIPPED", "closed"), order
-        _no_live_reservation(owner, draft, begin)
+        if not before_readback:
+            _no_live_reservation(owner, draft, begin)
         assert _totals(_report(owner, begin)) == before
-        assert _custody(owner, MANIFEST_HEADERS)["parcels"] == manifest
+        assert _custody(owner, return_headers if before_readback else MANIFEST_HEADERS)["parcels"] == manifest
     finally:
         operator(instance, "disable-publication")
     prefix = f"/api/store/v1/orders/{FIRST}"
@@ -437,14 +445,19 @@ def _exercise(instance, owner, store, simulator_port, *, mixed, unknown_roof=Fal
             _adjust_allocations(instance, owner, purchases, native_purchase, packed["entityId"], page["orderRevision"], handoff_id)
         assert orders.requests and all(method == "GET" and peer == "127.0.0.1" for method, _, peer in orders.requests)
     no_writes(store)
+    def receive():
+        from verify_finished_returns import check_customer_return
+        before_return = writes(store)
+        check_customer_return(instance, owner, draft, parcel, begin, store, simulator_port,
+                              mixed=mixed, out_of_order=out_of_order,
+                              unknown_roof=unknown_roof, roof_currency=roof_currency)
+        assert writes(store) == before_return
+
     if not mixed and not unknown_roof:
-        _verify_finished_dispatch(instance, owner, store, simulator_port, orders, draft, begin)
-    from verify_finished_returns import check_customer_return
-    before_return = writes(store)
-    check_customer_return(instance, owner, draft, parcel, begin, store, simulator_port,
-                          mixed=mixed, out_of_order=out_of_order,
-                          unknown_roof=unknown_roof, roof_currency=roof_currency)
-    assert writes(store) == before_return
+        _verify_finished_dispatch(instance, owner, store, simulator_port, orders, draft, begin,
+                                  before_readback=receive if roof_currency != "USD" else None)
+    if roof_currency == "USD":
+        receive()
 
 
 def qualify_finished_shipments(lab, port, browser):

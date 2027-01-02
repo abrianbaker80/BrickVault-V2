@@ -40,6 +40,9 @@ internal static class FinancialRoutes
                 && context.Request.Headers["X-BrickVault-Finished-Handoff"].ToString() != "1")
                 throw new Fault(426,"finished_handoff_upgrade_required","Update Workbench to review finished sales.");
             OpeningProjectCustody.Check(context, report.OpeningInventory);
+            if (report.FinishedInventory?.Any(p => p.ReturnOrderId is not null) == true &&
+                context.Request.Headers["X-BrickVault-Finished-Returns"].ToString() != "1")
+                throw new Fault(426, "finished_returns_upgrade_required", "Update Workbench to review returned finished builds.");
             if (report.HasFinishedDispositions) FinishedDispositions.Require(context);
             if (report.FinishedInventory is { Count: > 0 }) FinishedStock.Require(context);
             if (report.FinishedInventory?.Any(p => p.ToteCode is not null) == true &&

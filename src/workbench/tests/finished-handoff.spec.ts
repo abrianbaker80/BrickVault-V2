@@ -197,7 +197,7 @@ test('records only one physical return of a shipped build after a lost reply', a
     const response = await route.fetch(), custody: Schema['FulfillmentCustodyPage'] = await response.json()
     const unit: Schema['ShippedBuild'] = { handoffId, handedAt, orderRevision: 1, packId, positionId, inventoryId,
       itemName: 'Training train', itemNumber, condition: 'U', trackingNumber, variantDetails: 'Box included · No instructions',
-      setContents: supported ? original : undefined, returned }
+      setContents: supported ? original : undefined, colorId: supported ? 11 : undefined, returned }
     const event = { parcelId, commandId: null, toteCode: 'TRAIN', orderRevision: 1, observedCondition: null,
       reason: null, evidence: null, recordedAt: handedAt }
     const history: Schema['FulfillmentHistory'][] = [
@@ -233,7 +233,7 @@ test('records only one physical return of a shipped build after a lost reply', a
     expect(body).toEqual({ commandId: expect.any(String), action: 'finished-return', expectedVersion: version,
       expectedOrderRevision: 2, finishedPackId: packId, finishedEventId: handoffId, positionId, inventoryId,
       parcelId, parcelLabel, itemNumber, trackingNumber, quantity: 1, destinationLocationId: location.id, binCode: alias,
-      condition, finishedSetContents: observedContents, reason, evidence })
+      condition, colorId: 11, finishedSetContents: observedContents, reason, evidence })
     returned = { id: randomUUID(), locationId: location.id, binCode: alias, receivedAt, condition, observedContents,
       reason, evidence, reviewRequired: true, restockReview: 'awaiting-read' }
     receipt = { commandId: body.commandId, entityId: returned.id, revision: ++version,
@@ -282,6 +282,10 @@ test('records only one physical return of a shipped build after a lost reply', a
   await expect(form.getByRole('status')).toContainText(location.code)
   await expect(confirm).toBeDisabled()
   await form.getByLabel('Confirm tracking number').fill(trackingNumber)
+  await form.getByLabel('Confirm color ID').fill('12')
+  await expect(form).toContainText('Check the color against the original shipment.')
+  await expect(confirm).toBeDisabled()
+  await form.getByLabel('Confirm color ID').fill('11')
   await confirm.check()
   await scan.fill('UNVERIFIED')
   await expect(confirm).not.toBeChecked()
