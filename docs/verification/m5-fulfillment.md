@@ -41,8 +41,9 @@ Run `python -B scripts/foundation/verify_finished_parcels.py` against the isolat
 
 1. Open an active order in **Custody** after packing its reserved finished item. Select **Review sale by purchase**. Check the accepted price for one unit, each purchase reference, the adjusted cost of its consumed materials and its estimated share. Follow a purchase link to check the source receipt.
 2. For a training build made from USD 2.00 and USD 1.00 of materials, check shares of USD 13.00 and USD 6.50 on a USD 19.50 sale. A separate purchased item in the parcel contributes nothing to this split. A second requested unit without backing contributes nothing either.
-3. Check an opening component without a purchase, an unknown cost or an incomplete invoice. The entire unit price stays unallocated with a reason. Close and reopen the estimate after a supplier adjustment to read the current costs.
-4. Unpack the build and repack it in the same parcel. The first pack’s estimate must be unavailable. Cancel the order and verify that the operator can inspect and return the unit but cannot use either pack to review a sale.
+3. Reopen the same packed build after posting USD 1.00 in freight to the USD 1.00 purchase. The two costs are now equal. Verify USD 9.75 per purchase, the same accepted unit price, and the same buyer and packing event. Replaying the invoice must not add the freight again.
+4. Check a build with USD 2.00 of known material and one component of unknown cost. The inventory report keeps the known USD 2.00 and flags the incomplete basis. All USD 19.50 of the sale stays unallocated. An opening component without a purchase or an incomplete invoice also prevents allocation.
+5. Unpack the build and repack it in the same parcel. The first pack’s estimate must be unavailable. Cancel the order and verify that the operator can inspect and return the unit but cannot use either pack to review a sale.
 
 Run `python -B scripts/foundation/verify_finished_parcels.py` to check the exact shares, repeat reads and rejected old packs on the isolated release. Compare the command, financial, custody and marketplace records before and after each read. The estimate uses D28 material weights and preserves the accepted amount. Revenue, cost of goods sold, D17 order fees and settlement are outside this preview. The carrier handoff restriction still applies.
 
