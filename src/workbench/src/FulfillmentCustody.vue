@@ -143,7 +143,7 @@ function confirmed(id: string) {
     <p v-if="loading" role="status">Reading custody…</p>
     <p v-if="error" role="alert" class="warning">{{ error }} <button @click="++refresh">Refresh custody</button></p>
     <p v-if="message" role="status" class="message">{{ message }}</p>
-    <FulfillmentPending :journal="journal" :enabled="enabled" @confirmed="confirmed" @failure="emit('failure',$event)" />
+    <FulfillmentPending :journal="journal" :enabled="enabled && !loading" @confirmed="confirmed" @failure="emit('failure',$event)" />
     <template v-if="page && detail">
       <section class="panel" aria-label="Order custody">
         <header class="panel-head"><h2>Order {{ orderId }} custody</h2><span>{{ page.providerStatus }}</span></header>
