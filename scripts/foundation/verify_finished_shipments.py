@@ -49,13 +49,13 @@ def _report(owner, begin):
     return owner.call(f"financials?from={begin}&through={through}", headers=HEADERS)
 
 
-def _totals(report):
-    row, = [r for r in report["orderTotals"] if r["orderId"] == str(FIRST) and r["currency"] == "USD"]
+def _totals(report, currency="USD"):
+    row, = [r for r in report["orderTotals"] if r["orderId"] == str(FIRST) and r["currency"] == currency]
     return row
 
 
-def _allocations(report, evidence, kind, *, adjustments=False):
-    rows = [row for row in report["facts"] if row.get("orderId") == str(FIRST) and row["currency"] == "USD"
+def _allocations(report, evidence, kind, *, currency="USD", adjustments=False):
+    rows = [row for row in report["facts"] if row.get("orderId") == str(FIRST) and row["currency"] == currency
             and row["evidenceId"] == evidence and row["kind"] == kind and row["basis"] == "allocated"
             and (row["dateBasis"] == "invoice-adjustment") == adjustments]
     if not adjustments:
@@ -248,6 +248,26 @@ def _check_unknown_basis(owner, finance, pack_id):
     assert "unknown-cost" in unallocated["evidence"], unallocated
 
 
+def _check_cross_currency_basis(owner, finance, pack_id):
+    usd, cad = (_totals(finance, currency) for currency in ("USD", "CAD"))
+    assert (Decimal(usd["knownCostOfGoods"]), Decimal(cad["knownCostOfGoods"])) == (-2, -1), (usd, cad)
+    assert (usd["shippedQuantity"], cad["shippedQuantity"]) == (1, 0), (usd, cad)
+    assert (usd["knownBasisQuantity"], cad["knownBasisQuantity"]) == (0, 0), (usd, cad)
+    assert all("cross-currency" in row["missing"] for row in (usd, cad)), (usd, cad)
+    assert Decimal(usd["knownMerchandise"]) == Decimal("19.50") and cad["knownMerchandise"] is None, (usd, cad)
+
+    purchases = {row["reference"]: row["id"] for row in owner.call(CURRENT, headers=HEADERS)["purchases"]}
+    assert _allocations(finance, pack_id, "cost-of-goods", currency="USD") == {
+        purchases["PARCEL-FRAME"]: Decimal("-2")}, finance["facts"]
+    assert _allocations(finance, pack_id, "cost-of-goods", currency="CAD") == {
+        purchases["PARCEL-ROOF"]: Decimal("-1")}, finance["facts"]
+    merchandise = [row for row in finance["facts"] if row["evidenceId"] == pack_id and row["kind"] == "merchandise"]
+    assert not any(row.get("purchaseId") or row["basis"] == "allocated" for row in merchandise), merchandise
+    unallocated, = [row for row in merchandise if row["basis"] == "unallocated"]
+    assert unallocated["currency"] == "USD" and Decimal(unallocated["amount"]) == Decimal("19.50"), unallocated
+    assert "different-currencies" in unallocated["evidence"], unallocated
+
+
 def _verify_finished_dispatch(instance, owner, store, simulator_port, orders, draft, begin):
     store.set_shipping_documents(*orders.documents[FIRST])
     before = _totals(_report(owner, begin))
@@ -296,9 +316,10 @@ def _verify_finished_dispatch(instance, owner, store, simulator_port, orders, dr
     assert [path for _, path, _ in writes(store)] == [prefix, prefix + "/status", prefix + "/drive_thru"]
 
 
-def _exercise(instance, owner, store, simulator_port, *, mixed, unknown_roof=False, out_of_order=False):
-    if unknown_roof:
-        draft, bound_at, purchases = mixed_listing(instance, owner, store, simulator_port, unknown_roof=True)
+def _exercise(instance, owner, store, simulator_port, *, mixed, unknown_roof=False, out_of_order=False, roof_currency="USD"):
+    if unknown_roof or roof_currency != "USD":
+        draft, bound_at, purchases = mixed_listing(instance, owner, store, simulator_port,
+                                                   unknown_roof=unknown_roof, roof_currency=roof_currency)
     else:
         draft, bound_at, purchases = listing(instance, owner, store, simulator_port, mixed)
     native_lot = LOT + 1 if mixed else None
@@ -394,6 +415,8 @@ def _exercise(instance, owner, store, simulator_port, *, mixed, unknown_roof=Fal
             table: after[table] for table in MOVEMENT_TABLES}
         if unknown_roof:
             _check_unknown_basis(owner, finance, packed["entityId"])
+        if roof_currency != "USD":
+            _check_cross_currency_basis(owner, finance, packed["entityId"])
         if out_of_order:
             _out_of_order_invoices(instance, owner, purchases, native_purchase, packed["entityId"], page["orderRevision"])
         elif mixed:
@@ -410,6 +433,7 @@ def qualify_finished_shipments(lab, port, browser):
         ("finished-shipment-mixed", dict(mixed=True)),
         ("finished-shipment-unknown-basis", dict(mixed=False, unknown_roof=True)),
         ("finished-shipment-out-of-order", dict(mixed=True, out_of_order=True)),
+        ("finished-shipment-cross-currency", dict(mixed=False, roof_currency="CAD")),
     )
     for label, options in cases:
         store = PublicationStore()
