@@ -263,6 +263,12 @@ public sealed partial class StorageRulesTests
         await fixture.Add(await fixture.Draft(item, previous, 1));
         var ranked = await fixture.Receiving.SuggestAddPartBins(item.EntityId, item.Revision, 1, 10,
             fixture.Token, includeFit: true);
+        Assert.Equal(previous.Id, ranked.Bins[0].Location.Id);
+        var alternative = await fixture.Receiving.SuggestAddPartBins(item.EntityId, item.Revision, 1, 1,
+            fixture.Token, includeFit: true, excludeLocationId: previous.Id);
+        var only = Assert.Single(alternative.Bins);
+        Assert.Equal(b.Id, only.Location.Id);
+        Assert.Contains("Next slot in the active cabinet.", only.Fit!.Reasons);
         var first = Assert.Single(ranked.Bins, row => row.Location.Id == b.Id).Fit!;
         var other = await fixture.Check(a, item, 1);
         Assert.True(first.Allowed && first.Verified);

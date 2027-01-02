@@ -159,9 +159,10 @@ internal sealed partial class Receiving
                 delivery.EntityId, row.GetGuid(2), Optional<Guid>(row, 3)), token, delivery.EntityId, delivery.CommandId,
             AddPartChild(delivery.CorrelationId, "putaway"), AddPartChild(delivery.CorrelationId, "offer"), delivery.Revision, digest)).SingleOrDefault();
 
-    public async Task<AddPartBins> SuggestAddPartBins(Guid catalogId, int catalogRevision, int quantity, int limit, CancellationToken token, bool includeFit = false)
+    public async Task<AddPartBins> SuggestAddPartBins(Guid catalogId, int catalogRevision, int quantity, int limit, CancellationToken token,
+        bool includeFit = false, Guid? excludeLocationId = null)
     {
-        if (catalogId == Guid.Empty || catalogRevision <= 0 || quantity is < 1 or > 1_000_000 || limit is < 1 or > 25)
+        if (catalogId == Guid.Empty || excludeLocationId == Guid.Empty || catalogRevision <= 0 || quantity is < 1 or > 1_000_000 || limit is < 1 or > 25)
             throw new Fault(400, "invalid_add_part_suggestion", "Choose a current catalog item, a quantity, and up to 25 bin suggestions.");
         await using var connection = await db.OpenConnectionAsync(token);
         await using var tx = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
@@ -173,11 +174,15 @@ internal sealed partial class Receiving
             throw Rejected("catalog_reconfirmation_required", "Review the current catalog identity before choosing a destination.");
         var bins = await Rows(connection, tx, """
             WITH eligible AS MATERIALIZED (
-                SELECT * FROM brickvault.storage_candidates($1,$2,$3,NULL) WHERE allowed
+                -- Keep the original bin in the physical layout, but omit it
+                -- from the available alternatives before fallback and limits.
+                SELECT * FROM brickvault.storage_candidates($1,$2,$3,NULL)
+                WHERE allowed AND bin_id IS DISTINCT FROM $5::uuid
             )
             """ + "\n" + StorageRules.RankedBinSuggestions + "\n" + """
             LIMIT least($4,coalesce((SELECT result_count FROM brickvault.storage_policies ORDER BY version DESC LIMIT 1),5))
-            """, row => StorageRules.ReadBinSuggestion(row, includeFit), token, catalogId, catalogRevision, quantity, limit);
+            """, row => StorageRules.ReadBinSuggestion(row, includeFit), token, catalogId, catalogRevision, quantity, limit,
+                Nullable(NpgsqlTypes.NpgsqlDbType.Uuid, excludeLocationId));
         return new(asOf, bins);
     }
 }
