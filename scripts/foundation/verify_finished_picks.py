@@ -432,6 +432,8 @@ def verify_return_review(instance, owner, store, port, *, alternate):
             destination, label, str(FIRST), True), row
         assert not row["buyer"].get("toteCode") and row["buyer"]["review"], row
         assert (held["backedQuantity"], held["bindingId"], held["status"]) == (1, binding, "review"), held
+        assert held["reason"] == "finished_inspection_required", held
+        queue_line(owner, FIRST, "finished_inspection_required")
         assert demand(owner, SECOND)["backedQuantity"] == 0
 
     with running_simulator(orders) as order_port:
@@ -450,6 +452,8 @@ def verify_return_review(instance, owner, store, port, *, alternate):
         page, source = finished_source(owner, FIRST, draft, binding, pick=picked["entityId"], review=alternate)
         base = restore_command(page, source)
         if alternate:
+            assert demand(owner, FIRST)["reason"] == "finished_restore_required"
+            queue_line(owner, FIRST, "finished_restore_required")
             base.update(destinationLocationId=destination, binCode=label)
         returning = dict(base, inspection="quarantine", condition="U" if alternate else "damaged", finishedSetContents=observed,
                          reason="Send the identified finished set for review", evidence="Witnessed the condition and actual set contents")
@@ -507,6 +511,8 @@ def verify_return_review(instance, owner, store, port, *, alternate):
         closing = dict(recheck, commandId=make_id(), expectedInspectionVersion=2, closeReview=True)
         owner.call("finished-inspections", "POST", closing, headers=REVIEW_HEADERS, expected=(200, 201))
         assert owner.call(inspections, headers=REVIEW_HEADERS)["reviewRequired"] is False
+        assert demand(owner, FIRST)["reason"] == "finished_order_recheck_required"
+        queue_line(owner, FIRST, "finished_order_recheck_required")
         assert collect(instance, order_port, cancelled_request, order_id=FIRST) == cancelled
         assert demand(owner, SECOND)["backedQuantity"] == 0
         assert collect(instance, order_port, order_id=FIRST)["status"] == "unchanged"

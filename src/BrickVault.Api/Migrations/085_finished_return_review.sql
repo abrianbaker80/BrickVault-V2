@@ -144,6 +144,9 @@ SELECT d.order_id,d.inventory_id,d.required_quantity,
     CASE WHEN d.finished_reserved AND EXISTS (
         SELECT FROM brickvault.open_finished_return_reviews r WHERE r.order_id=d.order_id AND r.inventory_id=d.inventory_id)
         THEN 'finished_inspection_required'
+        WHEN d.finished_reserved AND d.reason='finished_restore_required' AND NOT EXISTS (
+            SELECT FROM brickvault.picked_finished_claims t WHERE t.order_id=d.order_id AND t.inventory_id=d.inventory_id)
+        THEN 'finished_order_recheck_required'
         WHEN d.finished_reserved THEN coalesce(d.reason,
         CASE WHEN EXISTS (SELECT FROM brickvault.finished_packed_units p
             WHERE p.order_id=d.order_id AND p.inventory_id=d.inventory_id) THEN 'finished_handoff_required'
