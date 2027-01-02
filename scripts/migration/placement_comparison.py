@@ -53,7 +53,7 @@ def _validate(review, case):
     require(len({b["code"].upper() for b in bins.values()}) == len(bins))
     require(len({digest(b["address"]) for b in bins.values()}) == len(bins))
     targets = {}
-    for key, row in bins.items():
+    for key, row in sorted(bins.items(), key=lambda pair: pair[1]["code"].upper()):
         require(row["address"] and not set(row["issues"]) - {"unmeasured"})
         target = case["bins"][key]
         location = uuid_string(target["location_id"])
@@ -129,7 +129,9 @@ def _dimensions(obj):
 
 def _compare(review, case, evidence, bins, part, targets, locks, aliases):
     differences = []
-    indices = {source: i for i, source in enumerate(case["bins"], 1)}
+    # The case digest canonicalizes dictionary keys. Use the same physical
+    # ordering for both read passes and the report, independent of JSON order.
+    indices = {source: i for i, source in enumerate(targets.values(), 1)}
 
     def compare(field, expected, actual, source=None):
         numeric = type(expected) in (int, float) and type(actual) in (int, float)
@@ -211,14 +213,22 @@ def _compare(review, case, evidence, bins, part, targets, locks, aliases):
 
 def compare_placement(review, case, get):
     """Return field and ordinal differences only. A match never activates rules."""
+    def read(path):
+        try:
+            return get(path)
+        except (AssertionError, OSError):
+            # The foundation reader includes request paths in HTTP errors.
+            # Never propagate an alias, catalog ID or location from this boundary.
+            raise ValueError("incomplete placement evidence") from None
+
     stage = "review_or_mapping"
     try:
         inputs = _validate(review, case)
         pin = digest(case)
         stage = "incomplete_read"
-        evidence = _read(get, case, inputs[2], inputs[4])
+        evidence = _read(read, case, inputs[2], inputs[4])
         observed = digest(evidence)
-        repeated = _read(get, case, inputs[2], inputs[4])
+        repeated = _read(read, case, inputs[2], inputs[4])
         stage = "changed_evidence"
         require(observed == digest(repeated) == digest(evidence))
         require(pin == digest(case) and case["review_sha256"] == digest(review))

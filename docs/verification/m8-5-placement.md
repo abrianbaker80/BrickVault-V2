@@ -68,8 +68,8 @@ For a private rehearsal, keep the original [storage review](../../scripts/migrat
 Call [compare_placement](../../scripts/migration/placement_comparison.py) with the review, case and signed-in GET reader for the isolated copy. The reader checks both the individual bins and Add Part with fit details. Explicit lock and alias mappings use the source restriction or alias ID as key. A lock requires the reviewed catalog ID and color ID. An alias requires the reviewed spelling. A color preference cannot stand in for a lock. The comparison has no apply operation.
 
 - **Unresolved** means a required mapping, supported rule or reliable read was missing, or the evidence changed between reads. Resolve it before relying on a result.
-- **Different** names the affected field with the one-based bin position in the case or the suggestion rank. Inspect the private records to resolve the difference.
-- **Match** applies to this item, quantity, mapped locations and recorded expectations. Keep the case, evidence digests and independently verified target release together. A match cannot establish physical clearance, prove that all catalog mappings are correct or authorize publication.
+- **Different** names the affected field with the one-based position after sorting active bin codes in uppercase or the suggestion rank. Inspect the private records to resolve the difference.
+- **Match** applies to this item, quantity, mapped locations and recorded expectations. Keep the case, evidence digests and independently verified target release together. Inspect category height, packing mode, upright orientation and separate-space settings independently. The comparison checks their effects in this case but does not certify those settings. A match cannot establish physical clearance, prove that all catalog mappings are correct or authorize publication.
 
 ## What to verify
 

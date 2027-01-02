@@ -215,6 +215,23 @@ class PlacementReadTests(unittest.TestCase):
         self.assertEqual({d["field"] for d in result["differences"]},
                          {"alias", "lock.color", "rank", "suggestion.reasons"})
 
+    def test_canonical_case_order_survives_json_round_trip(self):
+        self.lock["part"]["colorId"] = 9
+        expected = self.compare()
+        self.assertEqual(expected["differences"], [dict(field="lock.color", bin=1)])
+        self.case["bins"] = dict(reversed(list(self.case["bins"].items())))
+        self.assertEqual(self.compare(), expected)
+
+    def test_unavailable_alias_does_not_echo_reader_error(self):
+        def missing(path):
+            if path.startswith("locations/lookup?"):
+                raise AssertionError(f"GET {path} returned 404 for {PRIVATE}")
+            return self.get(path)
+        result = self.compare(missing)
+        self.assertEqual(result["status"], "unresolved")
+        self.assertEqual(result["differences"], [dict(field="incomplete_read")])
+        self.assertNotIn("TRAIN-LEFT", encode(result))
+
     def test_projected_fill_and_physical_occupancy_are_independent(self):
         self.fit["projectedFill"] = 7.25
         self.case["shortlist"].pop()
