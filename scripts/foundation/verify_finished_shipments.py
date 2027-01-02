@@ -15,7 +15,7 @@ from verify_finished_comparison import LOT, make_id
 from verify_finished_ownership import no_writes
 from verify_finished_parcels import (
     CURRENT, DEMAND, FIRST, HEADERS as PARCEL_HEADERS, PARCEL, SECOND, TOTE, TRACKING,
-    check_parcel, check_postage_document, check_slip, find_parcel, listing, make_slip, no_recognized_shipping,
+    check_parcel, check_postage_document, check_slip, find_parcel, listing, make_slip, mixed_listing, no_recognized_shipping,
     only_paid_purchase, pack, postage_command, send_postage, source, submit,
 )
 from verify_finished_picks import custody_route, finished_command, ordinary_pick, receipt_lot, request, save
@@ -56,8 +56,13 @@ def _allocations(report, evidence, kind, *, adjustments=False):
     rows = [row for row in report["facts"] if row.get("orderId") == str(FIRST) and row["currency"] == "USD"
             and row["evidenceId"] == evidence and row["kind"] == kind and row["basis"] == "allocated"
             and (row["dateBasis"] == "invoice-adjustment") == adjustments]
-    assert len({row["purchaseId"] for row in rows}) == len(rows), rows
-    return {row["purchaseId"]: Decimal(row["amount"]) for row in rows}
+    if not adjustments:
+        assert len({row["purchaseId"] for row in rows}) == len(rows), rows
+    amounts = {}
+    for row in rows:
+        purchase = row["purchaseId"]
+        amounts[purchase] = amounts.get(purchase, Decimal(0)) + Decimal(row["amount"])
+    return amounts
 
 
 def _orders(bound_at, native_lot):
@@ -93,7 +98,7 @@ def _invoice(owner, purchase_id, day, kind):
     purchase, = [row for row in owner.call(CURRENT, headers=HEADERS)["purchases"] if row["id"] == purchase_id]
     command = dict(commandId=make_id(), expectedRevision=purchase["revision"], purchaseId=purchase_id,
                    componentKind=kind, amountMinor=100, currency="USD", amountScaleVersion=1,
-                   source="Fictional roof " + kind + " after handoff", effectiveDate=day)
+                   source="Fictional supplier " + kind + " after handoff", effectiveDate=day)
     route = "receiving/invoice-components"
     saved = owner.call(route, "POST", command, headers=HEADERS, expected=(200, 201))
     assert owner.call(route, "POST", command, headers=HEADERS) == saved
@@ -101,17 +106,20 @@ def _invoice(owner, purchase_id, day, kind):
     return day
 
 
-def _adjust_allocations(instance, owner, purchases, native_purchase, pack_id, order_revision, handoff_id):
-    # As in the supplier-date lab, give the real fictional movements a prior
-    # report date. Only the disposable instance clock evidence is moved.
-    instance.sql("""
-        UPDATE brickvault.audit SET occurred_at=occurred_at-interval '3 days'
+def _historical_handoff(instance, days_ago):
+    # Give the real fictional movements prior report dates, as in the supplier-date lab.
+    instance.sql(f"""
+        UPDATE brickvault.audit SET occurred_at=occurred_at-interval '{days_ago + 1} days'
             WHERE command_id IN (SELECT command_id FROM brickvault.deliveries);
-        UPDATE brickvault.fulfillment_events SET recorded_at=recorded_at-interval '2 days';
+        UPDATE brickvault.fulfillment_events SET recorded_at=recorded_at-interval '{days_ago} days';
     """, role="bv_migrator")
-    today = datetime.now(timezone.utc).date()
-    begin = today - timedelta(days=2)
-    yesterday = today - timedelta(days=1)
+    return datetime.now(timezone.utc).date() - timedelta(days=days_ago)
+
+
+def _adjust_allocations(instance, owner, purchases, native_purchase, pack_id, order_revision, handoff_id):
+    begin = _historical_handoff(instance, 2)
+    yesterday = begin + timedelta(days=1)
+    today = begin + timedelta(days=2)
 
     def period(day):
         return owner.call(f"financials?from={day}&through={day}", headers=HEADERS)
@@ -178,8 +186,71 @@ def _adjust_allocations(instance, owner, purchases, native_purchase, pack_id, or
     assert row_signatures(instance, instance.database, tuple(frozen)) == frozen
 
 
-def _exercise(instance, owner, store, simulator_port, *, mixed):
-    draft, bound_at, purchases = listing(instance, owner, store, simulator_port, mixed)
+def _out_of_order_invoices(instance, owner, purchases, native_purchase, pack_id, order_revision):
+    # Receipt dates precede handoff. Effective dates say A came first, but
+    # the operator recorded B, then the fee, and only afterward received A.
+    handoff_day = _historical_handoff(instance, 4)
+    frame_day = handoff_day + timedelta(days=1)
+    roof_day = handoff_day + timedelta(days=2)
+    fee_day = handoff_day + timedelta(days=4)
+    frame, roof = (next(row["purchaseId"] for row in purchases if row["purchaseReference"] == ref)
+                   for ref in ("PARCEL-FRAME", "PARCEL-ROOF"))
+    _invoice(owner, roof, roof_day.isoformat(), "freight")
+    fee = dict(commandId=make_id(), orderId=str(FIRST), expectedRevision=order_revision, kind="payment-fee",
+               currency="USD", amount=6, effectiveDate=fee_day.isoformat(),
+               externalReference="FICTIONAL-LATER-FEE", evidence="Payment fee recorded after the first freight invoice")
+    owner.call("financials/settlement", "POST", fee, headers=HEADERS, expected=(200, 201))
+    original = _report(owner, handoff_day)
+    sale = {frame: Decimal("13"), roof: Decimal("6.50")}
+    posted_fee = {frame: Decimal("-1.50"), roof: Decimal("-1.50"), native_purchase: Decimal("-3.00")}
+    assert _allocations(original, pack_id, "merchandise") == sale, original["facts"]
+    assert _allocations(original, pack_id, "merchandise", adjustments=True) == {
+        frame: Decimal("-3.25"), roof: Decimal("3.25")}, original["facts"]
+    assert _allocations(original, fee["commandId"], "payment-fee") == posted_fee, original["facts"]
+    assert not _allocations(original, fee["commandId"], "payment-fee", adjustments=True)
+    roof_adjustments = [row for row in original["facts"] if row["evidenceId"] == pack_id and
+                        row["kind"] == "merchandise" and row["dateBasis"] == "invoice-adjustment"]
+    frozen = row_signatures(instance, instance.database, (*MOVEMENT_TABLES, "financial_settlement_entries"))
+    _invoice(owner, frame, frame_day.isoformat(), "freight")
+    revised = _report(owner, handoff_day)
+    assert _allocations(revised, pack_id, "merchandise") == sale, revised["facts"]
+    assert all(row in revised["facts"] for row in roof_adjustments), revised["facts"]
+    assert _allocations(revised, fee["commandId"], "payment-fee") == posted_fee, revised["facts"]
+    assert _allocations(revised, pack_id, "merchandise", adjustments=True) == {
+        frame: Decimal("-1.30"), roof: Decimal("1.30")}, revised["facts"]
+    assert _allocations(revised, fee["commandId"], "payment-fee", adjustments=True) == {
+        frame: Decimal("-0.30"), roof: Decimal("0.30")}, revised["facts"]
+    by_purchase = {row["purchaseId"]: row for row in revised["purchaseTotals"] if row["currency"] == "USD"}
+    for purchase, merchandise, payment in ((frame, "11.70", "-1.80"), (roof, "7.80", "-1.20"),
+                                           (native_purchase, "19.50", "-3.00")):
+        total = by_purchase[purchase]
+        assert (Decimal(total["knownMerchandise"]), Decimal(total["knownFees"])) == (
+            Decimal(merchandise), Decimal(payment)), total
+    totals = _totals(revised)
+    assert Decimal(totals["knownMerchandise"]) == 39 and Decimal(totals["knownFees"]) == -6, totals
+    assert totals["shippedQuantity"] == 2, totals
+    assert _report(owner, handoff_day)["facts"] == revised["facts"]
+    assert row_signatures(instance, instance.database, tuple(frozen)) == frozen
+
+
+def _check_unknown_basis(owner, finance, pack_id):
+    total = _totals(finance)
+    assert Decimal(total["knownCostOfGoods"]) == -2, total
+    assert (total["shippedQuantity"], total["knownBasisQuantity"]) == (1, 0), total
+    assert "cost-basis" in total["missing"], total
+    frame, = [row for row in owner.call(CURRENT, headers=HEADERS)["purchases"] if row["reference"] == "PARCEL-FRAME"]
+    assert _allocations(finance, pack_id, "cost-of-goods") == {frame["id"]: Decimal("-2")}, finance["facts"]
+    unallocated, = [row for row in finance["facts"] if row["evidenceId"] == pack_id and
+                    row["kind"] == "merchandise" and row["basis"] == "unallocated"]
+    assert Decimal(unallocated["amount"]) == Decimal("19.50"), unallocated
+    assert "unknown-cost" in unallocated["evidence"], unallocated
+
+
+def _exercise(instance, owner, store, simulator_port, *, mixed, unknown_roof=False, out_of_order=False):
+    if unknown_roof:
+        draft, bound_at, purchases = mixed_listing(instance, owner, store, simulator_port, unknown_roof=True)
+    else:
+        draft, bound_at, purchases = listing(instance, owner, store, simulator_port, mixed)
     native_lot = LOT + 1 if mixed else None
     native_position = receipt_lot(instance, owner, store, simulator_port, draft, native_lot, "RECEIPT-PARCEL") if mixed else None
     orders = _orders(bound_at, native_lot)
@@ -271,18 +342,27 @@ def _exercise(instance, owner, store, simulator_port, *, mixed):
             p["purchaseId"]: Decimal(p["share"]) for p in purchases}, finance["facts"]
         assert row_signatures(instance, instance.database, MOVEMENT_TABLES) == {
             table: after[table] for table in MOVEMENT_TABLES}
-        if mixed:
+        if unknown_roof:
+            _check_unknown_basis(owner, finance, packed["entityId"])
+        if out_of_order:
+            _out_of_order_invoices(instance, owner, purchases, native_purchase, packed["entityId"], page["orderRevision"])
+        elif mixed:
             _adjust_allocations(instance, owner, purchases, native_purchase, packed["entityId"], page["orderRevision"], handoff_id)
         assert orders.requests and all(method == "GET" and peer == "127.0.0.1" for method, _, peer in orders.requests)
     no_writes(store)
 
 
 def qualify_finished_shipments(lab, port, browser):
-    for mixed in (False, True):
+    cases = (
+        ("finished-shipment", dict(mixed=False)),
+        ("finished-shipment-mixed", dict(mixed=True)),
+        ("finished-shipment-unknown-basis", dict(mixed=False, unknown_roof=True)),
+        ("finished-shipment-out-of-order", dict(mixed=True, out_of_order=True)),
+    )
+    for label, options in cases:
         store = PublicationStore()
-        label = "finished-shipment-mixed" if mixed else "finished-shipment"
         with simulator(store) as simulator_port, isolated_instance(lab, label, port) as instance:
-            _exercise(instance, signed_in(browser, instance), store, simulator_port, mixed=mixed)
+            _exercise(instance, signed_in(browser, instance), store, simulator_port, **options)
     print("Verified finished handoff, preserved shipment evidence and dated purchase allocation adjustments.")
 
 
