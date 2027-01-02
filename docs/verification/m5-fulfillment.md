@@ -37,6 +37,15 @@ Run `python -B scripts/foundation/verify_finished_picks.py` on a disposable rele
 
 Run `python -B scripts/foundation/verify_finished_parcels.py` against the isolated release. Compare finished-only and mixed parcels. Check stale commands, stale slips, duplicate submissions, interrupted confirmations and the server-side handoff and postage restrictions. Schema 81 records each unpack against the exact packing event. The order custody revision of the last change to a parcel is its manifest version.
 
+## Review a packed sale by purchase
+
+1. Open an active order in **Custody** after packing its reserved finished item. Select **Review sale by purchase**. Check the accepted price for one unit, each purchase reference, the adjusted cost of its consumed materials and its estimated share. Follow a purchase link to check the source receipt.
+2. For a training build made from USD 2.00 and USD 1.00 of materials, check shares of USD 13.00 and USD 6.50 on a USD 19.50 sale. A separate purchased item in the parcel contributes nothing to this split. A second requested unit without backing contributes nothing either.
+3. Check an opening component without a purchase, an unknown cost or an incomplete invoice. The entire unit price stays unallocated with a reason. Close and reopen the estimate after a supplier adjustment to read the current costs.
+4. Unpack the build and repack it in the same parcel. The first pack’s estimate must be unavailable. Cancel the order and verify that the operator can inspect and return the unit but cannot use either pack to review a sale.
+
+Run `python -B scripts/foundation/verify_finished_parcels.py` to check the exact shares, repeat reads and rejected old packs on the isolated release. Compare the command, financial, custody and marketplace records before and after each read. The estimate uses D28 material weights and preserves the accepted amount. Revenue, cost of goods sold, D17 order fees and settlement are outside this preview. The carrier handoff restriction still applies.
+
 ## Pick and pack
 
 1. Open **Pick and pack** or issue a pick list from **Shipping**. The list orders reserved positions by bin and identifies the required item, color, condition and buyer-visible set details.

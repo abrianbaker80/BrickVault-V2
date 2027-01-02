@@ -2,6 +2,8 @@
 
 ## M8.5 workflow completion
 
+- [Review a packed build’s sale by purchase](docs/verification/m5-fulfillment.md#review-a-packed-sale-by-purchase). Workbench uses the accepted unit price and the material costs of the pieces in that build. An incomplete cost trail leaves the full amount unallocated.
+
 - [Pack and unpack finished builds](docs/verification/m5-fulfillment.md#pack-and-unpack-a-finished-build) alongside purchased stock. Packing slips follow the current parcel contents. A cancellation keeps the build protected through unpacking and inspection.
 
 - [Pick a reserved finished build](docs/verification/m5-fulfillment.md#pick-a-finished-build-and-inspect-its-return) into the order’s tote. The build keeps its cost and buyer reservation. A cancellation requires inspection before the unit can pass to another buyer.
