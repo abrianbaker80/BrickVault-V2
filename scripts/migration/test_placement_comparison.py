@@ -1,0 +1,149 @@
+"""Preflight failures on invented storage evidence must not read target inventory."""
+
+from copy import deepcopy
+import unittest
+
+from placement_comparison import compare_placement
+from snapshot import digest, encode, identity
+from storage_review import _classify, _rows
+
+
+RELEASE = "a" * 40
+PLAN = "b" * 64
+source_id = identity("1a715d2b-2146-42b4-b6b0-be40c369a2e7")
+target_id = identity("2a715d2b-2146-42b4-b6b0-be40c369a2e7")
+PRIVATE = "FICTIONAL-PRIVATE"
+
+
+def storage_tables():
+    # Use the actual projection decoder and classifier. Cabinet, drawer and
+    # distinct slots agree independently with the stored physical paths.
+    tables = _rows("")
+    room = PRIVATE + "-ROOM"
+    cabinet = PRIVATE + "-CABINET"
+    drawer = room + "/" + cabinet + "/Drawer 1"
+    nodes = [
+        (1, "TRAIN-R", room, "room", None, room),
+        (2, "TRAIN-C", cabinet, "cabinet", 1, room + "/" + cabinet),
+        (3, "TRAIN-C-D01", "Drawer 1", "drawer", 2, drawer),
+        (4, "TRAIN-C-D01-B01", "Left", "bin", 3, drawer + "/Left"),
+        (5, "TRAIN-C-D01-B02", "Right", "bin", 3, drawer + "/Right"),
+    ]
+    for key, code, name, role, parent, path in nodes:
+        tables["locations"].append(dict(location_id=key, location_code=code, location_name=name,
+            location_type=role, parent_location_id=parent, full_path=path, is_archived=False,
+            sort_order=key, capacity_quantity=20, max_skus=2, allow_new=True, allow_used=True,
+            accepts_parts=True, accepts_minifigs=False, accepts_sets=False, test_marker=False,
+            allow_color_mixing_override=None, allow_part_mixing_override=None,
+            dimensions_length_mm="40", dimensions_width_mm="40", dimensions_height_mm="30"))
+    tables["parts"].append(dict(part_id=11, part_num=PRIVATE+"-PART", bricklink_part_num="T-11",
+        category_id=None, dimensions_length_mm="8", dimensions_width_mm="8", dimensions_height_mm="5"))
+    tables["colors"].append(dict(color_id=3))
+    return tables
+
+
+def review_for(tables):
+    return dict(format="brickvault-storage-review-v1", release=RELEASE, plan_sha256=PLAN,
+                **_classify(tables, source_id))
+
+
+def comparison_case(review):
+    fit = dict(allowed=True, verified=True, score=0, reasons=["Measured fit"])
+    bins = {source_id("locations", n): dict(location_id=target_id("locations", n), revision=1,
+                                             check=deepcopy(fit)) for n in (4, 5)}
+    return dict(review_sha256=digest(review), release=RELEASE, plan_sha256=PLAN,
+                part=source_id("parts", 11), catalog_id=target_id("catalog", 11), catalog_revision=1,
+                quantity=1, limit=25, bins=bins,
+                shortlist=[dict(source=key, fit=deepcopy(fit), matching_quantity=0, physical_quantity=0)
+                           for key in bins])
+
+
+class PlacementComparisonTests(unittest.TestCase):
+    def setUp(self):
+        self.tables = storage_tables()
+        self.review = review_for(self.tables)
+        self.case = comparison_case(self.review)
+        leaves = [row for row in self.review["locations"] if row["kind"] == "bin"]
+        self.assertEqual({row["source"] for row in leaves}, set(self.case["bins"]))
+        self.assertTrue(all(row["address"] and not row["issues"] for row in leaves))
+        self.assertFalse(self.review["parts"][0]["issues"])
+
+    def assert_unresolved(self, review, case):
+        requests = []
+
+        def get(path):
+            requests.append(path)
+            self.fail("Unresolved storage evidence reached the inventory reader")
+
+        result = compare_placement(review, case, get)
+        self.assertEqual(requests, [])
+        self.assertEqual(result["status"], "unresolved")
+        self.assertIsInstance(result["differences"], list)
+        self.assertTrue(result["differences"])
+        self.assertNotIn(PRIVATE, encode(result))
+
+    def test_capture_case_and_release_pins_must_agree(self):
+        for field, value in (("release", "c"*40), ("plan_sha256", "d"*64), ("review_sha256", "e"*64)):
+            with self.subTest(field=field):
+                self.assert_unresolved(self.review, {**self.case, field: value})
+        drift = deepcopy(self.review)
+        drift["locations"][-1]["piece_limit"] += 1
+        self.assert_unresolved(drift, self.case)
+
+    def test_source_must_be_inactive_and_never_enabled_for_publication(self):
+        for flag in ("active", "publish_allowed"):
+            with self.subTest(flag=flag):
+                review = {**self.review, flag: True}
+                self.assert_unresolved(review, comparison_case(review))
+
+    def test_inactive_leaf_container_and_unstable_hierarchy(self):
+        for change in (dict(is_archived=True), dict(location_type="shelf"),
+                       dict(parent_location_id=999), dict(full_path=PRIVATE+"-CHANGED-PATH")):
+            with self.subTest(change=next(iter(change))):
+                tables = deepcopy(self.tables)
+                tables["locations"][-1].update(change)
+                review = review_for(tables)
+                self.assert_unresolved(review, comparison_case(review))
+
+    def test_unresolved_lock_and_alias_cannot_grant_eligibility(self):
+        tables = deepcopy(self.tables)
+        tables["location_part_color_locks"].append(dict(location_id=4, part_num=PRIVATE+"-UNKNOWN", color_id=3))
+        review = review_for(tables)
+        self.assertIn("unresolved_lock_part", review["restrictions"][0]["issues"])
+        self.assert_unresolved(review, comparison_case(review))
+        for label, status in ((PRIVATE+"-ALIAS", "review"), ("TRAIN-C-D01-B02", "conflict")):
+            with self.subTest(status=status):
+                tables = deepcopy(self.tables)
+                tables["location_code_aliases"].append(dict(alias_id=1, location_id=4, alias_code=label,
+                                                            retired_at=None, expires_at=None))
+                review = review_for(tables)
+                self.assertEqual(review["aliases"][0]["status"], status)
+                self.assert_unresolved(review, comparison_case(review))
+
+    def test_ambiguous_or_unmapped_identities_stop_before_reads(self):
+        left, right = self.case["bins"]
+        duplicate = deepcopy(self.case)
+        duplicate["bins"][right]["location_id"] = duplicate["bins"][left]["location_id"]
+        self.assert_unresolved(self.review, duplicate)
+        absent = deepcopy(self.case)
+        del absent["bins"][right]
+        absent["shortlist"].pop()
+        self.assert_unresolved(self.review, absent)
+        self.assert_unresolved(self.review, {**self.case, "part":source_id("parts", 77)})
+        self.assert_unresolved(self.review, {**self.case, "catalog_id":PRIVATE+"-NOT-AN-ID"})
+
+    def test_quantities_limits_and_revisions_require_valid_integers(self):
+        for field, value in (("quantity", 0), ("quantity", 1_000_001), ("quantity", True),
+                             ("limit", 0), ("catalog_revision", 0)):
+            with self.subTest(field=field, value=value):
+                self.assert_unresolved(self.review, {**self.case, field:value})
+        case = deepcopy(self.case)
+        case["bins"][source_id("locations", 4)]["revision"] = 0
+        self.assert_unresolved(self.review, case)
+
+    def test_malformed_shortlist_cannot_be_compared(self):
+        first, second = self.case["shortlist"]
+        for rows in ([first, first], [{**first, "source":source_id("locations", 88)}],
+                     [{**second, "physical_quantity":-1}], [{**first, "fit":None}]):
+            with self.subTest(rows=len(rows), fields=list(rows[0])):
+                self.assert_unresolved(self.review, {**self.case, "shortlist":rows})
