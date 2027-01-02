@@ -40,9 +40,9 @@ export async function readCustody(workspaceId: string, orderId: string) {
   const documents = new Set<string>()
   for (const parcel of page.parcels) {
     for (const label of parcel.handoffLabels ?? []) {
-      if (documents.has(label.documentId) || label.documentId === emptyId ||
-          !label.carrier.trim() || !label.service.trim() || !label.trackingNumber.trim() || !label.purchaseReference.trim())
-        throw new ContractFailure()
+      // The schema validates nonempty fields. JavaScript trim() also
+      // strips U+FEFF from historical carrier names accepted by .NET.
+      if (documents.has(label.documentId) || label.documentId === emptyId) throw new ContractFailure()
       documents.add(label.documentId)
     }
   }

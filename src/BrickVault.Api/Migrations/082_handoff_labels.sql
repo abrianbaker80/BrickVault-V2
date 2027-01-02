@@ -22,6 +22,7 @@ WHERE p.packed_quantity>0 AND p.handoff_event_id IS NULL AND d.kind='postage' AN
   AND d.revision=q.revision AND q.review_id IS NOT DISTINCT FROM d.address_review_id
   AND q.contents_trusted AND q.address_state IN ('original','approved') AND NOT q.pickup
   AND NULLIF(trim(q.shipping_method),'') IS NOT NULL
+  AND NOT EXISTS (SELECT FROM brickvault.fulfillment_balances b WHERE b.parcel_id=p.parcel_id AND b.state='recovery')
   AND NOT EXISTS (SELECT FROM brickvault.finished_packed_units f WHERE f.parcel_id=p.parcel_id)
 ORDER BY d.order_id,d.parcel_id,d.postage_id,d.issued_at DESC,d.id DESC;
 GRANT SELECT ON brickvault.current_handoff_labels TO bv_api;
@@ -30,6 +31,11 @@ CREATE OR REPLACE FUNCTION brickvault.record_shipment_evidence() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
 BEGIN
     IF NEW.kind<>'handoff' THEN RETURN NEW; END IF;
+    -- The statement following the lock must see any postage confirmation
+    -- committed while this writer was waiting.
+    IF current_setting('transaction_isolation') NOT IN ('read committed','read uncommitted') THEN
+        RAISE check_violation USING CONSTRAINT='current_postage_required';
+    END IF;
     PERFORM pg_advisory_xact_lock(471139,65);
     IF NOT EXISTS (
         SELECT FROM brickvault.current_handoff_labels d

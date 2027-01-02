@@ -9298,7 +9298,6 @@
           }
         },
         "parameters": [
-          {"name":"X-BrickVault-Handoff-Labels","in":"header","schema":{"type":"string","enum":["1"]},"description":"Review eligible postage documents and select the label attached to a receipt parcel."},
           {"name":"X-BrickVault-Finished-Buyers","in":"header","schema":{"type":"string","enum":["1","2","3"]},"description":"Version 2 supports buyer reservations in finished custody. Version 3 supports packed finished units."},
           {"name":"X-BrickVault-Finished-Fulfillment","in":"header","schema":{"type":"string","enum":["2","3"]},"description":"Required for finished-pick and finished-restore. Version 3 supports packed finished units."},
           {
@@ -33396,8 +33395,8 @@
         "if":{"properties":{"action":{"const":"handoff"}},"required":["action"]},
         "then":{"required":["postageDocumentId","expectedPackVersion"],"properties":{"postageDocumentId":{},"expectedPackVersion":{}}},
         "properties": {
-          "postageDocumentId":{"type":"string","format":"uuid"},
-          "expectedPackVersion":{"type":"integer","minimum":1},
+          "postageDocumentId":{"type":"string","format":"uuid","description":"Required only at handoff. Select the document for the label attached to this parcel."},
+          "expectedPackVersion":{"type":"integer","minimum":1,"description":"Required only at handoff. Confirm the parcel version shown with the selected label."},
           "finishedPackId":{"type":"string","format":"uuid"},
           "finishedEventId":{"type":"string","format":"uuid"},
           "finishedBindingId":{"type":"string","format":"uuid"},

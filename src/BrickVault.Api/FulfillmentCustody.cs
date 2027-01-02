@@ -129,7 +129,7 @@ internal sealed partial class FulfillmentCustody(NpgsqlDataSource db)
         if (cmd.BasisMode is not null && (cmd.Action != "pick" || cmd.BasisMode != "fifo")) throw Invalid();
         var digest=LotOwnershipRules.Digest("fulfillment-custody",new {orderId,cmd});
         await using var c=await db.OpenConnectionAsync(token);
-        await using var tx=await c.BeginTransactionAsync(token);
+        await using var tx=await c.BeginTransactionAsync(IsolationLevel.ReadCommitted,token);
         await Migration.CheckWithin(c,tx,token);
         if(await CommandJournal.Replay(c,tx,cmd.CommandId,digest,token) is {} replay) return replay;
         var forward = cmd.Action is "finished-pick" or "finished-pack" or "pick" or "short" or "substitution" or "pack" or "handoff";

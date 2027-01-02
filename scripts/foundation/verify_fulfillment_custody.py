@@ -320,6 +320,25 @@ def qualify_custody(instance, browser, prepare_parcel, *, before_pick=None, afte
             assert send(71060, rejected, 409)["code"] == "fulfillment_blocked"
             wrong_document = first_document
         handoff = request(71060, "handoff", postageDocumentId=document, expectedPackVersion=version, **fields)
+        # A frozen transaction snapshot cannot prove a label is still current
+        # after waiting for another writer. Reject even a currently valid pair.
+        if index == 0:
+            instance.sql(f"""
+                BEGIN ISOLATION LEVEL REPEATABLE READ;
+                DO $$
+                DECLARE failed_constraint text;
+                BEGIN
+                    INSERT INTO brickvault.fulfillment_events(id,command_id,order_id,order_revision,revision,
+                        kind,parcel_id,tote_code,handoff_document_id,handoff_pack_version)
+                    VALUES(gen_random_uuid(),gen_random_uuid(),71060,{handoff["expectedOrderRevision"]},
+                        {handoff["expectedVersion"] + 1},'handoff','{parcel}','TOTE-TRAIN','{document}',{version});
+                    RAISE EXCEPTION 'Handoff accepted an obsolete snapshot';
+                EXCEPTION WHEN check_violation THEN
+                    GET STACKED DIAGNOSTICS failed_constraint = CONSTRAINT_NAME;
+                    IF failed_constraint IS DISTINCT FROM 'current_postage_required' THEN RAISE; END IF;
+                END $$;
+                ROLLBACK;
+            """, role="bv_api")
         for missing in ("postageDocumentId", "expectedPackVersion"):
             assert send(71060, {k: v for k, v in handoff.items() if k != missing}, 409)["code"] == "fulfillment_blocked"
         assert send(71060, dict(handoff, postageDocumentId=wrong_document), 409)["code"] == "fulfillment_blocked"

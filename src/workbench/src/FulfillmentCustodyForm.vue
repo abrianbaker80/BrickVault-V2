@@ -17,6 +17,9 @@ const stale = computed(() => props.page.orderRevision !== revision || props.page
   (handoff && (!currentParcel.value || currentParcel.value.packVersion !== handoff.packVersion ||
     currentParcel.value.label !== handoff.label || currentParcel.value.toteCode !== handoff.toteCode ||
     currentParcel.value.packedQuantity !== handoff.packedQuantity || !!currentParcel.value.handoffEventId)))
+function displayField(value: string) {
+  return /[^\p{White_Space}\p{Cf}]/u.test(value) ? value : 'No visible text'
+}
 const postageId = ref('')
 const candidates = computed(() => {
   const current = new Map(currentParcel.value?.handoffLabels?.map(label => [label.documentId, label]))
@@ -178,16 +181,16 @@ function confirm() {
             <label v-if="candidates.length">Postage label on this parcel<select required v-model="postageId">
               <option value="">Choose the label attached to the parcel</option>
               <option v-for="candidate in candidates" :key="candidate.documentId" :value="candidate.documentId">
-                {{ candidate.carrier }} / {{ candidate.service }} / {{ candidate.trackingNumber }} / {{ candidate.purchaseReference }}
+                {{ displayField(candidate.carrier) }} / {{ displayField(candidate.service) }} / {{ candidate.trackingNumber }} / {{ displayField(candidate.purchaseReference) }}
               </option>
             </select></label>
             <p v-else class="warning">No current postage label is available in this confirmation.
               <a :href="'#fulfillment/' + originalOrder + '/shipping'">Review shipping documents and postage</a>,
               then reopen custody to check the current labels.</p>
             <dl v-if="postage" class="label-details">
-              <dt>Carrier and service</dt><dd>{{ postage.carrier }} / {{ postage.service }}</dd>
+              <dt>Carrier and service</dt><dd>{{ displayField(postage.carrier) }} / {{ displayField(postage.service) }}</dd>
               <dt>Tracking number</dt><dd>{{ postage.trackingNumber }}</dd>
-              <dt>Purchase reference</dt><dd>{{ postage.purchaseReference }}</dd>
+              <dt>Purchase reference</dt><dd>{{ displayField(postage.purchaseReference) }}</dd>
             </dl>
           </template>
           <label v-if="target.action === 'recover'">Inspection result<select v-model="inspection" required>

@@ -161,6 +161,27 @@ test('selects the older eligible postage label for physical handoff, quarantines
   await expect(original).toHaveCount(0)
   await expect(form.getByRole('status')).toContainText('The selected postage label changed.')
   await expect(handoff).toBeDisabled()
+  // A legacy name can contain only a format character. Preserve access
+  // to the rest of the order, including the tracking information.
+  await page.route(url => url.pathname === custody, async route => {
+    const response = await route.fetch(), current: components['schemas']['FulfillmentCustodyPage'] = await response.json()
+    current.parcels[0].handoffLabels![0].carrier = '\uFEFF'
+    await route.fulfill({response, json: current})
+  }, {times:1})
+  await page.reload()
+  await open.click()
+  await expect(labels.getByRole('option', {name:/No visible text/})).toHaveCount(1)
+  // An amendment can leave a different packed line in the same parcel.
+  await page.route(url => url.pathname === custody, async route => {
+    const response = await route.fetch(), current: components['schemas']['FulfillmentCustodyPage'] = await response.json()
+    current.balances[0].state = 'recovery'
+    current.parcels[0].handoffLabels = []
+    await route.fulfill({response, json: current})
+  }, {times:1})
+  await page.getByRole('button',{name:'Refresh',exact:true}).click()
+  await expect(handedParcel).toContainText('Recover the affected stock before confirming this parcel.')
+  await expect(form).toHaveCount(0)
+  await expect(open).toHaveCount(0)
   await page.reload()
   await open.click()
   await expect(labels).toHaveValue('')
