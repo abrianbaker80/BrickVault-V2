@@ -2,6 +2,8 @@
 
 ## M8.5 workflow completion
 
+- [Receive a shipped build into quarantine](docs/verification/m5-fulfillment.md#receive-a-shipped-build). Check the original tracking and item, scan the bin and record what arrived. [Trace the returned material costs](docs/verification/m6-pricing-and-profit.md#trace-a-returned-build) separately from refunds and listing review.
+
 - [Match a shipped build to the original parcel](docs/verification/m5-fulfillment.md#match-a-shipped-build). Pick and Pack shows the original item, contents, tracking number and pack ID. Use that ID to trace its costs in Profitability.
 
 - [Hand finished builds to the carrier](docs/verification/m5-fulfillment.md#hand-a-finished-build-to-the-carrier) alone or alongside purchased stock. Track [purchase shares and later supplier corrections](docs/verification/m6-pricing-and-profit.md#trace-a-finished-sale) without changing the original sale.

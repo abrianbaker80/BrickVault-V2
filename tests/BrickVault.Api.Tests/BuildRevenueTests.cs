@@ -36,6 +36,29 @@ public sealed class BuildRevenueTests
         Assert.Equal(19.50m,entries.SelectMany(e=>e.Value.Amounts).Sum(x=>x.Amount));
     }
 
+    [Theory]
+    [InlineData(-2, 0)]
+    [InlineData(0, 0)]
+    [InlineData(1, 1)]
+    [InlineData(2, 2)]
+    public void LandedCostEffectiveThroughPhysicalReturnReversesAtReceipt(int effectiveDay, int soldDay)
+    {
+        var handoff = new DateTime(2026, 1, 1, 13, 0, 0, DateTimeKind.Utc);
+        var received = handoff.AddDays(2);
+        Assert.Equal(new[] { (handoff.AddDays(soldDay), -1), (received, 1) },
+            FinancialReports.FinishedLandedCostMoments(handoff, received, handoff.AddDays(effectiveDay)).ToArray());
+    }
+
+    [Fact]
+    public void ChargesEffectiveAfterReturnStayOffSoldCost()
+    {
+        var handoff = new DateTime(2026, 1, 1, 13, 0, 0, DateTimeKind.Utc);
+        var received = handoff.AddDays(2);
+        var effective = received.AddTicks(1);
+        Assert.Empty(FinancialReports.FinishedLandedCostMoments(handoff, received, effective));
+        Assert.Equal((effective, -1), Assert.Single(FinancialReports.FinishedLandedCostMoments(handoff, null, effective)));
+    }
+
     [Fact]
     public void CorrectionsIncludeUnallocatedMerchandiseAndPreserveExactSalePrecision()
     {

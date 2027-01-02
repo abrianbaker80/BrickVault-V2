@@ -15,6 +15,11 @@ defineProps<{ row: FinishedPosition; linkToPosition?: boolean }>()
     <p v-if="row.setContents">{{ contentLabel(row.setContents) }}</p>
     <p v-if="row.disposition?.state === 'lost'"><strong>Lost · 0 on hand</strong> · Last recorded bin {{ row.binCode }}</p>
     <p v-else-if="row.disposition?.state === 'quarantined'"><strong>Quarantined</strong> · 1 unlisted unit in {{ row.binCode }}</p>
+    <p v-else-if="row.returnOrderId">
+      <strong>{{ row.inspection?.current && row.inspection.reviewRequired ? 'In quarantine' : 'Unlisted' }}</strong>
+      · 1 unit in {{ row.binCode }} · Returned from
+      <a :href="'#fulfillment/' + row.returnOrderId + '/custody'">order {{ row.returnOrderId }}</a>
+    </p>
     <p v-else-if="row.buyer">1 unit reserved for <a :href="'#order-discovery/' + row.buyer.orderId + '/customer-demand'">order {{ row.buyer.orderId }}</a>
       · Lot {{ row.buyer.inventoryId }} · Order revision {{ row.buyer.revision }}
       <template v-if="row.buyer.parcelLabel"> / Parcel {{ row.buyer.parcelLabel }}</template><template v-if="row.buyer.toteCode"> · Tote {{ row.buyer.toteCode }}</template>

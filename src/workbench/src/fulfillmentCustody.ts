@@ -8,6 +8,7 @@ export type Custody = Schema['FulfillmentCustodyPage']
 export type PickSource = Schema['FulfillmentPickSource']
 export type Balance = Schema['FulfillmentBalance']
 export type Parcel = Schema['FulfillmentParcel']
+export type ShippedBuild = Schema['ShippedBuild']
 export type CustodyCommand = Omit<Schema['FulfillmentCommand'], 'commandId'>
 export type FinishedAction = 'finished-pick' | 'finished-restore' | 'finished-pack' | 'finished-unpack'
 export type CustodyTarget =
@@ -16,6 +17,7 @@ export type CustodyTarget =
   | { action: 'handoff'; parcel: Parcel; finished: FinishedSource[] }
 
 export const custodyActions = {
+  'finished-return': 'Received finished item into quarantine',
   'finished-pack': 'Packed finished item into parcel', 'finished-unpack': 'Unpacked finished item into tote',
   'finished-pick': 'Picked finished item into tote', 'finished-restore': 'Returned inspected finished item to bin',
   pick: 'Confirm pick', short: 'Report short pick', substitution: 'Record proposed substitution',
@@ -64,6 +66,8 @@ export async function readCustody(workspaceId: string, orderId: string) {
   const documents = new Set<string>()
   const packs = new Set<string>(), positions = new Set<string>()
   const history = new Map(page.events.map(event => [event.id, event]))
+  const receipts = new Set<string>()
+  if (history.size !== page.events.length || (page.finishedReturns && !page.finishedHandoff)) throw new ContractFailure()
   for (const parcel of page.parcels) {
     const builds = parcel.shippedBuilds ?? []
     if (builds.length > parcel.packedQuantity) throw new ContractFailure()
@@ -75,6 +79,15 @@ export async function readCustody(workspaceId: string, orderId: string) {
           pack.positionId !== build.positionId || pack.inventoryId !== build.inventoryId ||
           build.packId === emptyId || build.positionId === emptyId || packs.has(build.packId) || positions.has(build.positionId))
         throw new ContractFailure()
+      const receipt = build.returned
+      if (receipt) {
+        const event = history.get(receipt.id)
+        if (!page.finishedReturns || receipt.id === emptyId || receipt.locationId === emptyId || receipts.has(receipt.id) ||
+            event?.action !== 'finished-return' || event.parcelId !== parcel.id || event.positionId !== build.positionId ||
+            event.inventoryId !== build.inventoryId || event.recordedAt !== receipt.receivedAt ||
+            !!receipt.observedContents !== !!build.setContents) throw new ContractFailure()
+        receipts.add(receipt.id)
+      }
       packs.add(build.packId)
       positions.add(build.positionId)
     }
@@ -86,6 +99,7 @@ export async function readCustody(workspaceId: string, orderId: string) {
     }
   }
   for (const event of page.events) {
+    if (event.action === 'finished-return' && !receipts.has(event.id)) throw new ContractFailure()
     if (event.finishedReviewId && (!page.finishedReturnReview || event.finishedReviewId === emptyId ||
         event.action !== 'finished-restore' || !event.positionId || event.positionId === emptyId)) throw new ContractFailure()
     if (event.finishedObservedContents && !event.finishedReviewId) throw new ContractFailure()

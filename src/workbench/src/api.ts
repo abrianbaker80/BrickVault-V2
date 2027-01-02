@@ -687,7 +687,8 @@ async function request(path: string, options: RequestInit = {}) {
       'X-BrickVault-Set-Contents': '1', 'X-BrickVault-Finished-Stock': '1', 'X-BrickVault-Finished-Inspections': '1',
       'X-BrickVault-Finished-Drafts': '1', 'X-BrickVault-Finished-Ownership': '1', 'X-BrickVault-Finished-Buyers': '3',
       'X-BrickVault-Finished-Return-Review': '1', 'X-BrickVault-Finished-Return-Bins': '1', 'X-BrickVault-Finished-Postage': '1', 'X-BrickVault-Handoff-Labels': '1', 'X-BrickVault-Finished-Fulfillment': '3', 'X-BrickVault-Finished-Dispositions': '1', 'X-BrickVault-Project-Opening-Custody': '1',
-      'X-BrickVault-Finished-Handoff': '1', 'X-BrickVault-Project-Opening-Use': '1', 'X-BrickVault-Project-Opening-Finished': '1',
+      'X-BrickVault-Finished-Handoff': '1', 'X-BrickVault-Finished-Returns': '1',
+      'X-BrickVault-Project-Opening-Use': '1', 'X-BrickVault-Project-Opening-Finished': '1',
       'X-BrickVault-Invoice-Components': '1', 'X-BrickVault-Invoice-Allocation': '1',
       'X-BrickVault-Buyer-Demand': '1', 'X-BrickVault-Fulfillment-Stock': '1' }
   })
@@ -896,7 +897,8 @@ function verifyRegister(page: StockPage, query: StockQuery) {
   if ((!query.finishedExceptions && !query.positionId && (shownLost || lost)) ||
       (query.finishedExceptions && (page.opening || page.rows.length ||
         page.matchingPositions !== (page.finished?.matchingPositions ?? 0) || page.matchingUnits !== page.matchingPositions - lost ||
-        finished.some(row => row.disposition?.state !== 'lost' && row.disposition?.state !== 'quarantined')))) throw new ContractFailure()
+        finished.some(row => row.disposition?.state !== 'lost' && row.disposition?.state !== 'quarantined' &&
+          !(row.returnOrderId && row.inspection?.reviewRequired))))) throw new ContractFailure()
   if (query.finishedReview && (page.opening || page.rows.length ||
       page.matchingPositions !== (page.finished?.matchingPositions ?? 0) || page.matchingUnits !== page.matchingPositions ||
       finished.some(row => !row.inspection?.current || !row.inspection.reviewRequired))) throw new ContractFailure()

@@ -405,11 +405,12 @@ onBeforeUnmount(() => {
             <td class="receipt-col"><a :href="'#projects/' + finished.projectId">Posted costs for {{ finished.projectName }}</a></td>
             <td>
               <strong v-if="finished.disposition?.state === 'lost'">Lost · 0 on hand</strong>
-              <strong v-else-if="finished.disposition?.state === 'quarantined'">1 in quarantine</strong>
+              <strong v-else-if="finished.disposition?.state === 'quarantined' || (finished.returnOrderId && finished.inspection?.reviewRequired)">1 in quarantine</strong>
               <strong v-else-if="!finished.inspection?.reviewRequired">1 on hand</strong>
               <FinishedInspectionSummary v-if="finished.inspection" :inspection="finished.inspection" :disposition="finished.disposition" />
               <small v-if="finished.buyer">Reserved for <a :href="'#order-discovery/' + finished.buyer.orderId + '/customer-demand'">order {{ finished.buyer.orderId }}</a><span v-if="finished.buyer.review"> · Under review</span></small>
               <small v-else-if="finished.draft?.action === 'create'">{{ finished.inspection?.current && finished.inspection.reviewRequired ? 'Draft backing suspended' : 'Backs one draft offer' }}</small>
+              <small v-else-if="finished.returnOrderId">Unlisted · Returned from <a :href="'#fulfillment/' + finished.returnOrderId + '/custody'">order {{ finished.returnOrderId }}</a></small>
               <small v-else>Unlisted finished item</small>
             </td>
           </tr>
@@ -455,7 +456,7 @@ onBeforeUnmount(() => {
         <p class="previous-position" v-if="positionFromLot"><a :href="'#inventory/lot/' + positionFromLot">Return to receipt lot</a></p>
         <template v-if="finishedId">
           <FinishedStockDetails v-if="finishedPosition" :row="finishedPosition" class="finished-inspector">
-            <FinishedDrafts v-if="draftSupported" :key="'draft-' + controls.workspaceId + finishedId"
+            <FinishedDrafts v-if="draftSupported && !finishedPosition.returnOrderId" :key="'draft-' + controls.workspaceId + finishedId"
               :position="finishedPosition" :catalog="workspace.catalog" :controls="controls" :current="connected && !positionLoading && !positionError"
               @failure="emit('failure', $event)" @refresh="refreshFinished" @loss-allowed="(position, allowed) => lossDecision = { position, allowed }" />
             <FinishedTransfer :key="controls.workspaceId + '/' + finishedId" :row="finishedPosition" :controls="controls"

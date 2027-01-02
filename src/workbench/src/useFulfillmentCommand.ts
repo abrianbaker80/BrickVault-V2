@@ -40,8 +40,9 @@ export function useFulfillmentCommand(props: Context) {
   onMounted(() => window.addEventListener('storage', load))
   onBeforeUnmount(() => window.removeEventListener('storage', load))
   const pending = computed(() => entries.value[0] ?? null)
-  const options = (body: object, locationContract = false) => ({
+  const options = (body: object, locationContract = false, manifest = false) => ({
     method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Workspace-Id': props.workspaceId, 'X-CSRF-Token': props.csrf,
+      ...(manifest ? { 'X-BrickVault-Finished-Manifest': '1' } : {}),
       ...(locationContract ? { 'X-BV-Location-Contract': '2' } : {}) },
     body: JSON.stringify(body)
   })
@@ -58,8 +59,10 @@ export function useFulfillmentCommand(props: Context) {
       localStorage.setItem(storageKey, JSON.stringify({ id, kind, digest }))
       load()
       try {
+        const custody = kind === 'fulfillment-custody' && 'action' in body ? body.action : undefined
+        const returned = custody === 'finished-return'
         const receipt = await read(path, valid.FulfillmentReceipt, options(data,
-          kind === 'fulfillment-opening-pick' || (kind === 'fulfillment-custody' && 'action' in body && body.action === 'finished-restore')))
+          kind === 'fulfillment-opening-pick' || custody === 'finished-restore' || returned, returned))
         if (receipt.commandId !== id || receipt.kind !== kind) throw new ContractFailure()
         localStorage.removeItem(storageKey)
         return receipt

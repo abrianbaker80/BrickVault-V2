@@ -21,7 +21,8 @@ internal sealed record FinishedPosition(Guid PositionId, Guid ProjectId, string 
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] FinishedInspectionStatus? Inspection,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] FinishedDispositionStatus? Disposition = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] FinishedDraftStatus? Draft = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] FinishedBuyer? Buyer = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] FinishedBuyer? Buyer = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ReturnOrderId = null);
 
 internal sealed record FinishedRegisterPage(long MatchingPositions, IReadOnlyList<FinishedPosition> Rows,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] long MatchingLost = 0);
@@ -42,6 +43,8 @@ internal static class FinishedStock
     internal static void Require(HttpContext context, IReadOnlyList<FinishedPosition> rows)
     {
         Require(context);
+        if (rows.Any(row => row.ReturnOrderId is not null) && context.Request.Headers["X-BrickVault-Finished-Returns"].ToString() != "1")
+            throw new Fault(426, "finished_returns_upgrade_required", "Update Workbench to review returned finished builds.");
         var buyers = FinishedFulfillmentSource.Version(context, FinishedBuyer.Header);
         if ((buyers == 0 && rows.Any(row => row.Buyer is not null)) ||
             (buyers < 2 && rows.Any(row => row.Buyer?.ToteCode is not null)) ||
@@ -71,7 +74,7 @@ internal static class FinishedStock
                o.inspection_version,o.inspection_stock_revision,o.counted_quantity,o.assessment,o.review_required,o.revision,
                o.disposition_state,o.disposition_revision,o.disposition_id,o.loss_id,
                d.version,d.action,d.offer_id,d.currency,d.unit_price_minor,
-               b.order_id::text,b.inventory_id::text,b.revision,b.finished_binding_id,b.state='review' OR o.review_required,t.tote_code,t.parcel_label
+               b.order_id::text,b.inventory_id::text,b.revision,b.finished_binding_id,b.state='review' OR o.review_required,t.tote_code,t.parcel_label,ret.order_id::text
         """;
     private const string From = """
 
@@ -79,7 +82,8 @@ internal static class FinishedStock
         JOIN brickvault.project_consumptions u USING(command_id)
         JOIN brickvault.build_project_revisions plan ON plan.command_id=u.completion_id
         JOIN brickvault.locations l ON l.id=o.location_id
-        LEFT JOIN brickvault.current_finished_drafts d ON d.position_id=o.command_id
+        LEFT JOIN brickvault.finished_returns ret ON ret.position_id=o.command_id
+        LEFT JOIN brickvault.current_finished_drafts d ON d.position_id=o.command_id AND ret.id IS NULL
         LEFT JOIN brickvault.current_finished_buyers b ON b.position_id=o.command_id
         LEFT JOIN brickvault.finished_totes t ON t.position_id=o.command_id
         """;
@@ -104,7 +108,7 @@ internal static class FinishedStock
         new(r.GetGuid(0), r.GetGuid(1), r.GetString(2), r.GetGuid(3), r.GetString(4), Catalog(r, 5), SetContents.Read(r, 6), FinishedInspectionStatus.Read(r, 7),
             FinishedDispositionStatus.Read(r, 13), FinishedDraftStatus.Read(r, 17),
             r.IsDBNull(22) ? null : new FinishedBuyer(r.GetString(22), r.GetString(23), r.GetInt32(24), r.GetGuid(25), r.GetBoolean(26),
-                r.IsDBNull(27) ? null : r.GetString(27), r.IsDBNull(28) ? null : r.GetString(28)));
+                r.IsDBNull(27) ? null : r.GetString(27), r.IsDBNull(28) ? null : r.GetString(28)), r.IsDBNull(29) ? null : r.GetString(29));
 
     internal static async Task<List<FinishedPosition>?> InBin(NpgsqlConnection connection, NpgsqlTransaction tx,
         Guid id, CancellationToken token)
@@ -126,7 +130,7 @@ internal static class FinishedStock
     {
         // A lost unit has an inspectable position and cost history but occupies no bin.
         var where = Filtered + (reviewOnly ? " AND o.review_required"
-            : exceptionsOnly ? " AND o.disposition_state IN ('lost','quarantined')"
+            : exceptionsOnly ? " AND (o.disposition_state IN ('lost','quarantined') OR (ret.id IS NOT NULL AND o.review_required))"
             : " AND ($5::uuid IS NOT NULL OR o.disposition_state IS DISTINCT FROM 'lost')");
         var (count, lost) = (await Rows(connection, tx,
             "SELECT count(*),count(*) FILTER (WHERE o.disposition_state='lost')" + where,

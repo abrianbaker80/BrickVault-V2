@@ -40,7 +40,7 @@ internal sealed record FinishedFulfillmentSource(string InventoryId, Guid EventI
             JOIN brickvault.locations l ON l.id=o.location_id
             LEFT JOIN brickvault.finished_totes t ON t.position_id=b.position_id AND t.order_id=d.order_id
             CROSS JOIN latest v
-            WHERE d.order_id=$1
+            WHERE d.order_id=$1 AND NOT EXISTS (SELECT FROM brickvault.finished_shipments s WHERE s.position_id=b.position_id)
             ORDER BY l.code COLLATE "C",d.inventory_id
             """, r => new FinishedFulfillmentSource(r.GetString(0), r.GetGuid(1), r.GetGuid(2), r.GetGuid(3),
                 r.GetString(4), r.GetGuid(5), r.GetBoolean(6), r.GetBoolean(7), r.GetBoolean(8),

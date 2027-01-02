@@ -3030,6 +3030,7 @@
         },
         "description": "Read all placements in one registered location, across purchases. Current reference fields may differ from the catalog revision recorded at putaway.",
         "parameters": [
+          {"name":"X-BrickVault-Finished-Returns","in":"header","schema":{"type":"string","enum":["1"]},"description":"Required when stock includes a returned finished build."},
           {"name":"X-BrickVault-Finished-Buyers","in":"header","schema":{"type":"string","enum":["1","2","3"]},"description":"Use version 2 when a finished buyer reservation is in a tote. Version 1 supports reservations in bins. Version 3 supports packed finished units."},
           {"name":"X-BrickVault-Finished-Drafts","in":"header","schema":{"type":"string","enum":["1"]},"description":"Required when finished draft evidence is present or a draft reduction is submitted."},
           {"name":"X-BrickVault-Project-Opening-Use","in":"header","schema":{"type":"string","enum":["1"]},"description":"Understand permanent personal use of opening pieces."},
@@ -3133,6 +3134,7 @@
         },
         "description": "Read current stock in one registered bin. Transfer positions and their movement history cover only receipt stock.",
         "parameters": [
+          {"name":"X-BrickVault-Finished-Returns","in":"header","schema":{"type":"string","enum":["1"]},"description":"Required when stock includes a returned finished build."},
           {"name":"X-BrickVault-Finished-Buyers","in":"header","schema":{"type":"string","enum":["1","2","3"]},"description":"Use version 2 when a finished buyer reservation is in a tote. Version 1 supports reservations in bins. Version 3 supports packed finished units."},
           {"name":"X-BrickVault-Finished-Drafts","in":"header","schema":{"type":"string","enum":["1"]},"description":"Required when finished draft evidence is present or a draft reduction is submitted."},
           {"name":"X-BrickVault-Project-Opening-Use","in":"header","schema":{"type":"string","enum":["1"]},"description":"Understand permanent personal use of opening pieces."},
@@ -3531,6 +3533,7 @@
         "operationId": "searchStockPositions",
         "description": "Search receipt and finished positions and optionally admitted opening parts. One UUID cursor pages all matching positions. Select finishedReview to search only finished items with an open inspection review.",
         "parameters": [
+          {"name":"X-BrickVault-Finished-Returns","in":"header","schema":{"type":"string","enum":["1"]},"description":"Required when stock includes a returned finished build."},
           {"name":"X-BrickVault-Finished-Buyers","in":"header","schema":{"type":"string","enum":["1","2","3"]},"description":"Use version 2 when a finished buyer reservation is in a tote. Version 1 supports reservations in bins. Version 3 supports packed finished units."},
           {"name":"X-BrickVault-Finished-Drafts","in":"header","schema":{"type":"string","enum":["1"]},"description":"Required when finished draft evidence is present or a draft reduction is submitted."},
           {"name":"X-BrickVault-Project-Opening-Use","in":"header","schema":{"type":"string","enum":["1"]},"description":"Understand permanent personal use of opening pieces."},
@@ -9229,6 +9232,10 @@
       "get": {
         "operationId": "getFulfillmentCustody",
         "responses": {
+          "426": {
+            "description": "Reviewing a received build requires finished returns and manifest support.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
           "200": {
             "description": "Success",
             "content": {
@@ -9252,6 +9259,7 @@
         },
         "parameters": [
           {"name":"X-BrickVault-Finished-Manifest","in":"header","schema":{"type":"string","enum":["1"]},"description":"With finished handoff support include original shipped builds and postage evidence on each affected parcel."},
+          {"name":"X-BrickVault-Finished-Returns","in":"header","schema":{"type":"string","enum":["1"]},"description":"With the finished manifest and handoff headers, support receipt of a shipped build into quarantine. A receipt also requires location contract 2."},
           {"name":"X-BrickVault-Finished-Handoff","in":"header","schema":{"type":"string","enum":["1"]},"description":"Support finished units at handoff and dated purchase allocations."},
           {"name":"X-BrickVault-Finished-Return-Review","in":"header","schema":{"type":"string","enum":["1"]},"description":"Support an identified finished return held for inspection and its buyer-protection evidence."},
           {"name":"X-BrickVault-Finished-Return-Bins","in":"header","schema":{"type":"string","enum":["1"]},"description":"Include the witnessed label and any alternate destination on finished return history."},
@@ -9304,6 +9312,9 @@
         },
         "parameters": [
           {"name":"X-BrickVault-Handoff-Labels","in":"header","schema":{"type":"string","enum":["1"]},"description":"Required with Finished-Handoff 1 and Finished-Fulfillment 3 to confirm the selected document and manifest for a finished parcel."},
+          {"name":"X-BV-Location-Contract","in":"header","schema":{"type":"string","enum":["2"]},"description":"Required for a finished customer return with a scanned destination label."},
+          {"name":"X-BrickVault-Finished-Manifest","in":"header","schema":{"type":"string","enum":["1"]},"description":"Required for finished customer returns."},
+          {"name":"X-BrickVault-Finished-Returns","in":"header","schema":{"type":"string","enum":["1"]},"description":"With the finished manifest and handoff headers, support receipt of a shipped build into quarantine. A receipt also requires location contract 2."},
           {"name":"X-BrickVault-Finished-Handoff","in":"header","schema":{"type":"string","enum":["1"]},"description":"Support finished units at handoff and dated purchase allocations."},
           {"name":"X-BrickVault-Finished-Return-Review","in":"header","schema":{"type":"string","enum":["1"]},"description":"Support an identified finished return held for inspection and its buyer-protection evidence."},
           {"name":"X-BrickVault-Finished-Buyers","in":"header","schema":{"type":"string","enum":["1","2","3"]},"description":"Version 2 supports buyer reservations in finished custody. Version 3 supports packed finished units."},
@@ -10064,6 +10075,7 @@
         },
         "parameters": [
           {"name":"X-BrickVault-Finished-Handoff","in":"header","schema":{"type":"string","enum":["1"]},"description":"Support finished units at handoff and dated purchase allocations."},
+          {"name":"X-BrickVault-Finished-Returns","in":"header","schema":{"type":"string","enum":["1"]},"description":"Review the original order and quarantine of returned finished inventory."},
           {"name":"X-BrickVault-Finished-Buyers","in":"header","schema":{"type":"string","enum":["1","2","3"]},"description":"Version 2 supports valued finished units in buyer totes. Version 3 supports packed finished units."},
           {"name":"X-BrickVault-Project-Opening-Use","in":"header","schema":{"type":"string","enum":["1"]},"description":"Understand permanent personal use of opening pieces."},
           {"name":"X-BrickVault-Project-Opening-Finished","in":"header","schema":{"type":"string","enum":["1"]},"description":"Understand opening pieces transferred to finished resale stock."},
@@ -12054,6 +12066,7 @@
         "type":"object","additionalProperties":false,
         "required":["positionId","projectId","projectName","binCode","catalog","locationId"],
         "properties": {
+          "returnOrderId":{"type":"string","pattern":"^[1-9][0-9]{0,18}$","description":"Original customer order of a physically returned, unlisted build."},
           "buyer":{"$ref":"#/components/schemas/FinishedBuyer"},
           "draft": {"$ref":"#/components/schemas/FinishedDraftStatus"},
           "disposition": {"$ref":"#/components/schemas/FinishedDispositionStatus"},
@@ -12081,6 +12094,7 @@
         "required":["positionId","projectId","projectName","binCode","catalog","costs"],
         "dependentRequired":{"parcelLabel":["toteCode"]},
         "properties": {
+          "returnOrderId":{"type":"string","pattern":"^[1-9][0-9]{0,18}$"},
           "parcelLabel":{"type":"string","minLength":1,"maxLength":64},
           "toteCode":{"type":"string","minLength":1},
           "disposition": {"$ref":"#/components/schemas/FinishedDispositionStatus"},
@@ -32097,12 +32111,31 @@
           "purchaseReference":{"type":"string","minLength":1}
         }
       },
+      "FinishedShipmentReceipt": {
+        "type":"object","additionalProperties":false,
+        "required":["id","locationId","binCode","condition","receivedAt","reason","evidence","reviewRequired","restockReview"],
+        "properties":{
+          "id":{"type":"string","format":"uuid"},
+          "locationId":{"type":"string","format":"uuid"},
+          "binCode":{"type":"string","minLength":1},
+          "condition":{"type":"string","enum":["N","U","damaged","unverified"]},
+          "receivedAt":{"type":"string","format":"date-time"},
+          "reason":{"type":"string","minLength":1,"maxLength":240},
+          "evidence":{"type":"string","minLength":1,"maxLength":500},
+          "reviewRequired":{"type":"boolean"},
+          "restockReview":{"type":"string","enum":["awaiting-read","read-unverified","missing","observed-zero","review-listing"]},
+          "observedContents":{"$ref":"#/components/schemas/SetContents"}
+        }
+      },
       "ShippedBuild": {
         "type": "object",
         "description": "One originally shipped finished unit. Historical evidence independent of current inventory and order amendments.",
         "additionalProperties": false,
         "required": ["handoffId","packId","positionId","inventoryId","itemNumber","itemName","condition","variantDetails","trackingNumber","orderRevision","handedAt"],
         "properties": {
+          "returned":{"$ref":"#/components/schemas/FinishedShipmentReceipt"},
+          "colorId":{"type":"integer","minimum":0,"description":"If present, confirm this catalog color when receiving the build."},
+          "setContents":{"$ref":"#/components/schemas/SetContents"},
           "handoffId": {"type":"string","format":"uuid"},
           "packId": {"type":"string","format":"uuid"},
           "positionId": {"type":"string","format":"uuid"},
@@ -33362,6 +33395,7 @@
           "amendments"
         ],
         "properties": {
+          "finishedReturns":{"type":"boolean","const":true,"description":"Negotiated receipt of shipped builds into quarantine."},
           "finishedHandoff":{"type":"boolean","const":true,"description":"Negotiated support for finished shipping with an exact postage manifest."},
           "finishedReturnReview":{"type":"boolean","const":true,"description":"Negotiated support for returning a positively identified finished unit under buyer protection for inspection."},
           "finished":{"type":"array","minItems":1,"items":{"$ref":"#/components/schemas/FinishedFulfillmentSource"}},
@@ -33448,6 +33482,7 @@
         "properties": {
           "postageDocumentId":{"type":"string","format":"uuid","description":"Required only at handoff. Select the document for the label attached to this parcel."},
           "expectedPackVersion":{"type":"integer","minimum":1,"description":"Required only at handoff. Confirm the parcel version shown with the selected label."},
+          "trackingNumber":{"type":"string","minLength":1,"maxLength":150,"description":"Exact tracking on the original handoff. Only for finished-return."},
           "finishedPackId":{"type":"string","format":"uuid"},
           "finishedEventId":{"type":"string","format":"uuid"},
           "finishedBindingId":{"type":"string","format":"uuid"},
@@ -33491,7 +33526,7 @@
             "format": "uuid"
           },
           "destinationLocationId": {
-            "description":"For finished-restore, supply only when returning to a different registered bin. Confirm that bin's physical label in binCode.",
+            "description":"Required for finished-return. For finished-restore supply only for a different registered bin. Confirm the destination label in binCode.",
             "type": [
               "string",
               "null"

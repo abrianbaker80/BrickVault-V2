@@ -5,6 +5,55 @@ namespace BrickVault.Api;
 
 internal sealed partial class FulfillmentCustody
 {
+    private static async Task ReceiveFinished(NpgsqlConnection c, NpgsqlTransaction tx, OrderState order,
+        FulfillmentCommand cmd, Guid eventId, CancellationToken token)
+    {
+        var lot = Id(cmd.InventoryId);
+        if (cmd.Quantity != 1 || cmd.PositionId is not Guid position || position == Guid.Empty ||
+            cmd.DestinationLocationId is not Guid bin || cmd.FinishedPackId is not Guid pack ||
+            cmd.FinishedEventId is not Guid handoff || cmd.ParcelId is not Guid parcel ||
+            cmd.Condition is not ("N" or "U" or "damaged" or "unverified") ||
+            cmd.FinishedBindingId.HasValue || cmd.PickId.HasValue || cmd.ToteCode is not null ||
+            cmd.SourceState is not null || cmd.Inspection is not null) throw Invalid();
+        var reason = Required(cmd.Reason,240);
+        var evidence = Required(cmd.Evidence,500);
+        var label = Required(cmd.BinCode,48);
+        // The parcel may have been repacked before handoff. Match the label
+        // attached to the shipped pack, never an earlier postage purchase.
+        await using var check = Query(c,tx,"""
+            SELECT 1 FROM brickvault.finished_shipments s
+            JOIN brickvault.fulfillment_parcels p ON p.id=s.parcel_id
+            JOIN brickvault.fulfillment_handoff_shipping h ON h.handoff_id=s.handoff_id
+            JOIN brickvault.fulfillment_shipping_documents d ON d.id=h.document_id
+            JOIN brickvault.fulfillment_postage po ON po.id=d.postage_id
+            JOIN brickvault.project_outputs o ON o.command_id=s.position_id
+            WHERE s.order_id=$1 AND s.inventory_id=$2 AND s.position_id=$3 AND s.pack_id=$4
+              AND s.handoff_id=$5 AND s.parcel_id=$6 AND p.label=$7 AND po.tracking_number=$8
+              AND o.catalog->>'itemNumber'=$9 AND (o.catalog->>'colorId')::integer IS NOT DISTINCT FROM $10
+              AND NOT EXISTS (SELECT FROM brickvault.finished_returns r WHERE r.pack_id=s.pack_id)
+            """,order.Id,lot,position,pack,handoff,parcel,Required(cmd.ParcelLabel),Required(cmd.TrackingNumber,150),
+            Required(cmd.ItemNumber,128),Nullable(NpgsqlTypes.NpgsqlDbType.Integer,cmd.ColorId));
+        if (await check.ExecuteScalarAsync(token) is null) throw Stale();
+
+        await using var save = Query(c,tx,"""
+            INSERT INTO brickvault.fulfillment_events(id,command_id,order_id,order_revision,revision,kind,
+                inventory_id,parcel_id,finished_position_id,finished_pack_id,observed_condition,finished_contents,
+                destination_location_id,bin_code,reason,evidence)
+            VALUES ($1,$2,$3,$4,$5,'finished-return',$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+            """,eventId,cmd.CommandId,order.Id,order.Revision,checked(order.Version+1),lot,parcel,position,
+            pack,cmd.Condition,SetContents.Parameter(cmd.FinishedSetContents),bin,label,reason,evidence);
+        await save.ExecuteNonQueryAsync(token);
+        var target = (await Rows(c,tx,"""
+            SELECT r.review_id,r.revision,r.inspection_version,e.bin_code
+            FROM brickvault.finished_returns r JOIN brickvault.fulfillment_events e ON e.id=r.id
+            WHERE r.id=$1
+            """,r => (Review:r.GetGuid(0),Revision:r.GetInt32(1),Version:r.GetInt32(2),Code:r.GetString(3)),
+            token,eventId)).Single();
+        await FinishedInspections.RecordReturn(c,tx,new FinishedInspectionCommand(target.Review,position,
+            target.Revision,target.Version,bin,target.Code,1,cmd.Condition=="damaged" ? "damaged" : "uncertain",
+            "Received from a customer. Inspect the returned build before releasing quarantine.",false),token);
+    }
+
     private static async Task MoveFinished(NpgsqlConnection c, NpgsqlTransaction tx, OrderState order,
         FulfillmentCommand cmd, Guid eventId, CancellationToken token)
     {

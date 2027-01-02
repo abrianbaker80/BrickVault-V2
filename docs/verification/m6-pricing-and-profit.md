@@ -20,6 +20,12 @@ Enter a second invoice with an earlier effective date. Compare the original fee 
 
 Repeat with a CAD 1 roof and a USD 2 frame. Check each cost separately. The USD 19.50 sale counts as one shipment in USD and stays unallocated. Both currency rows flag the mismatch.
 
+## Trace a returned build
+
+[Receive the shipped build](m5-fulfillment.md#receive-a-shipped-build) and filter **Profitability** to the physical receipt date. Match the pack ID and receipt in **Evidence**. One unit returns even when several purchases supplied the materials. The known costs move back into finished inventory while the unit awaits inspection. The original sale, postage, purchase allocations and settlement history remain visible. Any refund requires separate evidence.
+
+For the frame and roof above, check USD 3 of materials plus two USD 1 freight charges effective before receipt. The return restores USD 5. A late invoice effective during the sale adds its dated sold cost and a matching reversal on return. A charge effective after receipt belongs to inventory. Check that an unknown component stays unknown and that a CAD component returns in CAD without conversion or a second returned unit.
+
 ## Reconcile a purchase or order
 
 Open **Profitability**, set the inclusive UTC dates and choose **Apply dates**. The order CSV link uses the dates of the displayed report. Choose an order in the desired currency to trace its merchandise, discounts, fees, postage, refunds and cost of goods. Seller revenue, pass-through amounts, known contribution and missing evidence have separate fields. A zero fee supported by an external statement counts as known. An absent fee leaves the result incomplete. An unexplained difference between the order total and its documented components leaves realized profit blank. Workbench shows the difference in Evidence. A documented pass-through amount can account for that difference without increasing seller revenue. If the statement also confirms an unresolved coupon, Evidence shows the coupon adjustment on the date the confirmation was recorded, linked to the original handoff. A recorded fee proves the observed entry. Use the original statement to check whether all fees were entered. Purchases and Batches show unmatched order and supplier amounts separately, with a link to each group of supporting entries.

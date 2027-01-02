@@ -276,8 +276,9 @@ watch([() => props.workspaceId, () => props.refreshKey, range, refresh], async (
                 <small>{{ partDescription(row.catalog) }}</small></th>
               <td><a :href="'#projects/' + row.projectId">{{ row.projectName }}</a></td>
               <td><template v-if="row.toteCode"><template v-if="row.parcelLabel">Parcel {{ row.parcelLabel }} / source tote </template><template v-else>Tote </template>{{ row.toteCode }} · Source bin {{ row.binCode }}</template><template v-else>{{ row.binCode }}</template>
-                <strong v-if="row.disposition?.state === 'quarantined'"> · In quarantine</strong>
-                <small v-else-if="row.disposition">Recovered</small>
+                <strong v-if="row.disposition?.state === 'quarantined' || (row.returnOrderId && row.inspection?.reviewRequired)"> · In quarantine</strong>
+                <small v-else-if="row.disposition && !row.returnOrderId">Recovered</small>
+                <small v-if="row.returnOrderId">Returned from <a :href="'#fulfillment/' + row.returnOrderId + '/custody'">order {{ row.returnOrderId }}</a></small>
                 <FinishedInspectionSummary v-if="row.inspection" :inspection="row.inspection" :disposition="row.disposition" />
               </td>
               <td><div v-for="cost in row.costs" :key="cost.currency" class="finished-cost">
