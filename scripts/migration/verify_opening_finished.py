@@ -215,6 +215,135 @@ def check_partial_cost(lab, currency):
     print("Verified incomplete receipt coverage and a single physical unit.", currency, flush=True)
 
 
+def check_mixed_return(lab):
+    """Take two opening units and one purchased unit through the same shipped pack."""
+    from datetime import datetime, timezone
+
+    import verify_finished_comparison as compare
+    import verify_finished_ownership as ownership
+    import verify_finished_shipments as ship
+    from verify_finished_returns import HEADERS as return_headers
+
+    headers = {**DRAFT_HEADERS, **return_headers}
+    args, use, _, _ = setup(lab, True, resale=True)
+    _, owner, _, _ = args
+    position = use["commandId"]
+    shelf = links.bin_with_capacity(owner, compare.BIN, 1)
+    output = dict(catalogId=compare.catalog(owner, "set", compare.ITEM), catalogRevision=1,
+                  locationId=shelf, confirmedLocationCode=compare.BIN, setContents=CONTENTS)
+    owner.call(USE, "POST", dict(use, output=output), headers=headers)
+    offer = unique_id()
+    draft = dict(commandId=offer, positionId=position, action="create", expectedRevision=1,
+                 expectedInspectionVersion=0, expectedDraftVersion=0, offerId=offer, currency="USD",
+                 unitPriceMinor=compare.PRICE, reason="Checked the mixed-source train", confirmed=True, **output)
+    owner.call("finished-drafts", "POST", draft, headers=headers)
+    store = ship.PublicationStore()
+    with ship.simulator(store) as port:
+        compare.show_lot(store, description=ownership.DESCRIPTION)
+        ownership.save(owner, ownership.decision(draft, ownership.sweep(lab, port)), headers=headers)
+
+        begin = datetime.now(timezone.utc)
+
+        def report():
+            end = datetime.now(timezone.utc).date()
+            return owner.call(f"financials?from={begin.date()}&through={end}", headers=headers)
+
+        def verify_sale(page, amount, returned):
+            total = ship._totals(page)
+            require(Decimal(total["knownCostOfGoods"]) == Decimal(amount))
+            require(total["returnedQuantity"] == returned and total["shippedQuantity"] == 1)
+            require(Decimal(total["knownMerchandise"]) == Decimal("19.50"))
+            # The opening material has a declared cost but no original purchase.
+            # Do not assign the entire sale to the one identified purchase.
+            shares = [row for row in page["facts"] if row.get("finishedPackId") == pack["entityId"]
+                      and row["kind"] == "merchandise" and row["basis"] in ("allocated", "unallocated")]
+            share, = shares
+            require(share["basis"] == "unallocated" and Decimal(share["amount"]) == Decimal("19.50"))
+
+        original, = report()["finishedInventory"]
+        cost, = original["costs"]
+        require(cost["knownItemMinor"] == "100.2" and cost["openingItemMinor"] == "0.2")
+        orders = ship._orders(begin, None)
+        with ship.running_simulator(orders) as order_port:
+            require(ship.scan(lab, order_port, unique_id())["status"] == "complete")
+            for order in (ship.FIRST, ship.SECOND):
+                result = ship.collect(lab, order_port, order_id=order)
+                require(result["status"] == "accepted")
+        page, unit = ship.source(owner)
+        ship.submit(owner, ship.finished_command(page, unit, "finished-pick"))
+        parcel = unique_id()
+        pack = ship.submit(owner, ship.pack(owner, parcel))
+        _, row = ship.source(owner)
+        ship.send_postage(owner, ship.postage_command(owner, parcel, row))
+        page = ship._custody(owner, headers)
+        box = ship.find_parcel(page, parcel)
+        label, = box["handoffLabels"]
+        handoff = ship.request(page, "handoff", parcelId=parcel, parcelLabel=ship.PARCEL, toteCode=ship.TOTE,
+                               postageDocumentId=label["documentId"], expectedPackVersion=box["packVersion"],
+                               reason="Training collection", evidence="Witnessed the parcel leave")
+        sent = ship.save(owner, ship.FIRST, handoff, headers=headers)
+        sale = report()
+        require(not sale.get("finishedInventory"))
+        verify_sale(sale, "-1.002", 0)
+
+        command = ship.request(ship._custody(owner, headers), "finished-return", finishedPackId=pack["entityId"],
+                               finishedEventId=sent["entityId"], positionId=position, inventoryId=str(compare.LOT),
+                               parcelId=parcel, parcelLabel=ship.PARCEL, itemNumber=compare.ITEM,
+                               trackingNumber=ship.TRACKING, quantity=1, destinationLocationId=shelf,
+                               binCode=compare.BIN, condition="U", finishedSetContents=CONTENTS,
+                               reason="Customer return", evidence="Checked the complete training set")
+        receipt = ship.save(owner, ship.FIRST, command, headers=headers)
+        require(ship.save(owner, ship.FIRST, command, headers=headers) == receipt)
+        after = report()
+        returned, = after["finishedInventory"]
+        require(returned["costs"] == [cost] and returned["inspection"]["reviewRequired"])
+        verify_sale(after, "0", 1)
+
+        # One of three purchased units was used. Only its share of freight
+        # belongs to this build. The invoice became effective after receipt.
+        purchase, = use["inputs"]
+        links.write(owner, "receiving/invoice-components", purchase["expectedRevision"] + 1,
+                    purchaseId=purchase["purchaseId"], currency="USD", componentKind="freight",
+                    amountMinor=30, source="Training freight after return")
+        revised = report()
+        verify_sale(revised, "0", 1)
+        require(not any(row.get("finishedPackId") == pack["entityId"] and row["kind"] == "landed-cost-adjustment"
+                        for row in revised["facts"]))
+        item, = revised["finishedInventory"]
+        require(item["costs"] == [dict(cost, adjustmentMinor="10")])
+        check_return_transfer(owner, headers, position, shelf, compare.BIN)
+        require(ship.save(owner, ship.FIRST, command, headers=headers) == receipt)
+        final = report()
+        verify_sale(final, "0", 1)
+        moved, = final["finishedInventory"]
+        require(moved["binCode"] == "REVIEW-OK" and moved["costs"] == item["costs"])
+        require(not moved["inspection"]["reviewRequired"] and moved["returnOrderId"] == str(ship.FIRST))
+        require(lab.sql("SELECT count(*) FROM brickvault.current_finished_drafts WHERE active") == "0")
+        for order in (ship.FIRST, ship.SECOND):
+            lines = owner.call(f"marketplace/orders/{order}/customer-demand", headers=headers)["lines"]
+            require(not any(row["backedQuantity"] for row in lines))
+        ship.no_writes(store)
+    print("Verified mixed build cost, unallocated sale, inspected return and post-return freight.", flush=True)
+
+
+def check_return_transfer(owner, headers, position, shelf, code):
+    review = owner.call(f"finished-inspections/{position}", headers=headers)
+    target = links.bin_with_capacity(owner, "REVIEW-OK", 1)
+    version = dict(expectedRevision=review["revision"], expectedInspectionVersion=review["rows"][0]["version"])
+    move = dict(commandId=unique_id(), positionId=position, sourceLocationId=shelf,
+                confirmedSourceLocationCode=code, destinationLocationId=target,
+                confirmedDestinationLocationCode="REVIEW-OK", reason="Move after inspection", **version)
+    owner.call("finished-transfers", "POST", move, headers=headers, expected=409)
+    recheck = dict(commandId=unique_id(), positionId=position, locationId=shelf, confirmedLocationCode=code,
+                   countedQuantity=1, assessment="match", observedContents=CONTENTS, closeReview=True,
+                   reason="Checked the original build", **version)
+    owner.call("finished-inspections", "POST", recheck, headers=headers)
+    owner.call("finished-transfers", "POST", move, headers=headers, expected=409)
+    current = dict(move, commandId=unique_id(), expectedInspectionVersion=version["expectedInspectionVersion"] + 1)
+    saved = owner.call("finished-transfers", "POST", current, headers=headers)
+    require(owner.call("finished-transfers", "POST", current, headers=headers) == saved)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--workbench", action="store_true")
@@ -224,6 +353,8 @@ if __name__ == "__main__":
             with isolated_instance(Path(root), "mixed" if mixed else "opening", local_port(probe_listener)) as lab:
                 verify(lab, mixed, args.workbench)
         if not args.workbench:
+            with isolated_instance(Path(root), "mixed-return", local_port(probe_listener)) as lab:
+                check_mixed_return(lab)
             for currency in ("USD", "EUR"):
                 with isolated_instance(Path(root), currency, local_port(probe_listener)) as lab:
                     check_partial_cost(lab, currency)
