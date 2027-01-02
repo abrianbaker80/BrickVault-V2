@@ -687,7 +687,7 @@ async function request(path: string, options: RequestInit = {}) {
       'X-BrickVault-Set-Contents': '1', 'X-BrickVault-Finished-Stock': '1', 'X-BrickVault-Finished-Inspections': '1',
       'X-BrickVault-Finished-Drafts': '1', 'X-BrickVault-Finished-Ownership': '1', 'X-BrickVault-Finished-Buyers': '3',
       'X-BrickVault-Finished-Return-Review': '1', 'X-BrickVault-Finished-Return-Bins': '1', 'X-BrickVault-Finished-Postage': '1', 'X-BrickVault-Handoff-Labels': '1', 'X-BrickVault-Finished-Fulfillment': '3', 'X-BrickVault-Finished-Dispositions': '1', 'X-BrickVault-Project-Opening-Custody': '1',
-      'X-BrickVault-Project-Opening-Use': '1', 'X-BrickVault-Project-Opening-Finished': '1',
+      'X-BrickVault-Finished-Handoff': '1', 'X-BrickVault-Project-Opening-Use': '1', 'X-BrickVault-Project-Opening-Finished': '1',
       'X-BrickVault-Invoice-Components': '1', 'X-BrickVault-Invoice-Allocation': '1',
       'X-BrickVault-Buyer-Demand': '1', 'X-BrickVault-Fulfillment-Stock': '1' }
   })

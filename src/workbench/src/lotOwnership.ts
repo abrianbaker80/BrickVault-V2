@@ -2,7 +2,7 @@ import { label } from './presentation'
 
 const reviewReasons: Record<string, string> = {
   finished_pack_required: 'The finished unit remains reserved in its tote. Packing is pending.',
-  finished_handoff_required: 'The finished unit remains packed and reserved. Carrier handoff is on hold.',
+  finished_handoff_required: 'The finished unit remains packed and reserved until carrier handoff is recorded.',
   finished_restore_required: 'If the unit is packed, unpack it to its tote. Inspect it before confirming its return bin.',
   finished_terms_changed: 'The order terms differ from the recorded finished offer.',
   finished_price_unverified: 'The order price could not be verified against the finished offer.',

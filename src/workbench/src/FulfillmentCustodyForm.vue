@@ -142,6 +142,9 @@ function confirm() {
       <p v-if="subject"><strong>{{ subject.itemName }}</strong> · Lot {{ subject.inventoryId }} · {{ subject.quantity }} units at {{ subject.binCode }}</p>
       <p v-if="subject?.variantDetails">{{ subject.variantDetails }}</p>
       <p v-if="handoff">Parcel {{ handoff.label }} · {{ handoff.packedQuantity }} packed · tote {{ handoff.toteCode }}</p>
+      <ul v-if="target.action === 'handoff' && target.finished.length" aria-label="Finished items in this handoff">
+        <li v-for="unit in target.finished" :key="unit.packId">{{ unit.catalog?.name }} · Lot {{ unit.inventoryId }}</li>
+      </ul>
       <p v-if="target.action === 'substitution'">Record the proposed item and buyer evidence. Picking a replacement requires an accepted order change and a matching reservation.</p>
       <p v-if="target.action === 'pick' && mixed">For the selected lot and bin, pick from the first eligible receipt in the list.</p>
       <p v-if="target.action === 'return'">Record the condition you actually received. The returned units stay in quarantine for inspection.</p>
