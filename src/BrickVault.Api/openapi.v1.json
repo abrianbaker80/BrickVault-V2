@@ -9251,6 +9251,7 @@
           }
         },
         "parameters": [
+          {"name":"X-BrickVault-Finished-Manifest","in":"header","schema":{"type":"string","enum":["1"]},"description":"With finished handoff support include original shipped builds and postage evidence on each affected parcel."},
           {"name":"X-BrickVault-Finished-Handoff","in":"header","schema":{"type":"string","enum":["1"]},"description":"Support finished units at handoff and dated purchase allocations."},
           {"name":"X-BrickVault-Finished-Return-Review","in":"header","schema":{"type":"string","enum":["1"]},"description":"Support an identified finished return held for inspection and its buyer-protection evidence."},
           {"name":"X-BrickVault-Finished-Return-Bins","in":"header","schema":{"type":"string","enum":["1"]},"description":"Include the witnessed label and any alternate destination on finished return history."},
@@ -32096,6 +32097,25 @@
           "purchaseReference":{"type":"string","minLength":1}
         }
       },
+      "ShippedBuild": {
+        "type": "object",
+        "description": "One originally shipped finished unit. Historical evidence independent of current inventory and order amendments.",
+        "additionalProperties": false,
+        "required": ["handoffId","packId","positionId","inventoryId","itemNumber","itemName","condition","variantDetails","trackingNumber","orderRevision","handedAt"],
+        "properties": {
+          "handoffId": {"type":"string","format":"uuid"},
+          "packId": {"type":"string","format":"uuid"},
+          "positionId": {"type":"string","format":"uuid"},
+          "inventoryId": {"type":"string","pattern":"^[1-9][0-9]{0,18}$"},
+          "itemNumber": {"type":"string","minLength":1},
+          "itemName": {"type":"string","minLength":1},
+          "condition": {"type":"string","enum":["N","U"]},
+          "variantDetails": {"type":"string"},
+          "trackingNumber": {"type":"string","minLength":1},
+          "orderRevision": {"type":"integer","minimum":1},
+          "handedAt": {"type":"string","format":"date-time"}
+        }
+      },
       "FulfillmentParcel": {
         "type": "object",
         "required": [
@@ -32107,6 +32127,7 @@
           "handoffEventId"
         ],
         "properties": {
+          "shippedBuilds":{"type":"array","minItems":1,"items":{"$ref":"#/components/schemas/ShippedBuild"}},
           "handoffLabels":{"type":"array","description":"Current eligible postage documents, one per postage purchase, on negotiated custody reads.","items":{"$ref":"#/components/schemas/HandoffLabel"}},
           "id": {
             "type": "string",

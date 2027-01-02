@@ -57,10 +57,27 @@ export function handoffHold(page: Custody, parcel: Parcel) {
   return ''
 }
 export async function readCustody(workspaceId: string, orderId: string) {
-  const page = await read(custodyPath(orderId), valid.FulfillmentCustodyPage, { headers: { 'X-Workspace-Id':workspaceId } })
+  const page = await read(custodyPath(orderId), valid.FulfillmentCustodyPage, { headers: {
+    'X-Workspace-Id': workspaceId, 'X-BrickVault-Finished-Manifest': '1',
+  } })
   if (page.orderId !== orderId || new Set(page.parcels.map(p => p.id)).size !== page.parcels.length) throw new ContractFailure()
   const documents = new Set<string>()
+  const packs = new Set<string>(), positions = new Set<string>()
+  const history = new Map(page.events.map(event => [event.id, event]))
   for (const parcel of page.parcels) {
+    const builds = parcel.shippedBuilds ?? []
+    if (builds.length > parcel.packedQuantity) throw new ContractFailure()
+    for (const build of builds) {
+      const handoff = history.get(build.handoffId), pack = history.get(build.packId)
+      if (!page.finishedHandoff || parcel.handoffEventId !== build.handoffId || build.handoffId === emptyId ||
+          handoff?.action !== 'handoff' || handoff.parcelId !== parcel.id || handoff.orderRevision !== build.orderRevision ||
+          handoff.recordedAt !== build.handedAt || pack?.action !== 'finished-pack' || pack.parcelId !== parcel.id ||
+          pack.positionId !== build.positionId || pack.inventoryId !== build.inventoryId ||
+          build.packId === emptyId || build.positionId === emptyId || packs.has(build.packId) || positions.has(build.positionId))
+        throw new ContractFailure()
+      packs.add(build.packId)
+      positions.add(build.positionId)
+    }
     for (const label of parcel.handoffLabels ?? []) {
       // The schema validates nonempty fields. JavaScript trim() also
       // strips U+FEFF from historical carrier names accepted by .NET.

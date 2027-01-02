@@ -2,6 +2,8 @@
 
 ## M8.5 workflow completion
 
+- [Match a shipped build to the original parcel](docs/verification/m5-fulfillment.md#match-a-shipped-build). Pick and Pack shows the original item, contents, tracking number and pack ID. Use that ID to trace its costs in Profitability.
+
 - [Hand finished builds to the carrier](docs/verification/m5-fulfillment.md#hand-a-finished-build-to-the-carrier) alone or alongside purchased stock. Track [purchase shares and later supplier corrections](docs/verification/m6-pricing-and-profit.md#trace-a-finished-sale) without changing the original sale.
 
 - [Check local prices across a set](docs/verification/m8-5-set-resale.md). A component needing catalog review no longer prevents later components from contributing to the priced subtotal.

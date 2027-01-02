@@ -31,7 +31,8 @@ internal sealed partial class FulfillmentCustody(NpgsqlDataSource db)
     }
 
     internal async Task<FulfillmentCustodyPage> Get(string orderId,CancellationToken token, int finishedSupported = 0, bool includeLabels = false,
-        bool includeReturnBins = false, bool includeReturnReview = false, bool finishedHandoff = false)
+        bool includeReturnBins = false, bool includeReturnReview = false, bool finishedHandoff = false,
+        bool includeFinishedManifest = false)
     {
         var id=Id(orderId);
         await using var c=await db.OpenConnectionAsync(token);
@@ -68,6 +69,27 @@ internal sealed partial class FulfillmentCustody(NpgsqlDataSource db)
                 : [];
             var byParcel = labels.ToLookup(row => row.Parcel, row => row.Label);
             parcels = parcels.Select(p => p with { HandoffLabels = byParcel[p.Id].ToArray() }).ToList();
+        }
+        if (finishedHandoff && includeFinishedManifest && parcels.Any(p => p.HandoffEventId.HasValue))
+        {
+            // Use the immutable pick and postage witnesses. Current buyer, draft
+            // and catalog records can change after the parcel leaves custody.
+            var shipped = await Rows(c, tx, """
+                SELECT s.handoff_id,s.pack_id,s.position_id,s.inventory_id::text,
+                       line.item_number,line.item_name,line.condition,line.variant_details,
+                       po.tracking_number,e.order_revision,e.recorded_at
+                FROM brickvault.finished_shipments s
+                JOIN brickvault.fulfillment_packed_lines line USING(order_id,parcel_id,inventory_id,position_id)
+                JOIN brickvault.fulfillment_events e ON e.id=s.handoff_id
+                JOIN brickvault.fulfillment_handoff_shipping h ON h.handoff_id=s.handoff_id
+                JOIN brickvault.fulfillment_shipping_documents d ON d.id=h.document_id
+                JOIN brickvault.fulfillment_postage po ON po.id=d.postage_id
+                WHERE s.order_id=$1 ORDER BY s.inventory_id,s.pack_id
+                """, r => new ShippedBuild(r.GetGuid(0),r.GetGuid(1),r.GetGuid(2),r.GetString(3),r.GetString(4),
+                    r.GetString(5),r.GetString(6),r.GetString(7),r.GetString(8),r.GetInt32(9),r.GetDateTime(10)),token,id);
+            var byHandoff = shipped.ToLookup(row => row.HandoffId);
+            parcels = parcels.Select(p => p.HandoffEventId is Guid handoff && byHandoff.Contains(handoff)
+                ? p with { ShippedBuilds = byHandoff[handoff].ToArray() } : p).ToList();
         }
         var events=await Rows(c,tx,"""
             SELECT id,command_id,revision,order_revision,kind,inventory_id,coalesce(position_id,finished_position_id),parcel_id,tote_code,reason,evidence,recorded_at,observed_condition,

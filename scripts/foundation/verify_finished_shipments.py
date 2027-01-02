@@ -12,7 +12,7 @@ from inventory_simulator import running_simulator
 from order_simulator import SimulatedOrders
 from publication_simulator import PublicationStore
 from recovery import row_signatures
-from verify_finished_comparison import LOT, make_id
+from verify_finished_comparison import ITEM, LOT, make_id
 from verify_finished_ownership import no_writes
 from verify_finished_parcels import (
     CURRENT, DEMAND, FIRST, HEADERS as PARCEL_HEADERS, PARCEL, SECOND, TOTE, TRACKING,
@@ -38,6 +38,9 @@ CUSTODY = custody_route(FIRST)
 MOVEMENT_TABLES = ("finished_shipments", "fulfillment_events", "fulfillment_movements",
                    "fulfillment_handoff_shipping", "fulfillment_dispatch_steps", "fulfillment_postage",
                    "fulfillment_shipping_documents")
+
+
+MANIFEST_HEADERS = {**HEADERS, "X-BrickVault-Finished-Manifest": "1"}
 
 
 def _custody(owner, headers=HEADERS):
@@ -271,6 +274,7 @@ def _check_cross_currency_basis(owner, finance, pack_id):
 def _verify_finished_dispatch(instance, owner, store, simulator_port, orders, draft, begin):
     store.set_shipping_documents(*orders.documents[FIRST])
     before = _totals(_report(owner, begin))
+    manifest = _custody(owner, MANIFEST_HEADERS)["parcels"]
     operator(instance, "configure-publication", "--simulator-port", str(simulator_port))
     try:
         deadline = monotonic() + 65
@@ -310,6 +314,7 @@ def _verify_finished_dispatch(instance, owner, store, simulator_port, orders, dr
         assert (order["providerStatus"], order["nextAction"]) == ("SHIPPED", "closed"), order
         _no_live_reservation(owner, draft, begin)
         assert _totals(_report(owner, begin)) == before
+        assert _custody(owner, MANIFEST_HEADERS)["parcels"] == manifest
     finally:
         operator(instance, "disable-publication")
     prefix = f"/api/store/v1/orders/{FIRST}"
@@ -381,6 +386,15 @@ def _exercise(instance, owner, store, simulator_port, *, mixed, unknown_roof=Fal
         assert shipment["pack_id"] == packed["entityId"], shipment
         parcel_state = find_parcel(_custody(owner), parcel)
         assert parcel_state["handoffEventId"] == handoff_id and not parcel_state["handoffLabels"], parcel_state
+        assert "shippedBuilds" not in parcel_state
+        witnessed = _custody(owner, MANIFEST_HEADERS)
+        build, = find_parcel(witnessed, parcel)["shippedBuilds"]
+        assert (build["packId"], build["positionId"], build["handoffId"], build["inventoryId"]) == (
+            packed["entityId"], draft["positionId"], handoff_id, str(LOT)), build
+        assert (build["itemNumber"], build["condition"], build["trackingNumber"]) == (ITEM, "U", TRACKING), build
+        assert "Box included" in build["variantDetails"] and "No instructions" in build["variantDetails"], build
+        handoff, = [event for event in witnessed["events"] if event["id"] == handoff_id]
+        assert (build["orderRevision"], build["handedAt"]) == (page["orderRevision"], handoff["recordedAt"]), build
         assert only_paid_purchase(instance, parcel) == paid_once
         printed, _ = fetch_document(owner, slip_path)
         assert printed == slip

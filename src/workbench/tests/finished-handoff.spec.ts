@@ -21,7 +21,7 @@ test('confirms and recovers a finished parcel handoff using the current postage 
       license: 'operator-owned', mapping: 'confirmed', integrationEligible: true },
     setContents: { includesBox: true, includesInstructions: false },
   }
-  let supported = false, postage = true, quantity = 1, handed = false
+  let supported = false, postage = true, quantity = 1, handed = false, foreignPosition = false
   const attempts: Schema['FulfillmentCommand'][] = []
   let receipt: Schema['FulfillmentReceipt'] | undefined
   const checkHeaders = (headers: Record<string, string>) => {
@@ -39,10 +39,23 @@ test('confirms and recovers a finished parcel handoff using the current postage 
   })
   await page.route(url => url.pathname === path + '/custody', async route => {
     checkHeaders(route.request().headers())
+    expect(route.request().headers()['x-brickvault-finished-manifest']).toBe('1')
     const response = await route.fetch(), custody: Schema['FulfillmentCustodyPage'] = await response.json()
-    Object.assign(custody, { orderRevision: 1, providerStatus: 'PAID', version: handed ? 3 : 2, current: true,
+    const handedAt = '2026-04-18T07:45:00Z'
+    const shipped: Schema['ShippedBuild'] = { handoffId, handedAt, orderRevision: 1, packId: item.packId!,
+      positionId: foreignPosition ? randomUUID() : item.positionId, inventoryId: item.inventoryId, itemName: item.catalog!.name,
+      itemNumber: item.catalog!.itemNumber, condition: 'U', trackingNumber: label.trackingNumber,
+      variantDetails: 'Complete · Box included · No instructions' }
+    const event = { parcelId, commandId: null, toteCode: tote, orderRevision: 1, observedCondition: null,
+      reason: null, evidence: null, recordedAt: handedAt }
+    const history: Schema['FulfillmentHistory'][] = [
+      { ...event, action: 'handoff', id: handoffId, version: 3, inventoryId: null, positionId: null },
+      { ...event, action: 'finished-pack', id: item.packId!, version: 2, inventoryId: item.inventoryId, positionId: item.positionId },
+    ]
+    Object.assign(custody, { orderRevision: 1, events: handed ? history : history.slice(1), costs: [], providerStatus: 'PAID', version: handed ? 3 : 2, current: true,
       finished: handed ? undefined : [item], finishedHandoff: supported ? true : undefined, balances: [], sources: [],
       parcels: [{ id: parcelId, label: carton, toteCode: tote, packVersion: 2, packedQuantity: quantity,
+        shippedBuilds: handed ? [shipped] : undefined,
         handoffEventId: handed ? handoffId : null, handoffLabels: postage && !handed ? [label] : [] }] })
     await route.fulfill({ response, json: custody })
   })
@@ -136,5 +149,23 @@ test('confirms and recovers a finished parcel handoff using the current postage 
   await expect(page.getByRole('alert')).toHaveCount(0)
   await expect(parcel.getByRole('heading')).toContainText('Handed to carrier')
   await expect(page.getByRole('region', { name: 'Finished item reservations' })).toHaveCount(0)
+  const manifest = parcel.getByRole('list', { name: 'Finished items shipped' })
+  await expect(manifest).toContainText('TRAIN-1 · Training hall')
+  await expect(manifest).toContainText('Used · Complete · Box included · No instructions')
+  await expect(manifest).toContainText('Lot ' + item.inventoryId + ' · Tracking ' + label.trackingNumber)
+  await manifest.getByText('Shipment details', { exact: true }).click()
+  await expect(manifest).toContainText('Pack ' + item.packId)
+  const costs = page.getByRole('region', { name: 'Item cost movements' })
+  await expect(costs.getByRole('link', { name: 'Profitability' })).toHaveAttribute('href', '#financials')
+  await expect(costs).not.toContainText('No receipt costs')
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  await audit(page)
+  foreignPosition = true
+  // A rejected custody read can surface before its parallel order request completes.
+  const refreshedOrder = page.waitForResponse(response => new URL(response.url()).pathname === path && response.ok())
+  await Promise.all([refreshedOrder, refresh.click()])
+  await expect(page.getByRole('alert').filter({ hasText: 'could not verify the server response' }).first()).toBeVisible()
+  await expect(manifest).toHaveCount(0)
+  await expect(open).toHaveCount(0)
   expect(attempts).toHaveLength(2)
 })
