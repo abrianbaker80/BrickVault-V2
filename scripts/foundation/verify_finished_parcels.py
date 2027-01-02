@@ -29,12 +29,17 @@ from verify_pooled_offers import CURRENT
 from verify_publication import simulator
 
 
-HEADERS = {**PICK_HEADERS, "X-BrickVault-Finished-Fulfillment": "3", "X-BrickVault-Finished-Buyers": "3"}
+LEGACY_POSTAGE_HEADERS = {**PICK_HEADERS, "X-BrickVault-Finished-Fulfillment": "3", "X-BrickVault-Finished-Buyers": "3"}
+HEADERS = {**LEGACY_POSTAGE_HEADERS, "X-BrickVault-Finished-Postage": "1"}
 ORDER = f"fulfillment/orders/{FIRST}"
 SHIPPING = ORDER + "/shipping"
 DEMAND = f"marketplace/orders/{FIRST}/customer-demand"
 PARCEL = "PARCEL-FINISHED-01"
-STABLE_STOCK = tuple(table for table in STABLE if table != "fulfillment_shipping_documents")
+TRACKING = "TRAIN-440001"
+POSTAGE_REFERENCE = "TRAINING-PARCEL"
+STABLE_STOCK = (*(table for table in STABLE if table not in ("fulfillment_shipping_documents", "fulfillment_postage")),
+                "fulfillment_handoff_shipping", "fulfillment_dispatch_steps", "fulfillment_dispatch_events",
+                "financial_settlement_entries")
 
 
 def custody(owner):
@@ -147,23 +152,70 @@ def check_packed_stock(owner, draft, costs):
         owner.call(path, headers=PICK_HEADERS, expected=426)
 
 
-def block_shipping(owner, parcel):
-    page = owner.call(SHIPPING, headers=HEADERS)
-    box = find_parcel(page, parcel)
+def postage_command(owner, parcel, row, *, existing=None):
+    shipping = owner.call(SHIPPING, headers=HEADERS)
+    box = find_parcel(shipping, parcel)
+    witness = {key: row[key] for key in ("packId", "positionId", "eventId", "bindingId")}
+    purchase = {} if existing else dict(carrier="Training Carrier", service="Tracked parcel", actualCost=4.875,
+                                        purchaseReference=POSTAGE_REFERENCE, currency="USD", trackingNumber=TRACKING,
+                                        labelPdf=b64encode(label_pdf()).decode())
+    return dict(commandId=make_id(), orderId=str(FIRST), expectedRevision=shipping["revision"], parcelId=parcel,
+                expectedPackVersion=box["packVersion"], expectedAddressReviewId=shipping["addressReviewId"],
+                destinationConfirmed=True, existingPostageId=existing, finishedPacks=[witness], **purchase)
+
+
+def send_postage(owner, command, *, expected=200):
+    return owner.call("fulfillment/postage", "POST", command, headers=HEADERS, expected=expected)
+
+
+def check_postage_witnesses(owner, command):
+    witness, = command["finishedPacks"]
+    send_postage(owner, {k: v for k, v in command.items() if k != "finishedPacks"}, expected=409)
+    for packs in ([], [witness, witness], [witness, dict(witness, packId=make_id())]):
+        send_postage(owner, dict(command, finishedPacks=packs), expected=409)
+    for key in witness:
+        send_postage(owner, dict(command, finishedPacks=[dict(witness, **{key: make_id()})]), expected=409)
+    send_postage(owner, dict(command, expectedPackVersion=command["expectedPackVersion"] + 1), expected=409)
+
+
+def check_postage_document(owner, command, receipt, purchase_id):
+    assert (receipt["commandId"], receipt["entityId"], receipt["kind"]) == (
+        command["commandId"], command["commandId"], "fulfillment-postage"), receipt
+    docs = owner.call(SHIPPING, headers=HEADERS)["documents"]
+    item, = [doc for doc in docs if doc["id"] == receipt["entityId"]]
+    assert (item["kind"], item["orderRevision"], item["packVersion"], item["parcelId"], item["finishedPacks"]) == (
+        "postage", command["expectedRevision"], command["expectedPackVersion"], command["parcelId"], command["finishedPacks"]), item
+    assert (item["postageId"], item["purchaseReference"], item["trackingNumber"], item["labelAvailable"]) == (
+        purchase_id, POSTAGE_REFERENCE, TRACKING, True), item
+    assert item["carrier"] == "Training Carrier" and item["service"] == "Tracked parcel", item
+    assert item["currency"] == "USD" and Decimal(str(item["actualCost"])) == Decimal("4.875"), item
+    body, headers = fetch_document(owner, f"{ORDER}/documents/{item['id']}/label")
+    assert headers.get_content_type() == "application/pdf" and body == label_pdf()
+    return item
+
+
+def only_paid_purchase(instance, parcel):
+    # Re-confirmation appends a document, not another charge or an edit to the one payment.
+    return instance.sql(f"SELECT to_jsonb(p)::text FROM brickvault.fulfillment_postage p WHERE parcel_id='{parcel}'")
+
+
+def block_handoff(owner, parcel, document, *, cancelled=False):
     labels = owner.call(custody_route(FIRST), headers={**HEADERS, "X-BrickVault-Handoff-Labels": "1"})
-    assert find_parcel(labels, parcel)["handoffLabels"] == []
-    postage = dict(commandId=make_id(), orderId=str(FIRST), expectedRevision=page["revision"],
-                   parcelId=parcel, expectedPackVersion=box["packVersion"], expectedAddressReviewId=page["addressReviewId"],
-                   destinationConfirmed=True, existingPostageId=None, carrier="Training Carrier", service="Tracked parcel",
-                   purchaseReference="TRAINING-PARCEL", actualCost=4.875, currency="USD", trackingNumber="TRAIN-440001",
-                   labelPdf=b64encode(label_pdf()).decode())
-    denied = owner.call("fulfillment/postage", "POST", postage, headers=HEADERS, expected=409)
-    assert denied["code"] == "finished_handoff_pending", denied
+    box = find_parcel(labels, parcel)
+    assert box["handoffLabels"] == [] and box["handoffEventId"] is None
     handoff = request(custody(owner), "handoff", parcelId=parcel, parcelLabel=PARCEL, toteCode=TOTE,
-                      postageDocumentId=postage["commandId"], expectedPackVersion=box["packVersion"],
+                      postageDocumentId=document, expectedPackVersion=box["packVersion"],
                       reason="Attempt carrier handoff", evidence="Fictional carrier receipt")
     denied = submit(owner, handoff, expected=409)
-    assert denied["code"] == "finished_handoff_pending", denied
+    if not cancelled:
+        assert denied["code"] == "finished_handoff_pending", denied
+
+
+def no_recognized_shipping(owner):
+    today = datetime.now(timezone.utc).date()
+    rows = owner.call(f"financials?from={today}&through={today}", headers=HEADERS)["facts"]
+    assert not [row for row in rows if row.get("orderId") == str(FIRST) and row["basis"] == "realized"
+                and row["kind"] in ("postage", "merchandise", "cost-of-goods", "landed-cost-adjustment")], rows
 
 
 def queue(owner, expected):
@@ -351,7 +403,24 @@ def exercise(instance, owner, store, simulator_port, *, mixed):
         queue(owner, "finished_handoff_required")
         old_path, old_body = make_slip(owner, parcel)
         check_slip(old_body, receipt_inventory=native_lot)
-        block_shipping(owner, parcel)
+        owner.call(SHIPPING, headers=LEGACY_POSTAGE_HEADERS)
+        postage = postage_command(owner, parcel, row)
+        assert not only_paid_purchase(instance, parcel)
+        check_postage_witnesses(owner, postage)
+        assert not only_paid_purchase(instance, parcel)
+        paid = send_postage(owner, postage)
+        purchase_id = postage["commandId"]
+        assert send_postage(owner, postage) == paid
+        send_postage(owner, dict(postage, trackingNumber="CHANGED-REPLAY"), expected=409)
+        duplicate = send_postage(owner, dict(postage, commandId=make_id()), expected=409)
+        assert duplicate["code"] == "postage_already_recorded", duplicate
+        initial_doc = check_postage_document(owner, postage, paid, purchase_id)
+        owner.call(SHIPPING, headers=LEGACY_POSTAGE_HEADERS, expected=426)
+        saved_purchase = only_paid_purchase(instance, parcel)
+        assert len(saved_purchase.splitlines()) == 1
+        block_handoff(owner, parcel, paid["entityId"])
+        check_packed_stock(owner, draft, costs)
+        no_recognized_shipping(owner)
         submit(owner, restore_command(page, row), expected=409)
 
         unpacking = unpack(page, row)
@@ -362,6 +431,8 @@ def exercise(instance, owner, store, simulator_port, *, mixed):
         shares(owner, packed["entityId"], expected=409)
         check_parcel(owner, parcel, version=version + 1, quantity=quantity - 1)
         owner.call(custody_route(FIRST), headers=PICK_HEADERS)
+        owner.call(SHIPPING, headers=LEGACY_POSTAGE_HEADERS, expected=426)
+        assert check_postage_document(owner, postage, paid, purchase_id) == initial_doc
         check_stock(owner, draft, costs, picked=True)
         make_slip(owner, parcel, version=version, expected=409)
         assert fetch_document(owner, old_path)[0] == old_body
@@ -374,6 +445,22 @@ def exercise(instance, owner, store, simulator_port, *, mixed):
         new_path, new_body = make_slip(owner, parcel)
         assert new_path != old_path and new_body != old_body
         check_slip(new_body, receipt_inventory=native_lot)
+        reconfirm = postage_command(owner, parcel, row, existing=purchase_id)
+        assert reconfirm["finishedPacks"] != postage["finishedPacks"]
+        send_postage(owner, dict(reconfirm, finishedPacks=postage["finishedPacks"]), expected=409)
+        send_postage(owner, dict(reconfirm, expectedPackVersion=postage["expectedPackVersion"]), expected=409)
+        confirmed = send_postage(owner, reconfirm)
+        assert confirmed["entityId"] != paid["entityId"] and send_postage(owner, reconfirm) == confirmed
+        send_postage(owner, dict(reconfirm, finishedPacks=postage["finishedPacks"]), expected=409)
+        confirmed_doc = check_postage_document(owner, reconfirm, confirmed, purchase_id)
+        assert check_postage_document(owner, postage, paid, purchase_id) == initial_doc
+        matching = [doc for doc in owner.call(SHIPPING, headers=HEADERS)["documents"]
+                    if doc["kind"] == "postage" and doc["parcelId"] == parcel
+                    and doc["packVersion"] == reconfirm["expectedPackVersion"]]
+        assert matching == [confirmed_doc], matching
+        assert only_paid_purchase(instance, parcel) == saved_purchase
+        block_handoff(owner, parcel, confirmed["entityId"])
+        no_recognized_shipping(owner)
         if mixed:
             costs, invoice = late_material_charge(instance, owner, store, orders, page, row, purchases, draft, costs)
             jobs.append(f"{invoice}|record-receiving")
@@ -387,6 +474,11 @@ def exercise(instance, owner, store, simulator_port, *, mixed):
         make_slip(owner, parcel, expected=409)
         page, row = source(owner)
         assert row["review"] and row["packId"] == repacked["entityId"], row
+        send_postage(owner, postage_command(owner, parcel, row, existing=purchase_id), expected=409)
+        assert send_postage(owner, reconfirm) == confirmed and send_postage(owner, postage) == paid
+        assert check_postage_document(owner, reconfirm, confirmed, purchase_id) == confirmed_doc
+        assert only_paid_purchase(instance, parcel) == saved_purchase
+        block_handoff(owner, parcel, confirmed["entityId"], cancelled=True)
         waiting = owner.call(f"marketplace/orders/{SECOND}/customer-demand", headers=HEADERS)["lines"][0]
         assert waiting["backedQuantity"] == 0 and not waiting["finished"]["reserved"], waiting
         if mixed:
@@ -410,6 +502,12 @@ def exercise(instance, owner, store, simulator_port, *, mixed):
         assert returned["backedQuantity"] == 1 and returned["finished"]["reserved"], returned
         assert not returned["finished"].get("toteCode") and not returned["finished"].get("parcelLabel"), returned
         assert fetch_document(owner, new_path)[0] == new_body
+        assert check_postage_document(owner, reconfirm, confirmed, purchase_id) == confirmed_doc
+        documents = [doc for doc in owner.call(SHIPPING, headers=HEADERS)["documents"]
+                     if doc["kind"] == "postage" and doc["parcelId"] == parcel]
+        assert len(documents) == 2 and {doc["id"] for doc in documents} == {paid["entityId"], confirmed["entityId"]}, documents
+        assert only_paid_purchase(instance, parcel) == saved_purchase
+        no_recognized_shipping(owner)
     assert row_signatures(instance, instance.database, STABLE_STOCK) == baseline
     assert receiving_jobs(instance) == sorted(jobs)
     assert all(method == "GET" and peer == "127.0.0.1" for method, _, peer in orders.requests)

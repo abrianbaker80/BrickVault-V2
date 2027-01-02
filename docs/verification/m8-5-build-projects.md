@@ -398,7 +398,7 @@ The supported format is the V1 parts wanted list in UTF-8 XML, up to 512 KiB and
 
 ## Review a packed build
 
-After packing, [review the accepted unit price by purchase](m5-fulfillment.md#review-a-packed-sale-by-purchase) in the order’s custody view. The same material checks used for the draft apply to the accepted price. Each purchase receives one weight from the exact slots used in the build, including allocated supplier adjustments. A verified cost for opening stock still lacks an original purchase, so the entire sale stays unallocated. This review leaves the stock ledger and profit reports unchanged.
+After packing, [record any purchased postage](m5-fulfillment.md#record-postage-for-a-finished-build) and [review the accepted unit price by purchase](m5-fulfillment.md#review-a-packed-sale-by-purchase) in the order’s custody view. The same material checks used for the draft apply to the accepted price. Each purchase receives one weight from the exact slots used in the build, including allocated supplier adjustments. A verified cost for opening stock still lacks an original purchase, so the entire sale stays unallocated. This review leaves the stock ledger and profit reports unchanged.
 
 ## Remaining W03 work
 

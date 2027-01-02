@@ -31,13 +31,14 @@ internal sealed partial class FulfillmentShipping
             throw Fault.Invalid();
         var digest=Hash("fulfillment-postage",cmd);
         await using var c=await db.OpenConnectionAsync(ct);
-        await using var tx=await c.BeginTransactionAsync(ct);
+        await using var tx=await c.BeginTransactionAsync(System.Data.IsolationLevel.ReadCommitted,ct);
         await Migration.CheckWithin(c,tx,ct);
         if(await CommandJournal.Replay(c,tx,cmd.CommandId,digest,ct) is {} replay) return replay;
         var opening=await LockShipping(c,tx,order,ct);
         var dest=await Destination(c,tx,order,cmd.ExpectedRevision,cmd.ExpectedAddressReviewId,ct);
         var parcel=await CurrentParcel(c,tx,order,cmd.ParcelId,cmd.ExpectedPackVersion,opening,ct);
-        if (!opening) await FulfillmentCustody.RequireReceiptShipping(c,tx,order,parcel.Id,ct);
+        if (opening && cmd.FinishedPacks is not null) throw Stale();
+        var packs = opening ? null : await FulfillmentCustody.VerifyPostage(c, tx, order, parcel.Id, cmd.FinishedPacks, ct);
         var postage=cmd.ExistingPostageId??cmd.CommandId;
         if(!cmd.ExistingPostageId.HasValue)
         {
@@ -61,7 +62,7 @@ internal sealed partial class FulfillmentShipping
             """,r=>new PaidParcel(r.GetString(0),r.GetString(1),r.GetString(2),r.GetDecimal(3),r.GetString(4),r.GetString(5)),
             ct,postage,parcel.Id)).SingleOrDefault() ?? throw Stale();
         var html=FulfillmentPrint.Render("postage",cmd.OrderId,dest.Revision,"Letter",cmd.CommandId,parcel,dest,lines,paid);
-        await InsertDoc(c,tx,cmd.CommandId,"postage",order,dest.Revision,dest.ReviewId,parcel,postage,"Letter",html,ct);
+        await InsertDoc(c,tx,cmd.CommandId,"postage",order,dest.Revision,dest.ReviewId,parcel,postage,"Letter",html,ct,packs);
         return await Finish(c,tx,cmd.CommandId,correlation,"fulfillment-postage",digest,ct);
     }
     private static bool TrackingSupplied(string? number) => number is not null && Text(number,150) && !number.Contains(',') && number.Any(char.IsLetterOrDigit) &&

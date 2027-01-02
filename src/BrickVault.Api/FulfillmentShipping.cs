@@ -14,7 +14,7 @@ internal sealed partial class FulfillmentShipping(NpgsqlDataSource db)
     private static NpgsqlParameter Uuid(Guid? value) => Nullable(NpgsqlDbType.Uuid, value);
     private static byte[] Hash<T>(string operation, T data) => SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new { operation, data }, Wire.Json));
 
-    internal async Task<FulfillmentShippingPage> Page(string orderId, Guid? before, CancellationToken ct, int finishedSupported = 0)
+    internal async Task<FulfillmentShippingPage> Page(string orderId, Guid? before, CancellationToken ct, int finishedSupported = 0, bool finishedPostage = false)
     {
         var id = Order(orderId);
         await using var c = await db.OpenConnectionAsync(ct);
@@ -41,16 +41,28 @@ internal sealed partial class FulfillmentShipping(NpgsqlDataSource db)
         var parcels = await Parcels(c, tx, id, null, opening.HasValue, ct);
         if (before.HasValue && !(await Rows(c,tx,"SELECT 1 FROM brickvault.fulfillment_shipping_documents WHERE order_id=$1 AND id=$2",r=>r.GetInt32(0),ct,id,before.Value)).Any())
             throw new Fault(400,"invalid_shipping_cursor","This cursor does not belong to the order.");
+        if (!finishedPostage)
+        {
+            await using var required = Query(c, tx, """
+                SELECT 1 FROM brickvault.fulfillment_shipping_documents WHERE order_id=$1 AND finished_packs IS NOT NULL LIMIT 1
+                """, id);
+            if (await required.ExecuteScalarAsync(ct) is not null)
+                throw new Fault(426, "finished_postage_upgrade_required", "Update Workbench to review the postage for this order.");
+        }
         var docs = await Rows(c,tx,"""
             SELECT d.id,d.kind,d.format,d.parcel_id,d.revision,d.pack_version,d.issued_at,encode(d.digest,'hex'),
-                p.id,p.carrier,p.service,p.purchase_reference,p.actual_cost,p.currency,p.tracking_number,p.label_digest IS NOT NULL,d.address_review_id
+                p.id,p.carrier,p.service,p.purchase_reference,p.actual_cost,p.currency,p.tracking_number,p.label_digest IS NOT NULL,d.address_review_id,d.finished_packs
             FROM brickvault.fulfillment_shipping_documents d LEFT JOIN brickvault.fulfillment_postage p ON p.id=d.postage_id
             WHERE d.order_id=$1 AND ($2::uuid IS NULL OR (d.issued_at,d.id) <
                 (SELECT issued_at,id FROM brickvault.fulfillment_shipping_documents WHERE id=$2 AND order_id=$1))
             ORDER BY d.issued_at DESC,d.id DESC LIMIT 26
             """, r => new ShippingDocumentRow(r.GetGuid(0),r.GetString(1),r.GetString(2),Optional<Guid>(r,3),r.GetInt32(4),
                 Optional<int>(r,5),r.GetDateTime(6),r.GetString(7),Optional<Guid>(r,8),StringOrNull(r,9),StringOrNull(r,10),
-                StringOrNull(r,11),Optional<decimal>(r,12),StringOrNull(r,13),StringOrNull(r,14),r.GetBoolean(15),Optional<Guid>(r,16)), ct,id,Uuid(before));
+                StringOrNull(r,11),Optional<decimal>(r,12),StringOrNull(r,13),StringOrNull(r,14),r.GetBoolean(15),Optional<Guid>(r,16))
+                {
+                    FinishedPacks = r.IsDBNull(17) ? null :
+                        JsonSerializer.Deserialize<FinishedPostagePack[]>(r.GetString(17), Wire.Json) ?? throw new InvalidOperationException()
+                }, ct,id,Uuid(before));
         var finished = await FinishedFulfillmentSource.Read(c, tx, id, finishedSupported, ct);
         var destination = eligible ? (await FulfillmentOrders.ShippingDestination(c,tx,id,ct)).Address : null;
         await tx.CommitAsync(ct);
@@ -178,16 +190,18 @@ internal sealed partial class FulfillmentShipping(NpgsqlDataSource db)
         return row;
     }
     private static async Task InsertDoc(NpgsqlConnection c,NpgsqlTransaction tx,Guid command,string kind,long order,int revision,
-        Guid? review,FulfillmentParcel? parcel,Guid? postage,string format,byte[] html,CancellationToken ct)
+        Guid? review,FulfillmentParcel? parcel,Guid? postage,string format,byte[] html,CancellationToken ct,
+        IReadOnlyList<FinishedPostagePack>? packs = null)
     {
         await using var insert=Query(c,tx,"""
             INSERT INTO brickvault.fulfillment_shipping_documents
-                (id,kind,order_id,revision,address_review_id,parcel_id,pack_version,postage_id,format,content,digest)
-            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+                (id,kind,order_id,revision,address_review_id,parcel_id,pack_version,postage_id,format,content,digest,finished_packs)
+            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
             """,command,kind,order,revision,Uuid(review),Uuid(parcel?.Id),Nullable(NpgsqlDbType.Integer,parcel?.PackVersion),
-                Uuid(postage),format,html,SHA256.HashData(html));
+                Uuid(postage),format,html,SHA256.HashData(html),
+                Nullable(NpgsqlDbType.Jsonb, packs is null ? null : JsonSerializer.Serialize(packs, Wire.Json)));
         try { await insert.ExecuteNonQueryAsync(ct); }
-        catch (PostgresException ex) when (ex.ConstraintName == "opening_shipping_stale") { throw Stale(); }
+        catch (PostgresException ex) when (ex.ConstraintName is "opening_shipping_stale" or "finished_postage_stale") { throw Stale(); }
     }
     private static async Task<Receipt> Finish(NpgsqlConnection c,NpgsqlTransaction tx,Guid id,Guid correlation,string kind,byte[] hash,CancellationToken ct)
     {

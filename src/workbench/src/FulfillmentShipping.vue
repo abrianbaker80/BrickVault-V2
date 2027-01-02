@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch } from 'vue'
-import { ContractFailure, explain, read } from './api'
+import { ContractFailure, emptyId, explain, read, readWithCapabilities } from './api'
 import { checkFinishedParcels, checkFinishedSources, sameFinishedSources } from './fulfillmentOrders'
 import FinishedFulfillmentSource from './FinishedFulfillmentSource.vue'
 import type { components } from './schema'
@@ -27,7 +27,21 @@ const cursor = ref<string | null>()
 const parcelId = ref('')
 const activeParcels = computed(() => page.value?.parcels.filter(p => !p.handoffEventId && p.packedQuantity > 0) ?? [])
 const parcel = computed(() => activeParcels.value.find(p => p.id === parcelId.value))
-const containsFinished = computed(() => !!parcel.value && page.value?.finished?.some(row => row.parcelId === parcel.value!.id))
+const postageCapability = 'X-BrickVault-Finished-Postage'
+const finishedPostageSupported = ref(false)
+type Pack = Schema['FinishedPostagePack']
+function packEvidence(row: Schema['FinishedFulfillmentSource']): Pack {
+  return {packId:row.packId!, positionId:row.positionId, eventId:row.eventId, bindingId:row.bindingId}
+}
+function finishedPacks(shipping: Shipping, parcel: string): Pack[] {
+  return (shipping.finished ?? []).filter(row => row.parcelId === parcel).map(packEvidence)
+    .sort((a,b) => a.packId.localeCompare(b.packId))
+}
+function packKey(rows: Pack[]) {
+  return rows.map(row => [row.packId, row.positionId, row.eventId, row.bindingId].join('/')).sort().join(',')
+}
+const selectedPacks = computed(() => page.value && parcel.value ? finishedPacks(page.value, parcel.value.id) : [])
+const containsFinished = computed(() => selectedPacks.value.length > 0)
 function finishedReview(shipping: Shipping, id: string) {
   return shipping.finished?.some(row => row.parcelId === id && (row.review || !row.reserved || row.inspectionRequired))
 }
@@ -46,11 +60,19 @@ const upload = ref<HTMLInputElement>()
 const checked = ref(false)
 type PostageRecord = Shipping['documents'][number]
 const selectedPostage = shallowRef<PostageRecord>()
+const confirmation = shallowRef<{ page: Shipping; parcelId: string; packs: Pack[] }>()
+watch(checked, value => {
+  confirmation.value = value && page.value && parcel.value
+    ? { page: page.value, parcelId: parcel.value.id, packs: selectedPacks.value }
+    : undefined
+}, { flush: 'sync' })
+watch([carrier, service, purchase, cost, currency, tracking, file, selectedPostage], () => { checked.value = false }, { flush: 'sync' })
 function historicalParcel(record: PostageRecord) {
   const current = page.value
   if (current?.missingOpeningClaim || current?.protectedOpening) return true
   if (!current || !record.parcelId) return false
   if (record.packVersion !== current.parcels.find(p => p.id === record.parcelId)?.packVersion) return true
+  if (record.kind === 'postage' && packKey(record.finishedPacks ?? []) !== packKey(finishedPacks(current, record.parcelId))) return true
   if (finishedReview(current, record.parcelId)) return true
   if (current.openingStock || current.finished?.some(row => row.parcelId === record.parcelId))
     return !current.shippingEligible || record.orderRevision !== current.revision ||
@@ -72,16 +94,29 @@ const existing = computed({
 })
 let selectAfterSave = false
 function resetPostage() {
-  selectedPostage.value = documents.value.find(d => d.parcelId === parcelId.value && d.postageId)
+  selectedPostage.value = documents.value.find(d => d.parcelId === parcelId.value && d.postageId &&
+    (!(d.finishedPacks || containsFinished.value) || !historicalParcel(d)))
   checked.value = false; carrier.value = ''; service.value = ''; purchase.value = ''; cost.value = ''; currency.value = 'USD'
   tracking.value = ''; file.value = undefined
   if (upload.value) upload.value.value = ''
 }
-watch([parcelId, () => page.value?.revision, () => parcel.value?.packVersion, () => page.value?.addressReviewId], resetPostage)
+watch([parcelId, () => page.value?.revision, () => parcel.value?.packVersion, () => page.value?.addressReviewId, () => packKey(selectedPacks.value)], resetPostage)
 function failure(e: unknown) { error.value = explain(e); emit('failure', e) }
-function checkShipping(shipping: Shipping) {
+function checkPacks(rows: Pack[]) {
+  for (const key of ['packId', 'positionId', 'eventId', 'bindingId'] as const) {
+    const ids = new Set(rows.map(row => row[key].toLowerCase()))
+    if (ids.has(emptyId) || ids.size !== rows.length) throw new ContractFailure()
+  }
+}
+function checkShipping(shipping: Shipping, supportsPostage: boolean) {
   const sources = shipping.finished ?? [], lots = checkFinishedSources(sources)
   checkFinishedParcels(sources, shipping.parcels)
+  checkPacks(sources.filter(row => row.packId).map(packEvidence))
+  for (const document of shipping.documents) {
+    if (!document.finishedPacks) continue
+    if (!supportsPostage || document.kind !== 'postage' || !document.parcelId || !document.postageId) throw new ContractFailure()
+    checkPacks(document.finishedPacks)
+  }
   const positions = new Set(sources.map(row => row.positionId))
   if (shipping.orderId !== props.orderId || shipping.pickLines.some(line => lots.has(line.lotId) || positions.has(line.positionId)))
     throw new ContractFailure()
@@ -95,13 +130,15 @@ watch([() => props.connected, () => props.refreshKey, revision], async (_, __, c
   loading.value = true; error.value = ''; checked.value = false
   try {
     const headers = { 'X-Workspace-Id': props.workspaceId }
-    const [shipping, steps, returns] = await Promise.all([
-      read(route + 'shipping', valid.FulfillmentShippingPage, { headers }),
+    const [response, steps, returns] = await Promise.all([
+      readWithCapabilities(route + 'shipping', valid.FulfillmentShippingPage, { headers }),
       read(route + 'dispatch', valid.FulfillmentDispatchPage, { headers }),
       read(route + 'refunds', valid.FulfillmentRefundPage, { headers })
     ])
     if (!active) return
-    checkShipping(shipping)
+    const shipping = response.value, supportsPostage = response.supports(postageCapability)
+    checkShipping(shipping, supportsPostage)
+    finishedPostageSupported.value = supportsPostage
     page.value = shipping; dispatch.value = steps; refunds.value = returns
     documents.value = shipping.documents; cursor.value = shipping.nextBefore
     if (!activeParcels.value.some(p => p.id === parcelId.value)) parcelId.value = activeParcels.value[0]?.id ?? ''
@@ -109,16 +146,34 @@ watch([() => props.connected, () => props.refreshKey, revision], async (_, __, c
   } catch(e) { if (active) { page.value = undefined; failure(e) } }
   finally { if (active) loading.value = false }
 }, { immediate: true })
+// A receipt item can change a mixed parcel without changing the finished
+// reservations or order revision. Do not combine two manifest snapshots.
+function sameShippingBasis(left: Shipping, right: Shipping) {
+  if (left.revision !== right.revision || left.addressState !== right.addressState ||
+      left.addressReviewId !== right.addressReviewId || left.shippingEligible !== right.shippingEligible ||
+      left.openingStock !== right.openingStock || left.openingVersion !== right.openingVersion ||
+      left.protectedOpening !== right.protectedOpening || left.missingOpeningClaim !== right.missingOpeningClaim ||
+      left.pickBasis !== right.pickBasis || left.parcels.length !== right.parcels.length ||
+      !sameFinishedSources(left.finished ?? [], right.finished ?? [])) return false
+  const manifest = new Map(right.parcels.map(parcel => [parcel.id, parcel]))
+  return manifest.size === right.parcels.length && left.parcels.every(parcel => {
+    const current = manifest.get(parcel.id)
+    return current && parcel.packVersion === current.packVersion && parcel.packedQuantity === current.packedQuantity &&
+      parcel.label === current.label && parcel.toteCode === current.toteCode && parcel.handoffEventId === current.handoffEventId
+  })
+}
 async function more() {
   if (!page.value || !cursor.value || moreBusy.value || loading.value || !props.connected) return
   const from = cursor.value, snapshot = page.value, version = snapshotVersion
   const current = () => version === snapshotVersion && snapshot === page.value && from === cursor.value
   moreBusy.value = true
   try {
-    const next = await read(route + 'shipping?before=' + from, valid.FulfillmentShippingPage, { headers: { 'X-Workspace-Id': props.workspaceId } })
+    const response = await readWithCapabilities(route + 'shipping?before=' + from, valid.FulfillmentShippingPage, { headers: { 'X-Workspace-Id': props.workspaceId } })
     if (!current()) return
-    checkShipping(next)
-    if (next.revision !== snapshot.revision || !sameFinishedSources(snapshot.finished ?? [], next.finished ?? [])) {
+    const next = response.value, supported = response.supports(postageCapability)
+    if (supported !== finishedPostageSupported.value) throw new ContractFailure()
+    checkShipping(next, supported)
+    if (!sameShippingBasis(snapshot, next)) {
       page.value = undefined
       ++revision.value
       return
@@ -166,16 +221,21 @@ function pdfBytes(selected: File): Promise<string> {
 }
 const preparing = ref(false)
 async function postage() {
-  if (containsFinished.value || !checked.value || !parcel.value || !ready.value || preparing.value) return
+  const witness = confirmation.value
+  if (!witness || witness.page !== page.value || witness.parcelId !== parcelId.value || !parcel.value ||
+      !props.connected || !ready.value || preparing.value || !page.value?.shippingEligible || !page.value.destination ||
+      page.value.missingOpeningClaim || page.value.protectedOpening || reviewParcel.value ||
+      (containsFinished.value && (!finishedPostageSupported.value || page.value.openingStock))) return
   preparing.value = true
-  const selectedPage = page.value, selectedParcel = parcelId.value, b = basis()
+  const b = basis()
   try {
     if (file.value && file.value.size > 8388608) { error.value = 'Choose a PDF label of 8 MiB or less.'; return }
     const evidence = existing.value ? { existingPostageId: existing.value } : { carrier: carrier.value.trim(), service: service.value.trim(),
       purchaseReference: purchase.value.trim(), actualCost: Number(cost.value), currency: currency.value.trim(), trackingNumber: tracking.value.trim(),
       labelPdf: file.value ? await pdfBytes(file.value) : null }
-    if (selectedPage === page.value && selectedParcel === parcelId.value && checked.value)
-      await save('postage','postage',{ ...b, ...evidence, destinationConfirmed: true })
+    if (confirmation.value === witness && witness.page === page.value && witness.parcelId === parcelId.value && props.connected)
+      await save('postage','postage',{ ...b, ...evidence, destinationConfirmed: true,
+        ...(witness.packs.length ? { finishedPacks: witness.packs } : {}) })
   } catch(e) { failure(e) } finally { preparing.value = false }
 }
 function confirmed(commandId: string) {
@@ -216,10 +276,17 @@ function confirmed(commandId: string) {
         <a :href="'#order-discovery/' + orderId + '/customer-demand'">Review buyer demand and shortfalls</a>
       </section>
       <section v-if="parcel" class="panel" aria-label="Postage and tracking"><h2>Postage and tracking</h2>
-        <p v-if="containsFinished" class="warning">Postage is on hold while this parcel contains a finished item.</p>
-        <p v-else-if="!page.shippingEligible || !page.destination" class="warning">Review the order before recording postage.</p>
+        <p v-if="containsFinished">Carrier handoff is on hold while this parcel contains a finished item.</p>
+        <p v-if="containsFinished && (!finishedPostageSupported || page.openingStock)" class="warning">Recording postage for finished items is unavailable for this parcel.</p>
+        <p v-else-if="reviewParcel" class="warning">Review the finished buyer reservation before recording postage.</p>
+        <p v-else-if="!page.shippingEligible || !page.destination || page.missingOpeningClaim || page.protectedOpening" class="warning">Review the order before recording postage.</p>
         <form v-else @submit.prevent="postage">
-          <fieldset class="postage-fields" :disabled="!ready || preparing"><legend>Parcel {{ parcel.label }}</legend>
+          <fieldset class="postage-fields" :disabled="!ready || preparing || !connected"><legend>Parcel {{ parcel.label }}</legend>
+            <ul v-if="containsFinished" class="wide" aria-label="Finished units in this parcel">
+              <li v-for="unit in page.finished?.filter(row => row.parcelId === parcel?.id)" :key="unit.packId">
+                <a :href="'#inventory/finished/' + unit.positionId">{{ unit.catalog?.name || 'Finished item' }}</a> / Lot {{ unit.inventoryId }}
+              </li>
+            </ul>
             <address class="wide">{{ page.destination.recipient }}<br>{{ page.destination.full }}<br>{{ page.destination.countryCode }}</address>
             <label v-if="previousPostage.length" class="wide">Postage record<select v-model="existing"><option value="">Enter a separate purchase</option>
               <option v-for="d in previousPostage" :key="d.id" :value="d.postageId!">Reuse {{ d.carrier }} · {{ d.purchaseReference }}</option></select></label>
@@ -229,7 +296,7 @@ function confirmed(commandId: string) {
               <label>Actual postage<input v-model="cost" required inputmode="decimal" pattern="[0-9]{1,9}(\.[0-9]{1,4})?"></label>
               <label>Currency<input v-model="currency" required maxlength="3" pattern="[A-Z]{3}"></label>
               <label class="wide">Carrier label PDF (optional)<input ref="upload" type="file" accept="application/pdf" @change="chooseFile"></label></template>
-            <label class="wide check"><input type="checkbox" v-model="checked" required> I checked this parcel and the label against the destination above.</label>
+            <label class="wide check"><input type="checkbox" v-model="checked" required> {{ containsFinished ? 'I checked the finished units in this parcel and matched its label to the destination above.' : 'I checked this parcel and the label against the destination above.' }}</label>
             <button class="primary" :disabled="!checked">{{ existing ? 'Confirm existing postage' : 'Record purchased postage' }}</button>
           </fieldset>
         </form>

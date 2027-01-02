@@ -312,7 +312,12 @@ try
                 ? throw new Fault(426, "finished_fulfillment_upgrade_required", "Update Workbench to move finished units.")
                 : custody.Save(orderId,cmd,correlation,t),ct));
     fulfillmentReads.MapGet("/orders/{orderId}/shipping",(string orderId,Guid? before,HttpContext c,CancellationToken ct) =>
-        shipping.Page(orderId, before, ct, FinishedFulfillmentSource.Version(c)));
+    {
+        const string header = "X-BrickVault-Finished-Postage";
+        var supported = c.Request.Headers[header].ToString() == "1";
+        if (supported) c.Response.Headers[header] = "1";
+        return shipping.Page(orderId, before, ct, FinishedFulfillmentSource.Version(c), supported);
+    });
     fulfillmentReads.MapGet("/orders/{orderId}/refunds",(string orderId,CancellationToken ct)=>shipping.Refunds(orderId,ct));
     api.MapPost("/fulfillment/refund-reviews",(HttpContext c,CancellationToken ct)=>Save<FulfillmentRefundCommand>(c,shipping.ReviewRefund,ct));
     api.MapPost("/fulfillment/closures",(HttpContext c,CancellationToken ct)=>Save<FulfillmentClosureCommand>(c,shipping.CloseMissing,ct));
