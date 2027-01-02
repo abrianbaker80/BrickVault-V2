@@ -9157,6 +9157,73 @@
         }
       }
     },
+    "/api/v1/fulfillment/orders/{orderId}/finished/{packId}/sale-shares": {
+      "get": {
+        "operationId": "getFinishedOrderShares",
+        "summary": "Estimate purchase shares of the accepted price for one packed finished item",
+        "parameters": [
+          {
+            "name": "orderId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/DiscoveredOrderId"
+            }
+          },
+          {
+            "name": "packId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-BrickVault-Finished-Fulfillment",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "3"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current packed unit and reconciled purchase shares",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FinishedOrderShares"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Application error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/fulfillment/orders/{orderId}/custody": {
       "get": {
         "operationId": "getFulfillmentCustody",
@@ -30300,6 +30367,122 @@
           }
         },
         "additionalProperties": false
+      },
+      "FinishedOrderShares": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "orderId",
+          "orderRevision",
+          "custodyVersion",
+          "inventoryId",
+          "positionId",
+          "eventId",
+          "bindingId",
+          "packId",
+          "parcelId",
+          "currency",
+          "merchandise",
+          "unallocated",
+          "reason",
+          "purchases"
+        ],
+        "properties": {
+          "orderId": {
+            "$ref": "#/components/schemas/DiscoveredOrderId"
+          },
+          "orderRevision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "custodyVersion": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "inventoryId": {
+            "$ref": "#/components/schemas/DiscoveredOrderId"
+          },
+          "positionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "eventId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "bindingId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "packId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "parcelId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "currency": {
+            "type": "string",
+            "pattern": "^[A-Z]{3}$"
+          },
+          "merchandise": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)([.][0-9]{0,3}[1-9])?$"
+          },
+          "unallocated": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)([.][0-9]{0,3}[1-9])?$"
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "allocated",
+              "missing-materials",
+              "review-holds",
+              "unknown-cost",
+              "incomplete-charges",
+              "different-currencies",
+              "no-cost",
+              "negative-cost",
+              "unverified-source"
+            ]
+          },
+          "purchases": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FinishedOrderShare"
+            }
+          }
+        }
+      },
+      "FinishedOrderShare": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "purchaseId",
+          "purchaseReference",
+          "materialMinor",
+          "share"
+        ],
+        "properties": {
+          "purchaseId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "purchaseReference": {
+            "type": "string",
+            "minLength": 1
+          },
+          "materialMinor": {
+            "type": "string",
+            "pattern": "^[0-9]+([.][0-9]{1,3})?$"
+          },
+          "share": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)([.][0-9]{0,3}[1-9])?$"
+          }
+        }
       },
       "FinishedFulfillmentSource": {
         "type":"object","additionalProperties":false,

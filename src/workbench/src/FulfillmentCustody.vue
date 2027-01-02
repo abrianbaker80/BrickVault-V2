@@ -9,6 +9,7 @@ import FulfillmentPending from './FulfillmentPending.vue'
 import FulfillmentCustodyForm from './FulfillmentCustodyForm.vue'
 import OpeningPicks from './OpeningPicks.vue'
 import FinishedFulfillmentSource from './FinishedFulfillmentSource.vue'
+import FinishedOrderShares from './FinishedOrderShares.vue'
 import FinishedPickForm from './FinishedPickForm.vue'
 import { ownershipReason } from './lotOwnership'
 import type { components } from './schema'
@@ -46,7 +47,10 @@ const custodyAction = computed(() => {
 })
 const totalRemaining = computed(() => page.value?.sources.reduce((total, row) => total+row.quantity,0) ?? 0)
 const finishedLines = computed(() => detail.value?.lines.filter(line => line.finished) ?? [])
+const sharesPack = ref<string>()
 const selecting = computed(() => !!selected.value || !!finishedSelection.value)
+watch([page, detail, selecting, loading, busy, pending, () => props.connected, () => props.refreshKey,
+  () => props.orderId, () => props.workspaceId], () => { sharesPack.value = undefined }, { flush: 'sync' })
 function canAdvanceFinished(source: FinishedSource) {
   return !!source.catalog && source.reserved && !source.review && !source.inspectionRequired && canPickPack.value
 }
@@ -168,6 +172,16 @@ function confirmed(id: string) {
           <p>{{ line.quantity }} ordered · {{ line.shortfall }} unbacked</p>
           <FinishedFulfillmentSource v-if="line.finished" :source="line.finished" />
           <p v-if="['finished_pack_required', 'finished_handoff_required', 'finished_restore_required'].includes(line.reason ?? '')">{{ ownershipReason(line.reason ?? '') }}</p>
+          <div v-if="!selecting && canWrite && connected && line.finished?.packId && canAdvanceFinished(line.finished) &&
+              line.currencyCode && line.unitPrice != null">
+            <button type="button" :aria-expanded="sharesPack === line.finished.packId"
+              @click="sharesPack = sharesPack === line.finished.packId ? undefined : line.finished.packId">
+              {{ sharesPack === line.finished.packId ? 'Hide sale by purchase' : 'Review sale by purchase' }}
+            </button>
+            <FinishedOrderShares v-if="sharesPack === line.finished.packId" :key="line.finished.packId"
+              :workspace-id="workspaceId" :order-id="orderId" :order-revision="page.orderRevision" :custody-version="page.version"
+              :source="line.finished" :price="line.unitPrice" :currency="line.currencyCode" />
+          </div>
           <div v-if="!selecting && line.finished?.catalog && line.finished.reserved" class="buttons">
             <button v-if="line.finished.packId" :disabled="!canWrite" @click="finishedSelection={source:line.finished, action:'finished-unpack'}">Unpack finished item</button>
             <template v-else-if="line.finished.pickId">

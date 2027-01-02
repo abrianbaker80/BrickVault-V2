@@ -228,6 +228,88 @@ test('a finished-only parcel keeps its version through cancellation but its pack
   await expect(page.getByText('Resolve the finished item review before issuing a packing slip.')).toBeVisible()
 })
 
+test('reviews the accepted packed price by purchase and discards conflicting, stale and cancelled previews', async ({ page }) => {
+  const orderId = '71061', path = '/api/v1/fulfillment/orders/' + orderId
+  const parcel = { id: randomUUID(), label: 'TRAIN-PACK', toteCode: 'TRAIN-TOTE', handoffEventId: null, packedQuantity: 1, packVersion: 1 }
+  const source: Schema['FinishedFulfillmentSource'] = { positionId: randomUUID(), inventoryId: '9007199254741011',
+    eventId: randomUUID(), bindingId: randomUUID(), locationId: randomUUID(), binCode: 'FIN-03', reserved: true,
+    inspectionRequired: false, review: false, packId: randomUUID(), parcelId: parcel.id, parcelLabel: parcel.label,
+    pickId: randomUUID(), toteCode: parcel.toteCode, catalog: { id: randomUUID(), revision: 1, itemType: 'part',
+      itemNumber: 'S-1', colorId: 1, colorState: 'known', condition: 'used', variant: null, name: 'Sample build',
+      completeness: 'complete', source: 'Fixture', license: 'operator-owned', mapping: 'confirmed', integrationEligible: true } }
+  const good: Schema['FinishedOrderShares'] = { orderId, orderRevision: 1, custodyVersion: 3, inventoryId: source.inventoryId,
+    positionId: source.positionId, eventId: source.eventId, bindingId: source.bindingId, packId: source.packId!,
+    parcelId: parcel.id, currency: 'USD', merchandise: '12.3456', unallocated: '0', reason: 'allocated',
+    purchases: [{ purchaseId: randomUUID(), purchaseReference: 'Training A', materialMinor: '15.003', share: '9.2592' },
+      { purchaseId: randomUUID(), purchaseReference: 'Training B', materialMinor: '5.001', share: '3.0864' }] }
+  let response = good, cancelled = false, calls = 0, writes = 0
+  let releaseRead: (() => void) | undefined, delayRead = false
+  page.on('request', request => {
+    if (request.method() !== 'GET' && new URL(request.url()).pathname.startsWith(path)) writes++
+  })
+  await page.route(url => url.pathname === path, async route => {
+    const original = await route.fetch(), detail: Schema['FulfillmentOrderDetail'] = await original.json()
+    Object.assign(detail.order, { revision: 1, pickup: false, providerStatus: cancelled ? 'CANCELLED' : 'PAID', nextAction: 'review-line' })
+    detail.lines = [{ ...detail.lines[0], quantity: 1, shortfall: 0, reserved: 1, inventoryId: source.inventoryId,
+      sources: [], finished: { ...source, review: cancelled }, unitPrice: '12.3456', currencyCode: 'USD' }]
+    await route.fulfill({response: original, json: detail})
+  })
+  await page.route(url => url.pathname === path + '/custody', async route => {
+    const original = await route.fetch(), custody: Schema['FulfillmentCustodyPage'] = await original.json()
+    Object.assign(custody, { orderRevision: 1, version: 3, current: !cancelled, providerStatus: cancelled ? 'CANCELLED' : 'PAID',
+      parcels: [parcel], finished: [{ ...source, review: cancelled }] })
+    await route.fulfill({response: original, json: custody})
+  })
+  await page.route(url => url.pathname === path + '/finished/' + source.packId + '/sale-shares', async route => {
+    calls++
+    expect(route.request().method()).toBe('GET')
+    expect(route.request().headers()['x-workspace-id']).toBeTruthy()
+    expect(route.request().headers()['x-brickvault-finished-fulfillment']).toBe('3')
+    if (delayRead) await new Promise<void>(resolve => { releaseRead = resolve })
+    await route.fulfill({json: response})
+  })
+  await page.goto('/#fulfillment/' + orderId + '/custody')
+  await signIn(page)
+  const button = page.getByRole('button', {name:'Review sale by purchase'}), panel = page.getByRole('region', {name:'Sale by purchase'})
+  const refresh = page.getByRole('button', {name:'Refresh', exact:true})
+  await expect(button).toBeVisible()
+  expect(calls).toBe(0)
+  await button.click()
+  await expect(panel).toContainText('Accepted unit price USD 12.3456')
+  await expect(panel.getByRole('link', {name:'Training A'})).toHaveAttribute('href', '#receiving/' + good.purchases[0].purchaseId)
+  await expect(panel).toContainText('0.15003')
+  await expect(panel).toContainText('Estimated share USD 9.2592')
+  await expect(panel).toContainText('Estimated share USD 3.0864')
+  await refresh.click()
+  await expect(panel).toHaveCount(0)
+  await expect(button).toBeVisible()
+  expect(calls).toBe(1)
+  for (const bad of [{ ...good, eventId: randomUUID() }, { ...good, merchandise: '12.34' },
+      { ...good, purchases: [good.purchases[0]] }]) {
+    response = bad
+    await button.click()
+    await expect(panel.getByRole('alert')).toBeVisible()
+    await expect(panel.getByRole('link')).toHaveCount(0)
+    await page.getByRole('button', {name:'Hide sale by purchase'}).click()
+  }
+  response = {...good, reason: 'unverified-source', purchases: [], unallocated: good.merchandise}
+  await button.click()
+  await expect(panel).toContainText('Unallocated USD 12.3456')
+  await expect(panel).toContainText('could not be traced')
+  await expect(panel.getByRole('link')).toHaveCount(0)
+  await page.getByRole('button', {name:'Hide sale by purchase'}).click()
+  delayRead = true
+  await button.click()
+  await expect.poll(() => !!releaseRead).toBe(true)
+  cancelled = true
+  await refresh.click()
+  releaseRead!()
+  await expect(page.getByRole('region', {name:'Order custody'})).toContainText('CANCELLED')
+  await expect(panel).toHaveCount(0)
+  await expect(button).toHaveCount(0)
+  expect(writes).toBe(0)
+})
+
 test('reviews finished units across order, custody and shipping and rejects mismatched reservation evidence', async ({ page }) => {
   const orderId = '71061', path = '/api/v1/fulfillment/orders/' + orderId
   const reserved: Schema['FinishedFulfillmentSource'] = { inventoryId: '9007199254740993', eventId: randomUUID(),
