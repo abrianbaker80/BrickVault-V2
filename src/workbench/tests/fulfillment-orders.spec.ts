@@ -243,20 +243,26 @@ test('records and reconfirms purchased postage against every finished buyer in a
   const proof = (): Pack[] => sources.map(s => ({ packId:s.packId!, positionId:s.positionId, eventId:s.eventId, bindingId:s.bindingId }))
   const docs: Schema['ShippingDocumentRow'][] = [], posts: Command[] = [], otherWrites: string[] = []
   let supported = false, incomplete = false
+  let allowPage: (() => void) | undefined
+  const earlier = new Promise<void>(resolve => { allowPage = resolve })
+  const before = randomUUID()
   page.on('request', req => {
     const path = new URL(req.url()).pathname
     if (path.startsWith('/api/v1/fulfillment/') && req.method() === 'POST' && path !== '/api/v1/fulfillment/postage') otherWrites.push(path)
   })
   await page.route(url => url.pathname === shippingPath, async route => {
     expect(route.request().headers()['x-brickvault-finished-postage']).toBe('1')
-    const response = await route.fetch(), value: Schema['FulfillmentShippingPage'] = await response.json()
+    const paging = new URL(route.request().url()).searchParams.has('before')
+    const response = await route.fetch({url: new URL(shippingPath, route.request().url()).href})
+    const value: Schema['FulfillmentShippingPage'] = await response.json()
+    if (paging) await earlier
     const headers = {...response.headers()}
     if (supported) headers['x-brickvault-finished-postage'] = '1'
     else delete headers['x-brickvault-finished-postage']
     await route.fulfill({response, headers, json:{...value, orderId:id, revision:2, addressReviewId:null,
       shippingEligible:true, destination:{recipient:'Training buyer', full:'Training address', countryCode:'US'},
       parcels:[parcel], finished:sources.map((s,i) => incomplete && i === 1 ? {...s, bindingId:undefined} : s),
-      pickLines:[], documents:docs, nextBefore:null}})
+      pickLines:[], documents:paging ? [] : docs, nextBefore:!paging && parcel.packVersion === 7 ? before : null}})
   })
   await page.route(url => url.pathname === '/api/v1/fulfillment/postage', async route => {
     const cmd: Command = route.request().postDataJSON()
@@ -309,6 +315,20 @@ test('records and reconfirms purchased postage against every finished buyer in a
   expect(posts[1].finishedPacks).not.toEqual(posts[0].finishedPacks)
   await expect(history.getByRole('listitem').first()).not.toContainText('Historical copy only')
   await expect(history.getByRole('listitem').last()).toContainText('Historical copy only')
+  // Only the receipt line changes while history is in flight. Do not
+  // keep the old postage confirmation or merge two parcel versions.
+  await confirm.check()
+  const older = page.waitForRequest(req => new URL(req.url()).searchParams.get('before') === before)
+  await history.getByRole('button',{name:'Earlier documents'}).click()
+  await older
+  await expect(reuse).toBeDisabled()
+  parcel.packVersion++
+  parcel.packedQuantity++
+  allowPage!()
+  await expect(history.getByText(/Historical copy only/)).toHaveCount(2)
+  await expect(confirm).not.toBeChecked()
+  await expect(choice).toHaveValue('')
+  await expect(save).toBeDisabled()
   sources[1].review = true
   await refresh.click()
   await expect(panel).toContainText('Review the finished buyer reservation')

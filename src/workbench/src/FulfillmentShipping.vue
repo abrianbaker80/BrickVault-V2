@@ -146,6 +146,22 @@ watch([() => props.connected, () => props.refreshKey, revision], async (_, __, c
   } catch(e) { if (active) { page.value = undefined; failure(e) } }
   finally { if (active) loading.value = false }
 }, { immediate: true })
+// A receipt item can change a mixed parcel without changing the finished
+// reservations or order revision. Do not combine two manifest snapshots.
+function sameShippingBasis(left: Shipping, right: Shipping) {
+  if (left.revision !== right.revision || left.addressState !== right.addressState ||
+      left.addressReviewId !== right.addressReviewId || left.shippingEligible !== right.shippingEligible ||
+      left.openingStock !== right.openingStock || left.openingVersion !== right.openingVersion ||
+      left.protectedOpening !== right.protectedOpening || left.missingOpeningClaim !== right.missingOpeningClaim ||
+      left.pickBasis !== right.pickBasis || left.parcels.length !== right.parcels.length ||
+      !sameFinishedSources(left.finished ?? [], right.finished ?? [])) return false
+  const manifest = new Map(right.parcels.map(parcel => [parcel.id, parcel]))
+  return manifest.size === right.parcels.length && left.parcels.every(parcel => {
+    const current = manifest.get(parcel.id)
+    return current && parcel.packVersion === current.packVersion && parcel.packedQuantity === current.packedQuantity &&
+      parcel.label === current.label && parcel.toteCode === current.toteCode && parcel.handoffEventId === current.handoffEventId
+  })
+}
 async function more() {
   if (!page.value || !cursor.value || moreBusy.value || loading.value || !props.connected) return
   const from = cursor.value, snapshot = page.value, version = snapshotVersion
@@ -157,7 +173,7 @@ async function more() {
     const next = response.value, supported = response.supports(postageCapability)
     if (supported !== finishedPostageSupported.value) throw new ContractFailure()
     checkShipping(next, supported)
-    if (next.revision !== snapshot.revision || !sameFinishedSources(snapshot.finished ?? [], next.finished ?? [])) {
+    if (!sameShippingBasis(snapshot, next)) {
       page.value = undefined
       ++revision.value
       return
