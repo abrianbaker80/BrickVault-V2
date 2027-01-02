@@ -104,7 +104,7 @@ internal sealed class FinishedTransfers(NpgsqlDataSource db)
                        reason,recorded_at,inspection_version,NULL::text AS action,NULL::uuid AS reference_id,NULL::text AS assessment,
                        NULL::smallint AS observed_contents,NULL::text AS state,NULL::uuid AS loss_id,
                        NULL::uuid AS reduced_offer_id,NULL::integer AS reduced_draft_version
-                FROM brickvault.project_output_transfers WHERE position_id=$1
+                FROM brickvault.finished_stock_moves WHERE position_id=$1
                 UNION ALL
                 SELECT command_id,revision,source_location_id,source_location_code,destination_location_id,destination_location_code,
                        reason,recorded_at,inspection_version,action,reference_id,assessment,observed_contents,state,loss_id,reduced_offer_id,reduced_draft_version

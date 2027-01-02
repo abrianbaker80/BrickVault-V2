@@ -2,6 +2,8 @@
 
 ## M8.5 workflow completion
 
+- [Return an inspected finished build to another bin](docs/verification/m5-fulfillment.md#return-a-finished-build-to-another-bin) when the original shelf has filled up. Both the custody history and the next pick reflect the confirmed destination.
+
 - [Record postage for parcels containing finished builds](docs/verification/m5-fulfillment.md#record-postage-for-a-finished-build). Workbench keeps each confirmation with the packed units and their exact buyer reservations. Reuse a purchased label after rechecking a changed parcel without recording a second payment.
 
 - [Confirm the tracking label attached to the parcel](docs/verification/m5-fulfillment.md#confirm-the-tracking-label) at carrier handoff. If two purchases are eligible, the operator chooses which one went on the parcel. A replacement document for the same purchase invalidates the older confirmation.

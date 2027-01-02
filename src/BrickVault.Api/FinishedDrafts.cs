@@ -118,7 +118,7 @@ internal sealed class FinishedDrafts(NpgsqlDataSource db)
             JOIN brickvault.project_consumptions u ON u.command_id=o.command_id
             JOIN brickvault.catalog c ON c.id=o.catalog_id
             LEFT JOIN brickvault.current_finished_ownership link ON link.position_id=d.position_id
-            LEFT JOIN brickvault.project_output_transfers t ON t.position_id=d.position_id AND t.revision=o.revision
+            LEFT JOIN brickvault.finished_stock_moves t ON t.position_id=d.position_id AND t.revision=o.revision
             LEFT JOIN brickvault.project_output_inspections i ON i.position_id=d.position_id AND i.version=o.inspection_version
             LEFT JOIN brickvault.project_output_dispositions s ON s.command_id=o.disposition_id
             WHERE d.position_id=$1 AND d.offer_id=$2 AND d.active AND NOT o.review_required

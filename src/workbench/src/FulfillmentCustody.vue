@@ -270,6 +270,9 @@ function confirmed(id: string) {
         <ol v-else class="body rows"><li v-for="event in page.events" :key="event.id">
           <strong>{{ custodyActions[event.action as keyof typeof custodyActions] ?? event.action }}</strong>
           · <time :datetime="event.recordedAt">{{ time(event.recordedAt) }}</time> · Order revision {{ event.orderRevision }} · Custody version {{ event.version }}
+          <p v-if="event.action === 'finished-restore' && event.binCode">Restored to bin
+            <a v-if="event.destinationLocationId" :href="'#locations/' + event.destinationLocationId">{{ event.binCode }}</a>
+            <strong v-else>{{ event.binCode }}</strong></p>
           <p v-if="event.observedCondition">Observed condition · {{ conditionNames[event.observedCondition] }}</p>
           <p v-if="event.reason">{{ event.reason }}</p><p v-if="event.evidence">{{ event.evidence }}</p>
         </li></ol>

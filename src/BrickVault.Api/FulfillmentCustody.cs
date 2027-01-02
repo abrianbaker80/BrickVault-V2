@@ -30,7 +30,8 @@ internal sealed partial class FulfillmentCustody(NpgsqlDataSource db)
         return new(id,rev.Rev,rev.Version,rev.Status,rev.Reconciled && await CustomerDemand.Trusted(c,tx,id,token));
     }
 
-    internal async Task<FulfillmentCustodyPage> Get(string orderId,CancellationToken token, int finishedSupported = 0, bool includeLabels = false)
+    internal async Task<FulfillmentCustodyPage> Get(string orderId,CancellationToken token, int finishedSupported = 0, bool includeLabels = false,
+        bool includeReturnBins = false)
     {
         var id=Id(orderId);
         await using var c=await db.OpenConnectionAsync(token);
@@ -66,10 +67,12 @@ internal sealed partial class FulfillmentCustody(NpgsqlDataSource db)
             parcels = parcels.Select(p => p with { HandoffLabels = byParcel[p.Id].ToArray() }).ToList();
         }
         var events=await Rows(c,tx,"""
-            SELECT id,command_id,revision,order_revision,kind,inventory_id,coalesce(position_id,finished_position_id),parcel_id,tote_code,reason,evidence,recorded_at,observed_condition
+            SELECT id,command_id,revision,order_revision,kind,inventory_id,coalesce(position_id,finished_position_id),parcel_id,tote_code,reason,evidence,recorded_at,observed_condition,
+                   CASE WHEN kind='finished-restore' THEN bin_code END,CASE WHEN kind='finished-restore' THEN destination_location_id END
             FROM brickvault.fulfillment_events WHERE order_id=$1 ORDER BY revision DESC
             """,r=>new FulfillmentHistory(r.GetGuid(0),Optional<Guid>(r,1),r.GetInt32(2),r.GetInt32(3),r.GetString(4),
-                r.IsDBNull(5)?null:Decimal(r.GetInt64(5)),Optional<Guid>(r,6),Optional<Guid>(r,7),Text(r,8),Text(r,9),Text(r,10),r.GetDateTime(11),Text(r,12)),token,id);
+                r.IsDBNull(5)?null:Decimal(r.GetInt64(5)),Optional<Guid>(r,6),Optional<Guid>(r,7),Text(r,8),Text(r,9),Text(r,10),r.GetDateTime(11),Text(r,12),
+                includeReturnBins ? Text(r,13) : null, includeReturnBins ? Optional<Guid>(r,14) : null),token,id);
         var costs=await Rows(c,tx,"""
             SELECT m.event_id,m.pick_id,p.id,p.delivery_id,p.purchase_id,m.parcel_id,e.kind,b.currency,m.quantity,m.item_cost_minor
             FROM brickvault.fulfillment_movements m JOIN brickvault.fulfillment_events e ON e.id=m.event_id
@@ -91,6 +94,7 @@ internal sealed partial class FulfillmentCustody(NpgsqlDataSource db)
         return new(orderId,order.Revision,order.Version,order.Status,order.Trusted,missingClaim,sources,balances,parcels,events,costs,reviews,amendments,opening)
         {
             ProtectedOpening = protectedStock,
+            FinishedReturnBins = includeReturnBins,
             Finished = finished.Count == 0 ? null : finished
         };
     }
@@ -118,7 +122,7 @@ internal sealed partial class FulfillmentCustody(NpgsqlDataSource db)
         if (cmd.Action is not ("finished-pick" or "finished-restore" or "finished-pack" or "finished-unpack") &&
             (cmd.FinishedPackId.HasValue || cmd.FinishedBindingId.HasValue || cmd.FinishedEventId.HasValue || cmd.FinishedSetContents is not null)) throw Invalid();
         if (cmd.Action != "handoff" && (cmd.PostageDocumentId.HasValue || cmd.ExpectedPackVersion.HasValue)) throw Invalid();
-        if(cmd.DestinationLocationId.HasValue && (cmd.DestinationLocationId==Guid.Empty || cmd.Action is not ("return" or "recover"))) throw Invalid();
+        if(cmd.DestinationLocationId.HasValue && (cmd.DestinationLocationId==Guid.Empty || cmd.Action is not ("return" or "recover" or "finished-restore"))) throw Invalid();
         if(cmd.BinCode is not null) Required(cmd.BinCode,48);
         if(cmd.ToteCode is not null) Required(cmd.ToteCode);
         if(cmd.ParcelLabel is not null) Required(cmd.ParcelLabel);
@@ -176,7 +180,7 @@ internal sealed partial class FulfillmentCustody(NpgsqlDataSource db)
         catch(PostgresException e) when(e.ConstraintName=="finished_custody_catalog")
         {throw Blocked("Review the catalog revision for this exact finished item before moving it.");}
         catch(PostgresException e) when(e.ConstraintName=="location_capacity_exceeded") {throw LocationCapacities.Rejection(e);}
-        catch(PostgresException e) when(e.ConstraintName is "fulfillment_bin" or "location_destination_archived")
+        catch(PostgresException e) when(e.ConstraintName is "fulfillment_bin" or "location_destination_archived" or "finished_return_destination")
         {throw Blocked("Scan the selected active return bin. Choose another verified bin if this one was archived.");}
         catch(PostgresException e) when(e.ConstraintName=="opening_parcel_conflict")
         {throw Blocked("This label is assigned to an opening parcel. Choose another label.");}

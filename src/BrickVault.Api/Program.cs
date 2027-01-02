@@ -301,7 +301,8 @@ try
     api.MapPost("/fulfillment/address-reviews",(HttpContext c,CancellationToken ct)=>Save<FulfillmentAddressCommand>(c,fulfillment.ReviewAddress,ct));
     fulfillmentReads.MapGet("/orders/{orderId}/custody",(string orderId,HttpContext c,CancellationToken ct) =>
         custody.Get(orderId, ct, FinishedFulfillmentSource.Version(c),
-            c.Request.Headers["X-BrickVault-Handoff-Labels"].ToString() == "1"));
+            c.Request.Headers["X-BrickVault-Handoff-Labels"].ToString() == "1",
+            c.Request.Headers["X-BrickVault-Finished-Return-Bins"].ToString() == "1"));
     fulfillmentReads.MapGet("/orders/{orderId}/finished/{packId:guid}/sale-shares",
         (string orderId, Guid packId, HttpContext c, CancellationToken ct) =>
             custody.SaleShares(orderId, packId, FinishedFulfillmentSource.Version(c), ct));

@@ -9250,6 +9250,7 @@
           }
         },
         "parameters": [
+          {"name":"X-BrickVault-Finished-Return-Bins","in":"header","schema":{"type":"string","enum":["1"]},"description":"Include the witnessed label and any alternate destination on finished return history."},
           {"name":"X-BrickVault-Handoff-Labels","in":"header","schema":{"type":"string","enum":["1"]},"description":"Review eligible postage documents and select the label attached to a receipt parcel."},
           {"name":"X-BrickVault-Finished-Fulfillment","in":"header","schema":{"type":"string","enum":["1","2","3"]},"description":"Use version 2 for finished pick and restore evidence. Version 1 supports reservations in bins. Version 3 supports packed finished units."},
           {
@@ -32145,6 +32146,8 @@
           "observedCondition"
         ],
         "properties": {
+          "binCode":{"type":"string","minLength":1,"description":"Witnessed return label for a finished-restore event."},
+          "destinationLocationId":{"type":"string","format":"uuid","description":"Registered alternate bin used for this finished return."},
           "id": {
             "type": "string",
             "format": "uuid"
@@ -33329,6 +33332,7 @@
         ],
         "properties": {
           "finished":{"type":"array","minItems":1,"items":{"$ref":"#/components/schemas/FinishedFulfillmentSource"}},
+          "finishedReturnBins":{"type":"boolean","description":"Server supports alternate inspected return bins on negotiated custody reads."},
           "protectedOpening": {
             "type": "boolean"
           },
@@ -33454,6 +33458,7 @@
             "format": "uuid"
           },
           "destinationLocationId": {
+            "description":"For finished-restore, supply only when returning to a different registered bin. Confirm that bin's physical label in binCode.",
             "type": [
               "string",
               "null"
