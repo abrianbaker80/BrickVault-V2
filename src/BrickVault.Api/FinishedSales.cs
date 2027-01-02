@@ -8,7 +8,8 @@ namespace BrickVault.Api;
 internal sealed partial class FinancialReports
 {
     private sealed record Shipment(Guid Pack, Guid Position, Guid Project, long Order, int Revision,
-        Guid Parcel, long Lot, DateTime At, decimal Amount, string Currency);
+        Guid Parcel, long Lot, DateTime At, decimal Amount, string Currency, FinishedReturn? Return);
+    private sealed record FinishedReturn(Guid Id, DateTime At);
     private sealed record Charge(Guid Id, Guid Component, Guid Purchase, string Currency, DateTime Effective,
         DateTime Recorded, decimal? Residual, bool Allocation)
     {
@@ -17,7 +18,7 @@ internal sealed partial class FinancialReports
         internal bool Original(DateTime handoff) => Recorded <= handoff && Effective <= handoff;
         internal DateTime ApplyAt(DateTime handoff) => Effective > handoff ? Effective : handoff;
     }
-    private sealed record UsedCharge(Guid Allocation, Guid Delivery, decimal? Minor);
+    private sealed record UsedCharge(Guid Allocation, Guid Delivery, decimal? Minor, string Slots);
     internal sealed record SplitAt(DateTime At, DateTime Recorded, Guid Cause, Distribution Value);
     internal sealed record Distribution(string Reason, IReadOnlyList<(Guid? Purchase, decimal Amount)> Amounts);
     internal sealed record Change<T>(DateTime At, DateTime Recorded, Guid Cause, T Value);
@@ -93,19 +94,22 @@ internal sealed partial class FinancialReports
                 JOIN brickvault.project_consumption_inputs i ON i.command_id=sh.position_id
                 JOIN brickvault.financial_layer_purchases p USING(delivery_id)
                 JOIN changed_purchases x ON x.purchase_id=p.purchase_id
+                UNION SELECT order_id FROM brickvault.finished_returns WHERE received_at >= $2 AND received_at < $1
             )
             SELECT s.pack_id,s.position_id,u.project_id,s.order_id,e.order_revision,s.parcel_id,s.inventory_id,
-                   e.recorded_at,line->>'unitPrice',line->>'currencyCode'
+                   e.recorded_at,line->>'unitPrice',line->>'currencyCode',returned.id,returned.received_at
             FROM brickvault.finished_shipments s
             JOIN brickvault.fulfillment_events e ON e.id=s.handoff_id
             JOIN brickvault.project_consumptions u ON u.command_id=s.position_id
             JOIN brickvault.sim_order_revisions r ON r.order_id=e.order_id AND r.revision=e.order_revision
             JOIN LATERAL jsonb_array_elements(r.evidence->'lines') line ON line->>'inventoryId'=s.inventory_id::text
+            LEFT JOIN brickvault.finished_returns returned ON returned.pack_id=s.pack_id AND returned.received_at<$1
             WHERE e.recorded_at<$1 AND (s.order_id=ANY($3) OR s.order_id IN (SELECT order_id FROM affected))
             ORDER BY e.recorded_at,s.pack_id
             """, r => new Shipment(r.GetGuid(0),r.GetGuid(1),r.GetGuid(2),r.GetInt64(3),r.GetInt32(4),
                 r.GetGuid(5),r.GetInt64(6),r.GetDateTime(7),Extended(Parse(r.GetString(8)),1) ??
-                    throw new InvalidOperationException("Unverified finished shipment price."),r.GetString(9)),token,end,start,relevantOrders);
+                    throw new InvalidOperationException("Unverified finished shipment price."),r.GetString(9),
+                r.IsDBNull(10) ? null : new FinishedReturn(r.GetGuid(10),r.GetDateTime(11))),token,end,start,relevantOrders);
         foreach (var shipment in shipments)
             await AddFinishedSale(c, tx, shipment, start, end, history, token);
         return history;
@@ -135,55 +139,40 @@ internal sealed partial class FinancialReports
                 r.GetDateTime(5),Optional<decimal>(r,6),r.GetBoolean(7)),token,s.Position,end);
         var applied = (await Rows(c, tx, """
             SELECT l.allocation_id,l.delivery_id,
-                brickvault.basis_slot_amount(i.basis_slots,l.slot_denominator,l.slot_amount)::numeric
+                brickvault.basis_slot_amount(i.basis_slots,l.slot_denominator,l.slot_amount)::numeric,i.basis_slots::text
             FROM brickvault.project_consumption_inputs i JOIN brickvault.financial_cost_layers l USING(delivery_id)
             WHERE i.command_id=$1
-            """, r => new UsedCharge(r.GetGuid(0),r.GetGuid(1),Optional<decimal>(r,2)),token,s.Position))
+            """, r => new UsedCharge(r.GetGuid(0),r.GetGuid(1),Optional<decimal>(r,2),r.GetString(3)),token,s.Position))
             .ToLookup(row => row.Allocation);
 
-        // Separate physical unit coverage from known money. Missing basis
-        // never erases a verified cost, even in a different currency.
         var materials = use.Materials.Select(m => (m.Currency, Cost: Parse(m.ItemCostMinor)))
             .Concat(openings.Select(m => (m.Currency, Cost: Parse(m.ItemCostMinor)))).ToArray();
         var incomplete = materials.Any(m => !m.Cost.HasValue) || use.Materials.Any(m => m.UntrackedMaterials);
         var currencies = materials.Select(m=>m.Currency).Distinct().ToArray();
+        var complete = !incomplete && currencies.Length==1 && currencies[0]==s.Currency;
         if (s.At >= start)
         {
             history.Direct.Add(line);
-            var complete = !incomplete && currencies.Length==1 && currencies[0]==s.Currency;
-            if (!complete)
-                history.Direct.Add(line with { Kind="cost-of-goods", Amount=null,
-                    Evidence="Unit basis is incomplete or spans different currencies" });
-            foreach (var group in materials.GroupBy(m => m.Currency).OrderBy(g => g.Key,StringComparer.Ordinal))
-            {
-                var amount = Known(group.Select(m => m.Cost));
-                if (amount.HasValue)
-                    history.Direct.Add(line with { Kind="cost-of-goods", Currency=group.Key, Amount=-Receipt(amount,group.Key),
-                        Quantity=complete ? 1 : 0, Evidence="Known material cost of the shipped build" });
-                var attributed=0m;
-                foreach (var source in sources.Where(m=>m.Currency==group.Key && m.SourceVerified)
-                    .GroupBy(m=>m.PurchaseId).OrderBy(g=>g.Key))
-                {
-                    var cost=source.Sum(m=>m.ItemMinor);
-                    attributed+=cost;
-                    history.Attributed.Add(line with { Kind="cost-of-goods", Basis="allocated", PurchaseId=source.Key,
-                        Currency=group.Key, Amount=-Receipt(cost,group.Key),
-                        Quantity=null, Evidence="Original consumed receipt costs for the shipped build" });
-                }
-                if (amount>attributed || group.Any(m=>!m.Cost.HasValue))
-                    history.Attributed.Add(line with { Kind="cost-of-goods", Basis="unallocated", Currency=group.Key,
-                        Amount=amount>attributed ? -Receipt(amount-attributed,group.Key) : null,
-                        Quantity=null, Evidence="Material cost without a verified source purchase" });
-            }
+            AddFinishedBasis(history,line with { Kind="cost-of-goods" },materials,sources,complete);
         }
-        foreach (var charge in charges.Where(x=>x.Allocation && x.ApplyAt(s.At)>=start))
+        if (s.Return is { } returned && returned.At >= start)
+            AddFinishedBasis(history,line with { Kind="cost-of-goods-return", DateBasis="physical-return",
+                EvidenceId=returned.Id, OccurredAt=returned.At },materials,sources,complete);
+
+        foreach (var charge in charges.Where(x=>x.Allocation))
         {
-            foreach (var cost in applied[charge.Id].Where(x=>x.Minor!=0))
-                history.Direct.Add(line with { Kind="landed-cost-adjustment", OccurredAt=charge.ApplyAt(s.At),
-                    DateBasis=charge.Original(s.At) ? "custody-event" : "invoice-adjustment",
-                    EvidenceId=charge.Id, ExternalReference=s.Pack.ToString(), PurchaseId=charge.Purchase,
-                    DeliveryId=cost.Delivery, Amount=-Receipt(cost.Minor,charge.Currency), Currency=charge.Currency,
-                    Quantity=null, Evidence="Supplier adjustment on consumed material slots" });
+            foreach (var (at,sign) in FinishedLandedCostMoments(s.At,s.Return?.At,charge.Effective).Where(x=>x.At>=start))
+            {
+                var reversing = sign > 0;
+                foreach (var cost in applied[charge.Id].Where(x=>x.Minor!=0))
+                    history.Direct.Add(line with { Kind="landed-cost-adjustment", OccurredAt=at,
+                        DateBasis=reversing || charge.Original(s.At) ? "custody-event" : "invoice-adjustment",
+                        EvidenceId=charge.Id, ExternalReference=(reversing ? s.Return!.Id : s.Pack).ToString(),
+                        PurchaseId=charge.Purchase, DeliveryId=cost.Delivery, Amount=sign*Receipt(cost.Minor,charge.Currency),
+                        Currency=charge.Currency, Quantity=null, Slots=reversing ? cost.Slots : null,
+                        Evidence=reversing ? "Supplier adjustment reversed on original returned material slots" :
+                            "Supplier adjustment on consumed material slots" });
+            }
         }
 
         var original=charges.Where(x=>x.Original(s.At)).ToArray();
@@ -222,9 +211,55 @@ internal sealed partial class FinancialReports
                     ExternalReference=split.Cause.ToString(),
                     Evidence=(initial ? "Finished sale by material cost · " : "Dated difference in finished sale by material cost · ")+split.Value.Reason });
         }
-        history.Units.Add(new(line,splits,incomplete || MissingCharges(charges),currencies));
+        // Supplier documents still inform the sale attribution independently of
+        // physical custody. Only sold-cost coverage stops at the physical return.
+        var soldCharges = s.Return is { } receipt ? charges.Where(charge=>charge.Effective<=receipt.At) : charges;
+        history.Units.Add(new(line,splits,incomplete || MissingCharges(soldCharges),currencies));
     }
 
+    // The whole build returns together. Apply a backdated charge to the
+    // original sold slots if effective during custody, then reverse it at
+    // receipt. Charges effective afterward belong to on-hand valuation.
+    internal static IEnumerable<(DateTime At,int Sign)> FinishedLandedCostMoments(
+        DateTime handoff, DateTime? returned, DateTime effective)
+    {
+        if (returned is { } receipt && effective>receipt) yield break;
+        yield return (effective>handoff ? effective : handoff,-1);
+        if (returned.HasValue) yield return (returned.Value,1);
+    }
+
+    private static void AddFinishedBasis(SaleHistory history, FinancialFact movement,
+        (string Currency,decimal? Cost)[] materials, IReadOnlyList<MaterialContribution> sources, bool complete)
+    {
+        var returning = movement.Kind == "cost-of-goods-return";
+        var sign = returning ? 1 : -1;
+        var subject = returning ? "returned build" : "shipped build";
+        // One quantity on the order currency, even if the amounts require
+        // multiple rows. Unknown materials never erase a verified component.
+        if (!complete)
+            history.Direct.Add(movement with { Amount=null, Evidence="Unit basis is incomplete or spans different currencies" });
+        foreach (var group in materials.GroupBy(m=>m.Currency).OrderBy(g=>g.Key,StringComparer.Ordinal))
+        {
+            var amount = Known(group.Select(m=>m.Cost));
+            if (amount.HasValue)
+                history.Direct.Add(movement with { Currency=group.Key, Amount=sign*Receipt(amount,group.Key),
+                    Quantity=complete ? 1 : 0, Evidence="Known material cost of the "+subject });
+            var attributed = 0m;
+            foreach (var source in sources.Where(m=>m.Currency==group.Key && m.SourceVerified)
+                .GroupBy(m=>m.PurchaseId).OrderBy(g=>g.Key))
+            {
+                var cost=source.Sum(m=>m.ItemMinor);
+                attributed+=cost;
+                history.Attributed.Add(movement with { Basis="allocated", PurchaseId=source.Key,
+                    Currency=source.Key.Currency, Amount=sign*Receipt(cost,source.Key.Currency),
+                    Quantity=null, Evidence="Original consumed receipt costs for the "+subject });
+            }
+            if (amount>attributed || group.Any(m=>!m.Cost.HasValue))
+                history.Attributed.Add(movement with { Basis="unallocated", Currency=group.Key,
+                    Amount=amount>attributed ? sign*Receipt(amount-attributed,group.Key) : null,
+                    Quantity=null, Evidence="Material cost without a verified source purchase" });
+        }
+    }
 }
 
 internal sealed partial class BuildProjects
