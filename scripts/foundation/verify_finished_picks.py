@@ -42,13 +42,13 @@ def demand(owner, order):
     return row
 
 
-def finished_source(owner, order, draft, binding, *, reserved=True, pick=None, review=False):
+def finished_source(owner, order, draft, binding, *, reserved=True, pick=None, review=False, bin_code=BIN):
     page = custody(owner, order)
     row, = page["finished"]
     line = demand(owner, order)
     assert (row["inventoryId"], row["positionId"], row["locationId"], row["binCode"], row["bindingId"],
             row["eventId"], row["reserved"], row["review"]) == (
-        str(LOT), draft["positionId"], draft["locationId"], BIN, binding, line["eventId"], reserved, review), row
+        str(LOT), draft["positionId"], draft["locationId"], bin_code, binding, line["eventId"], reserved, review), row
     assert row["catalog"]["id"] == draft["catalogId"] and row["catalog"]["revision"] == draft["catalogRevision"], row
     assert row["setContents"] == CONTENTS and row["inspectionRequired"] is False, row
     assert row.get("pickId") == pick and row.get("toteCode") == (TOTE if pick else None), row
@@ -274,8 +274,72 @@ def verify_mixed(instance, owner, store, port):
     no_writes(store)
 
 
+def return_targets(owner, catalog):
+    def create(code):
+        return write(owner, "locations", 0, code=code, name="Fictional return shelf")["entityId"], code
+
+    ready = create("RETURN-READY")
+    full = create("RETURN-FULL")
+    archived = create("RETURN-ARCHIVED")
+    location, code = full
+    capacity = owner.call(f"locations/{location}/capacity", headers=HEADERS)["bin"]
+    write(owner, "locations/capacities", capacity["location"]["revision"], locationId=location, pieceLimit=1,
+          reason="Fictional shelf can hold one set")
+    purchase = write(owner, "receiving/purchases", 0, reference="FULL-RETURN-SHELF", source="Fictional seller",
+                     currency="USD", orderedQuantity=1, pendingChargeMinor=None)["entityId"]
+    delivery = write(owner, "receiving/deliveries", 1, purchaseId=purchase, catalogId=catalog, quantity=1,
+                     reference="FULL-RETURN-SHELF", itemCostMinor=300, setContents=CONTENTS)["entityId"]
+    write(owner, "receiving/putaway", 2, purchaseId=purchase, deliveryId=delivery, catalogId=catalog,
+          locationId=location, confirmedLocationCode=code, quantity=1, setContents=CONTENTS)
+    location, code = archived
+    registry = owner.call(f"locations/{location}/capacity", headers=HEADERS)["bin"]
+    write(owner, "locations/archives", registry["location"]["revision"], locationId=location, confirmedLabel=code,
+          reason="Fictional retired return shelf", expectedPhysicalQuantity=0, expectedPositionCount=0)
+    return ready, full, archived
+
+
+def alternate_return(owner, order, page, source, draft, binding, ready, full, archived):
+    position = draft["positionId"]
+    history_path = f"finished-transfers/{position}"
+    before = owner.call(history_path, headers=HEADERS)
+    destination, label = ready
+    undo = dict(restore_command(page, source), destinationLocationId=destination, binCode=label)
+    save(owner, order, dict(undo, binCode=BIN), expected=409)
+    denied = save(owner, order, dict(undo, destinationLocationId=full[0], binCode=full[1]), expected=409)
+    assert denied["code"] == "location_capacity_exceeded" and denied["capacity"]["locationId"] == full[0], denied
+    save(owner, order, dict(undo, destinationLocationId=archived[0], binCode=archived[1]), expected=409)
+    current, retained = finished_source(owner, order, draft, binding, pick=source["pickId"], review=True)
+    assert current["version"] == page["version"] and retained == source, current
+    assert owner.call(history_path, headers=HEADERS) == before
+    check_stock(owner, draft, picked=True)
+    assert owner.call(f"locations/{destination}/capacity", headers=HEADERS)["bin"]["physicalQuantity"] == 0
+
+    saved = save(owner, order, undo)
+    assert save(owner, order, undo) == saved
+    save(owner, order, dict(undo, binCode="CHANGED-REPLAY"), expected=409)
+    after = owner.call(history_path, headers=HEADERS)
+    movement, *earlier = after["rows"]
+    assert earlier == before["rows"] and after["revision"] == before["revision"] + 1, after
+    assert movement["revision"] == after["revision"] and movement["commandId"] == undo["commandId"], movement
+    assert (movement["sourceLocationId"], movement["sourceLocationCode"], movement["destinationLocationId"],
+            movement["destinationLocationCode"]) == (draft["locationId"], BIN, destination, label), movement
+    assert after["locationId"] == destination
+    event, = [row for row in custody(owner, order)["events"] if row["id"] == saved["entityId"]]
+    assert (event["action"], event["binCode"], event["destinationLocationId"]) == ("finished-restore", label, destination), event
+    assert owner.call(f"locations/{draft['locationId']}/capacity", headers=HEADERS)["bin"]["physicalQuantity"] == 0
+    ordinary = dict(commandId=make_id(), positionId=position, expectedRevision=after["revision"],
+                    sourceLocationId=destination, confirmedSourceLocationCode=label,
+                    destinationLocationId=draft["locationId"], confirmedDestinationLocationCode=BIN,
+                    reason="Attempt an ordinary move of the still-reserved set")
+    owner.call("finished-transfers", "POST", ordinary, headers=HEADERS, expected=409)
+    assert owner.call(history_path, headers=HEADERS) == after
+    return dict(draft, locationId=destination), label
+
+
 def verify_reassignment(instance, owner, store, port):
     draft, binding, bound_at = make_listing(instance, owner, store, port)
+    ready, full, archived = return_targets(owner, draft["catalogId"])
+    current_bin = BIN
     ordered_at = max(datetime.now(timezone.utc), bound_at + timedelta(microseconds=1))
     times = {FIRST: ordered_at, SECOND: ordered_at + timedelta(microseconds=1), THIRD: ordered_at + timedelta(microseconds=2)}
     orders = SimulatedOrders()
@@ -289,9 +353,12 @@ def verify_reassignment(instance, owner, store, port):
             assert collect(instance, order_port, order_id=order)["status"] == "accepted"
         baseline = stock_facts(instance)
         for order, next_order in ((FIRST, THIRD), (THIRD, SECOND)):
-            page, source = finished_source(owner, order, draft, binding)
-            receipt = save(owner, order, finished_command(page, source, "finished-pick"))
-            page, source = finished_source(owner, order, draft, binding, pick=receipt["entityId"])
+            page, source = finished_source(owner, order, draft, binding, bin_code=current_bin)
+            pick = finished_command(page, source, "finished-pick")
+            if order == THIRD:
+                save(owner, order, dict(pick, binCode=BIN), expected=409)
+            receipt = save(owner, order, pick)
+            page, source = finished_source(owner, order, draft, binding, pick=receipt["entityId"], bin_code=current_bin)
             stale = restore_command(page, source)
             if order == FIRST:
                 order_read(orders, order, times[order], 2, status="CANCELLED")
@@ -304,16 +371,22 @@ def verify_reassignment(instance, owner, store, port):
                 orders.set_documents(order, header, items)
             assert collect(instance, order_port, order_id=order)["status"] == "accepted"
             queue_line(owner, order, "finished_restore_required")
-            page, source = finished_source(owner, order, draft, binding, pick=receipt["entityId"], review=True)
-            finished_source(owner, next_order, draft, binding, reserved=False)
+            page, source = finished_source(owner, order, draft, binding, pick=receipt["entityId"],
+                                           review=True, bin_code=current_bin)
+            finished_source(owner, next_order, draft, binding, reserved=False, bin_code=current_bin)
             save(owner, order, stale, expected=409)
-            save(owner, order, restore_command(page, source))
+            if order == FIRST:
+                draft, current_bin = alternate_return(owner, order, page, source, draft, binding, ready, full, archived)
+            else:
+                save(owner, order, restore_command(page, source))
             assert not custody(owner, order).get("finished")
-            finished_source(owner, next_order, draft, binding)
+            finished_source(owner, next_order, draft, binding, bin_code=current_bin)
             check_stock(owner, draft)
             if order == FIRST:
-                finished_source(owner, SECOND, draft, binding, reserved=False)
+                finished_source(owner, SECOND, draft, binding, reserved=False, bin_code=current_bin)
         assert stock_facts(instance) == baseline
+        final = owner.call(f"finished-transfers/{draft['positionId']}", headers=HEADERS)
+        assert final["revision"] == 2 and len(final["rows"]) == 1 and final["locationId"] == ready[0], final
     assert all(method == "GET" and peer == "127.0.0.1" for method, _, peer in orders.requests)
     no_writes(store)
 

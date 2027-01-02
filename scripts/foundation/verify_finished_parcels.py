@@ -422,6 +422,11 @@ def exercise(instance, owner, store, simulator_port, *, mixed):
         check_packed_stock(owner, draft, costs)
         no_recognized_shipping(owner)
         submit(owner, restore_command(page, row), expected=409)
+        alternative = write(owner, "locations", 0, code="PACKED-RETURN", name="Fictional alternate return bin")["entityId"]
+        alternate_restore = dict(restore_command(page, row), destinationLocationId=alternative, binCode="PACKED-RETURN")
+        submit(owner, alternate_restore, expected=409)
+        assert custody(owner) == page
+        assert owner.call(f"locations/{alternative}/capacity", headers=HEADERS)["bin"]["physicalQuantity"] == 0
 
         unpacking = unpack(page, row)
         for witness in (dict(finishedPackId=make_id()), dict(parcelId=make_id()), dict(parcelLabel="WRONG-LABEL")):
