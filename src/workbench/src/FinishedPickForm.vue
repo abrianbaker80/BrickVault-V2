@@ -62,6 +62,24 @@ watch([canFindBin, () => props.workspaceId, () => props.page], () => {
 watch(() => props.page.finishedReturnBins, supported => { if (!supported) alternate.value = false })
 onBeforeUnmount(() => ++lookupVersion)
 
+async function rankedAlternatives() {
+  const page = await suggestAddPartBins(props.workspaceId, item.id, item.revision, 1, original.locationId)
+  const ids = new Set(page.bins.map(row => row.location.id))
+  if (ids.size !== page.bins.length || page.bins.some(row => !row.fit?.allowed)) throw new ContractFailure()
+  return page.bins.filter(row => row.location.id !== original.locationId)
+}
+
+function sameCandidate(before: SuggestedBin, after?: SuggestedBin) {
+  const a = before.fit, b = after?.fit
+  return !!after && !!a && !!b && before.location.code === after.location.code &&
+    before.location.revision === after.location.revision && before.location.name === after.location.name &&
+    before.physicalQuantity === after.physicalQuantity && before.matchingQuantity === after.matchingQuantity &&
+    before.pieceLimit === after.pieceLimit && before.remainingQuantity === after.remainingQuantity &&
+    a.verified === b.verified && a.score === b.score && a.currentFill === b.currentFill &&
+    a.projectedFill === b.projectedFill && a.reasons.length === b.reasons.length &&
+    a.reasons.every((reason, index) => b.reasons[index] === reason)
+}
+
 async function suggestBins() {
   if (!canFindBin.value || !props.workspaceId || checkingSuggestions.value) return
   lookupLabel.value = ''
@@ -69,11 +87,9 @@ async function suggestBins() {
   const request = lookupVersion
   checkingSuggestions.value = true
   try {
-    const page = await suggestAddPartBins(props.workspaceId, item.id, item.revision, 1, original.locationId)
+    const rows = await rankedAlternatives()
     if (request !== lookupVersion) return
-    const ids = new Set(page.bins.map(row => row.location.id))
-    if (ids.size !== page.bins.length || page.bins.some(row => !row.fit?.allowed)) throw new ContractFailure()
-    suggestions.value = page.bins.filter(row => row.location.id !== original.locationId)
+    suggestions.value = rows
     if (!suggestions.value.length) suggestionNotice.value = 'No other bins were suggested. You can look up a registered bin by label.'
   } catch (error) {
     if (request === lookupVersion) suggestionNotice.value = 'Suggestions unavailable. You can look up a registered bin by label. ' + explain(error)
@@ -88,10 +104,12 @@ async function findReturnBin(suggestion?: SuggestedBin) {
   const request = lookupVersion
   looking.value = true
   try {
-    const found = await api.lookupLabel(label)
+    // Locks and contents can change without changing a bin's label or total count.
+    const [found, refreshed] = await Promise.all([api.lookupLabel(label), suggestion ? rankedAlternatives() : undefined])
     if (request !== lookupVersion) return
     const current = found.bin.location
-    if (suggestion && (!found.complete || found.bin.archived || !found.isCanonical ||
+    const candidate = refreshed?.find(row => row.location.id === current.id)
+    if (suggestion && (!sameCandidate(suggestion, candidate) || !found.complete || found.bin.archived || !found.isCanonical ||
         current.id !== suggestion.location.id || current.revision !== suggestion.location.revision ||
         current.name !== suggestion.location.name || found.bin.physicalQuantity !== suggestion.physicalQuantity ||
         found.bin.capacity?.pieceLimit !== suggestion.pieceLimit || found.bin.capacity?.remainingQuantity !== suggestion.remainingQuantity)) {
@@ -101,7 +119,8 @@ async function findReturnBin(suggestion?: SuggestedBin) {
     else if (current.id === original.locationId) lookupNotice.value = 'This is the original bin. Select Original bin or look up a different bin.'
     else {
       returnBin.value = found
-      selectedSuggestion.value = suggestion
+      suggestions.value = refreshed
+      selectedSuggestion.value = candidate
     }
   } catch (error) {
     if (request === lookupVersion) {

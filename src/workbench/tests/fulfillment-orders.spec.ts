@@ -221,7 +221,7 @@ test('recovers a finished pick, packs the exact set, then unpacks and restores i
   const suggest = ranked.getByRole('button', {name:'Suggest return bins'})
   const selectBin = ranked.getByRole('button', {name:'Use ' + returnBin.code, exact:false})
   const scan = restore.getByLabel('Confirm finished return bin label')
-  let ranking: 'valid' | 'changed' | 'failed' = 'valid'
+  let ranking: 'valid' | 'changed' | 'removed' | 'refit' | 'failed' = 'valid'
   let delayRanking: Promise<void> | undefined
   await page.route(url => url.pathname === '/api/v1/receiving/intake/add-part/bins', async route => {
     const req = route.request(), query = new URL(req.url()).searchParams
@@ -233,10 +233,10 @@ test('recovers a finished pick, packs the exact set, then unpacks and restores i
     if (ranking === 'failed') return route.fulfill({status:409, json:{code:'revision_conflict'}})
     const entry = {location:{...returnBin, revision:ranking === 'changed' ? 2 : 1}, matchingQuantity:0,
       physicalQuantity:0, pieceLimit:null, remainingQuantity:null, fit:{allowed:true, verified:false,
-        currentFill:0, projectedFill:4.5, score:6, reasons:['Measured width is near the clearance limit']}}
+        currentFill:0, projectedFill:ranking === 'refit' ? 8 : 4.5, score:6, reasons:['Measured width is near the clearance limit']}}
     // Older servers can include the original bin even when the client excludes it.
     const result: Schema['AddPartBinSuggestions'] = {asOf:new Date().toISOString(),
-      bins:[{...entry, location:{...returnBin,id:source.locationId,code:source.binCode}},entry]}
+      bins:ranking === 'removed' ? [] : [{...entry, location:{...returnBin,id:source.locationId,code:source.binCode}},entry]}
     await route.fulfill({json:result})
   })
   await suggest.click()
@@ -258,6 +258,19 @@ test('recovers a finished pick, packs the exact set, then unpacks and restores i
   await expect(selectBin).toHaveCount(0)
   await expect(scan).toHaveValue('')
   await expect(save).toBeDisabled()
+  // The label, revision and total units are unchanged. A new rule can
+  // remove a bin or a different mix of parts can change the fill.
+  for (const change of ['removed', 'refit'] as const) {
+    ranking = 'valid'
+    await suggest.click()
+    await expect(selectBin).toBeVisible()
+    ranking = change
+    await selectBin.click()
+    await expect(ranked).toContainText('This suggested bin changed')
+    await expect(selectBin).toHaveCount(0)
+    await expect(scan).toHaveValue('')
+    await expect(save).toBeDisabled()
+  }
   ranking = 'failed'
   await suggest.click()
   await expect(ranked).toContainText('Suggestions unavailable')
