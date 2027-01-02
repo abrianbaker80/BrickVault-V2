@@ -54,6 +54,14 @@ Run `python -B scripts/foundation/verify_finished_parcels.py` to check the exact
 4. In **Shipping**, select the parcel and paper size to issue its packing slip. Record the carrier, service, purchase reference, actual postage, currency and tracking number. Attach the original carrier PDF when available. Check the actual label against the approved destination. Opening a saved document retrieves its original bytes. Reconfirm an existing purchase after a change to the packing or destination.
 5. Record carrier handoff in **Pick and pack** after the carrier takes the parcel. This consumes its physical quantity, buyer reservation and attributable receipt cost once. The operator can inspect the immutable parcel manifest after shipment.
 
+## Confirm the tracking label
+
+For a parcel of purchased stock, open **Record carrier handoff** in custody. Match the order, tote and parcel. Select the postage label attached to that parcel. Compare the carrier, service, tracking number and purchase reference. If there is no choice, review the current destination, packing slip and postage in **Shipping**. Confirm the handoff only after the carrier has taken the parcel.
+
+For verification, record two fictional postage purchases on the same parcel. Reconfirm the second purchase. Check that only its current document and the first purchase are available. Choose the first, confirm handoff and verify its tracking number in dispatch. Check that a changed selection cannot replay an earlier command. A different parcel, superseded confirmation, old packing version or changed destination must not remove stock or queue dispatch.
+
+Schema 82 preserves prior handoffs and their original dispatch evidence. New receipt handoffs require the selected document and exact pack version. Clients can request the current choices with `X-BrickVault-Handoff-Labels: 1` on the custody read. Opening parcels retain their existing confirmation workflow. A parcel containing a finished build remains on hold.
+
 ## Dispatch and recovery
 
 Enter each parcel’s tracking number in **Shipping**. After handoff, Workbench publishes its number and reads the order back. For a split shipment, the next update includes the earlier numbers. If two parcels have the same carrier tracking number, each parcel keeps its own postage record and the order lists that number once. Workbench holds dispatch for inspection if BrickLink returns unfamiliar tracking, omits a number or has changed the order. The simulator uses a comma and a space between parcel numbers. The BrickLink API describes one text field for tracking numbers. Its live formatting and length limits must be qualified before enabling production writes. [BrickLink order resource](https://static.bricklink.com/alpha/default/api_wiki.html#order-resource-representations) · [Update order](https://www.bricklink.com/v3/api.page?page=update-order)

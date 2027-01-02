@@ -1,4 +1,5 @@
 import { expect, type Locator } from '@playwright/test'
+import type { components } from '../src/schema'
 import { audit, signIn } from './bin-fixture'
 import { test } from './trusted'
 
@@ -96,12 +97,15 @@ test('resumes a lost pick receipt and packs verified split-bin stock into one pa
   await parcels.getByRole('button',{name:'Record carrier handoff'}).click()
   await expect(form.getByLabel('Confirm order number')).toHaveValue('')
   await expect(form.getByLabel('Confirm parcel label')).toHaveValue('')
+  await expect(form.getByRole('button', {name:'Record carrier handoff'})).toBeDisabled()
+  await expect(form.getByRole('link', {name:'Review shipping documents and postage'})).toHaveAttribute('href', '#fulfillment/'+order+'/shipping')
   await page.setViewportSize({width:390,height:844})
   await audit(page)
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
 })
 
-test('records a physical handoff, quarantines a received return, and inspects it before release', async ({ page }) => {
+test('selects the older eligible postage label for physical handoff, quarantines a return, and inspects it before release', async ({ page }) => {
+  test.slow()
   const number = '71066', carton = 'PARCEL-' + number, toteCode = 'TOTE-' + number
   await page.goto('/#fulfillment/'+number+'/custody')
   await signIn(page)
@@ -115,12 +119,85 @@ test('records a physical handoff, quarantines a received return, and inspects it
   const bin = (await row.innerText()).match(/Bin (PICK-[AB]01)/)?.[1]
   expect(bin).toBeTruthy()
   await parcels.getByRole('button',{name:'Record carrier handoff'}).click()
+  const labels = form.getByLabel('Postage label on this parcel')
+  const handoff = form.getByRole('button', {name:'Record carrier handoff'})
+  await expect(labels).toHaveValue('')
+  await expect(handoff).toBeDisabled()
+  const original = labels.getByRole('option', {name:/Training Carrier.*Tracked parcel.*TRAIN-.*RECEIPT-/})
+  const originalId = await original.getAttribute('value')
+  expect(originalId).toBeTruthy()
+  await expect(labels.getByRole('option')).toHaveCount(2)
+  await form.getByRole('button', {name:'Close confirmation'}).click()
+
+  // Record a second real postage purchase on the same fictional parcel.
+  await handedParcel.getByRole('link', {name:'Shipping documents and postage'}).click()
+  const postage = page.getByRole('region', {name:'Postage and tracking'})
+  await postage.getByLabel('Postage record').selectOption('')
+  await postage.getByLabel('Carrier', {exact:true}).fill('Other training carrier')
+  await postage.getByLabel('Service').fill('Alternate service')
+  await postage.getByLabel('Purchase reference').fill('TRAIN-SECOND-LABEL')
+  await postage.getByLabel('Tracking number').fill('TRAIN-SECOND-TRACKING')
+  await postage.getByLabel('Actual postage').fill('5.25')
+  await postage.getByRole('checkbox').check()
+  await postage.getByRole('button', {name:'Record purchased postage'}).click()
+  await expect(page.getByRole('status').filter({hasText:'Saved to order ' + number})).toBeVisible()
+  await page.getByRole('link', {name:'Pick and pack',exact:true}).click()
+  const open = handedParcel.getByRole('button', {name:'Record carrier handoff'})
+  await open.click()
+  await expect(labels.getByRole('option')).toHaveCount(3)
+  await expect(labels.getByRole('option',{name:/Other training carrier.*Alternate service.*TRAIN-SECOND-TRACKING.*TRAIN-SECOND-LABEL/})).toHaveCount(1)
+  await expect(labels).toHaveValue('')
+  await labels.selectOption(originalId!)
+  // A superseding read can remove a document without changing custody or pack version.
+  const custody = '/api/v1/fulfillment/orders/' + number + '/custody'
+  await page.route(url => url.pathname === custody, async route => {
+    expect(route.request().headers()['x-brickvault-handoff-labels']).toBe('1')
+    const response = await route.fetch(), current: components['schemas']['FulfillmentCustodyPage'] = await response.json()
+    for (const parcel of current.parcels) parcel.handoffLabels = parcel.handoffLabels?.filter(row => row.documentId !== originalId)
+    await route.fulfill({response, json: current})
+  }, {times:1})
+  await page.getByRole('button',{name:'Refresh',exact:true}).click()
+  await expect(labels).toHaveValue('')
+  await expect(original).toHaveCount(0)
+  await expect(form.getByRole('status')).toContainText('The selected postage label changed.')
+  await expect(handoff).toBeDisabled()
+  // A legacy name can contain only a format character. Preserve access
+  // to the rest of the order, including the tracking information.
+  await page.route(url => url.pathname === custody, async route => {
+    const response = await route.fetch(), current: components['schemas']['FulfillmentCustodyPage'] = await response.json()
+    current.parcels[0].handoffLabels![0].carrier = '\uFEFF'
+    await route.fulfill({response, json: current})
+  }, {times:1})
+  await page.reload()
+  await open.click()
+  await expect(labels.getByRole('option', {name:/No visible text/})).toHaveCount(1)
+  // An amendment can leave a different packed line in the same parcel.
+  await page.route(url => url.pathname === custody, async route => {
+    const response = await route.fetch(), current: components['schemas']['FulfillmentCustodyPage'] = await response.json()
+    current.balances[0].state = 'recovery'
+    current.parcels[0].handoffLabels = []
+    await route.fulfill({response, json: current})
+  }, {times:1})
+  await page.getByRole('button',{name:'Refresh',exact:true}).click()
+  await expect(handedParcel).toContainText('Recover the affected stock before confirming this parcel.')
+  await expect(form).toHaveCount(0)
+  await expect(open).toHaveCount(0)
+  await page.reload()
+  await open.click()
+  await expect(labels).toHaveValue('')
+  await labels.selectOption(originalId!)
   await form.getByLabel('Confirm order number').fill(number)
   await form.getByLabel('Tote code').fill(toteCode)
   await form.getByLabel('Confirm parcel label').fill(carton)
   await form.getByLabel('Reason').fill('Fictional carrier collected parcel')
   await form.getByLabel('Observed evidence').fill('Training collection receipt')
-  await form.getByRole('button',{name:'Record carrier handoff'}).click()
+  const version = (await handedParcel.innerText()).match(/Pack version ([0-9]+)/)?.[1]
+  expect(version).toBeTruthy()
+  const posted = page.waitForRequest(req => new URL(req.url()).pathname === custody + '/commands' && req.method() === 'POST')
+  await handoff.click()
+  const request = await posted
+  expect(request.postDataJSON()).toMatchObject({ action:'handoff', postageDocumentId: originalId, expectedPackVersion:Number(version) })
+  expect(request.headers()['x-brickvault-handoff-labels']).toBe('1')
   await expect(handedParcel.getByRole('heading')).toHaveText(carton+' · Handed to carrier')
   await expect(handedParcel).toContainText('1 on the handoff manifest')
   await expect(handedParcel).not.toContainText('packed on hand')

@@ -30,7 +30,7 @@ internal sealed partial class FulfillmentCustody(NpgsqlDataSource db)
         return new(id,rev.Rev,rev.Version,rev.Status,rev.Reconciled && await CustomerDemand.Trusted(c,tx,id,token));
     }
 
-    internal async Task<FulfillmentCustodyPage> Get(string orderId,CancellationToken token, int finishedSupported = 0)
+    internal async Task<FulfillmentCustodyPage> Get(string orderId,CancellationToken token, int finishedSupported = 0, bool includeLabels = false)
     {
         var id=Id(orderId);
         await using var c=await db.OpenConnectionAsync(token);
@@ -52,6 +52,19 @@ internal sealed partial class FulfillmentCustody(NpgsqlDataSource db)
             SELECT p.id,p.label,p.tote_code,s.pack_version,s.packed_quantity,s.handoff_event_id FROM brickvault.fulfillment_parcels p
             JOIN brickvault.fulfillment_parcel_status s ON s.parcel_id=p.id WHERE p.order_id=$1 ORDER BY p.label,p.id
             """,r=>new FulfillmentParcel(r.GetGuid(0),r.GetString(1),r.GetString(2),r.GetInt32(3),r.GetInt32(4),Optional<Guid>(r,5)),token,id);
+        if (includeLabels && parcels.Count > 0)
+        {
+            var labels = order.Trusted && CustomerDemand.OpenStatus(order.Status)
+                ? await Rows(c, tx, """
+                    SELECT parcel_id,document_id,carrier,service,tracking_number,purchase_reference
+                    FROM brickvault.current_handoff_labels WHERE order_id=$1 AND revision=$2
+                    ORDER BY parcel_id,carrier,tracking_number,purchase_reference,document_id
+                    """, r => (Parcel: r.GetGuid(0), Label: new HandoffLabel(r.GetGuid(1), r.GetString(2),
+                        r.GetString(3), r.GetString(4), r.GetString(5))), token, id, order.Revision)
+                : [];
+            var byParcel = labels.ToLookup(row => row.Parcel, row => row.Label);
+            parcels = parcels.Select(p => p with { HandoffLabels = byParcel[p.Id].ToArray() }).ToList();
+        }
         var events=await Rows(c,tx,"""
             SELECT id,command_id,revision,order_revision,kind,inventory_id,coalesce(position_id,finished_position_id),parcel_id,tote_code,reason,evidence,recorded_at,observed_condition
             FROM brickvault.fulfillment_events WHERE order_id=$1 ORDER BY revision DESC
@@ -104,6 +117,7 @@ internal sealed partial class FulfillmentCustody(NpgsqlDataSource db)
             cmd.Action is not ("pick" or "short" or "pack" or "handoff" or "recover" or "return" or "inspect" or "substitution" or "finished-pick" or "finished-restore" or "finished-pack" or "finished-unpack")) throw Invalid();
         if (cmd.Action is not ("finished-pick" or "finished-restore" or "finished-pack" or "finished-unpack") &&
             (cmd.FinishedPackId.HasValue || cmd.FinishedBindingId.HasValue || cmd.FinishedEventId.HasValue || cmd.FinishedSetContents is not null)) throw Invalid();
+        if (cmd.Action != "handoff" && (cmd.PostageDocumentId.HasValue || cmd.ExpectedPackVersion.HasValue)) throw Invalid();
         if(cmd.DestinationLocationId.HasValue && (cmd.DestinationLocationId==Guid.Empty || cmd.Action is not ("return" or "recover"))) throw Invalid();
         if(cmd.BinCode is not null) Required(cmd.BinCode,48);
         if(cmd.ToteCode is not null) Required(cmd.ToteCode);
@@ -115,7 +129,7 @@ internal sealed partial class FulfillmentCustody(NpgsqlDataSource db)
         if (cmd.BasisMode is not null && (cmd.Action != "pick" || cmd.BasisMode != "fifo")) throw Invalid();
         var digest=LotOwnershipRules.Digest("fulfillment-custody",new {orderId,cmd});
         await using var c=await db.OpenConnectionAsync(token);
-        await using var tx=await c.BeginTransactionAsync(token);
+        await using var tx=await c.BeginTransactionAsync(IsolationLevel.ReadCommitted,token);
         await Migration.CheckWithin(c,tx,token);
         if(await CommandJournal.Replay(c,tx,cmd.CommandId,digest,token) is {} replay) return replay;
         var forward = cmd.Action is "finished-pick" or "finished-pack" or "pick" or "short" or "substitution" or "pack" or "handoff";
@@ -169,7 +183,7 @@ internal sealed partial class FulfillmentCustody(NpgsqlDataSource db)
         catch(PostgresException e) when(e.ConstraintName=="fulfillment_movement_source")
         {throw Blocked("This source's remaining custody changed. Review the current stock and order before continuing.");}
         catch(PostgresException e) when(e.ConstraintName=="current_postage_required")
-        {throw Blocked("Confirm current tracking, postage and shipping documents for this exact parcel before handoff.");}
+        {throw Blocked("Reload custody and confirm the current tracking label for this exact parcel before handoff.");}
         catch(PostgresException e) when(e.SqlState==PostgresErrorCodes.UniqueViolation)
         {throw Blocked("This parcel, label or custody action was already recorded. Reload the order.");}
     }
@@ -178,10 +192,12 @@ internal sealed partial class FulfillmentCustody(NpgsqlDataSource db)
     {
         await using var add=Query(c,tx,"""
             INSERT INTO brickvault.fulfillment_events(id,command_id,order_id,order_revision,revision,kind,parcel_id,tote_code,
-              inventory_id,position_id,reason,evidence,short_delta,bin_code,destination_location_id,observed_condition,basis_mode)
-              VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
+              inventory_id,position_id,reason,evidence,short_delta,bin_code,destination_location_id,observed_condition,basis_mode,
+              handoff_document_id,handoff_pack_version)
+              VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)
             """,eid,cmd.CommandId,order.Id,order.Revision,checked(order.Version+1),cmd.Action,Uuid(cmd.ParcelId),Str(cmd.ToteCode),
-            Nullable(NpgsqlDbType.Bigint,cmd.InventoryId is null?null:Id(cmd.InventoryId)),Uuid(cmd.PositionId),Str(cmd.Reason),Str(cmd.Evidence),shortDelta,Str(cmd.BinCode),Uuid(cmd.DestinationLocationId),Str(cmd.Action is "recover" or "return" or "inspect" ? cmd.Condition : null),Str(cmd.BasisMode));
+            Nullable(NpgsqlDbType.Bigint,cmd.InventoryId is null?null:Id(cmd.InventoryId)),Uuid(cmd.PositionId),Str(cmd.Reason),Str(cmd.Evidence),shortDelta,Str(cmd.BinCode),Uuid(cmd.DestinationLocationId),Str(cmd.Action is "recover" or "return" or "inspect" ? cmd.Condition : null),Str(cmd.BasisMode),
+            Uuid(cmd.PostageDocumentId), Nullable(NpgsqlDbType.Integer,cmd.ExpectedPackVersion));
         await add.ExecuteNonQueryAsync(token);
     }
     private static async Task Move(NpgsqlConnection c,NpgsqlTransaction tx,long order,Guid eid,Guid pickId,long lot,Guid pos,

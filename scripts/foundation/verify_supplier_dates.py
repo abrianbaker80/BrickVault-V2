@@ -29,9 +29,9 @@ def qualify_dated_supplier_cost(lab, port, browser_type):
         picked = custody("pick", **pick)["entityId"]
         parcel = str(uuid4())
         custody("pack", **pick, pickId=picked, parcelId=parcel, parcelLabel="DATED-PARCEL")
-        record_postage(client, route, parcel)
+        label = record_postage(client, route, parcel)
         custody("handoff", parcelId=parcel, parcelLabel="DATED-PARCEL", toteCode="DATED-INVOICE",
-                reason="Fictional carrier collection", evidence="Witnessed parcel leave the shelf")
+                reason="Fictional carrier collection", evidence="Witnessed parcel leave the shelf", **label)
 
         # Establish a historical calendar in this disposable database before entering the invoice.
         # The normal handoff above supplies the real movements, receipt slots and order revisions.

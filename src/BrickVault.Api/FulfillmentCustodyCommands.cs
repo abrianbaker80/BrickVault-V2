@@ -184,6 +184,8 @@ internal sealed partial class FulfillmentCustody
         if(cmd.ParcelId is not Guid parcel || parcel==Guid.Empty || cmd.Quantity.HasValue || cmd.PositionId.HasValue || cmd.InventoryId is not null) throw Invalid();
         Required(cmd.Reason,500); Required(cmd.Evidence,500); Required(cmd.ToteCode); Required(cmd.ParcelLabel);
         await RequireReceiptShipping(c,tx,order.Id,parcel,token);
+        if (cmd.PostageDocumentId is not Guid document || document == Guid.Empty || cmd.ExpectedPackVersion is not > 0)
+            throw Blocked("Confirm the tracking label and current pack version for this parcel before handoff.");
         var lines=(await Rows(c,tx,"""
             SELECT b.pick_id,b.inventory_id,b.position_id,b.offer_id,b.quantity FROM brickvault.fulfillment_balances b
             JOIN brickvault.fulfillment_parcels p ON p.id=b.parcel_id JOIN brickvault.fulfillment_parcel_status s ON s.parcel_id=p.id

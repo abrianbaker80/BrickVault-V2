@@ -9250,6 +9250,7 @@
           }
         },
         "parameters": [
+          {"name":"X-BrickVault-Handoff-Labels","in":"header","schema":{"type":"string","enum":["1"]},"description":"Review eligible postage documents and select the label attached to a receipt parcel."},
           {"name":"X-BrickVault-Finished-Fulfillment","in":"header","schema":{"type":"string","enum":["1","2","3"]},"description":"Use version 2 for finished pick and restore evidence. Version 1 supports reservations in bins. Version 3 supports packed finished units."},
           {
             "name": "orderId",
@@ -32061,6 +32062,17 @@
         },
         "additionalProperties": false
       },
+      "HandoffLabel": {
+        "type":"object","additionalProperties":false,
+        "required":["documentId","carrier","service","trackingNumber","purchaseReference"],
+        "properties":{
+          "documentId":{"type":"string","format":"uuid"},
+          "carrier":{"type":"string","minLength":1},
+          "service":{"type":"string","minLength":1},
+          "trackingNumber":{"type":"string","minLength":1},
+          "purchaseReference":{"type":"string","minLength":1}
+        }
+      },
       "FulfillmentParcel": {
         "type": "object",
         "required": [
@@ -32072,6 +32084,7 @@
           "handoffEventId"
         ],
         "properties": {
+          "handoffLabels":{"type":"array","description":"Current eligible postage documents, one per postage purchase, on negotiated custody reads.","items":{"$ref":"#/components/schemas/HandoffLabel"}},
           "id": {
             "type": "string",
             "format": "uuid"
@@ -33379,7 +33392,11 @@
           "expectedVersion",
           "action"
         ],
+        "if":{"properties":{"action":{"const":"handoff"}},"required":["action"]},
+        "then":{"required":["postageDocumentId","expectedPackVersion"],"properties":{"postageDocumentId":{},"expectedPackVersion":{}}},
         "properties": {
+          "postageDocumentId":{"type":"string","format":"uuid","description":"Required only at handoff. Select the document for the label attached to this parcel."},
+          "expectedPackVersion":{"type":"integer","minimum":1,"description":"Required only at handoff. Confirm the parcel version shown with the selected label."},
           "finishedPackId":{"type":"string","format":"uuid"},
           "finishedEventId":{"type":"string","format":"uuid"},
           "finishedBindingId":{"type":"string","format":"uuid"},

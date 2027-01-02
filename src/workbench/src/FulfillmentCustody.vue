@@ -83,7 +83,8 @@ watch([() => props.workspaceId, () => props.orderId, () => props.connected, () =
     const target = selected.value
     if (target && 'source' in target && result.finished?.some(row => row.inventoryId === target.source.inventoryId))
       selected.value = undefined
-    if (target?.action === 'handoff' && result.finished?.some(row => row.parcelId === target.parcel.id))
+    if (target?.action === 'handoff' && (result.finished?.some(row => row.parcelId === target.parcel.id) ||
+        result.balances.some(row => row.parcelId === target.parcel.id && row.state === 'recovery')))
       selected.value = undefined
     page.value = result
     detail.value = order
@@ -196,7 +197,7 @@ function confirmed(id: string) {
         :disabled="!canWrite || (['finished-pick','finished-pack'].includes(finishedSelection.action) && !canAdvanceFinished(finishedSelection.source))"
         @cancel="finishedSelection=undefined" @confirm="save" />
       <OpeningPicks v-if="page.opening" :page="page.opening" :disabled="!canWrite || selecting" @confirm="saveOpening" @parcel="saveParcel" />
-      <FulfillmentCustodyForm v-if="selected && !pending" :key="selected.action" :page="page" :target="selected" :disabled="!canWrite"
+      <FulfillmentCustodyForm v-if="selected && !pending" :key="selected.action" :page="page" :target="selected" :disabled="!canWrite || (selected.action === 'handoff' && !canPickPack)"
         @cancel="selected=undefined" @confirm="save" />
       <section v-if="!page.protectedOpening && ((!page.opening && !page.finished) || page.sources.length)" class="panel" aria-label="Pick by bin">
         <header class="panel-head"><h2>{{ page.finished ? 'Pick receipt units by bin' : 'Pick by bin' }}</h2><span>{{ totalRemaining }} remaining</span></header>
@@ -241,6 +242,7 @@ function confirmed(id: string) {
           <p>Tote {{ p.toteCode }} · {{ p.packedQuantity }} {{ p.handoffEventId ? 'on the handoff manifest' : 'packed on hand' }} · Pack version {{ p.packVersion }}</p>
           <div class="buttons"><a :href="route+'/shipping'">Shipping documents and postage</a>
             <p v-if="page.finished?.some(s => s.parcelId === p.id)" class="warning">Carrier handoff is on hold while this parcel contains a finished item.</p>
+            <p v-else-if="page.balances.some(b => b.parcelId === p.id && b.state === 'recovery')" class="warning">Recover the affected stock before confirming this parcel.</p>
             <button v-else-if="!page.opening && !p.handoffEventId && p.packedQuantity && !selecting" :disabled="!canWrite || !canPickPack"
               @click="selected={action:'handoff',parcel:p}">Record carrier handoff</button></div>
         </article>

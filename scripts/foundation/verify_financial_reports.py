@@ -54,7 +54,8 @@ def record_postage(client, route, parcel):
                 expectedPackVersion=packed["packVersion"],expectedAddressReviewId=shipping["addressReviewId"],
                 destinationConfirmed=True,existingPostageId=None,carrier="Training Carrier",service="Tracked parcel",
                 purchaseReference="FIN-"+parcel,currency="USD",actualCost=4.875,trackingNumber="TRAIN-"+parcel,labelPdf=None)
-    return client.call("fulfillment/postage","POST",body)
+    receipt = client.call("fulfillment/postage","POST",body)
+    return dict(postageDocumentId=receipt["commandId"], expectedPackVersion=packed["packVersion"])
 
 
 def seed_purchases(client, first_units=4):
@@ -173,9 +174,9 @@ def qualify_financial_reports(lab, port, browser_type, run_tests, *, include_rec
                 custody("pack",**row,pickId=pick_id,parcelId=parcel,parcelLabel=label)
             assert all(row["kind"]!="cost-of-goods" or row["parcelId"]!=parcel
                        for row in report(client,today,today)["facts"])
-            record_postage(client,route,parcel)
+            label_confirmation = record_postage(client,route,parcel)
             custody("handoff",parcelId=parcel,parcelLabel=label,toteCode="FINANCE-TOTE",reason="Fictional carrier collection",
-                    evidence="Witnessed scanned parcel leave the shelf")
+                    evidence="Witnessed scanned parcel leave the shelf", **label_confirmation)
             return parcel,label
 
         assert pick(second[2],1,409)["code"]=="fulfillment_blocked"
