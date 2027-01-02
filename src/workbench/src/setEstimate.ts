@@ -49,15 +49,16 @@ export function itemBasis(review: PartOutReview) {
 }
 
 export function priceComponents(plan: ComponentPlan, currency: string, quotes: Record<string, string>,
-  dated: boolean, guides: ReadonlyMap<string, Reference>) {
+  dated: boolean, guides: ReadonlyMap<string, Reference>, staleCatalog: ReadonlySet<string>) {
   let quantity = 0, covered = 0, subtotal = 0n
   const rules = new Set<string>()
   const rows = plan.components.map(row => {
+    const stale = staleCatalog.has(row.key)
     const quote = quotes[row.key]?.trim()
     const guide = guides.get(row.key)
     const value = guide?.value
     // A half-entered manual quote cannot silently revert to a different source.
-    const unit = quote ? (dated ? quotedPrice(quote, currency) : undefined) :
+    const unit = stale ? undefined : quote ? (dated ? quotedPrice(quote, currency) : undefined) :
       value && scaledMinor(value.minor)
     const amount = unit === undefined ? undefined : unit * BigInt(row.quantity)
     quantity += row.quantity
@@ -66,7 +67,7 @@ export function priceComponents(plan: ComponentPlan, currency: string, quotes: R
       covered += row.quantity
       if (!quote && value) rules.add(value.rule)
     }
-    return { ...row, quote, guide, unit, amount }
+    return { ...row, stale, quote, guide, unit, amount }
   })
   const mixed = rules.size > 1
   const complete = !mixed && !plan.unresolved && covered === quantity && quantity > 0

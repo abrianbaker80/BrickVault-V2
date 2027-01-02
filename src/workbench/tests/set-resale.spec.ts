@@ -12,10 +12,10 @@ async function receiveSet(page: Page, verified = true, additional = 0) {
     name: 'Station', colorState: 'not-applicable', colorId: null })
   const wheel = await f.write('catalog', 0, { ...common, itemType: 'part', itemNumber: 'WHEEL-' + f.a.code,
     name: 'Wheel', colorState: 'known', colorId: 1 })
+  const axle = (i: number) => ({ ...common, itemType: 'part', itemNumber: 'AXLE-' + i + '-' + f.a.code,
+    name: 'Axle ' + i, colorState: 'known', colorId: 1 })
   const others: string[] = []
-  for (let i = 0; i < additional; i++) others.push(await f.write('catalog', 0, {
-    ...common, itemType: 'part', itemNumber: 'AXLE-' + i + '-' + f.a.code,
-    name: 'Axle ' + i, colorState: 'known', colorId: 1 }))
+  for (let i = 0; i < additional; i++) others.push(await f.write('catalog', 0, axle(i)))
   const purchaseId = await f.write('receiving/purchases', 0, { reference: 'STATION-' + f.a.code,
     source: 'Training receipt', currency: 'USD', orderedQuantity: 2, pendingChargeMinor: null })
   const contents = verified ? { setContents: { includesBox: true, includesInstructions: true } } : {}
@@ -51,7 +51,7 @@ async function receiveSet(page: Page, verified = true, additional = 0) {
     expect(await purchases(page, [purchaseId])).toEqual(before)
     await expect(page.getByRole('button', { name: 'Record part-out', exact: true })).toBeDisabled()
   }
-  return { f, panel, compare, add, wheel, others, unchanged, start }
+  return { f, panel, compare, add, wheel, others, axle, unchanged, start }
 }
 
 test('compare sealed sets with grouped outputs and exact costs before any physical work', async ({ page }, info) => {
@@ -142,7 +142,7 @@ test('unrecorded packaging and unknown receipt cost cannot imply a sealed sale o
 })
 
 test('continues after item conflicts and shows the remaining verified guide as a partial subtotal', async ({ page }) => {
-  const { f, panel, compare, add, wheel, others, unchanged } = await receiveSet(page, true, 3)
+  const { f, panel, compare, add, wheel, others, axle, unchanged } = await receiveSet(page, true, 3)
   await panel.getByLabel('Quote source').fill('Training sheet')
   await panel.getByLabel('Observed on').fill('2025-01-01')
   await panel.getByLabel('Intact price per set').fill('5')
@@ -151,12 +151,18 @@ test('continues after item conflicts and shows the remaining verified guide as a
   const check = panel.getByRole('button', { name: 'Check recorded guides' })
   const reads: string[] = []
   const guide = quote({ itemNumber: 'WHEEL-' + f.a.code, itemType: 'part', colorId: 1, condition: 'new' })
-  const conflict = { code: 'catalog_reconfirmation_required', message: 'Review this item.',
-    correlationId: '22222222-2222-4222-8222-222222222222' }
+  const axleQuote = (i: number) => panel.getByLabel(new RegExp('Unit quote AXLE-' + i + '-'))
+  await axleQuote(0).fill('2')
+  await expect(panel).toContainText('1 of 5 priced')
+  // Change the catalog after the set is open. Only the recorded wheel price is simulated.
+  for (const [i, id] of others.entries()) {
+    await f.write('catalog', 1, { ...axle(i), id, name: 'Revised axle ' + i })
+  }
   await page.route('**/api/v1/receiving/intake/add-part/price-guide?*', async route => {
     const id = new URL(route.request().url()).searchParams.get('catalogId')!
     reads.push(id)
-    await route.fulfill(id === wheel ? { json: guide } : { status: 409, json: conflict })
+    if (id === wheel) await route.fulfill({ json: guide })
+    else await route.continue()
   })
   await check.click()
   await expect(check).toBeEnabled()
@@ -165,7 +171,19 @@ test('continues after item conflicts and shows the remaining verified guide as a
   await expect(panel).toContainText('USD 2.02')
   await expect(panel).toContainText('Partial subtotal')
   await expect(panel.getByText('Unpriced', { exact: true })).toHaveCount(3)
-  await expect(panel.getByText('Check the current catalog entry before using its guide.')).toHaveCount(3)
+  const warning = panel.getByText('Check the current catalog entry before pricing this item.')
+  await expect(warning).toHaveCount(3)
+  await expect(axleQuote(0)).toHaveValue('2')
+  await axleQuote(1).fill('2')
+  await axleQuote(2).fill('2')
+  await expect(panel).toContainText('2 of 5 priced')
+  await expect(warning).toHaveCount(3)
+  await expect(compare).toBeDisabled()
+  // A change to another output resets guide results, not the known stale identities.
+  const wheelLine = page.getByRole('group', { name: 'Output 4', exact: true })
+  await wheelLine.getByLabel('Output disposition').selectOption('retained')
+  await expect(panel).toContainText('0 of 3 priced')
+  await expect(warning).toHaveCount(3)
   await expect(compare).toBeDisabled()
   await unchanged()
 })

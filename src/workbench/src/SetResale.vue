@@ -17,6 +17,8 @@ const date = ref(''), note = ref(''), intact = ref(''), sealed = ref(false)
 const quotes = ref<Record<string, string>>({})
 const guides = shallowRef(new Map<string, Reference>())
 const guideNotice = ref('')
+// The server rejected this exact identity. Resetting prices cannot make it current.
+const staleCatalog = ref(new Set<string>())
 const layer = computed(() => props.review.position.layer)
 const set = computed(() => layer.value.currentCatalog)
 const currency = computed(() => props.review.currency)
@@ -37,7 +39,7 @@ const dated = computed(() => !!note.value.trim() && /^\d{4}-\d{2}-\d{2}$/.test(d
   date.value <= maxDate.value && Number.isFinite(Date.parse(date.value)) &&
   new Date(date.value).toISOString().slice(0, 10) === date.value)
 const amount = (value: bigint) => money(minorText(value), currency.value)
-const prices = computed(() => priceComponents(plan.value, currency.value, quotes.value, dated.value, guides.value))
+const prices = computed(() => priceComponents(plan.value, currency.value, quotes.value, dated.value, guides.value, staleCatalog.value))
 const whole = computed(() => {
   if (!canQuote.value || !dated.value) return
   const unit = quotedPrice(intact.value, currency.value)
@@ -124,7 +126,7 @@ async function load() {
         if (request !== generation) return
         if (error instanceof ApiFailure && error.status === 409 && error.detail?.code === 'catalog_reconfirmation_required') {
           // A stale catalog identity affects this component alone.
-          results.set(key, { reason: 'Check the current catalog entry before using its guide.' })
+          staleCatalog.value.add(key)
           continue
         }
         if (error instanceof ApiFailure && (error.status === 401 || error.detail?.code === 'workspace_mismatch')) {
@@ -185,7 +187,7 @@ async function load() {
         </div>
         <div>
           <h3>Comparable prices in {{ currency }}</h3>
-          <small>Use one dated source for all entered prices. Match the exact item, condition and contents. Entered prices take priority over recorded guides.</small>
+          <small>Use one dated source for all entered prices. Match the exact item, condition and contents. Entered prices take priority over recorded guides for current items.</small>
           <div class="fields">
             <label>Quote source<input v-model="note" maxlength="160" autocomplete="off" /></label>
             <label>Observed on<input type="date" v-model="date" :max="maxDate" /></label>
@@ -209,7 +211,8 @@ async function load() {
           <div v-for="row in prices.rows" :key="row.key" class="entry">
             <div>
               <strong>{{ row.quantity }} × {{ itemLabel([row.item], row.item.id) }}</strong>
-              <small v-if="row.quote && row.unit !== undefined">Entered quote · {{ note }} · {{ date }}</small>
+              <small v-if="row.stale" class="warning">Check the current catalog entry before pricing this item.</small>
+              <small v-else-if="row.quote && row.unit !== undefined">Entered quote · {{ note }} · {{ date }}</small>
               <small v-else-if="row.quote">Check the unit price, source and date.</small>
               <small v-else-if="row.guide?.value">{{ amount(row.unit!) }} each · {{ row.guide.value.source }} · Expires {{ time(row.guide.value.until) }}</small>
               <small v-else>{{ row.guide?.reason || 'Check the guide or enter a quote.' }}</small>
