@@ -217,9 +217,65 @@ test('recovers a finished pick, packs the exact set, then unpacks and restores i
   await expect(save).toBeDisabled()
   const lookup = restore.getByLabel('Find finished return bin by label')
   const find = restore.getByRole('button', {name:'Look up finished return bin'})
+  const ranked = restore.getByRole('group', {name:'Suggested finished return bins'})
+  const suggest = ranked.getByRole('button', {name:'Suggest return bins'})
+  const selectBin = ranked.getByRole('button', {name:'Use ' + returnBin.code, exact:false})
+  const scan = restore.getByLabel('Confirm finished return bin label')
+  let ranking: 'valid' | 'changed' | 'failed' = 'valid'
+  let delayRanking: Promise<void> | undefined
+  await page.route(url => url.pathname === '/api/v1/receiving/intake/add-part/bins', async route => {
+    const req = route.request(), query = new URL(req.url()).searchParams
+    expect(req.method()).toBe('GET')
+    expect(req.headers()['x-workspace-id']).toBeTruthy()
+    expect(Object.fromEntries(query)).toMatchObject({catalogId:catalog.id, catalogRevision:'1', quantity:'1',
+      includeFit:'true', excludeLocationId:source.locationId})
+    if (delayRanking) await delayRanking
+    if (ranking === 'failed') return route.fulfill({status:409, json:{code:'revision_conflict'}})
+    const entry = {location:{...returnBin, revision:ranking === 'changed' ? 2 : 1}, matchingQuantity:0,
+      physicalQuantity:0, pieceLimit:null, remainingQuantity:null, fit:{allowed:true, verified:false,
+        currentFill:0, projectedFill:4.5, score:6, reasons:['Measured width is near the clearance limit']}}
+    // Older servers can include the original bin even when the client excludes it.
+    const result: Schema['AddPartBinSuggestions'] = {asOf:new Date().toISOString(),
+      bins:[{...entry, location:{...returnBin,id:source.locationId,code:source.binCode}},entry]}
+    await route.fulfill({json:result})
+  })
+  await suggest.click()
+  await expect(selectBin).toBeVisible()
+  await expect(ranked.getByRole('button',{name:'Use ' + source.binCode})).toHaveCount(0)
+  await selectBin.click()
+  await expect(ranked).toContainText('Selected ' + returnBin.code)
+  await expect(ranked).toContainText('Projected fill 4.5%')
+  await expect(ranked).toContainText('Measured width is near the clearance limit')
+  await expect(ranked).toContainText('Check physical clearance by hand')
+  await expect(scan).toHaveValue('')
+  await expect(save).toBeDisabled()
+  await scan.fill(returnBin.code)
+  await expect(save).toBeEnabled()
+  ranking = 'changed'
+  await suggest.click()
+  await selectBin.click()
+  await expect(ranked).toContainText('This suggested bin changed')
+  await expect(selectBin).toHaveCount(0)
+  await expect(scan).toHaveValue('')
+  await expect(save).toBeDisabled()
+  ranking = 'failed'
+  await suggest.click()
+  await expect(ranked).toContainText('Suggestions unavailable')
+  await expect(selectBin).toHaveCount(0)
+  ranking = 'valid'
+  let finishRanking!: () => void
+  delayRanking = new Promise(resolve => { finishRanking = resolve })
+  const rankingPath = '**/receiving/intake/add-part/bins?*'
+  const requestStarted = page.waitForRequest(rankingPath)
+  await suggest.click()
+  await requestStarted
   await lookup.fill(source.binCode)
+  const returned = page.waitForResponse(rankingPath)
+  finishRanking()
+  await returned
   await find.click()
   await expect(restore.getByRole('status')).toContainText('This is the original bin')
+  await expect(selectBin).toHaveCount(0)
   await lookup.fill('CLOSED-BIN')
   await find.click()
   await expect(restore.getByRole('status')).toContainText('Choose an active registered bin')
@@ -227,7 +283,6 @@ test('recovers a finished pick, packs the exact set, then unpacks and restores i
   await lookup.fill(alias)
   await find.click()
   await expect(restore.getByRole('status')).toContainText(returnBin.name)
-  const scan = restore.getByLabel('Confirm finished return bin label')
   await scan.fill(source.binCode)
   await expect(save).toBeDisabled()
   await scan.fill(returnBin.code)

@@ -1,14 +1,16 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
-import { api, explain } from './api'
+import { api, ContractFailure, explain } from './api'
 import { sameLabel, validLabel } from './binLabels'
+import { suggestAddPartBins, type AddPartBins } from './addPart'
+import RankedBinEvidence from './RankedBinEvidence.vue'
 import { capacityLabel } from './binCapacity'
 import { partDescription } from './buildProjects'
 import type { Custody, CustodyCommand, FinishedAction } from './fulfillmentCustody'
 import { sameFinishedSources, type FinishedSource } from './fulfillmentOrders'
 import { contentKey, contentLabel, recordedContents, type Presence } from './setContents'
 
-const props = defineProps<{ source: FinishedSource; action: FinishedAction; page: Custody; disabled: boolean }>()
+const props = defineProps<{ source: FinishedSource; action: FinishedAction; page: Custody; disabled: boolean; workspaceId: string; connected: boolean }>()
 const emit = defineEmits<{ confirm: [CustodyCommand]; cancel: [] }>()
 const original = props.source, item = original.catalog!, action = props.action
 const revision = props.page.orderRevision, version = props.page.version, order = props.page.orderId
@@ -34,39 +36,84 @@ onMounted(() => heading.value?.focus())
 const position = ref(''), bin = ref(''), tote = ref(''), number = ref(''), variant = ref(''), color = ref('')
 const alternate = ref(false), lookupLabel = ref(''), lookupNotice = ref(''), looking = ref(false)
 const returnBin = shallowRef<Awaited<ReturnType<typeof api.lookupLabel>>>()
+type SuggestedBin = AddPartBins['bins'][number]
+const suggestions = shallowRef<SuggestedBin[]>(), checkingSuggestions = ref(false)
+const suggestionNotice = ref(''), selectedSuggestion = shallowRef<SuggestedBin>()
+const canFindBin = computed(() => restore && alternate.value && !!props.page.finishedReturnBins &&
+  props.connected && !props.disabled && !stale.value)
 let lookupVersion = 0
 function clearReturnBin() {
   ++lookupVersion
-  returnBin.value = undefined
+  returnBin.value = selectedSuggestion.value = undefined
   lookupNotice.value = ''
   looking.value = false
   bin.value = ''
 }
-watch([alternate, lookupLabel], clearReturnBin, { flush: 'sync' })
-watch(() => props.page, () => {
-  if (!props.page.finishedReturnBins) alternate.value = false
-  else if (alternate.value) clearReturnBin()
-}, { flush: 'sync' })
-onBeforeUnmount(() => ++lookupVersion)
-async function findReturnBin() {
-  if (!restore || !props.page.finishedReturnBins || !alternate.value || !validLabel(lookupLabel.value) || looking.value || props.disabled || stale.value) return
+function clearSearch() {
   clearReturnBin()
+  suggestions.value = undefined
+  suggestionNotice.value = ''
+  checkingSuggestions.value = false
+}
+watch([alternate, lookupLabel], clearSearch, { flush: 'sync' })
+watch([canFindBin, () => props.workspaceId, () => props.page], () => {
+  if (alternate.value) clearSearch()
+}, { flush: 'sync' })
+watch(() => props.page.finishedReturnBins, supported => { if (!supported) alternate.value = false })
+onBeforeUnmount(() => ++lookupVersion)
+
+async function suggestBins() {
+  if (!canFindBin.value || !props.workspaceId || checkingSuggestions.value) return
+  lookupLabel.value = ''
+  clearSearch()
+  const request = lookupVersion
+  checkingSuggestions.value = true
+  try {
+    const page = await suggestAddPartBins(props.workspaceId, item.id, item.revision, 1, original.locationId)
+    if (request !== lookupVersion) return
+    const ids = new Set(page.bins.map(row => row.location.id))
+    if (ids.size !== page.bins.length || page.bins.some(row => !row.fit?.allowed)) throw new ContractFailure()
+    suggestions.value = page.bins.filter(row => row.location.id !== original.locationId)
+    if (!suggestions.value.length) suggestionNotice.value = 'No other bins were suggested. You can look up a registered bin by label.'
+  } catch (error) {
+    if (request === lookupVersion) suggestionNotice.value = 'Suggestions unavailable. You can look up a registered bin by label. ' + explain(error)
+  } finally { if (request === lookupVersion) checkingSuggestions.value = false }
+}
+
+async function findReturnBin(suggestion?: SuggestedBin) {
+  const label = suggestion?.location.code ?? lookupLabel.value
+  if (!canFindBin.value || !validLabel(label) || looking.value || (suggestion && !suggestions.value?.includes(suggestion))) return
+  if (suggestion) clearReturnBin()
+  else clearSearch()
   const request = lookupVersion
   looking.value = true
   try {
-    const found = await api.lookupLabel(lookupLabel.value)
-    if (request !== lookupVersion || stale.value) return
-    if (!found.complete || found.bin.archived) lookupNotice.value = 'Choose an active registered bin and look up its label again.'
-    else if (found.bin.location.id === original.locationId) lookupNotice.value = 'This is the original bin. Select Original bin or look up a different bin.'
-    else returnBin.value = found
+    const found = await api.lookupLabel(label)
+    if (request !== lookupVersion) return
+    const current = found.bin.location
+    if (suggestion && (!found.complete || found.bin.archived || !found.isCanonical ||
+        current.id !== suggestion.location.id || current.revision !== suggestion.location.revision ||
+        current.name !== suggestion.location.name || found.bin.physicalQuantity !== suggestion.physicalQuantity ||
+        found.bin.capacity?.pieceLimit !== suggestion.pieceLimit || found.bin.capacity?.remainingQuantity !== suggestion.remainingQuantity)) {
+      suggestions.value = undefined
+      suggestionNotice.value = 'This suggested bin changed. Check suggestions again or look up a registered bin by label.'
+    } else if (!found.complete || found.bin.archived) lookupNotice.value = 'Choose an active registered bin and look up its label again.'
+    else if (current.id === original.locationId) lookupNotice.value = 'This is the original bin. Select Original bin or look up a different bin.'
+    else {
+      returnBin.value = found
+      selectedSuggestion.value = suggestion
+    }
   } catch (error) {
-    if (request === lookupVersion) lookupNotice.value = explain(error)
+    if (request === lookupVersion) {
+      if (suggestion) suggestions.value = undefined
+      lookupNotice.value = explain(error)
+    }
   } finally { if (request === lookupVersion) looking.value = false }
 }
 const binConfirmed = computed(() => {
   if (!alternate.value) return bin.value === original.binCode
   const found = returnBin.value
-  return restore && !!props.page.finishedReturnBins && !!found &&
+  return canFindBin.value && !!found &&
     (sameLabel(bin.value, found.matchedLabel) || sameLabel(bin.value, found.bin.location.code))
 })
 const condition = ref(''), identity = ref(false), sellable = ref(false), reason = ref(''), evidence = ref('')
@@ -138,8 +185,18 @@ function confirm() {
           <label>Finished return destination<select v-model="alternate"><option :value="false">Original bin</option>
             <option :value="true">Another registered bin</option></select></label>
           <template v-if="alternate">
-            <label>Find finished return bin by label<input v-model="lookupLabel" @keydown.enter.prevent="findReturnBin" maxlength="48" spellcheck="false" autocomplete="off"></label>
-            <button type="button" :disabled="!validLabel(lookupLabel) || looking" @click="findReturnBin">Look up finished return bin</button>
+            <div role="group" aria-label="Suggested finished return bins" class="ranked">
+              <button type="button" :disabled="!canFindBin || checkingSuggestions || looking" @click="suggestBins">Suggest return bins</button>
+              <p v-if="checkingSuggestions || suggestionNotice" role="status">{{ suggestionNotice || 'Checking ranked bins…' }}</p>
+              <div v-for="row in suggestions" :key="row.location.id" class="candidate">
+                <button type="button" :disabled="!canFindBin || looking" @click="findReturnBin(row)">Use {{ row.location.code }} · {{ row.location.name }}</button>
+                <RankedBinEvidence :row="row" :locked="false" />
+                <small v-if="!row.fit?.verified">Check physical clearance by hand before placing the unit.</small>
+              </div>
+              <p v-if="selectedSuggestion">Selected {{ selectedSuggestion.location.code }}. Scan the physical return bin label to confirm.</p>
+            </div>
+            <label>Find finished return bin by label<input v-model="lookupLabel" @keydown.enter.prevent="findReturnBin()" maxlength="48" spellcheck="false" autocomplete="off"></label>
+            <button type="button" :disabled="!canFindBin || !validLabel(lookupLabel) || looking" @click="findReturnBin()">Look up finished return bin</button>
             <p v-if="looking || lookupNotice" role="status">{{ lookupNotice || 'Looking up return bin...' }}</p>
             <p v-if="returnBin" role="status">{{ returnBin.bin.location.code }} / {{ returnBin.bin.location.name }} / {{ capacityLabel(returnBin.bin) }}
               <template v-if="!returnBin.isCanonical"> / Matched label {{ returnBin.matchedLabel }}</template></p>
@@ -189,5 +246,6 @@ function confirm() {
 <style scoped>
 .body,fieldset,label{display:grid;gap:.45rem}.body{padding:1rem;overflow-wrap:anywhere}.body p{margin:0}
 fieldset{border:0;margin:0;padding:.5rem 0;gap:.65rem}label{max-width:34rem}.check,.buttons{display:flex;gap:.55rem;align-items:center}
+.ranked,.candidate{display:grid;gap:.4rem;justify-items:start}.candidate{border-inline-start:2px solid var(--muted);padding-inline-start:.65rem}
 .check input{width:1.15rem;height:1.15rem;min-height:0;flex:none}
 </style>

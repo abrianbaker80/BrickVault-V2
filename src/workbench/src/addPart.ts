@@ -46,8 +46,9 @@ export async function addPartReadback(workspaceId: string, body: AddPartBody) {
   return checkedAddPart(result, body)
 }
 
-export function suggestAddPartBins(workspaceId: string, catalogId: string, revision: number, quantity: number) {
+export function suggestAddPartBins(workspaceId: string, catalogId: string, revision: number, quantity: number, excludeLocationId?: string) {
   const query = new URLSearchParams({ catalogId, catalogRevision: String(revision), quantity: String(quantity), limit: '10', includeFit: 'true' })
+  if (excludeLocationId) query.set('excludeLocationId', excludeLocationId)
   return read(addPartPath + '/bins?' + query, valid.AddPartBinSuggestions, scope(workspaceId))
 }
 
