@@ -37,6 +37,8 @@ internal sealed record FulfillmentCommand
     public Guid? PostageDocumentId { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public int? ExpectedPackVersion { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? TrackingNumber { get; init; }
 }
 
 internal sealed record FulfillmentPickSource(string InventoryId,Guid PositionId,Guid LocationId,string BinCode,
@@ -48,7 +50,17 @@ internal sealed record FulfillmentBalance(Guid PickId,string InventoryId,Guid Po
 internal sealed record HandoffLabel(Guid DocumentId, string Carrier, string Service, string TrackingNumber, string PurchaseReference);
 internal sealed record ShippedBuild(Guid HandoffId, Guid PackId, Guid PositionId, string InventoryId,
     string ItemNumber, string ItemName, string Condition, string VariantDetails, string TrackingNumber,
-    int OrderRevision, DateTime HandedAt);
+    int OrderRevision, DateTime HandedAt)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public SetContents? SetContents { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public FinishedShipmentReceipt? Returned { get; init; }
+}
+internal sealed record FinishedShipmentReceipt(Guid Id, Guid LocationId, string BinCode, string Condition,
+    DateTime ReceivedAt, string Reason, string Evidence, bool ReviewRequired, string RestockReview,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    SetContents? ObservedContents);
 internal sealed record FulfillmentParcel(Guid Id,string Label,string ToteCode,int PackVersion,int PackedQuantity,Guid? HandoffEventId)
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
@@ -86,6 +98,8 @@ internal sealed record FulfillmentCustodyPage(string OrderId,int OrderRevision,i
     public bool FinishedReturnReview { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public bool? FinishedHandoff { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public bool? FinishedReturns { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<FinishedFulfillmentSource>? Finished { get; init; }
 }

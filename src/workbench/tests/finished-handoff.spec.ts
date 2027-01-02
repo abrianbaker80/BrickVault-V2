@@ -53,7 +53,7 @@ test('confirms and recovers a finished parcel handoff using the current postage 
       { ...event, action: 'finished-pack', id: item.packId!, version: 2, inventoryId: item.inventoryId, positionId: item.positionId },
     ]
     Object.assign(custody, { orderRevision: 1, events: handed ? history : history.slice(1), costs: [], providerStatus: 'PAID', version: handed ? 3 : 2, current: true,
-      finished: handed ? undefined : [item], finishedHandoff: supported ? true : undefined, balances: [], sources: [],
+      finished: handed ? undefined : [item], finishedHandoff: supported ? true : undefined, finishedReturns: undefined, balances: [], sources: [],
       parcels: [{ id: parcelId, label: carton, toteCode: tote, packVersion: 2, packedQuantity: quantity,
         shippedBuilds: handed ? [shipped] : undefined,
         handoffEventId: handed ? handoffId : null, handoffLabels: postage && !handed ? [label] : [] }] })

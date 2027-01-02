@@ -32,7 +32,7 @@ internal sealed partial class FulfillmentCustody(NpgsqlDataSource db)
 
     internal async Task<FulfillmentCustodyPage> Get(string orderId,CancellationToken token, int finishedSupported = 0, bool includeLabels = false,
         bool includeReturnBins = false, bool includeReturnReview = false, bool finishedHandoff = false,
-        bool includeFinishedManifest = false)
+        bool includeFinishedManifest = false, bool includeFinishedReturns = false)
     {
         var id=Id(orderId);
         await using var c=await db.OpenConnectionAsync(token);
@@ -77,16 +77,29 @@ internal sealed partial class FulfillmentCustody(NpgsqlDataSource db)
             var shipped = await Rows(c, tx, """
                 SELECT s.handoff_id,s.pack_id,s.position_id,s.inventory_id::text,
                        line.item_number,line.item_name,line.condition,line.variant_details,
-                       po.tracking_number,e.order_revision,e.recorded_at
+                       po.tracking_number,e.order_revision,e.recorded_at,pick.finished_contents,
+                       ret.id,ret.location_id,re.bin_code,re.observed_condition,ret.received_at,re.reason,re.evidence,
+                       stock.review_required,obs.state,re.finished_contents
                 FROM brickvault.finished_shipments s
                 JOIN brickvault.fulfillment_packed_lines line USING(order_id,parcel_id,inventory_id,position_id)
                 JOIN brickvault.fulfillment_events e ON e.id=s.handoff_id
                 JOIN brickvault.fulfillment_handoff_shipping h ON h.handoff_id=s.handoff_id
                 JOIN brickvault.fulfillment_shipping_documents d ON d.id=h.document_id
                 JOIN brickvault.fulfillment_postage po ON po.id=d.postage_id
+                JOIN brickvault.fulfillment_events pick ON pick.id=s.pick_id
+                LEFT JOIN brickvault.finished_returns ret ON ret.pack_id=s.pack_id
+                LEFT JOIN brickvault.fulfillment_events re ON re.id=ret.id
+                LEFT JOIN brickvault.current_project_outputs stock ON stock.command_id=ret.position_id
+                LEFT JOIN brickvault.finished_return_observations obs ON obs.id=ret.id
                 WHERE s.order_id=$1 ORDER BY s.inventory_id,s.pack_id
                 """, r => new ShippedBuild(r.GetGuid(0),r.GetGuid(1),r.GetGuid(2),r.GetString(3),r.GetString(4),
-                    r.GetString(5),r.GetString(6),r.GetString(7),r.GetString(8),r.GetInt32(9),r.GetDateTime(10)),token,id);
+                    r.GetString(5),r.GetString(6),r.GetString(7),r.GetString(8),r.GetInt32(9),r.GetDateTime(10))
+                {
+                    SetContents = includeFinishedReturns ? SetContents.Read(r,11) : null,
+                    Returned = !includeFinishedReturns || r.IsDBNull(12) ? null :
+                        new FinishedShipmentReceipt(r.GetGuid(12),r.GetGuid(13),r.GetString(14),r.GetString(15),
+                            r.GetDateTime(16),r.GetString(17),r.GetString(18),r.GetBoolean(19),r.GetString(20),SetContents.Read(r,21))
+                },token,id);
             var byHandoff = shipped.ToLookup(row => row.HandoffId);
             parcels = parcels.Select(p => p.HandoffEventId is Guid handoff && byHandoff.Contains(handoff)
                 ? p with { ShippedBuilds = byHandoff[handoff].ToArray() } : p).ToList();
@@ -100,6 +113,8 @@ internal sealed partial class FulfillmentCustody(NpgsqlDataSource db)
                 r.IsDBNull(5)?null:Decimal(r.GetInt64(5)),Optional<Guid>(r,6),Optional<Guid>(r,7),Text(r,8),Text(r,9),Text(r,10),r.GetDateTime(11),Text(r,12),
                 includeReturnBins ? Text(r,13) : null, includeReturnBins ? Optional<Guid>(r,14) : null,
                 includeReturnReview ? Optional<Guid>(r,15) : null, includeReturnReview ? SetContents.Read(r,16) : null),token,id);
+        if (!includeFinishedReturns && events.Any(e => e.Action == "finished-return"))
+            throw new Fault(426, "finished_returns_upgrade_required", "Update Workbench to review returned finished builds.");
         var costs=await Rows(c,tx,"""
             SELECT m.event_id,m.pick_id,p.id,p.delivery_id,p.purchase_id,m.parcel_id,e.kind,b.currency,m.quantity,m.item_cost_minor
             FROM brickvault.fulfillment_movements m JOIN brickvault.fulfillment_events e ON e.id=m.event_id
@@ -124,6 +139,7 @@ internal sealed partial class FulfillmentCustody(NpgsqlDataSource db)
             FinishedReturnBins = includeReturnBins,
             FinishedReturnReview = includeReturnReview,
             FinishedHandoff = finishedHandoff ? true : null,
+            FinishedReturns = includeFinishedReturns ? true : null,
             Finished = finished.Count == 0 ? null : finished
         };
     }
@@ -147,11 +163,12 @@ internal sealed partial class FulfillmentCustody(NpgsqlDataSource db)
     {
         var id=Id(orderId);
         if(cmd.CommandId==Guid.Empty || cmd.ExpectedOrderRevision<1 || cmd.ExpectedVersion<0 ||
-            cmd.Action is not ("pick" or "short" or "pack" or "handoff" or "recover" or "return" or "inspect" or "substitution" or "finished-pick" or "finished-restore" or "finished-pack" or "finished-unpack")) throw Invalid();
-        if (cmd.Action is not ("finished-pick" or "finished-restore" or "finished-pack" or "finished-unpack") &&
+            cmd.Action is not ("pick" or "short" or "pack" or "handoff" or "recover" or "return" or "inspect" or "substitution" or "finished-pick" or "finished-restore" or "finished-pack" or "finished-unpack" or "finished-return")) throw Invalid();
+        if (cmd.TrackingNumber is not null && cmd.Action != "finished-return") throw Invalid();
+        if (cmd.Action is not ("finished-pick" or "finished-restore" or "finished-pack" or "finished-unpack" or "finished-return") &&
             (cmd.FinishedPackId.HasValue || cmd.FinishedBindingId.HasValue || cmd.FinishedEventId.HasValue || cmd.FinishedSetContents is not null)) throw Invalid();
         if (cmd.Action != "handoff" && (cmd.PostageDocumentId.HasValue || cmd.ExpectedPackVersion.HasValue)) throw Invalid();
-        if(cmd.DestinationLocationId.HasValue && (cmd.DestinationLocationId==Guid.Empty || cmd.Action is not ("return" or "recover" or "finished-restore"))) throw Invalid();
+        if(cmd.DestinationLocationId.HasValue && (cmd.DestinationLocationId==Guid.Empty || cmd.Action is not ("return" or "recover" or "finished-restore" or "finished-return"))) throw Invalid();
         if(cmd.BinCode is not null) Required(cmd.BinCode,48);
         if(cmd.ToteCode is not null) Required(cmd.ToteCode);
         if(cmd.ParcelLabel is not null) Required(cmd.ParcelLabel);
@@ -189,6 +206,8 @@ internal sealed partial class FulfillmentCustody(NpgsqlDataSource db)
         {
             switch(cmd.Action)
             {
+                case "finished-return":
+                    await ReceiveFinished(c,tx,order,cmd,eid,token); break;
                 case "finished-pick": case "finished-restore": case "finished-pack": case "finished-unpack":
                     await MoveFinished(c,tx,order,cmd,eid,token); break;
                 case "pick": case "short": case "substitution":

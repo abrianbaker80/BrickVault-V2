@@ -163,6 +163,7 @@ SCHEMA_FACTS[83] = SCHEMA_FACTS[82]
 SCHEMA_FACTS[84] = SCHEMA_FACTS[83]
 SCHEMA_FACTS[85] = SCHEMA_FACTS[84]
 SCHEMA_FACTS[86] = SCHEMA_FACTS[85] + ("finished_shipments",)
+SCHEMA_FACTS[87] = SCHEMA_FACTS[86] + ("finished_returns",)
 
 
 # Only the stopped-copy upgrade uses these column introductions to reconstruct

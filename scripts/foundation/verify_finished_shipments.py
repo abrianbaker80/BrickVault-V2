@@ -439,6 +439,12 @@ def _exercise(instance, owner, store, simulator_port, *, mixed, unknown_roof=Fal
     no_writes(store)
     if not mixed and not unknown_roof:
         _verify_finished_dispatch(instance, owner, store, simulator_port, orders, draft, begin)
+    from verify_finished_returns import check_customer_return
+    before_return = writes(store)
+    check_customer_return(instance, owner, draft, parcel, begin, store, simulator_port,
+                          mixed=mixed, out_of_order=out_of_order,
+                          unknown_roof=unknown_roof, roof_currency=roof_currency)
+    assert writes(store) == before_return
 
 
 def qualify_finished_shipments(lab, port, browser):

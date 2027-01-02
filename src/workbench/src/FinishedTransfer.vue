@@ -70,7 +70,7 @@ const missingReference = computed(() => {
     return row.commandId
 })
 const dispositionAction = computed<DispositionAction | undefined>(() => {
-  if (props.row.buyer) return
+  if (props.row.buyer || props.row.returnOrderId) return
   if (state.value === 'lost') return 'recover'
   if (missingReference.value && props.allowDraftLoss) return 'loss'
   if (state.value === 'quarantined') return 'release'

@@ -52,6 +52,7 @@ on:
       - 'src/BrickVault.Api/Migrations/084_finished_return_bins.sql'
       - 'src/BrickVault.Api/Migrations/085_finished_return_review.sql'
       - 'src/BrickVault.Api/Migrations/086_finished_shipments.sql'
+      - 'src/BrickVault.Api/Migrations/087_finished_returns.sql'
 permissions:
   contents: read
 jobs:

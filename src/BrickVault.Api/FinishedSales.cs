@@ -251,7 +251,7 @@ internal sealed partial class FinancialReports
                 var cost=source.Sum(m=>m.ItemMinor);
                 attributed+=cost;
                 history.Attributed.Add(movement with { Basis="allocated", PurchaseId=source.Key,
-                    Currency=source.Key.Currency, Amount=sign*Receipt(cost,source.Key.Currency),
+                    Currency=group.Key, Amount=sign*Receipt(cost,group.Key),
                     Quantity=null, Evidence="Original consumed receipt costs for the "+subject });
             }
             if (amount>attributed || group.Any(m=>!m.Cost.HasValue))
