@@ -88,6 +88,21 @@ internal sealed partial class FulfillmentCustody
             throw Blocked("For indistinguishable stock, confirm mixed-bin evidence and pick the oldest eligible receipt in this bin first.");
     }
 
+    private static async Task ConfirmParcel(NpgsqlConnection c,NpgsqlTransaction tx,OrderState order,
+        FulfillmentCommand cmd,string tote,CancellationToken token)
+    {
+        if(cmd.ParcelId is not Guid parcel || parcel==Guid.Empty) throw Invalid();
+        var label=Required(cmd.ParcelLabel);
+        await using(var create=Query(c,tx,"""
+            INSERT INTO brickvault.fulfillment_parcels(id,order_id,tote_code,label) VALUES($1,$2,$3,$4) ON CONFLICT(id) DO NOTHING
+            """,parcel,order.Id,tote,label)) await create.ExecuteNonQueryAsync(token);
+        await using var match=Query(c,tx,"""
+            SELECT EXISTS(SELECT FROM brickvault.fulfillment_parcels p JOIN brickvault.fulfillment_parcel_status s ON s.parcel_id=p.id
+                WHERE p.id=$1 AND p.order_id=$2 AND p.tote_code=$3 AND p.label=$4 AND s.handoff_event_id IS NULL)
+            """,parcel,order.Id,tote,label);
+        if(await match.ExecuteScalarAsync(token) is not true) throw Blocked("The parcel label, order or tote differs, or the parcel already left custody.");
+    }
+
     private static async Task MoveCustody(NpgsqlConnection c,NpgsqlTransaction tx,OrderState order,FulfillmentCommand cmd,Guid eid,CancellationToken token)
     {
         var qty=cmd.Quantity!.Value;
@@ -113,16 +128,7 @@ internal sealed partial class FulfillmentCustody
         if(cmd.Action=="pack")
         {
             await CanShip(c,tx,order,lot,token);
-            if(cmd.ParcelId is not Guid parcel || parcel==Guid.Empty) throw Invalid();
-            var label=Required(cmd.ParcelLabel);
-            await using(var create=Query(c,tx,"""
-                INSERT INTO brickvault.fulfillment_parcels(id,order_id,tote_code,label) VALUES($1,$2,$3,$4) ON CONFLICT(id) DO NOTHING
-                """,parcel,order.Id,unit.ToteCode,label)) await create.ExecuteNonQueryAsync(token);
-            await using var match=Query(c,tx,"""
-                SELECT EXISTS(SELECT FROM brickvault.fulfillment_parcels p JOIN brickvault.fulfillment_parcel_status s ON s.parcel_id=p.id
-                    WHERE p.id=$1 AND p.order_id=$2 AND p.tote_code=$3 AND p.label=$4 AND s.handoff_event_id IS NULL)
-                """,parcel,order.Id,unit.ToteCode,label);
-            if(await match.ExecuteScalarAsync(token) is not true) throw Blocked("The parcel label, order or tote differs, or the parcel already left custody.");
+            await ConfirmParcel(c,tx,order,cmd,unit.ToteCode,token);
         }
         else
         {
@@ -177,6 +183,7 @@ internal sealed partial class FulfillmentCustody
     {
         if(cmd.ParcelId is not Guid parcel || parcel==Guid.Empty || cmd.Quantity.HasValue || cmd.PositionId.HasValue || cmd.InventoryId is not null) throw Invalid();
         Required(cmd.Reason,500); Required(cmd.Evidence,500); Required(cmd.ToteCode); Required(cmd.ParcelLabel);
+        await RequireReceiptShipping(c,tx,order.Id,parcel,token);
         var lines=(await Rows(c,tx,"""
             SELECT b.pick_id,b.inventory_id,b.position_id,b.offer_id,b.quantity FROM brickvault.fulfillment_balances b
             JOIN brickvault.fulfillment_parcels p ON p.id=b.parcel_id JOIN brickvault.fulfillment_parcel_status s ON s.parcel_id=p.id

@@ -189,7 +189,8 @@ internal sealed partial class CustomerDemand(NpgsqlDataSource db)
             lines.Add(await ReadLine(connection, tx, id, order, demand, sourceLineRevision, trusted, token, projectHolds));
         }
         if ((finishedBuyers == 0 && lines.Any(l => l.Finished is not null)) ||
-            (finishedBuyers < 2 && lines.Any(l => l.Finished?.ToteCode is not null))) throw FinishedBuyer.Upgrade();
+            (finishedBuyers < 2 && lines.Any(l => l.Finished?.ToteCode is not null)) ||
+            (finishedBuyers < 3 && lines.Any(l => l.Finished?.ParcelLabel is not null))) throw FinishedBuyer.Upgrade();
         var seen = demands.Select(demand => DecimalId(demand.InventoryId)).ToHashSet();
         lines.AddRange(order.Lines.Where(line => !seen.Contains(line.InventoryId)).Select(line =>
             new CustomerDemandLine(line.InventoryId, order.Revision, line.Quantity, "review", "demand_intake_pending", null, null,

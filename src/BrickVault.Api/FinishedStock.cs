@@ -7,7 +7,8 @@ using static BrickVault.Api.Database;
 namespace BrickVault.Api;
 
 internal sealed record FinishedBuyer(string OrderId, string InventoryId, int Revision, Guid BindingId, bool Review,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ToteCode)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ToteCode,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ParcelLabel)
 {
     internal const string Header = "X-BrickVault-Finished-Buyers";
     internal static Fault Upgrade() => new(426, "finished_buyers_upgrade_required",
@@ -43,7 +44,8 @@ internal static class FinishedStock
         Require(context);
         var buyers = FinishedFulfillmentSource.Version(context, FinishedBuyer.Header);
         if ((buyers == 0 && rows.Any(row => row.Buyer is not null)) ||
-            (buyers < 2 && rows.Any(row => row.Buyer?.ToteCode is not null)))
+            (buyers < 2 && rows.Any(row => row.Buyer?.ToteCode is not null)) ||
+            (buyers < 3 && rows.Any(row => row.Buyer?.ParcelLabel is not null)))
             throw FinishedBuyer.Upgrade();
         if (rows.Any(row => row.Draft is not null)) FinishedDrafts.Require(context);
         if (rows.Any(row => row.Disposition is not null)) FinishedDispositions.Require(context);
@@ -69,7 +71,7 @@ internal static class FinishedStock
                o.inspection_version,o.inspection_stock_revision,o.counted_quantity,o.assessment,o.review_required,o.revision,
                o.disposition_state,o.disposition_revision,o.disposition_id,o.loss_id,
                d.version,d.action,d.offer_id,d.currency,d.unit_price_minor,
-               b.order_id::text,b.inventory_id::text,b.revision,b.finished_binding_id,b.state='review' OR o.review_required,t.tote_code
+               b.order_id::text,b.inventory_id::text,b.revision,b.finished_binding_id,b.state='review' OR o.review_required,t.tote_code,t.parcel_label
         """;
     private const string From = """
 
@@ -90,6 +92,7 @@ internal static class FinishedStock
             OR EXISTS (SELECT FROM brickvault.finished_draft_events e
                 WHERE e.command_id=$2 AND e.action='create' AND e.position_id=o.command_id)
             OR strpos(lower(plan.name),lower($1))>0 OR strpos(lower(t.tote_code),lower($1))>0
+            OR strpos(lower(t.parcel_label),lower($1))>0
             OR (t.pick_id IS NULL AND strpos(lower(l.code),lower($1))>0)
             OR strpos(lower(o.catalog->>'itemNumber'),lower($1))>0
             OR strpos(lower(o.catalog->>'name'),lower($1))>0 OR strpos(lower(o.catalog->>'itemType'),lower($1))>0
@@ -101,7 +104,7 @@ internal static class FinishedStock
         new(r.GetGuid(0), r.GetGuid(1), r.GetString(2), r.GetGuid(3), r.GetString(4), Catalog(r, 5), SetContents.Read(r, 6), FinishedInspectionStatus.Read(r, 7),
             FinishedDispositionStatus.Read(r, 13), FinishedDraftStatus.Read(r, 17),
             r.IsDBNull(22) ? null : new FinishedBuyer(r.GetString(22), r.GetString(23), r.GetInt32(24), r.GetGuid(25), r.GetBoolean(26),
-                r.IsDBNull(27) ? null : r.GetString(27)));
+                r.IsDBNull(27) ? null : r.GetString(27), r.IsDBNull(28) ? null : r.GetString(28)));
 
     internal static async Task<List<FinishedPosition>?> InBin(NpgsqlConnection connection, NpgsqlTransaction tx,
         Guid id, CancellationToken token)

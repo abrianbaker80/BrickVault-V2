@@ -46,7 +46,7 @@ internal static class FulfillmentPrint
             if (kind == "pick") html.Append("<td>").Append(E(line.Bin)).Append("</td>");
             html.Append("<td>").Append(E(line.Name)).Append("<br>").Append(E(line.Item)).Append(" · lot ").Append(E(line.LotId))
                 .Append(line.VariantDetails.Length == 0 ? "" : "<br>" + E(line.VariantDetails))
-                .Append("</td><td>").Append(line.Color).Append("</td><td>").Append(E(line.Condition))
+                .Append("</td><td>").Append(line.Color?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "—").Append("</td><td>").Append(E(line.Condition))
                 .Append("</td><td>").Append(line.Quantity).Append("</td></tr>");
         }
         html.Append("</tbody></table><footer>BrickVault · document ").Append(document).Append("</footer></main></html>");

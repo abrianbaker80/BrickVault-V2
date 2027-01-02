@@ -14,11 +14,27 @@ export function checkFinishedSources(rows: FinishedSource[]) {
         [row.eventId, row.positionId, row.bindingId, row.locationId].includes(emptyId) ||
         (row.reserved && reservedPositions.has(row.positionId)) ||
         Boolean(row.pickId) !== Boolean(row.toteCode) || (row.pickId && (!row.reserved || row.pickId === emptyId || !row.toteCode?.trim() || !row.catalog)) ||
+        Boolean(row.packId) !== Boolean(row.parcelId) || Boolean(row.packId) !== Boolean(row.parcelLabel) ||
+        (row.packId && (!row.pickId || row.packId === emptyId || row.parcelId === emptyId || !row.parcelLabel?.trim())) ||
         (row.catalog?.itemType === 'set') !== !!row.setContents) throw new ContractFailure()
     lots.add(row.inventoryId)
     if (row.reserved) reservedPositions.add(row.positionId)
   }
   return lots
+}
+
+export function checkFinishedParcels(rows: FinishedSource[], parcels: Schema['FulfillmentParcel'][]) {
+  const packed = new Map<string, number>()
+  const byId = new Map(parcels.map(p => [p.id, p]))
+  for (const row of rows) {
+    if (!row.packId) continue
+    const parcel = byId.get(row.parcelId!)
+    if (!parcel || parcel.handoffEventId || parcel.toteCode !== row.toteCode || parcel.label !== row.parcelLabel)
+      throw new ContractFailure()
+    const units = 1 + (packed.get(parcel.id) ?? 0)
+    if (units > parcel.packedQuantity) throw new ContractFailure()
+    packed.set(parcel.id, units)
+  }
 }
 
 export function sameFinishedSources(first: FinishedSource[], second: FinishedSource[]) {
@@ -29,6 +45,7 @@ export function sameFinishedSources(first: FinishedSource[], second: FinishedSou
     if (!match || match.eventId !== row.eventId || match.positionId !== row.positionId ||
         match.locationId !== row.locationId || match.binCode !== row.binCode || match.bindingId !== row.bindingId ||
         match.reserved !== row.reserved || match.review !== row.review || match.inspectionRequired !== row.inspectionRequired ||
+        match.packId !== row.packId || match.parcelId !== row.parcelId || match.parcelLabel !== row.parcelLabel ||
         match.pickId !== row.pickId || match.toteCode !== row.toteCode || contentKey(match.setContents) !== contentKey(row.setContents) ||
         !sameFinishedCatalog(match.catalog, row.catalog))
       return false

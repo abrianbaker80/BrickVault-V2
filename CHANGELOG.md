@@ -2,6 +2,8 @@
 
 ## M8.5 workflow completion
 
+- [Pack and unpack finished builds](docs/verification/m5-fulfillment.md#pack-and-unpack-a-finished-build) alongside purchased stock. Packing slips follow the current parcel contents. A cancellation keeps the build protected through unpacking and inspection.
+
 - [Pick a reserved finished build](docs/verification/m5-fulfillment.md#pick-a-finished-build-and-inspect-its-return) into the order’s tote. The build keeps its cost and buyer reservation. A cancellation requires inspection before the unit can pass to another buyer.
 
 - [Check finished items in fulfillment](docs/verification/m5-fulfillment.md#check-a-finished-build-on-an-order). Follow reserved and waiting builds from the order through Pick and pack and Shipping. Mixed pick lists flag finished builds for separate review.
