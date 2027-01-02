@@ -298,6 +298,22 @@ def return_targets(owner, catalog):
     return ready, full, archived
 
 
+def check_return_history(owner, order, label, alternate=None):
+    previous = {**HEADERS, "X-BrickVault-Finished-Fulfillment": "3"}
+    legacy = owner.call(custody_route(order), headers=previous)
+    page = owner.call(custody_route(order), headers={**previous, "X-BrickVault-Finished-Return-Bins": "1"})
+    assert "finishedReturnBins" not in legacy and page["finishedReturnBins"] is True
+    history, current = legacy["events"], page["events"]
+    event, = [row for row in current if row["action"] == "finished-restore"]
+    assert event.pop("binCode") == label
+    if alternate is None:
+        assert "destinationLocationId" not in event
+    else:
+        assert event.pop("destinationLocationId") == alternate
+    assert history == current, history
+    return event["id"]
+
+
 def alternate_return(owner, order, page, source, draft, binding, ready, full, archived):
     position = draft["positionId"]
     history_path = f"finished-transfers/{position}"
@@ -324,8 +340,7 @@ def alternate_return(owner, order, page, source, draft, binding, ready, full, ar
     assert (movement["sourceLocationId"], movement["sourceLocationCode"], movement["destinationLocationId"],
             movement["destinationLocationCode"]) == (draft["locationId"], BIN, destination, label), movement
     assert after["locationId"] == destination
-    event, = [row for row in custody(owner, order)["events"] if row["id"] == saved["entityId"]]
-    assert (event["action"], event["binCode"], event["destinationLocationId"]) == ("finished-restore", label, destination), event
+    assert check_return_history(owner, order, label, destination) == saved["entityId"]
     assert owner.call(f"locations/{draft['locationId']}/capacity", headers=HEADERS)["bin"]["physicalQuantity"] == 0
     ordinary = dict(commandId=make_id(), positionId=position, expectedRevision=after["revision"],
                     sourceLocationId=destination, confirmedSourceLocationCode=label,
@@ -378,7 +393,8 @@ def verify_reassignment(instance, owner, store, port):
             if order == FIRST:
                 draft, current_bin = alternate_return(owner, order, page, source, draft, binding, ready, full, archived)
             else:
-                save(owner, order, restore_command(page, source))
+                saved = save(owner, order, restore_command(page, source))
+                assert check_return_history(owner, order, current_bin) == saved["entityId"]
             assert not custody(owner, order).get("finished")
             finished_source(owner, next_order, draft, binding, bin_code=current_bin)
             check_stock(owner, draft)

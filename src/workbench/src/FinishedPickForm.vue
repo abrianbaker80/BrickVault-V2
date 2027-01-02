@@ -43,10 +43,13 @@ function clearReturnBin() {
   bin.value = ''
 }
 watch([alternate, lookupLabel], clearReturnBin, { flush: 'sync' })
-watch(() => props.page, () => { if (alternate.value) clearReturnBin() }, { flush: 'sync' })
+watch(() => props.page, () => {
+  if (!props.page.finishedReturnBins) alternate.value = false
+  else if (alternate.value) clearReturnBin()
+}, { flush: 'sync' })
 onBeforeUnmount(() => ++lookupVersion)
 async function findReturnBin() {
-  if (!restore || !alternate.value || !validLabel(lookupLabel.value) || looking.value || props.disabled || stale.value) return
+  if (!restore || !props.page.finishedReturnBins || !alternate.value || !validLabel(lookupLabel.value) || looking.value || props.disabled || stale.value) return
   clearReturnBin()
   const request = lookupVersion
   looking.value = true
@@ -63,7 +66,7 @@ async function findReturnBin() {
 const binConfirmed = computed(() => {
   if (!alternate.value) return bin.value === original.binCode
   const found = returnBin.value
-  return restore && !!found &&
+  return restore && !!props.page.finishedReturnBins && !!found &&
     (sameLabel(bin.value, found.matchedLabel) || sameLabel(bin.value, found.bin.location.code))
 })
 const condition = ref(''), identity = ref(false), sellable = ref(false), reason = ref(''), evidence = ref('')
@@ -112,7 +115,7 @@ function confirm() {
       <p v-if="stale" role="alert">The order, reservation or custody changed. Close this form and review the current unit.</p>
       <fieldset :disabled="disabled || stale">
         <label>Confirm finished position ID<input v-model="position" required maxlength="36" autocomplete="off"></label>
-        <template v-if="restore">
+        <template v-if="restore && page.finishedReturnBins">
           <label>Finished return destination<select v-model="alternate"><option :value="false">Original bin</option>
             <option :value="true">Another registered bin</option></select></label>
           <template v-if="alternate">

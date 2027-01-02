@@ -52,9 +52,13 @@ test('recovers a finished pick, packs the exact set, then unpacks and restores i
       quantity: revision > 1 ? 0 : 1, reserved: 1, shortfall: 0, sources: [], finished: current() }]
     await route.fulfill({ response, json: value })
   })
+  let legacyBins = true
   await page.route(url => url.pathname === path + '/custody', async route => {
     const response = await route.fetch()
     const value: Schema['FulfillmentCustodyPage'] = await response.json()
+    expect(route.request().headers()['x-brickvault-finished-return-bins']).toBe('1')
+    expect(value.finishedReturnBins).toBe(true)
+    if (legacyBins) delete value.finishedReturnBins
     if (restored) value.events = [restored, ...value.events]
     Object.assign(value, { orderRevision: revision, version: commands.length, current: revision === 1,
       providerStatus: revision === 1 ? 'PAID' : 'CANCELLED', finished: [current()], parcels: parcels() })
@@ -201,6 +205,14 @@ test('recovers a finished pick, packs the exact set, then unpacks and restores i
   await expect(save).toBeDisabled()
   await restore.getByLabel('Tote code').fill(tote)
   await expect(save).toBeEnabled()
+  await expect(restore.getByLabel('Finished return destination')).toHaveCount(0)
+  legacyBins = false
+  await page.reload()
+  await records.getByRole('button', { name: 'Inspect and return finished item' }).click()
+  await fill(restore)
+  await restore.getByLabel('Return reason').fill('Order canceled')
+  await restore.getByLabel('Inspection evidence').fill('Checked edition, condition and instructions')
+  await restore.getByRole('checkbox', { name: /I inspected the unit/ }).check()
   await restore.getByLabel('Finished return destination').selectOption({label:'Another registered bin'})
   await expect(save).toBeDisabled()
   const lookup = restore.getByLabel('Find finished return bin by label')
