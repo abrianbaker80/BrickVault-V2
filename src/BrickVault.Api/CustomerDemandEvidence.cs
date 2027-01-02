@@ -133,16 +133,17 @@ internal sealed partial class CustomerDemand
         if (demand.FinishedBinding is Guid finishedId)
         {
             var row = (await Rows(connection, tx, """
-                SELECT b.offer_id,b.position_id,o.location_id,l.code,o.review_required,t.tote_code,t.parcel_label,f.reason
+                SELECT b.offer_id,b.position_id,o.location_id,l.code,o.review_required,t.tote_code,t.parcel_label,f.reason,s.pack_id IS NOT NULL
                 FROM brickvault.finished_ownership_events b
                 JOIN brickvault.current_project_outputs o ON o.command_id=b.position_id
                 JOIN brickvault.locations l ON l.id=o.location_id
+                LEFT JOIN brickvault.finished_shipments s ON s.position_id=b.position_id
                 LEFT JOIN brickvault.finished_totes t ON t.position_id=b.position_id AND t.order_id=$2
                 LEFT JOIN brickvault.fulfillment_line_obligations f ON f.order_id=$2 AND f.inventory_id=b.inventory_id
                 WHERE b.command_id=$1
                 """, r => (Offer: r.GetGuid(0), Position: new FinishedDemandPosition(r.GetGuid(1), r.GetGuid(2),
                     r.GetString(3), demand.FinishedReserved, r.IsDBNull(5) ? null : r.GetString(5),
-                    r.IsDBNull(6) ? null : r.GetString(6)), Review: r.GetBoolean(4), Action: r.IsDBNull(7) ? null : r.GetString(7)),
+                    r.IsDBNull(6) ? null : r.GetString(6)), Review: r.GetBoolean(4), Action: r.IsDBNull(7) ? null : r.GetString(7), Shipped: r.GetBoolean(8)),
                 token, finishedId, orderId)).Single();
             // A held return changes the physical action before the next order
             // read. Show the same action as fulfillment without changing intake.
@@ -151,7 +152,7 @@ internal sealed partial class CustomerDemand
             else if (row.Review && demand.State == "active")
                 demand = demand with { State = "review", Reason = "finished_inspection_required" };
             offerId = row.Offer;
-            finished = row.Position;
+            finished = row.Shipped ? null : row.Position;
         }
         var id = DecimalId(demand.InventoryId);
         var canRelease = trusted && demand.State == "active" && demand.Revision == order.Revision && shortfall > 0;
@@ -243,7 +244,7 @@ internal sealed partial class CustomerDemand
                 -- completed reinspection or a waiting buyer whose unit became free.
                 OR EXISTS (SELECT FROM brickvault.current_customer_demands d
                     JOIN brickvault.finished_order_sources s ON s.inventory_id=d.inventory_id
-                    WHERE d.order_id=$1 AND d.revision=$2 AND s.usable AND
+                    WHERE d.order_id=$1 AND d.revision=$2 AND s.usable AND s.shipped_order_id IS NULL AND
                       (d.reason IN ('no_historical_binding','amendment_time_unverified','finished_inspection_required') OR
                        (d.reason='finished_restore_required' AND NOT EXISTS (SELECT FROM brickvault.picked_finished_claims t
                          WHERE t.order_id=d.order_id AND t.inventory_id=d.inventory_id)) OR

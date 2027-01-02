@@ -5,7 +5,7 @@ namespace BrickVault.Api;
 
 internal sealed partial class CustomerDemand
 {
-    private sealed record FinishedSource(Guid Binding, DateTime Effective, bool Usable, ObservedInventoryLot Lot);
+    private sealed record FinishedSource(Guid Binding, DateTime Effective, bool Usable, ObservedInventoryLot Lot, long? ShippedOrder);
 
     // The binding is already locked against retirement by the order collector.
     // Lock the physical rows as well so an inspection cannot race acquisition.
@@ -18,9 +18,9 @@ internal sealed partial class CustomerDemand
             await gate.ExecuteNonQueryAsync(token);
         var sources = (await Rows(connection, tx, """
             SELECT binding_id,recorded_at,usable,inventory_id::text,scope,item_number,item_type,condition,
-                   completeness,color_id,quantity,description,stock_room_id,unit_price
+                   completeness,color_id,quantity,description,stock_room_id,unit_price,shipped_order_id
             FROM brickvault.finished_order_sources WHERE inventory_id=ANY($1)
-            """, r => new FinishedSource(r.GetGuid(0), r.GetDateTime(1), r.GetBoolean(2), ObservedInventoryLot.Read(r, 3)),
+            """, r => new FinishedSource(r.GetGuid(0), r.GetDateTime(1), r.GetBoolean(2), ObservedInventoryLot.Read(r, 3), Optional<long>(r,14)),
             token, lots)).ToDictionary(s => s.Lot.InventoryId);
         if (sources.Count == 0) return;
         var amendments = await LotOwnership.ReadAmendments(connection, tx, orderId, order.Revision, sources.Keys.ToArray(), token);
@@ -35,6 +35,8 @@ internal sealed partial class CustomerDemand
             var amendment = amendments.Change(id);
             var reason = timeReason ?? FinishedMismatch(line, order.Cost.CurrencyCode, source.Lot,
                 source.Effective, ordered!.Value, amendment, source.Usable);
+            if (reason is null && source.ShippedOrder is long buyer && buyer != orderId)
+                reason = "finished_source_shipped";
             if (reason is null && plan.Previous?.FinishedBinding is Guid prior && prior != source.Binding)
                 reason = "finished_binding_changed";
             plans[i] = reason is null
@@ -99,6 +101,7 @@ internal sealed partial class CustomerDemand
         {
             await using var occupied = Query(connection, tx, """
                 SELECT 1 FROM brickvault.current_finished_buyers WHERE finished_binding_id=$1
+                UNION ALL SELECT 1 FROM brickvault.finished_order_sources WHERE binding_id=$1 AND shipped_order_id IS NOT NULL
                 """, binding);
             if (await occupied.ExecuteScalarAsync(token) is null)
                 reserved = !await ReassignFinished(connection, tx, binding, token, orderId);
@@ -115,6 +118,7 @@ internal sealed partial class CustomerDemand
         var candidates = await Rows(connection, tx, """
             SELECT d.order_id,d.inventory_id,d.revision FROM brickvault.current_customer_demands d
             WHERE d.finished_binding_id=$1 AND d.state='active' AND NOT d.finished_reserved
+              AND NOT EXISTS (SELECT FROM brickvault.finished_order_sources s WHERE s.binding_id=$1 AND s.shipped_order_id IS NOT NULL)
             ORDER BY (SELECT min(e.sequence_no) FROM brickvault.sim_customer_demand_events e
                 WHERE e.order_id=d.order_id AND e.inventory_id=d.inventory_id AND e.finished_binding_id=$1
                   AND e.state='active' AND e.sequence_no>coalesce((SELECT max(c.sequence_no)

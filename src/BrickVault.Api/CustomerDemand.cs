@@ -75,8 +75,10 @@ internal sealed partial class CustomerDemand(NpgsqlDataSource db)
             var previous=current.GetValueOrDefault(inventoryId);
             // Handoff already consumed the stock. Keep the original commitment and let its
             // recorded shipment cover it; a later increase can reserve only the remainder.
-            if(locallyShipped && previous is {State:"active",BindingId:not null} && previous.Quantity==incoming.Quantity)
-                plans.Add(new(inventoryId,incoming.Quantity,incoming.Quantity,previous.BindingId,"active",null,previous));
+            if(locallyShipped && previous is {State:"active"} && previous.Quantity==incoming.Quantity &&
+                (previous.BindingId.HasValue || (previous.FinishedBinding.HasValue &&
+                    (await FulfillmentCoverage(connection,tx,orderId,inventoryId,token)).Shipped >= incoming.Quantity)))
+                plans.Add(new(inventoryId,incoming.Quantity,incoming.Quantity,previous.BindingId,"active",null,previous,previous.FinishedBinding));
             else
                 plans.Add(Plan(inventoryId, incoming.Quantity, previous,
                     ownership.GetValueOrDefault(incoming.InventoryId), history.GetValueOrDefault(inventoryId), order.Status, trusted, custodyUncertain));
