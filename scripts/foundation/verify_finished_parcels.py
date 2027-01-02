@@ -149,6 +149,8 @@ def check_packed_stock(owner, draft, costs):
 def block_shipping(owner, parcel):
     page = owner.call(SHIPPING, headers=HEADERS)
     box = find_parcel(page, parcel)
+    labels = owner.call(custody_route(FIRST), headers={**HEADERS, "X-BrickVault-Handoff-Labels": "1"})
+    assert find_parcel(labels, parcel)["handoffLabels"] == []
     postage = dict(commandId=make_id(), orderId=str(FIRST), expectedRevision=page["revision"],
                    parcelId=parcel, expectedPackVersion=box["packVersion"], expectedAddressReviewId=page["addressReviewId"],
                    destinationConfirmed=True, existingPostageId=None, carrier="Training Carrier", service="Tracked parcel",
@@ -157,6 +159,7 @@ def block_shipping(owner, parcel):
     denied = owner.call("fulfillment/postage", "POST", postage, headers=HEADERS, expected=409)
     assert denied["code"] == "finished_handoff_pending", denied
     handoff = request(custody(owner), "handoff", parcelId=parcel, parcelLabel=PARCEL, toteCode=TOTE,
+                      postageDocumentId=postage["commandId"], expectedPackVersion=box["packVersion"],
                       reason="Attempt carrier handoff", evidence="Fictional carrier receipt")
     denied = submit(owner, handoff, expected=409)
     assert denied["code"] == "finished_handoff_pending", denied

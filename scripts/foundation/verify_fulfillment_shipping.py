@@ -80,6 +80,18 @@ def fetch_document(client, path):
         return response.read(), response.headers
 
 
+def handoff_labels(client, order, parcel):
+    state = client.call(f"fulfillment/orders/{order}/custody", headers={"X-BrickVault-Handoff-Labels": "1"})
+    row, = [row for row in state["parcels"] if row["id"] == parcel]
+    return row["packVersion"], row["handoffLabels"]
+
+
+def handoff_confirmation(client, order, parcel, tracking):
+    version, labels = handoff_labels(client, order, parcel)
+    label, = [label for label in labels if label["trackingNumber"] == tracking]
+    return dict(postageDocumentId=label["documentId"], expectedPackVersion=version)
+
+
 def prepare_parcel(client, order_id, parcel_id, *, long_tracking=False, tracking_number=None):
     order = str(order_id)
     parcel_id = str(parcel_id)

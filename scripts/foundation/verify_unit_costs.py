@@ -73,9 +73,9 @@ def _sale(instance, client):
     source.update(toteCode="COST-TOTE", quantity=1)
     picked = custody("pick", **source)
     custody("pack", **source, pickId=picked["entityId"], parcelId=parcel, parcelLabel=label)
-    record_postage(client, route, parcel)
+    label_confirmation = record_postage(client, route, parcel)
     custody("handoff", parcelId=parcel, parcelLabel=label, toteCode=source["toteCode"],
-            reason="Training pickup", evidence="Witnessed collection")
+            reason="Training pickup", evidence="Witnessed collection", **label_confirmation)
     finance = report(client, day(), day())
     total = usd_order(finance)
     assert dec(total["knownCostOfGoods"]) == Decimal("-0.001")

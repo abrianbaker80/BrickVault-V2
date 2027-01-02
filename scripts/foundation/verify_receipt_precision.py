@@ -105,9 +105,9 @@ def ship(instance, client, catalog, old, verified):
         source.update(toteCode="PRECISION-TOTE", quantity=quantity)
         pick = custody("pick", **source, basisMode="fifo", evidence="Indistinguishable stock in one mixed shelf")
         custody("pack", **source, pickId=pick["entityId"], parcelId=parcel, parcelLabel=label)
-    record_postage(client, route, parcel)
+    label_confirmation = record_postage(client, route, parcel)
     custody("handoff", parcelId=parcel, parcelLabel=label, toteCode="PRECISION-TOTE", reason="Fictional carrier collection",
-            evidence="Witnessed original-stock parcel leave the station")
+            evidence="Witnessed original-stock parcel leave the station", **label_confirmation)
     finance = report(client, day(), day())
     costs = {row["deliveryId"]:row for row in finance["facts"] if row["kind"] == "cost-of-goods"}
     assert costs[old[1]]["amount"] is None and costs[old[1]]["recordedMinor"] > 0 and costs[old[1]]["amountPrecision"] == UNKNOWN

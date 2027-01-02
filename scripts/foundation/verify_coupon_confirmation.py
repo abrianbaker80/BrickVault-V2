@@ -39,8 +39,9 @@ def qualify_coupon_confirmation(lab,port,browser_type):
                 fields.update(quantity=quantity,toteCode=tote)
                 receipt=custody("pick",**fields)
                 custody("pack",**fields,**parcel,pickId=receipt["entityId"])
-            record_postage(client,route,parcel["parcelId"])
-            custody("handoff",**parcel,toteCode=tote,reason="Fictional carrier collection",evidence="Parcel handed to the carrier")
+            label = record_postage(client,route,parcel["parcelId"])
+            custody("handoff",**parcel,toteCode=tote,reason="Fictional carrier collection",
+                    evidence="Parcel handed to the carrier", **label)
 
         ship(1,[(first[2],4),(second[2],1)])
         place_order(instance,orders,version=2,quantity=6,subtotal="117",shipping="2.25",coupon="3.01",gross="120.24")

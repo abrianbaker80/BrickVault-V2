@@ -10,6 +10,7 @@ from inventory_simulator import BOXED, DEMAND_LOT, DEMAND_SET, SimulatedStore, p
 from order_simulator import SimulatedOrders, demand_sale
 from runtime import start, stop
 from verify_customer_demand import seed_catalog, write
+from verify_fulfillment_shipping import handoff_confirmation, handoff_labels
 from verify_lot_ownership import LOTS, command, selection, signed_in
 from verify_market_observations import observe
 from verify_order_discovery import DISCOVERY, scan, sightings
@@ -93,6 +94,25 @@ def seed_dispatch_stock(instance, client, store, port, catalog):
     assert saved["id"] == receipt["entityId"] and saved["retiredAt"] is None
     assert {row["positionId"]:row["quantity"] for row in saved["offer"]["backing"]} == expected, saved["offer"]["backing"]
     return set(expected)
+
+
+def add_alternate_handoff_label(client, order, parcel, version, selected):
+    shipping = client.call(f"fulfillment/orders/{order}/shipping")
+    basis = dict(orderId=str(order), parcelId=parcel, expectedRevision=shipping["revision"],
+                 expectedPackVersion=version, expectedAddressReviewId=shipping["addressReviewId"], destinationConfirmed=True)
+    purchase_id = str(uuid4())
+    alternative = dict(carrier="Alternate Training Carrier", service="Tracked parcel", trackingNumber="ALTERNATE-" + parcel,
+                       purchaseReference="ALTERNATE-PURCHASE-" + parcel)
+    client.call("fulfillment/postage", "POST", dict(**basis, commandId=purchase_id, existingPostageId=None,
+                actualCost=5.125, currency="USD", labelPdf=None, **alternative))
+    current_document = str(uuid4())
+    client.call("fulfillment/postage", "POST", dict(**basis, commandId=current_document, existingPostageId=purchase_id))
+    observed_version, labels = handoff_labels(client, order, parcel)
+    assert observed_version == version
+    assert {row["documentId"]: row for row in labels} == {
+        selected["documentId"]: selected, current_document: dict(documentId=current_document, **alternative)}, labels
+    assert len(labels) == 2, labels
+    return purchase_id, current_document
 
 
 def qualify_custody(instance, browser, prepare_parcel, *, before_pick=None, after_handoff=None, restock_store=None,
@@ -204,8 +224,9 @@ def qualify_custody(instance, browser, prepare_parcel, *, before_pick=None, afte
             tracking=prepare(client,order,parcel_id)
             if before_single_handoff:
                 before_single_handoff(tracking)
+            label = handoff_confirmation(client, order, parcel_id, tracking)
             handoff=request(order,"handoff",parcelId=parcel_id,parcelLabel=parcel_label,toteCode=selection["toteCode"],
-                            reason="Fictional carrier collection",evidence="Witnessed one prepared training parcel")
+                            reason="Fictional carrier collection",evidence="Witnessed one prepared training parcel", **label)
             receipt=send(order,handoff)
             assert send(order,handoff)==receipt
             return tracking
@@ -274,15 +295,46 @@ def qualify_custody(instance, browser, prepare_parcel, *, before_pick=None, afte
 
     onhand, remaining, custody = balance()
     assert (onhand, remaining, custody["buyerCustodyQuantity"]) == (6, 2345, 2)
+    first_document = None
     for index, parcel in enumerate(parcels):
         fields = dict(parcelId=parcel, parcelLabel=f"TRAIN-{index+1}", toteCode="TOTE-TRAIN",
                       reason="Carrier collected this parcel", evidence=f"Fictional handoff witness {index+1}")
-        handoff = request(71060, "handoff", **fields)
-        assert send(71060, handoff, 409)["code"] == "fulfillment_blocked"
+        version, labels = handoff_labels(client, 71060, parcel)
+        assert labels == [], labels
+        absent = request(71060, "handoff", postageDocumentId=str(uuid4()), expectedPackVersion=version, **fields)
+        assert send(71060, absent, 409)["code"] == "fulfillment_blocked"
         prepare_parcel(client, 71060, parcel)
+        version, labels = handoff_labels(client, 71060, parcel)
+        confirmed, = labels
+        document = confirmed["documentId"]
+        assert set(confirmed) == {"documentId", "carrier", "service", "trackingNumber", "purchaseReference"}, confirmed
+        assert "handoffLabels" not in next(p for p in current(71060)["parcels"] if p["id"] == parcel)
+        wrong_document = str(uuid4())
+        alternate = None
+        if index == 0:
+            first_document = document
+        else:
+            old_link, alternate = add_alternate_handoff_label(client, 71060, parcel, version, confirmed)
+            # A replaced confirmation for the second purchase is no longer selectable.
+            rejected = request(71060, "handoff", postageDocumentId=old_link, expectedPackVersion=version, **fields)
+            assert send(71060, rejected, 409)["code"] == "fulfillment_blocked"
+            wrong_document = first_document
+        handoff = request(71060, "handoff", postageDocumentId=document, expectedPackVersion=version, **fields)
+        for missing in ("postageDocumentId", "expectedPackVersion"):
+            assert send(71060, {k: v for k, v in handoff.items() if k != missing}, 409)["code"] == "fulfillment_blocked"
+        assert send(71060, dict(handoff, postageDocumentId=wrong_document), 409)["code"] == "fulfillment_blocked"
+        assert send(71060, dict(handoff, expectedPackVersion=version+1), 409)["code"] == "fulfillment_blocked"
         saved = send(71060, handoff)
         assert send(71060, handoff) == saved
-        assert send(71060, request(71060, "handoff", **fields), 409)["code"] == "fulfillment_blocked"
+        changed = dict(handoff, postageDocumentId=alternate or wrong_document)
+        assert send(71060, changed, 409)["code"] == "command_mismatch"
+        duplicate = request(71060, "handoff", postageDocumentId=document, expectedPackVersion=version, **fields)
+        assert send(71060, duplicate, 409)["code"] == "fulfillment_blocked"
+        assert instance.sql(f"SELECT document_id FROM brickvault.fulfillment_handoff_shipping "
+                            f"WHERE handoff_id='{saved['entityId']}'") == document
+        tracking, = [step for step in client.call("fulfillment/orders/71060/dispatch")["steps"]
+                     if step["kind"] == "tracking" and step["handoffId"] == saved["entityId"]]
+        assert tracking["trackingNumber"] == confirmed["trackingNumber"], tracking
         state = current(71060)
         assert sum(p["handoffEventId"] is not None for p in state["parcels"]) == index + 1
         assert client.call(layer_path,headers=old_headers,expected=426)["code"]=="fulfillment_client_upgrade_required"

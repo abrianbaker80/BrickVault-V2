@@ -8,7 +8,7 @@ from order_simulator import READBACK_ORDER
 from recovery import row_signatures
 from runtime import start, stop
 from verify import Browser
-from verify_fulfillment_shipping import prepare_parcel
+from verify_fulfillment_shipping import handoff_confirmation, prepare_parcel
 from verify_lot_ownership import signed_in
 from verify_market import full_read
 from verify_pooled_offers import CAPABILITIES
@@ -66,7 +66,8 @@ def handoff(instance, client, inventory, inventory_port, bindings, reserved_back
     check_backing()
     tracking = prepare_parcel(client, READBACK_ORDER, parcel["parcelId"])
     check_receipt_layer(client, backing["deliveryId"], handed_off=False)
-    request = command("handoff", **parcel, reason="Training collection", evidence="Fictional parcel collected")
+    label = handoff_confirmation(client, READBACK_ORDER, parcel["parcelId"], tracking)
+    request = command("handoff", **parcel, **label, reason="Training collection", evidence="Fictional parcel collected")
     # The service commits successfully. Discard the result before restarting, like a workstation
     # that closed before saving the receipt. Do not infer a carrier or provider confirmation.
     client.call(route, "POST", request)
