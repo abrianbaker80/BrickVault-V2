@@ -56,7 +56,11 @@ internal sealed record FulfillmentHistory(Guid Id,Guid? CommandId,int Version,in
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     string? BinCode = null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    Guid? DestinationLocationId = null);
+    Guid? DestinationLocationId = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    Guid? FinishedReviewId = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    SetContents? FinishedObservedContents = null);
 internal sealed record FulfillmentCost(Guid EventId,Guid PickId,Guid PositionId,Guid DeliveryId,Guid PurchaseId,Guid ParcelId,
     string Action,string Currency,int Quantity,decimal? ItemCostMinor);
 internal sealed record FulfillmentAmendment(string InventoryId,int ExcessQuantity);
@@ -73,6 +77,8 @@ internal sealed record FulfillmentCustodyPage(string OrderId,int OrderRevision,i
     public bool ProtectedOpening { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool FinishedReturnBins { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool FinishedReturnReview { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<FinishedFulfillmentSource>? Finished { get; init; }
 }

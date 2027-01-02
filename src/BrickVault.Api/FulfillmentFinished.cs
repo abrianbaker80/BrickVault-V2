@@ -11,13 +11,15 @@ internal sealed partial class FulfillmentCustody
         var lot = Id(cmd.InventoryId);
         var tote = Required(cmd.ToteCode);
         var restoring = cmd.Action == "finished-restore";
+        var hold = restoring && cmd.Inspection == "quarantine";
         var packing = cmd.Action == "finished-pack";
         var unpacking = cmd.Action == "finished-unpack";
         if (cmd.PositionId is not Guid position || position == Guid.Empty || cmd.Quantity != 1 ||
             cmd.FinishedEventId is not Guid demand || cmd.FinishedBindingId is not Guid binding ||
             cmd.SourceState is not null || cmd.BinCode is null || cmd.ItemNumber is null ||
-            cmd.Condition is not ("N" or "U") || cmd.PickId.HasValue != (cmd.Action != "finished-pick") ||
-            cmd.FinishedPackId.HasValue != unpacking || cmd.Inspection != (restoring ? "sellable" : null)) throw Invalid();
+            (cmd.Condition is not ("N" or "U") && !(hold && cmd.Condition == "damaged")) ||
+            cmd.PickId.HasValue != (cmd.Action != "finished-pick") ||
+            cmd.FinishedPackId.HasValue != unpacking || (!hold && cmd.Inspection != (restoring ? "sellable" : null))) throw Invalid();
         if (packing || unpacking)
         {
             if (!cmd.ParcelId.HasValue || cmd.ParcelId == Guid.Empty) throw Invalid();
@@ -45,22 +47,42 @@ internal sealed partial class FulfillmentCustody
         // An alternate restore confirms the destination label under the database
         // lock. The original bin is already witnessed by the exact loose pick.
         if ((!cmd.DestinationLocationId.HasValue && cmd.BinCode != source.BinCode) || cmd.ItemNumber != item.ItemNumber || cmd.ColorId != item.ColorId ||
-            (cmd.Condition == "U" ? "used" : "new") != item.Condition || cmd.FinishedSetContents != source.SetContents)
+            (cmd.Condition != "damaged" && (cmd.Condition == "U" ? "used" : "new") != item.Condition) ||
+            (cmd.FinishedSetContents is null) != (source.SetContents is null) ||
+            hold != (cmd.Condition == "damaged" || cmd.FinishedSetContents != source.SetContents))
             throw Blocked("Check the exact build, bin, item, color, condition and set contents before moving it.");
         if (packing) await ConfirmParcel(c, tx, order, cmd, tote, token);
 
+        Guid? review = hold ? Guid.NewGuid() : null;
         // The event is both the order-version increment and the custody movement.
         // A single exact unit keeps its original material slots throughout.
         await using var add = Query(c, tx, """
             INSERT INTO brickvault.fulfillment_events(id,command_id,order_id,order_revision,revision,kind,
                 inventory_id,tote_code,bin_code,observed_condition,finished_position_id,finished_demand_id,
-                finished_pick_id,finished_contents,reason,evidence,parcel_id,finished_pack_id,destination_location_id)
-            VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)
+                finished_pick_id,finished_contents,reason,evidence,parcel_id,finished_pack_id,destination_location_id,finished_review_id)
+            VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)
             """, eventId, cmd.CommandId, order.Id, order.Revision, checked(order.Version+1), cmd.Action, lot,
             tote, cmd.BinCode, cmd.Condition, position, demand, Uuid(cmd.PickId), SetContents.Parameter(cmd.FinishedSetContents),
-            Str(cmd.Reason), Str(cmd.Evidence), Uuid(cmd.ParcelId), Uuid(cmd.FinishedPackId), Uuid(cmd.DestinationLocationId));
+            Str(cmd.Reason), Str(cmd.Evidence), Uuid(cmd.ParcelId), Uuid(cmd.FinishedPackId), Uuid(cmd.DestinationLocationId), Uuid(review));
         await add.ExecuteNonQueryAsync(token);
-        if (restoring && order.Trusted)
+        if (review.HasValue)
+        {
+            // Read the witnessed bin after the stock revision is visible. A return
+            // to the original bin advances inspection history alone.
+            var target = (await Rows(c, tx, """
+                SELECT o.revision,o.inspection_version,o.location_id,e.bin_code
+                FROM brickvault.fulfillment_events e
+                JOIN brickvault.current_project_outputs o ON o.command_id=e.finished_position_id
+                WHERE e.id=$1
+                """, r => (Revision:r.GetInt32(0), Version:r.GetInt32(1), Bin:r.GetGuid(2), Label:r.GetString(3)), token, eventId)).Single();
+            var damaged = cmd.Condition == "damaged";
+            var inspection = new FinishedInspectionCommand(review.Value, position, target.Revision, target.Version,
+                target.Bin, target.Label, 1, damaged ? "damaged" : "match",
+                damaged ? "Damage observed during order return." : "Different set contents observed during order return.",
+                false, damaged ? null : cmd.FinishedSetContents);
+            await FinishedInspections.RecordReturn(c, tx, inspection, token);
+        }
+        else if (restoring && order.Trusted)
             await CustomerDemand.ReleaseRestored(c, tx, order.Id, order.Revision, lot, demand, binding, token);
     }
 

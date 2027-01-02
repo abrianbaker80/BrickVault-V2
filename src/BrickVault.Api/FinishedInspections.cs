@@ -69,26 +69,15 @@ internal sealed class FinishedInspections(NpgsqlDataSource db)
     public async Task<Receipt> Save(FinishedInspectionCommand command, Guid correlation, CancellationToken token, bool dispositionsSupported = true)
     {
         command.Validate();
-        var digest = SHA256.HashData(Encoding.UTF8.GetBytes(Kind + "\n" + JsonSerializer.Serialize(command, Wire.Json)));
+        var digest = Digest(command);
         await using var connection = await db.OpenConnectionAsync(token);
         await using var tx = await connection.BeginTransactionAsync(token);
         await Migration.CheckWithin(connection, tx, token);
         if (await CommandJournal.Replay(connection, tx, command.CommandId, digest, token) is { } replay) return replay;
         if (!dispositionsSupported) await FinishedDispositions.RequireLegacyPosition(connection, tx, command.PositionId, token);
-        var receipt = new Receipt(command.CommandId, command.PositionId, command.ExpectedInspectionVersion + 1, Kind, correlation);
         try
         {
-            await using var save = Query(connection, tx, """
-                INSERT INTO brickvault.project_output_inspections(command_id,position_id,version,stock_revision,location_id,
-                    location_code,counted_quantity,assessment,observed_contents,reason,closed_review)
-                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
-                """, receipt.CommandId, receipt.EntityId, receipt.Revision, command.ExpectedRevision, command.LocationId,
-                command.ConfirmedLocationCode, command.CountedQuantity, command.Assessment,
-                SetContents.Parameter(command.ObservedContents), command.Reason, command.CloseReview);
-            await save.ExecuteNonQueryAsync(token);
-            // The guard holds the origin lock here, including after a concurrent disposition.
-            if (!dispositionsSupported) await FinishedDispositions.RequireLegacyPosition(connection, tx, command.PositionId, token);
-            await CommandJournal.Append(connection, tx, receipt, digest, "record-receiving", token);
+            var receipt = await Append(connection, tx, command, correlation, digest, dispositionsSupported, token);
             await tx.CommitAsync(token);
             return receipt;
         }
@@ -111,6 +100,36 @@ internal sealed class FinishedInspections(NpgsqlDataSource db)
                 _ => "Verify the count and inspection details. For a matching set check both the box and printed instructions."
             });
         }
+    }
+
+    private static byte[] Digest(FinishedInspectionCommand command) =>
+        SHA256.HashData(Encoding.UTF8.GetBytes(Kind + "\n" + JsonSerializer.Serialize(command, Wire.Json)));
+
+    // The custody command owns replay. The linked inspection gets its own
+    // immutable receipt and uses the same guard and journal as a manual count.
+    internal static async Task RecordReturn(NpgsqlConnection connection, NpgsqlTransaction tx,
+        FinishedInspectionCommand command, CancellationToken token)
+    {
+        command.Validate();
+        await Append(connection, tx, command, Guid.NewGuid(), Digest(command), true, token);
+    }
+
+    private static async Task<Receipt> Append(NpgsqlConnection connection, NpgsqlTransaction tx,
+        FinishedInspectionCommand command, Guid correlation, byte[] digest, bool dispositionsSupported, CancellationToken token)
+    {
+        var receipt = new Receipt(command.CommandId, command.PositionId, command.ExpectedInspectionVersion + 1, Kind, correlation);
+        await using var save = Query(connection, tx, """
+            INSERT INTO brickvault.project_output_inspections(command_id,position_id,version,stock_revision,location_id,
+                location_code,counted_quantity,assessment,observed_contents,reason,closed_review)
+            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+            """, receipt.CommandId, receipt.EntityId, receipt.Revision, command.ExpectedRevision, command.LocationId,
+            command.ConfirmedLocationCode, command.CountedQuantity, command.Assessment,
+            SetContents.Parameter(command.ObservedContents), command.Reason, command.CloseReview);
+        await save.ExecuteNonQueryAsync(token);
+        // The guard holds the origin lock here, including after a concurrent disposition.
+        if (!dispositionsSupported) await FinishedDispositions.RequireLegacyPosition(connection, tx, command.PositionId, token);
+        await CommandJournal.Append(connection, tx, receipt, digest, "record-receiving", token);
+        return receipt;
     }
 
     public async Task<FinishedInspectionHistory> History(Guid positionId, int? before, CancellationToken token)
