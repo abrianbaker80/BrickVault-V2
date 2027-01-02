@@ -2,6 +2,10 @@
 
 ## M8.5 workflow completion
 
+- A physical return keeps the original buyer's shipment count intact. Buyer demand shows quantities handed to the carrier and explains a second buyer's shortfall when a finished unit has already shipped.
+
+- [Check a returned build made with opening and purchased stock](docs/verification/m8-5-build-projects.md#verify-a-returned-build-with-opening-materials). The migration rehearsal now follows its costs through carrier handoff, receipt, later freight and a verified transfer.
+
 - [Receive a shipped build into quarantine](docs/verification/m5-fulfillment.md#receive-a-shipped-build). Check the original tracking and item, scan the bin and record what arrived. [Trace the returned material costs](docs/verification/m6-pricing-and-profit.md#trace-a-returned-build) separately from refunds and listing review.
 
 - [Match a shipped build to the original parcel](docs/verification/m5-fulfillment.md#match-a-shipped-build). Pick and Pack shows the original item, contents, tracking number and pack ID. Use that ID to trace its costs in Profitability.

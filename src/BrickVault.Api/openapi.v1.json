@@ -29655,6 +29655,7 @@
         "type": "object",
         "properties": {
           "finished":{"$ref":"#/components/schemas/FinishedDemandPosition"},
+          "shippedQuantity":{"type":"integer","minimum":1,"maximum":2147483647,"description":"Units already handed to a carrier for this order line. A physical return preserves the original shipment."},
           "inventoryId": {
             "$ref": "#/components/schemas/DiscoveredOrderId"
           },

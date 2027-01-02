@@ -149,7 +149,10 @@ internal sealed partial class CustomerDemand
             // read. Show the same action as fulfillment without changing intake.
             if (demand.FinishedReserved && row.Action is "finished_inspection_required" or "finished_order_recheck_required")
                 demand = demand with { State = "review", Reason = row.Action };
-            else if (row.Review && demand.State == "active")
+            // A returned build now belongs to a separate physical inspection.
+            // The original handoff already spent the reservation, even while
+            // the last accepted order revision still says PAID.
+            else if (!row.Shipped && row.Review && demand.State == "active")
                 demand = demand with { State = "review", Reason = "finished_inspection_required" };
             offerId = row.Offer;
             finished = row.Shipped ? null : row.Position;

@@ -22,7 +22,7 @@ test('follows one finished reservation across stock and demand, and keeps a comp
   })
   expect(draft.status(), await draft.text()).toBe(200)
 
-  let review = false, allocated = false
+  let review = false, allocated = false, shipped = false
   await page.route(url => url.pathname === '/api/v1/inventory/positions', async route => {
     expect(route.request().headers()['x-brickvault-finished-buyers']).toBe('3')
     const response = await route.fetch()
@@ -46,6 +46,13 @@ test('follows one finished reservation across stock and demand, and keeps a comp
         eventId: null, intakeEventId: null, lastHoldRelease: null,
         finished: { positionId, locationId: f.b.id, binCode: f.b.code, reserved, ...(retained ? { toteCode: 'Finished-tote-06' } : {}) }
       }] }
+    if (shipped) {
+      const row = data.lines[0]
+      delete row.finished
+      Object.assign(row, { quantity: 1, protectedQuantity: 1, backedQuantity: 0,
+        shortfallQuantity: reserved ? 0 : 1, status: reserved ? 'active' : 'review',
+        reason: reserved ? null : 'finished_source_shipped', shippedQuantity: reserved ? 1 : undefined })
+    }
     await route.fulfill({ json: data })
   })
   const writes: string[] = []
@@ -95,5 +102,16 @@ test('follows one finished reservation across stock and demand, and keeps a comp
   await expect(line).toContainText('Waiting for this finished unit.')
   await expect(quantity(line, 'Reserved for this line')).toHaveText('0')
   await expect(quantity(line, 'Buyer shortfall')).toHaveText('2')
+  shipped = true
+  review = false
+  await page.goto('/#order-discovery/' + winner + '/customer-demand')
+  await expect(quantity(line, 'Handed to carrier')).toHaveText('1')
+  await expect(quantity(line, 'Buyer shortfall')).toHaveText('0')
+  await expect(line.getByRole('link', { name: 'Review shipment and returns' })).toHaveAttribute('href', '#fulfillment/' + winner + '/custody')
+  await expect(inspect).toHaveCount(0)
+  await page.goto('/#order-discovery/' + waiting + '/customer-demand')
+  await expect(line).toContainText('This finished unit shipped on another order.')
+  await expect(quantity(line, 'Buyer shortfall')).toHaveText('1')
+  await expect(inspect).toHaveCount(0)
   expect(writes).toEqual([transferPath])
 })

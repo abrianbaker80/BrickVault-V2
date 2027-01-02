@@ -155,7 +155,13 @@ const labels = { create: 'Draft backed', withdraw: 'Backing withdrawn', loss: 'B
     <p v-if="active">{{ position.buyer ? 'Buyer-reserved unit' : position.inspection?.current && position.inspection.reviewRequired ? 'Backing suspended for review' : 'One unit backs this draft' }} ·
       {{ money(active.unitPriceMinor, active.currency) }} · Offer {{ active.offerId }}</p>
     <p v-if="bound"><strong>Linked simulator inventory {{ bound.command.inventoryId }}</strong> ·
-      <template v-if="!position.buyer">Retire the link after a verified stockroom read before withdrawing backing or posting a loss.</template></p>
+      <template v-if="position.inspection?.current && position.inspection.reviewRequired">
+        Keep this listing linked during review.
+        <template v-if="position.inspection.assessment === 'missing'">When you find the unit, check its identity and contents in the recorded bin. Close the review only after a matching inspection.</template>
+        <template v-else>Verify the item and close the inspection before changing its listing.</template>
+      </template>
+      <template v-else-if="!position.buyer">Retire the link after a verified stockroom read before withdrawing backing or posting a loss.</template>
+      <template v-if="position.buyer"> The reservation stays with <a :href="'#fulfillment/' + position.buyer.orderId + '/custody'">the buyer’s order</a>.</template></p>
     <FinishedOwnershipHistoryPanel v-if="ownership?.ownershipVersion" :latest="ownership" :workspace-id="controls.workspaceId"
       :current="current && !loading && !error" @failure="emit('failure', $event)" />
     <section v-if="showEstimate && active" aria-label="Draft price estimate">

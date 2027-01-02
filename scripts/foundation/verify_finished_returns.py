@@ -119,8 +119,10 @@ def check_customer_return(instance, owner, draft, parcel_id, begin, store, simul
     value, = [r for r in report["finishedInventory"] if r["positionId"] == position]
     assert value["returnOrderId"] == str(FIRST) and value["inspection"]["reviewRequired"]
     owner.call(f"financials?from={begin}&through={begin}", headers=MANIFEST_HEADERS, expected=426)
-    assert not any(line["backedQuantity"] for line in
-                   owner.call(f"marketplace/orders/{SECOND}/customer-demand", headers=HEADERS)["lines"])
+    waiting, = owner.call(f"marketplace/orders/{SECOND}/customer-demand", headers=HEADERS)["lines"]
+    assert (waiting["inventoryId"], waiting["quantity"], waiting["backedQuantity"], waiting["shortfallQuantity"]) == (
+        str(LOT), 1, 0, 1), waiting
+
     def check_quarantine(held):
         exceptions = owner.call("inventory/positions?finishedExceptions=true", headers=HEADERS)
         assert exceptions["matchingUnits"] == exceptions["matchingPositions"] == int(held)
