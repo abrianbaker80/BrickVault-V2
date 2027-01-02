@@ -62,6 +62,39 @@ internal sealed partial class FulfillmentCustody
             await CustomerDemand.ReleaseRestored(c, tx, order.Id, order.Revision, lot, demand, binding, token);
     }
 
+    // The shipping lock serializes order, address and parcel edits. Check the
+    // current buyer as well: reassignment need not change the pack version.
+    internal static async Task<FinishedPostagePack[]?> VerifyPostage(NpgsqlConnection c, NpgsqlTransaction tx, long id,
+        Guid parcel, IReadOnlyList<FinishedPostagePack>? supplied, CancellationToken token)
+    {
+        var lots = await Rows(c, tx, """
+            SELECT inventory_id FROM brickvault.finished_packed_units WHERE order_id=$1 AND parcel_id=$2
+            """, r => r.GetInt64(0), token, id, parcel);
+        if (lots.Count == 0)
+        {
+            if (supplied is not null) throw Stale();
+            return null;
+        }
+        if (supplied is null || supplied.Count != lots.Count || supplied.Any(p => p is null)) throw Stale();
+        await using (var gate = Query(c, tx, "SELECT brickvault.lock_finished_order_sources($1)", lots.ToArray()))
+            await gate.ExecuteNonQueryAsync(token);
+        var order = await Order(c, tx, id, token);
+        if (!order.Trusted || !CustomerDemand.OpenStatus(order.Status)) throw Stale();
+        var sources = (await FinishedFulfillmentSource.Read(c, tx, id, 3, token))
+            .Where(s => s.ParcelId == parcel).ToArray();
+        if (sources.Length != lots.Count || sources.Any(s => s.Review || !s.Reserved || s.InspectionRequired || !s.PackId.HasValue))
+            throw Stale();
+        var packs = sources.Select(s => new FinishedPostagePack(s.PackId!.Value, s.PositionId, s.EventId, s.BindingId))
+            .OrderBy(p => p.PackId).ToArray();
+        if (!packs.SequenceEqual(supplied.OrderBy(p => p.PackId))) throw Stale();
+        var balances = await Rows(c, tx, """
+            SELECT DISTINCT inventory_id,state FROM brickvault.fulfillment_balances WHERE order_id=$1 AND parcel_id=$2
+            """, r => (Lot: r.GetInt64(0), State: r.GetString(1)), token, id, parcel);
+        if (balances.Any(b => b.State != "packed")) throw Stale();
+        foreach (var balance in balances) await CanShip(c, tx, order, balance.Lot, token);
+        return packs;
+    }
+
     internal static async Task RequireReceiptShipping(NpgsqlConnection c, NpgsqlTransaction tx, long order,
         Guid parcel, CancellationToken token)
     {
