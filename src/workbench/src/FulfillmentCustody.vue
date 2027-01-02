@@ -20,6 +20,7 @@ import { useFulfillmentCommand } from './useFulfillmentCommand'
 const props = defineProps<{ orderId: string; workspaceId: string; csrf: string; connected: boolean; enabled: boolean; refreshKey: number }>()
 const emit = defineEmits<{ failure: [unknown] }>()
 const page = shallowRef<Custody>(), detail = shallowRef<OrderDetail>(), selected = shallowRef<CustodyTarget>()
+const shippedBuilds = computed(() => page.value?.parcels.some(p => p.shippedBuilds?.length))
 const finishedSelection = shallowRef<{source: FinishedSource; action: FinishedAction}>()
 const loading = ref(false), error = ref(''), message = ref(''), refresh = ref(0)
 const conditionNames: Record<string,string> = { N:'New', U:'Used', damaged:'Damaged', unverified:'Unable to verify' }
@@ -264,6 +265,19 @@ function confirmed(id: string) {
         <article class="body" v-for="p in page.parcels" :key="p.id">
           <h3>{{ p.label }} · {{ p.handoffEventId ? 'Handed to carrier' : 'On hand' }}</h3>
           <p>Tote {{ p.toteCode }} · {{ p.packedQuantity }} {{ p.handoffEventId ? 'on the handoff manifest' : 'packed on hand' }} · Pack version {{ p.packVersion }}</p>
+          <ul v-if="p.shippedBuilds" class="rows" aria-label="Finished items shipped">
+            <li v-for="unit in p.shippedBuilds" :key="unit.packId">
+              <strong>{{ unit.itemNumber }} · {{ unit.itemName }}</strong>
+              <p>{{ conditionNames[unit.condition] }}<span v-if="unit.variantDetails"> · {{ unit.variantDetails }}</span></p>
+              <p>Lot {{ unit.inventoryId }} · Tracking {{ unit.trackingNumber }}</p>
+              <details>
+                <summary>Shipment details</summary>
+                <p>Order revision {{ unit.orderRevision }} · {{ unit.handedAt.slice(0, 10) }} UTC</p>
+                <p>Finished position {{ unit.positionId }}</p>
+                <p>Pack {{ unit.packId }}</p>
+              </details>
+            </li>
+          </ul>
           <div class="buttons"><a :href="route+'/shipping'">Shipping documents and postage</a>
             <p v-if="handoffHold(page, p)" class="warning">{{ handoffHold(page, p) }}</p>
             <button v-else-if="!page.opening && !p.handoffEventId && p.packedQuantity && !selecting" :disabled="!canWrite || !canPickPack"
@@ -272,8 +286,10 @@ function confirmed(id: string) {
       </section>
       <section v-if="!page.opening || page.costs.length" class="panel" aria-label="Item cost movements">
         <header class="panel-head"><h2>Item cost movements</h2></header>
-        <p v-if="!page.costs.length" class="empty">No item costs have moved through handoff or return.</p>
-        <ul v-else class="body rows"><li v-for="c in page.costs" :key="c.eventId+'.'+c.pickId">
+        <p v-if="shippedBuilds" class="body">For finished builds, open <a href="#financials">Profitability</a> and choose the handoff date.
+          Match the pack ID in Shipment details to the order’s cost evidence.</p>
+        <p v-else-if="!page.costs.length" class="empty">No receipt costs have moved through handoff or return.</p>
+        <ul v-if="page.costs.length" class="body rows"><li v-for="c in page.costs" :key="c.eventId+'.'+c.pickId">
           {{ c.action }} · {{ c.quantity }} units · {{ money(c.itemCostMinor,c.currency) }} · <a :href="'#inventory/lot/'+c.deliveryId">Receipt layer</a>
         </li></ul>
       </section>

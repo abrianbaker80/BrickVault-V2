@@ -46,10 +46,15 @@ internal sealed record FulfillmentBalance(Guid PickId,string InventoryId,Guid Po
     string BinCode,string ItemNumber,int ColorId,string Condition,string ItemName,string ToteCode,Guid? ParcelId,string? ParcelLabel,
     string State,int Quantity,string VariantDetails);
 internal sealed record HandoffLabel(Guid DocumentId, string Carrier, string Service, string TrackingNumber, string PurchaseReference);
+internal sealed record ShippedBuild(Guid HandoffId, Guid PackId, Guid PositionId, string InventoryId,
+    string ItemNumber, string ItemName, string Condition, string VariantDetails, string TrackingNumber,
+    int OrderRevision, DateTime HandedAt);
 internal sealed record FulfillmentParcel(Guid Id,string Label,string ToteCode,int PackVersion,int PackedQuantity,Guid? HandoffEventId)
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<HandoffLabel>? HandoffLabels { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<ShippedBuild>? ShippedBuilds { get; init; }
 }
 internal sealed record FulfillmentHistory(Guid Id,Guid? CommandId,int Version,int OrderRevision,string Action,string? InventoryId,
     Guid? PositionId,Guid? ParcelId,string? ToteCode,string? Reason,string? Evidence,DateTime RecordedAt,string? ObservedCondition,

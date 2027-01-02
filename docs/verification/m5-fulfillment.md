@@ -88,6 +88,12 @@ For verification, record two fictional postage purchases on the same parcel. Rec
 
 Schema 82 preserves prior handoffs and their original dispatch evidence. New receipt handoffs require the selected document and exact pack version. Clients can request the current choices with `X-BrickVault-Handoff-Labels: 1` on the custody read. Opening parcels retain their existing confirmation workflow. A parcel containing a finished build requires the corresponding buyer and pack evidence.
 
+## Match a shipped build
+
+In **Pick and Pack → Parcels**, find the parcel by tracking number. Check the lot, item number, condition and contents recorded when it shipped. Expand **Shipment details** to see the order revision, handoff date in UTC, finished position and pack ID. The details describe the original parcel even when the order has since changed. A pre-handoff unpack and repack replaces the pack ID.
+
+In **Item cost movements**, use **Profitability**. Apply the handoff date, open the order and match the pack ID in its [financial evidence](m6-pricing-and-profit.md#trace-a-finished-sale). A mixed parcel also lists ordinary receipt movements in Pick and Pack. A customer return still requires physical receipt and inspection. Reading the manifest cannot release inventory or issue a refund.
+
 ## Hand a finished build to the carrier
 
 Use **Pick and pack → Parcels** for a finished build alone or packed with purchased units. Check that the attached tracking label belongs to the current contents and buyer. After the carrier takes the parcel, choose **Record carrier handoff**, scan the tote and parcel, select the attached postage label and record the evidence. If the label or reservation changed, reopen custody and verify the contents and postage again. If the response is lost, use **Check saved command** before retrying.

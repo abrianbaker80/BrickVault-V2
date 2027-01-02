@@ -224,7 +224,7 @@ def queue(owner, expected):
     assert page["order"]["review"] and line["reason"] == expected, (page["order"], line)
 
 
-def mixed_listing(instance, owner, store, port, *, unknown_roof=False):
+def mixed_listing(instance, owner, store, port, *, unknown_roof=False, roof_currency="USD"):
     part = catalog(owner, "part", "TRAIN-PARCEL-BRACKET")
     item = catalog(owner, "set", ITEM)
     location = write(owner, "locations", 0, code=BIN, name="Fictional build shelf")["entityId"]
@@ -234,9 +234,9 @@ def mixed_listing(instance, owner, store, port, *, unknown_roof=False):
           workflow=dict(status="in-progress", permanentUse="resale"),
           lines=[dict(catalogId=part, catalogRevision=1, quantity=2)])
     purchases = []
-    for code, cost, share in (("PARCEL-FRAME", 200, "13"), ("PARCEL-ROOF", 100, "6.5")):
+    for code, cost, share, currency in (("PARCEL-FRAME", 200, "13", "USD"), ("PARCEL-ROOF", 100, "6.5", roof_currency)):
         source_bin = write(owner, "locations", 0, code=code, name="Fictional supplier bin")["entityId"]
-        purchase = write(owner, "receiving/purchases", 0, reference=code, source="Fictional seller", currency="USD",
+        purchase = write(owner, "receiving/purchases", 0, reference=code, source="Fictional seller", currency=currency,
                          orderedQuantity=1, pendingChargeMinor=None)["entityId"]
         delivery = write(owner, "receiving/deliveries", 1, purchaseId=purchase, catalogId=part, quantity=1,
                          reference=code, itemCostMinor=None if unknown_roof and code == "PARCEL-ROOF" else cost)["entityId"]
@@ -268,7 +268,8 @@ def mixed_listing(instance, owner, store, port, *, unknown_roof=False):
     save_ownership(owner, bind, headers=HEADERS)
     linked, = owner.call(f"finished-drafts/{position}/ownership", headers=HEADERS)["rows"]
     assert linked["command"] == bind, linked
-    return draft, datetime.fromisoformat(linked["recordedAt"]), [] if unknown_roof else purchases
+    shares = [] if unknown_roof or roof_currency != "USD" else purchases
+    return draft, datetime.fromisoformat(linked["recordedAt"]), shares
 
 
 def listing(instance, owner, store, port, mixed):
