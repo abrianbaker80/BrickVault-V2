@@ -9343,6 +9343,7 @@
         "operationId": "getFulfillmentShipping",
         "responses": {
           "200": {
+            "headers":{"X-BrickVault-Finished-Postage":{"description":"Present when finished postage evidence was requested and is supported.","schema":{"type":"string","enum":["1"]}}},
             "description": "Success",
             "content": {
               "application/json": {
@@ -9364,6 +9365,7 @@
           }
         },
         "parameters": [
+          {"name":"X-BrickVault-Finished-Postage","in":"header","schema":{"type":"string","enum":["1"]},"description":"Support exact buyer and packing evidence on postage for finished units."},
           {"name":"X-BrickVault-Finished-Fulfillment","in":"header","schema":{"type":"string","enum":["1","2","3"]},"description":"Use version 2 for finished pick and restore evidence. Version 1 supports reservations in bins. Version 3 supports packed finished units."},
           {
             "name": "orderId",
@@ -9634,6 +9636,7 @@
           }
         },
         "parameters": [
+          {"name":"X-BrickVault-Finished-Postage","in":"header","schema":{"type":"string","enum":["1"]},"description":"Support exact buyer and packing evidence on postage for finished units."},
           {
             "name": "X-CSRF-Token",
             "in": "header",
@@ -31284,6 +31287,15 @@
         },
         "additionalProperties": false
       },
+      "FinishedPostagePack": {
+        "type":"object","additionalProperties":false,"required":["packId","positionId","eventId","bindingId"],
+        "properties":{
+          "packId":{"type":"string","format":"uuid"},
+          "positionId":{"type":"string","format":"uuid"},
+          "eventId":{"type":"string","format":"uuid"},
+          "bindingId":{"type":"string","format":"uuid"}
+        }
+      },
       "ParcelPostageCommand": {
         "type": "object",
         "required": [
@@ -31295,6 +31307,7 @@
           "destinationConfirmed"
         ],
         "properties": {
+          "finishedPacks":{"type":"array","minItems":1,"uniqueItems":true,"items":{"$ref":"#/components/schemas/FinishedPostagePack"}},
           "commandId": {
             "type": "string",
             "format": "uuid"
@@ -31399,6 +31412,7 @@
           "labelAvailable"
         ],
         "properties": {
+          "finishedPacks":{"type":"array","minItems":1,"uniqueItems":true,"items":{"$ref":"#/components/schemas/FinishedPostagePack"}},
           "id": {
             "type": "string",
             "format": "uuid"

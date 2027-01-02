@@ -152,7 +152,7 @@ test('recovers a finished pick, packs the exact set, then unpacks and restores i
   await expect(page.getByText('Carrier handoff is on hold while this parcel contains a finished item.')).toBeVisible()
   await page.goto('/#fulfillment/' + orderId + '/shipping')
   await expect(page.getByRole('button', {name: 'Issue packing slip'})).toBeEnabled()
-  await expect(page.getByText('Postage is on hold while this parcel contains a finished item.')).toBeVisible()
+  await expect(page.getByText('Carrier handoff is on hold while this parcel contains a finished item.')).toBeVisible()
   revision = 2
   eventId = randomUUID()
   await page.goto('/#fulfillment/' + orderId + '/custody')
@@ -226,6 +226,99 @@ test('a finished-only parcel keeps its version through cancellation but its pack
   await expect(history).toContainText('Historical copy only')
   await expect(issue).toBeDisabled()
   await expect(page.getByText('Resolve the finished item review before issuing a packing slip.')).toBeVisible()
+})
+
+test('records and reconfirms purchased postage against every finished buyer in a mixed parcel', async ({page}) => {
+  const id = '71061', shippingPath = '/api/v1/fulfillment/orders/' + id + '/shipping'
+  const parcel = {id:randomUUID(), label:'TRAIN-MIXED', toteCode:'TRAIN-TOTE', packedQuantity:3, packVersion:7, handoffEventId:null}
+  const catalog: Schema['CatalogRow'] = {id:randomUUID(), revision:1, itemType:'part', itemNumber:'TRAIN-52',
+    name:'Training build', condition:'used', completeness:'complete', colorId:1, colorState:'known', variant:null,
+    source:'Training catalog', license:'operator-owned', mapping:'confirmed', integrationEligible:true}
+  const sources: Schema['FinishedFulfillmentSource'][] = ['8101','8102'].map(inventoryId => ({
+    inventoryId, positionId:randomUUID(), locationId:randomUUID(), eventId:randomUUID(), bindingId:randomUUID(),
+    pickId:randomUUID(), packId:randomUUID(), catalog, binCode:'BIN-01', toteCode:parcel.toteCode,
+    parcelId:parcel.id, parcelLabel:parcel.label, reserved:true, review:false, inspectionRequired:false }))
+  type Command = Schema['ParcelPostageCommand']
+  type Pack = Schema['FinishedPostagePack']
+  const proof = (): Pack[] => sources.map(s => ({ packId:s.packId!, positionId:s.positionId, eventId:s.eventId, bindingId:s.bindingId }))
+  const docs: Schema['ShippingDocumentRow'][] = [], posts: Command[] = [], otherWrites: string[] = []
+  let supported = false, incomplete = false
+  page.on('request', req => {
+    const path = new URL(req.url()).pathname
+    if (path.startsWith('/api/v1/fulfillment/') && req.method() === 'POST' && path !== '/api/v1/fulfillment/postage') otherWrites.push(path)
+  })
+  await page.route(url => url.pathname === shippingPath, async route => {
+    expect(route.request().headers()['x-brickvault-finished-postage']).toBe('1')
+    const response = await route.fetch(), value: Schema['FulfillmentShippingPage'] = await response.json()
+    const headers = {...response.headers()}
+    if (supported) headers['x-brickvault-finished-postage'] = '1'
+    else delete headers['x-brickvault-finished-postage']
+    await route.fulfill({response, headers, json:{...value, orderId:id, revision:2, addressReviewId:null,
+      shippingEligible:true, destination:{recipient:'Training buyer', full:'Training address', countryCode:'US'},
+      parcels:[parcel], finished:sources.map((s,i) => incomplete && i === 1 ? {...s, bindingId:undefined} : s),
+      pickLines:[], documents:docs, nextBefore:null}})
+  })
+  await page.route(url => url.pathname === '/api/v1/fulfillment/postage', async route => {
+    const cmd: Command = route.request().postDataJSON()
+    expect(route.request().headers()['x-brickvault-finished-postage']).toBe('1')
+    expect(cmd).toMatchObject({orderId:id, parcelId:parcel.id, expectedPackVersion:7, expectedRevision:2, destinationConfirmed:true})
+    expect(cmd.finishedPacks).toHaveLength(2)
+    expect(cmd.finishedPacks).toEqual(expect.arrayContaining(proof()))
+    posts.push(cmd)
+    docs.unshift({id:cmd.commandId, parcelId:parcel.id, kind:'postage', packVersion:7, format:'Letter', orderRevision:2,
+      addressReviewId:null, issuedAt:new Date().toISOString(), digest:'a'.repeat(64), postageId:posts[0].commandId,
+      carrier:'Training Carrier', service:'Tracked', purchaseReference:'POST-01', actualCost:5.25, currency:'USD',
+      trackingNumber:'TRAIN-TRACK-9101', labelAvailable:false, finishedPacks:[...cmd.finishedPacks!].reverse()})
+    await route.fulfill({json:{commandId:cmd.commandId, entityId:cmd.commandId, kind:'fulfillment-postage', correlationId:randomUUID(), revision:1}})
+  })
+  await page.goto('/#fulfillment/' + id + '/shipping')
+  await signIn(page)
+  const panel = page.getByRole('region',{name:'Postage and tracking'}), history = page.getByRole('region',{name:'Issued documents'})
+  const refresh = page.getByRole('button',{name:'Refresh', exact:true}).first()
+  const confirm = panel.getByRole('checkbox'), save = panel.getByRole('button',{name:'Record purchased postage'})
+  await expect(panel).toContainText('Recording postage for finished items is unavailable')
+  await expect(save).toHaveCount(0)
+  supported = true
+  await refresh.click()
+  await panel.getByLabel('Carrier',{exact:true}).fill('Training Carrier')
+  await panel.getByLabel('Service').fill('Tracked')
+  await panel.getByLabel('Purchase reference').fill('POST-01')
+  await panel.getByLabel('Tracking number').fill('TRAIN-TRACK-9101')
+  await panel.getByLabel('Actual postage').fill('5.00')
+  await confirm.check()
+  await panel.getByLabel('Actual postage').fill('5.25')
+  await expect(confirm).not.toBeChecked()
+  await expect(save).toBeDisabled()
+  await confirm.check()
+  await save.click()
+  const reuse = panel.getByRole('button',{name:'Confirm existing postage'})
+  await expect(reuse).toBeVisible()
+  await expect(history).not.toContainText('Historical copy only')
+  await confirm.check()
+  sources[0].eventId = randomUUID()
+  await refresh.click()
+  await expect(history).toContainText('Historical copy only')
+  const choice = panel.getByLabel('Postage record')
+  await expect(choice).toHaveValue('')
+  await choice.selectOption(posts[0].commandId)
+  await expect(reuse).toBeDisabled()
+  await confirm.check()
+  await reuse.click()
+  await expect(history.getByRole('listitem')).toHaveCount(2)
+  expect(posts[1].existingPostageId).toBe(posts[0].commandId)
+  expect(posts[1].finishedPacks).not.toEqual(posts[0].finishedPacks)
+  await expect(history.getByRole('listitem').first()).not.toContainText('Historical copy only')
+  await expect(history.getByRole('listitem').last()).toContainText('Historical copy only')
+  sources[1].review = true
+  await refresh.click()
+  await expect(panel).toContainText('Review the finished buyer reservation')
+  await expect(reuse).toHaveCount(0)
+  incomplete = true
+  await refresh.click()
+  await expect(page.getByRole('alert').filter({hasText:'could not verify the server response'}).first()).toBeVisible()
+  await expect(panel).toHaveCount(0)
+  expect(posts).toHaveLength(2)
+  expect(otherWrites).toEqual([])
 })
 
 test('reviews the accepted packed price by purchase and discards conflicting, stale and cancelled previews', async ({ page }) => {
@@ -411,13 +504,13 @@ test('reviews finished units across order, custody and shipping and rejects mism
   await expect(pick).toBeEnabled()
   delayOlder = false
   await earlier.click()
-  await expect(page.getByRole('alert')).toContainText('could not verify the server response')
+  await expect(page.getByRole('alert').filter({hasText:'could not verify the server response'}).first()).toBeVisible()
   await expect(documents).toHaveCount(0)
   await page.getByRole('alert').getByRole('button', { name: 'Refresh' }).click()
   await expect(pick).toBeEnabled()
   invalidQuantity = true
   await page.getByRole('link', { name: 'Order details', exact: true }).click()
-  await expect(page.getByRole('alert')).toContainText('could not verify the server response')
+  await expect(page.getByRole('alert').filter({hasText:'could not verify the server response'}).first()).toBeVisible()
   await expect(lines).toHaveCount(0)
   expect(writes).toEqual([])
 })
