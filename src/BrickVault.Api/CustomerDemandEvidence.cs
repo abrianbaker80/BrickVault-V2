@@ -133,17 +133,22 @@ internal sealed partial class CustomerDemand
         if (demand.FinishedBinding is Guid finishedId)
         {
             var row = (await Rows(connection, tx, """
-                SELECT b.offer_id,b.position_id,o.location_id,l.code,o.review_required,t.tote_code,t.parcel_label
+                SELECT b.offer_id,b.position_id,o.location_id,l.code,o.review_required,t.tote_code,t.parcel_label,f.reason
                 FROM brickvault.finished_ownership_events b
                 JOIN brickvault.current_project_outputs o ON o.command_id=b.position_id
                 JOIN brickvault.locations l ON l.id=o.location_id
                 LEFT JOIN brickvault.finished_totes t ON t.position_id=b.position_id AND t.order_id=$2
+                LEFT JOIN brickvault.fulfillment_line_obligations f ON f.order_id=$2 AND f.inventory_id=b.inventory_id
                 WHERE b.command_id=$1
                 """, r => (Offer: r.GetGuid(0), Position: new FinishedDemandPosition(r.GetGuid(1), r.GetGuid(2),
                     r.GetString(3), demand.FinishedReserved, r.IsDBNull(5) ? null : r.GetString(5),
-                    r.IsDBNull(6) ? null : r.GetString(6)), Review: r.GetBoolean(4)),
+                    r.IsDBNull(6) ? null : r.GetString(6)), Review: r.GetBoolean(4), Action: r.IsDBNull(7) ? null : r.GetString(7)),
                 token, finishedId, orderId)).Single();
-            if (row.Review && demand.State == "active")
+            // A held return changes the physical action before the next order
+            // read. Show the same action as fulfillment without changing intake.
+            if (demand.FinishedReserved && row.Action is "finished_inspection_required" or "finished_order_recheck_required")
+                demand = demand with { State = "review", Reason = row.Action };
+            else if (row.Review && demand.State == "active")
                 demand = demand with { State = "review", Reason = "finished_inspection_required" };
             offerId = row.Offer;
             finished = row.Position;

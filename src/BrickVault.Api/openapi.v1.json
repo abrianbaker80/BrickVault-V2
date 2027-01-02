@@ -9250,6 +9250,7 @@
           }
         },
         "parameters": [
+          {"name":"X-BrickVault-Finished-Return-Review","in":"header","schema":{"type":"string","enum":["1"]},"description":"Support an identified finished return held for inspection and its buyer-protection evidence."},
           {"name":"X-BrickVault-Finished-Return-Bins","in":"header","schema":{"type":"string","enum":["1"]},"description":"Include the witnessed label and any alternate destination on finished return history."},
           {"name":"X-BrickVault-Handoff-Labels","in":"header","schema":{"type":"string","enum":["1"]},"description":"Review eligible postage documents and select the label attached to a receipt parcel."},
           {"name":"X-BrickVault-Finished-Fulfillment","in":"header","schema":{"type":"string","enum":["1","2","3"]},"description":"Use version 2 for finished pick and restore evidence. Version 1 supports reservations in bins. Version 3 supports packed finished units."},
@@ -9299,6 +9300,7 @@
           }
         },
         "parameters": [
+          {"name":"X-BrickVault-Finished-Return-Review","in":"header","schema":{"type":"string","enum":["1"]},"description":"Support an identified finished return held for inspection and its buyer-protection evidence."},
           {"name":"X-BrickVault-Finished-Buyers","in":"header","schema":{"type":"string","enum":["1","2","3"]},"description":"Version 2 supports buyer reservations in finished custody. Version 3 supports packed finished units."},
           {"name":"X-BrickVault-Finished-Fulfillment","in":"header","schema":{"type":"string","enum":["2","3"]},"description":"Required for finished-pick and finished-restore. Version 3 supports packed finished units."},
           {
@@ -32146,6 +32148,8 @@
           "observedCondition"
         ],
         "properties": {
+          "finishedReviewId":{"type":"string","format":"uuid","description":"Linked inspection command for a finished unit returned under review."},
+          "finishedObservedContents":{"$ref":"#/components/schemas/SetContents"},
           "binCode":{"type":"string","minLength":1,"description":"Witnessed return label for a finished-restore event."},
           "destinationLocationId":{"type":"string","format":"uuid","description":"Registered alternate bin used for this finished return."},
           "id": {
@@ -33331,6 +33335,7 @@
           "amendments"
         ],
         "properties": {
+          "finishedReturnReview":{"type":"boolean","const":true,"description":"Negotiated support for returning a positively identified finished unit under buyer protection for inspection."},
           "finished":{"type":"array","minItems":1,"items":{"$ref":"#/components/schemas/FinishedFulfillmentSource"}},
           "finishedReturnBins":{"type":"boolean","description":"Server supports alternate inspected return bins on negotiated custody reads."},
           "protectedOpening": {
@@ -33542,6 +33547,7 @@
             ]
           },
           "inspection": {
+            "description":"On a finished restore use sellable for an exact inspected match. Use quarantine only for an identified damaged unit or a set whose observed contents differ. Supply actual observed box and manual for all set returns.",
             "type": [
               "string",
               "null"

@@ -24,6 +24,8 @@ from verify_publication import simulator
 
 HEADERS = {**FULFILLMENT_HEADERS, "X-BV-Location-Contract": "2", "X-BV-Storage-Rules": "1",
            "X-BrickVault-Finished-Fulfillment": "2", "X-BrickVault-Finished-Buyers": "2"}
+RETURN_BINS_HEADERS = {**HEADERS, "X-BrickVault-Finished-Fulfillment": "3", "X-BrickVault-Finished-Return-Bins": "1"}
+REVIEW_HEADERS = {**RETURN_BINS_HEADERS, "X-BrickVault-Finished-Return-Review": "1"}
 THIRD = 71003
 TOTE = "PICK-TRAIN-01"
 
@@ -42,7 +44,8 @@ def demand(owner, order):
     return row
 
 
-def finished_source(owner, order, draft, binding, *, reserved=True, pick=None, review=False, bin_code=BIN):
+def finished_source(owner, order, draft, binding, *, reserved=True, pick=None, review=False,
+                    inspection_required=False, bin_code=BIN):
     page = custody(owner, order)
     row, = page["finished"]
     line = demand(owner, order)
@@ -50,7 +53,7 @@ def finished_source(owner, order, draft, binding, *, reserved=True, pick=None, r
             row["eventId"], row["reserved"], row["review"]) == (
         str(LOT), draft["positionId"], draft["locationId"], bin_code, binding, line["eventId"], reserved, review), row
     assert row["catalog"]["id"] == draft["catalogId"] and row["catalog"]["revision"] == draft["catalogRevision"], row
-    assert row["setContents"] == CONTENTS and row["inspectionRequired"] is False, row
+    assert row["setContents"] == CONTENTS and row["inspectionRequired"] is inspection_required, row
     assert row.get("pickId") == pick and row.get("toteCode") == (TOTE if pick else None), row
     assert line["backedQuantity"] == int(reserved) and line["positions"] == [], line
     assert line["finished"].get("toteCode") == row.get("toteCode"), line
@@ -77,8 +80,8 @@ def restore_command(page, source):
                 reason="Return to the verified source shelf", evidence="Inspected the exact set, box and condition")
 
 
-def save(owner, order, command, *, expected=(200, 201)):
-    receipt = owner.call(custody_route(order) + "/commands", "POST", command, headers=HEADERS, expected=expected)
+def save(owner, order, command, *, expected=(200, 201), headers=HEADERS):
+    receipt = owner.call(custody_route(order) + "/commands", "POST", command, headers=headers, expected=expected)
     if expected == (200, 201):
         assert (receipt["commandId"], receipt["kind"], receipt["revision"]) == (
             command["commandId"], "fulfillment-custody", command["expectedVersion"] + 1), receipt
@@ -407,12 +410,138 @@ def verify_reassignment(instance, owner, store, port):
     no_writes(store)
 
 
+def verify_return_review(instance, owner, store, port, *, alternate):
+    draft, binding, bound_at = make_listing(instance, owner, store, port)
+    origin, position = draft["locationId"], draft["positionId"]
+    label = "REVIEW-RETURNS" if alternate else BIN
+    destination = (write(owner, "locations", 0, code=label, name="Fictional return review shelf")["entityId"]
+                   if alternate else origin)
+    stock_revision = 2 if alternate else 1
+    observed = dict(includesBox=False, includesInstructions=False) if alternate else CONTENTS
+    expected_assessment = "match" if alternate else "damaged"
+    order_date = max(datetime.now(timezone.utc), bound_at + timedelta(microseconds=1))
+    orders = SimulatedOrders()
+    for order in (FIRST, SECOND):
+        order_read(orders, order, order_date, 1)
+
+    def assert_still_reserved():
+        stock_page = owner.call(f"inventory/positions?positionId={position}", headers=REVIEW_HEADERS)
+        row, = stock_page["finished"]["rows"]
+        held = demand(owner, FIRST)
+        assert (row["locationId"], row["binCode"], row["buyer"]["orderId"], row["inspection"]["reviewRequired"]) == (
+            destination, label, str(FIRST), True), row
+        assert not row["buyer"].get("toteCode") and row["buyer"]["review"], row
+        assert (held["backedQuantity"], held["bindingId"], held["status"]) == (1, binding, "review"), held
+        assert held["reason"] == "finished_inspection_required", held
+        queue_line(owner, FIRST, "finished_inspection_required")
+        assert demand(owner, SECOND)["backedQuantity"] == 0
+
+    with running_simulator(orders) as order_port:
+        assert scan(instance, order_port, make_id())["status"] == "complete"
+        for order in (FIRST, SECOND):
+            assert collect(instance, order_port, order_id=order)["status"] == "accepted"
+        costs = check_stock(owner, draft)
+        baseline, _ = stock_facts(instance)
+        page, source = finished_source(owner, FIRST, draft, binding)
+        picked = save(owner, FIRST, finished_command(page, source, "finished-pick"))
+        cancelled_request = make_id()
+        if alternate:
+            order_read(orders, FIRST, order_date, 2, status="CANCELLED")
+            cancelled = collect(instance, order_port, cancelled_request, order_id=FIRST)
+            assert cancelled["status"] == "accepted", cancelled
+        page, source = finished_source(owner, FIRST, draft, binding, pick=picked["entityId"], review=alternate)
+        base = restore_command(page, source)
+        if alternate:
+            assert demand(owner, FIRST)["reason"] == "finished_restore_required"
+            queue_line(owner, FIRST, "finished_restore_required")
+            base.update(destinationLocationId=destination, binCode=label)
+        returning = dict(base, inspection="quarantine", condition="U" if alternate else "damaged", finishedSetContents=observed,
+                         reason="Send the identified finished set for review", evidence="Witnessed the condition and actual set contents")
+        save(owner, FIRST, returning, headers=RETURN_BINS_HEADERS, expected=426)
+        save(owner, FIRST, dict(returning, condition="unverified"), headers=REVIEW_HEADERS, expected=(400, 409))
+        save(owner, FIRST, dict(returning, condition="U", finishedSetContents=CONTENTS), headers=REVIEW_HEADERS, expected=(400, 409))
+        save(owner, FIRST, dict(returning, inspection="sellable"), headers=REVIEW_HEADERS, expected=(400, 409))
+        inspections = f"finished-inspections/{position}"
+        assert not owner.call(inspections, headers=REVIEW_HEADERS)["rows"]
+        assert custody(owner, FIRST)["version"] == page["version"]
+        check_stock(owner, draft, costs, picked=True)
+
+        saved = save(owner, FIRST, returning, headers=REVIEW_HEADERS)
+        assert save(owner, FIRST, returning, headers=REVIEW_HEADERS) == saved
+        changed = dict(returning, evidence="Changed observation on a committed return")
+        assert save(owner, FIRST, changed, headers=REVIEW_HEADERS, expected=409)["code"] == "command_mismatch"
+        history = owner.call(custody_route(FIRST), headers=REVIEW_HEADERS)
+        assert history["finishedReturnReview"] is True and not history["costs"], history
+        event, = [row for row in history["events"] if row["action"] == "finished-restore"]
+        assert event["id"] == saved["entityId"] and event["binCode"] == label and event["finishedObservedContents"] == observed, event
+        assert event.get("destinationLocationId") == (destination if alternate else None), event
+        inspection_history = owner.call(inspections, headers=REVIEW_HEADERS)
+        linked, = inspection_history["rows"]
+        assert inspection_history["reviewRequired"] is True and inspection_history["revision"] == stock_revision, inspection_history
+        assert (linked["commandId"], linked["locationId"], linked["stockRevision"], linked["version"],
+                linked["countedQuantity"], linked["assessment"], linked["reviewRequired"]) == (
+            event["finishedReviewId"], destination, stock_revision, 1, 1, expected_assessment, True), linked
+        assert linked.get("observedContents") == (observed if alternate else None), linked
+        assert instance.sql(f"SELECT command_id FROM brickvault.project_output_inspections WHERE position_id='{position}'") == linked["commandId"]
+        placed = dict(draft, locationId=destination)
+        check_stock(owner, placed, costs)
+        assert_still_reserved()
+        if alternate:
+            assert owner.call(f"locations/{origin}/capacity", headers=HEADERS)["bin"]["physicalQuantity"] == 0
+        page, source = finished_source(owner, FIRST, placed, binding, review=True, inspection_required=True, bin_code=label)
+        save(owner, FIRST, finished_command(page, source, "finished-pick"), headers=REVIEW_HEADERS, expected=409)
+
+        if not alternate:
+            order_read(orders, FIRST, order_date, 2, status="CANCELLED")
+            cancelled = collect(instance, order_port, cancelled_request, order_id=FIRST)
+            assert cancelled["status"] == "accepted", cancelled
+        assert_still_reserved()
+        assert collect(instance, order_port, order_id=FIRST)["status"] == "unchanged"
+        assert collect(instance, order_port, order_id=SECOND)["status"] == "unchanged"
+        assert_still_reserved()
+
+        recheck = dict(commandId=make_id(), positionId=position, locationId=destination, confirmedLocationCode=label,
+                       expectedRevision=stock_revision, expectedInspectionVersion=1, countedQuantity=1,
+                       assessment="match", observedContents=CONTENTS, reason="Rechecked the exact set", closeReview=False)
+        wrong_contents = dict(includesBox=True, includesInstructions=True)
+        owner.call("finished-inspections", "POST", dict(recheck, observedContents=wrong_contents, closeReview=True),
+                   headers=REVIEW_HEADERS, expected=409)
+        owner.call("finished-inspections", "POST", recheck, headers=REVIEW_HEADERS, expected=(200, 201))
+        assert_still_reserved()
+        closing = dict(recheck, commandId=make_id(), expectedInspectionVersion=2, closeReview=True)
+        owner.call("finished-inspections", "POST", closing, headers=REVIEW_HEADERS, expected=(200, 201))
+        assert owner.call(inspections, headers=REVIEW_HEADERS)["reviewRequired"] is False
+        assert demand(owner, FIRST)["reason"] == "finished_order_recheck_required"
+        queue_line(owner, FIRST, "finished_order_recheck_required")
+        assert collect(instance, order_port, cancelled_request, order_id=FIRST) == cancelled
+        assert demand(owner, SECOND)["backedQuantity"] == 0
+        assert collect(instance, order_port, order_id=FIRST)["status"] == "unchanged"
+        assert collect(instance, order_port, order_id=SECOND)["status"] == "unchanged"
+        assert not demand(owner, FIRST)["backedQuantity"]
+        page, source = finished_source(owner, SECOND, placed, binding, bin_code=label)
+        check_stock(owner, placed, costs)
+        successor = save(owner, SECOND, finished_command(page, source, "finished-pick"), headers=REVIEW_HEADERS)
+        finished_source(owner, SECOND, placed, binding, pick=successor["entityId"], bin_code=label)
+        assert stock_facts(instance)[0] == baseline
+    assert all(method == "GET" and peer == "127.0.0.1" for method, _, peer in orders.requests)
+    no_writes(store)
+
+
+def verify_damaged_return(instance, owner, store, port):
+    verify_return_review(instance, owner, store, port, alternate=False)
+
+
+def verify_contents_return(instance, owner, store, port):
+    verify_return_review(instance, owner, store, port, alternate=True)
+
+
 def qualify_finished_picks(lab, port, browser):
-    for name, exercise in (("finished-mixed-pick", verify_mixed), ("finished-pick-reassign", verify_reassignment)):
+    for name, exercise in (("finished-mixed-pick", verify_mixed), ("finished-pick-reassign", verify_reassignment),
+                           ("finished-return-damage", verify_damaged_return), ("finished-return-contents", verify_contents_return)):
         store = PublicationStore()
         with simulator(store) as simulator_port, isolated_instance(lab, name, port) as instance:
             exercise(instance, signed_in(browser, instance), store, simulator_port)
-    print("Verified finished picks, tote conflicts, inspected undo and queued buyers in the simulator.")
+    print("Verified finished picks, tote conflicts, inspected returns, blocking reviews and queued buyers in the simulator.")
 
 
 if __name__ == "__main__":

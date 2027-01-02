@@ -11,6 +11,7 @@ import OpeningPicks from './OpeningPicks.vue'
 import FinishedFulfillmentSource from './FinishedFulfillmentSource.vue'
 import FinishedOrderShares from './FinishedOrderShares.vue'
 import FinishedPickForm from './FinishedPickForm.vue'
+import { contentLabel } from './setContents'
 import { ownershipReason } from './lotOwnership'
 import type { components } from './schema'
 import { useFulfillmentCommand } from './useFulfillmentCommand'
@@ -273,6 +274,12 @@ function confirmed(id: string) {
           <p v-if="event.action === 'finished-restore' && event.binCode">Restored to bin
             <a v-if="event.destinationLocationId" :href="'#locations/' + event.destinationLocationId">{{ event.binCode }}</a>
             <strong v-else>{{ event.binCode }}</strong></p>
+          <template v-if="event.finishedReviewId">
+            <p>Returned under buyer protection for inspection. A clean inspection and current order evidence are required to release the reservation.
+              <a v-if="event.positionId" :href="'#inventory/finished/' + event.positionId">Open finished item inspections</a></p>
+            <p v-if="event.finishedObservedContents">Observed set contents: {{ contentLabel(event.finishedObservedContents) }}</p>
+            <small>Inspection receipt {{ event.finishedReviewId }}</small>
+          </template>
           <p v-if="event.observedCondition">Observed condition · {{ conditionNames[event.observedCondition] }}</p>
           <p v-if="event.reason">{{ event.reason }}</p><p v-if="event.evidence">{{ event.evidence }}</p>
         </li></ol>

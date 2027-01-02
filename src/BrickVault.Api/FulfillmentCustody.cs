@@ -31,7 +31,7 @@ internal sealed partial class FulfillmentCustody(NpgsqlDataSource db)
     }
 
     internal async Task<FulfillmentCustodyPage> Get(string orderId,CancellationToken token, int finishedSupported = 0, bool includeLabels = false,
-        bool includeReturnBins = false)
+        bool includeReturnBins = false, bool includeReturnReview = false)
     {
         var id=Id(orderId);
         await using var c=await db.OpenConnectionAsync(token);
@@ -68,11 +68,13 @@ internal sealed partial class FulfillmentCustody(NpgsqlDataSource db)
         }
         var events=await Rows(c,tx,"""
             SELECT id,command_id,revision,order_revision,kind,inventory_id,coalesce(position_id,finished_position_id),parcel_id,tote_code,reason,evidence,recorded_at,observed_condition,
-                   CASE WHEN kind='finished-restore' THEN bin_code END,CASE WHEN kind='finished-restore' THEN destination_location_id END
+                   CASE WHEN kind='finished-restore' THEN bin_code END,CASE WHEN kind='finished-restore' THEN destination_location_id END,
+                   finished_review_id,CASE WHEN finished_review_id IS NOT NULL THEN finished_contents END
             FROM brickvault.fulfillment_events WHERE order_id=$1 ORDER BY revision DESC
             """,r=>new FulfillmentHistory(r.GetGuid(0),Optional<Guid>(r,1),r.GetInt32(2),r.GetInt32(3),r.GetString(4),
                 r.IsDBNull(5)?null:Decimal(r.GetInt64(5)),Optional<Guid>(r,6),Optional<Guid>(r,7),Text(r,8),Text(r,9),Text(r,10),r.GetDateTime(11),Text(r,12),
-                includeReturnBins ? Text(r,13) : null, includeReturnBins ? Optional<Guid>(r,14) : null),token,id);
+                includeReturnBins ? Text(r,13) : null, includeReturnBins ? Optional<Guid>(r,14) : null,
+                includeReturnReview ? Optional<Guid>(r,15) : null, includeReturnReview ? SetContents.Read(r,16) : null),token,id);
         var costs=await Rows(c,tx,"""
             SELECT m.event_id,m.pick_id,p.id,p.delivery_id,p.purchase_id,m.parcel_id,e.kind,b.currency,m.quantity,m.item_cost_minor
             FROM brickvault.fulfillment_movements m JOIN brickvault.fulfillment_events e ON e.id=m.event_id
@@ -95,6 +97,7 @@ internal sealed partial class FulfillmentCustody(NpgsqlDataSource db)
         {
             ProtectedOpening = protectedStock,
             FinishedReturnBins = includeReturnBins,
+            FinishedReturnReview = includeReturnReview,
             Finished = finished.Count == 0 ? null : finished
         };
     }
@@ -174,7 +177,7 @@ internal sealed partial class FulfillmentCustody(NpgsqlDataSource db)
             await tx.CommitAsync(token);
             return result;
         }
-        catch(PostgresException e) when(e.ConstraintName=="finished_custody_stale") {throw Stale();}
+        catch(PostgresException e) when(e.ConstraintName is "finished_custody_stale" or "finished_return_review_required") {throw Stale();}
         catch(PostgresException e) when(e.ConstraintName=="finished_tote_occupied")
         {throw Blocked("Check the unit and use this order’s exact tote or an empty tote for a new order.");}
         catch(PostgresException e) when(e.ConstraintName=="finished_custody_catalog")

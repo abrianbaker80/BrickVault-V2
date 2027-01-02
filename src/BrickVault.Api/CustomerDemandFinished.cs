@@ -60,7 +60,11 @@ internal sealed partial class CustomerDemand
         List<DemandPlan> plans, CancellationToken token)
     {
         if (!plans.Any(p => p.State == "cancelled" && p.Previous?.FinishedReserved == true)) return;
-        var picked = await Rows(c, tx, "SELECT inventory_id FROM brickvault.picked_finished_claims WHERE order_id=$1",
+        var picked = await Rows(c, tx, """
+            SELECT inventory_id FROM brickvault.picked_finished_claims WHERE order_id=$1
+            UNION
+            SELECT inventory_id FROM brickvault.open_finished_return_reviews WHERE order_id=$1
+            """,
             r => r.GetInt64(0), token, orderId);
         for (int i = 0; i < plans.Count; i++)
         {

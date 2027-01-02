@@ -302,13 +302,16 @@ try
     fulfillmentReads.MapGet("/orders/{orderId}/custody",(string orderId,HttpContext c,CancellationToken ct) =>
         custody.Get(orderId, ct, FinishedFulfillmentSource.Version(c),
             c.Request.Headers["X-BrickVault-Handoff-Labels"].ToString() == "1",
-            c.Request.Headers["X-BrickVault-Finished-Return-Bins"].ToString() == "1"));
+            c.Request.Headers["X-BrickVault-Finished-Return-Bins"].ToString() == "1",
+            c.Request.Headers["X-BrickVault-Finished-Return-Review"].ToString() == "1"));
     fulfillmentReads.MapGet("/orders/{orderId}/finished/{packId:guid}/sale-shares",
         (string orderId, Guid packId, HttpContext c, CancellationToken ct) =>
             custody.SaleShares(orderId, packId, FinishedFulfillmentSource.Version(c), ct));
     api.MapPost("/fulfillment/orders/{orderId}/custody/commands",(string orderId,HttpContext c,CancellationToken ct)=>
         Save<FulfillmentCommand>(c,(cmd,correlation,t)=>
-            ((cmd.Action is "finished-pick" or "finished-restore" && FinishedFulfillmentSource.Version(c) < 2) ||
+            ((cmd.Action == "finished-restore" && cmd.Inspection == "quarantine" &&
+              c.Request.Headers["X-BrickVault-Finished-Return-Review"].ToString() != "1") ||
+             (cmd.Action is "finished-pick" or "finished-restore" && FinishedFulfillmentSource.Version(c) < 2) ||
              (cmd.Action is "finished-pack" or "finished-unpack" && FinishedFulfillmentSource.Version(c) < 3))
                 ? throw new Fault(426, "finished_fulfillment_upgrade_required", "Update Workbench to move finished units.")
                 : custody.Save(orderId,cmd,correlation,t),ct));
