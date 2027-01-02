@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
-import type { Catalog, PartOutReview } from './api'
+import { ApiFailure, type Catalog, type PartOutReview } from './api'
 import { suggestAddPartPrice } from './addPart'
 import { componentGuide } from './componentGuide'
 import { minorText, scaledMinor } from './minorAmounts'
@@ -16,6 +16,7 @@ const expanded = ref(false), comparing = ref(false), busy = ref(false)
 const date = ref(''), note = ref(''), intact = ref(''), sealed = ref(false)
 const quotes = ref<Record<string, string>>({})
 const guides = shallowRef(new Map<string, Reference>())
+const guideNotice = ref('')
 const layer = computed(() => props.review.position.layer)
 const set = computed(() => layer.value.currentCatalog)
 const currency = computed(() => props.review.currency)
@@ -67,6 +68,7 @@ function invalidate() {
   generation++
   window.clearTimeout(timer)
   guides.value = new Map()
+  guideNotice.value = ''
   busy.value = false
 }
 onBeforeUnmount(invalidate)
@@ -120,7 +122,17 @@ async function load() {
         if (request === generation) results.set(key, componentGuide(item, guide, code))
       } catch (error) {
         if (request !== generation) return
-        results.set(key, { reason: 'Could not read the recorded guide.' })
+        if (error instanceof ApiFailure && error.status === 409 && error.detail?.code === 'catalog_reconfirmation_required') {
+          // A stale catalog identity affects this component alone.
+          results.set(key, { reason: 'Check the current catalog entry before using its guide.' })
+          continue
+        }
+        if (error instanceof ApiFailure && (error.status === 401 || error.detail?.code === 'workspace_mismatch')) {
+          invalidate()
+          guideNotice.value = 'Reopen the set in its original workspace before checking prices.'
+        } else {
+          results.set(key, { reason: 'Could not read the recorded guide.' })
+        }
         emit('failure', error)
         return
       }
@@ -192,6 +204,7 @@ async function load() {
           <p v-if="plan.retained">{{ plan.retained }} retained in quarantine · excluded from resale</p>
           <button type="button" :disabled="!ready || busy || !prices.quantity" @click="load">Check recorded guides</button>
           <small v-if="busy" role="status">Checking local price records…</small>
+          <p v-if="guideNotice" role="status" class="warning">{{ guideNotice }}</p>
           <p v-if="prices.mixed" class="warning">The pricing rule changed during review. Check the guides again.</p>
           <div v-for="row in prices.rows" :key="row.key" class="entry">
             <div>
