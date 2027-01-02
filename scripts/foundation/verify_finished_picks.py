@@ -322,6 +322,13 @@ def alternate_return(owner, order, page, source, draft, binding, ready, full, ar
     history_path = f"finished-transfers/{position}"
     before = owner.call(history_path, headers=HEADERS)
     destination, label = ready
+    # With a one-result cap the original bin must not consume the only
+    # suggestion. The archived bin and full bin are independently ineligible.
+    path = (f"receiving/intake/add-part/bins?catalogId={draft['catalogId']}&catalogRevision={draft['catalogRevision']}"
+            f"&quantity=1&includeFit=true&limit=1&excludeLocationId={draft['locationId']}")
+    candidate, = owner.call(path, headers=HEADERS)["bins"]
+    assert candidate["location"]["id"] == destination and candidate["fit"]["allowed"], candidate
+    assert custody(owner, order) == page
     undo = dict(restore_command(page, source), destinationLocationId=destination, binCode=label)
     save(owner, order, dict(undo, binCode=BIN), expected=409)
     denied = save(owner, order, dict(undo, destinationLocationId=full[0], binCode=full[1]), expected=409)

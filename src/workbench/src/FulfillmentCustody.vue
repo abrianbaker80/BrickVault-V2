@@ -195,6 +195,7 @@ function confirmed(id: string) {
         </article>
       </section>
       <FinishedPickForm v-if="finishedSelection && !pending" :source="finishedSelection.source" :action="finishedSelection.action" :page="page"
+        :workspace-id="workspaceId" :connected="connected"
         :disabled="!canWrite || (['finished-pick','finished-pack'].includes(finishedSelection.action) && !canAdvanceFinished(finishedSelection.source))"
         @cancel="finishedSelection=undefined" @confirm="save" />
       <OpeningPicks v-if="page.opening" :page="page.opening" :disabled="!canWrite || selecting" @confirm="saveOpening" @parcel="saveParcel" />

@@ -99,8 +99,9 @@
             "name": "limit",
             "in": "query",
             "required": false,
-            "schema": {"type":"integer","minimum":1,"maximum":25,"default":8}
+            "schema": {"type":"integer","minimum":1,"maximum":25,"default":10}
           },
+          {"name":"excludeLocationId","in":"query","required":false,"description":"When choosing another bin, omit this location before applying the shortlist limit and oversized fallback.","schema":{"type":"string","format":"uuid"}},
           {"name":"includeFit","in":"query","required":false,"description":"Include fit evidence for each ranked candidate. Omitted for older clients.","schema":{"type":"boolean","default":false}}
         ],
         "responses": {

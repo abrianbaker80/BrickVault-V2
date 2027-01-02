@@ -53,6 +53,12 @@ For an approved offline review, use the [isolated capture procedure](m8-offline-
 
 The [fictional verification](../../scripts/migration/verify_storage_review.py) runs in a new disposable PostgreSQL cluster through the ordinary offline migration checks. It changes only its synthetic fixture to exercise drift and ambiguous mappings.
 
+## Suggest a return bin
+
+In [Inspect and return finished item](m5-fulfillment.md#return-a-finished-build-to-another-bin), choose **Another registered bin** and **Suggest return bins**. Check the reasons, current use, projected fill and clearance warnings for one finished item. Selecting a suggestion refreshes the ranking and checks its registered identity, revision, capacity, occupancy and fit again. The scan field stays empty. Confirm the physical bin before saving.
+
+The original bin remains part of the layout. The `excludeLocationId` query removes it from the available alternatives before the oversized fallback and result limit. Try a limit of one with the original bin ranked first. The next eligible bin should appear. If the registry changed between ranking and selection, request new suggestions or look up the physical label. The server checks current eligibility at confirmation. A manual lookup remains available for a display-name change that makes a historical catalog revision ineligible for automatic ranking.
+
 ## Compare a reviewed layout
 
 Run `python -B scripts/migration/verify_placement_comparison.py` against the local test release. The script creates a disposable store with three fictional bins. It checks the ordering below, then restricts the second bin to sets. The comparison must identify its changed storage type, the refusal, the new explanation and its removal from the shortlist.

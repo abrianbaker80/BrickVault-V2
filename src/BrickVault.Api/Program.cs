@@ -948,8 +948,8 @@ try
         return saved;
     });
     intakeReceives.MapGet("/add-part/{commandId:guid}", (Guid commandId, CancellationToken ct) => receiving.AddPartReceiptFor(commandId, ct));
-    intakeReceives.MapGet("/add-part/bins", (Guid catalogId, int catalogRevision, int quantity, int? limit, bool? includeFit, CancellationToken ct) =>
-        receiving.SuggestAddPartBins(catalogId, catalogRevision, quantity, limit ?? 10, ct, includeFit == true));
+    intakeReceives.MapGet("/add-part/bins", (Guid catalogId, int catalogRevision, int quantity, int? limit, bool? includeFit, Guid? excludeLocationId, CancellationToken ct) =>
+        receiving.SuggestAddPartBins(catalogId, catalogRevision, quantity, limit ?? 10, ct, includeFit == true, excludeLocationId));
     var pricing = new Pricing(db);
     intakeReceives.MapGet("/add-part/price-guide", (Guid catalogId, int catalogRevision, string currency, CancellationToken ct) =>
         pricing.AddPartGuide(catalogId, catalogRevision, currency, ct));
