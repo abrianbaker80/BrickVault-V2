@@ -21,10 +21,8 @@ internal sealed partial class BuildProjects
         var opening = posted.OpeningMaterials is { Count: > 0 };
         // A declared opening basis is a cost without an original purchase.
         // Allocating only the known fraction would overstate receipt owners' shares.
-        var split = opening
-            ? new ProjectResaleAllocation(draft.Currency, draft.Price, draft.Price, "unverified-source", [])
-            : BuildRevenue.SplitCosts(draft.Price, draft.Currency, posted.Materials,
-                await PostedContributions(connection, tx, positionId, token));
+        var split = BuildRevenue.SplitCosts(draft.Price, draft.Currency, posted.Materials,
+            opening ? [] : await PostedContributions(connection, tx, positionId, token), opening);
         return new(positionId, draft.Project, offerId, draft.Version, draft.Stock, draft.Inspection, opening, split);
     }
 }

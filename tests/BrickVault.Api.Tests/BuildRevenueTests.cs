@@ -38,6 +38,51 @@ public sealed class BuildRevenueTests
     }
 
     [Fact]
+    public void OneAcceptedUnitUsesExactAdjustedWeightsAndKeepsSubCentSaleUnits()
+    {
+        var delivery = Guid.NewGuid();
+        ProjectMaterialReceipt[] receipts = [new(delivery, "USD", 3, 0, "2.3", "-2", true, [])];
+        MaterialContribution[] sources =
+        [
+            new(delivery, Second, "Donor", "USD", 0.2m, 0, true),
+            new(delivery, First, "Original", "USD", 2.1m, -2, true)
+        ];
+        var sale = BuildRevenue.SplitMerchandise(19.501m, "USD", receipts, sources, false);
+        Assert.Equal("allocated", sale.Reason);
+        Assert.Equal(0, sale.Unallocated);
+        Assert.Equal(new BuildRevenue.PurchaseAmount(First, "Original", 0.1m, 6.5m), sale.Purchases[0]);
+        Assert.Equal(new BuildRevenue.PurchaseAmount(Second, "Donor", 0.2m, 13.001m), sale.Purchases[1]);
+        Assert.Equal(sale.Merchandise, sale.Purchases.Sum(row => row.Share));
+        var reversed = BuildRevenue.SplitMerchandise(19.501m, "USD", receipts, sources.Reverse().ToArray(), false);
+        Assert.Equal(sale.Purchases.ToArray(), reversed.Purchases.ToArray());
+        var free = BuildRevenue.SplitMerchandise(0, "USD", receipts, sources, false);
+        Assert.Equal(2, free.Purchases.Count);
+        Assert.All(free.Purchases, row => Assert.Equal(0, row.Share));
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            BuildRevenue.SplitMerchandise(-1, "USD", receipts, sources, false));
+    }
+
+    [Fact]
+    public void IncompleteEvidenceDoesNotAssignTheWholePriceToTheKnownPurchase()
+    {
+        var delivery = Guid.NewGuid();
+        var receipt = new ProjectMaterialReceipt(delivery, "USD", 1, 0, "1", "0", true, []);
+        MaterialContribution[] sources = [new(delivery, First, "Known", "USD", 1m, 0, true)];
+        void Reject(string reason, ProjectMaterialReceipt input, bool opening = false)
+        {
+            var sale = BuildRevenue.SplitMerchandise(19.5001m, "USD", [input], sources, opening);
+            Assert.Equal(reason, sale.Reason);
+            Assert.Empty(sale.Purchases);
+            Assert.Equal(19.5001m, sale.Unallocated);
+        }
+        Reject("unverified-source", receipt, true);
+        Reject("different-currencies", receipt with { Currency = "EUR" });
+        Reject("unknown-cost", receipt with { ItemCostMinor = null });
+        Reject("incomplete-charges", receipt with { AdjustmentsComplete = false });
+        Reject("unverified-source", receipt with { ItemCostMinor = "2" });
+    }
+
+    [Fact]
     public void AVerifiedFreeComponentReceivesZeroWhileDiscountsChangeTheOtherWeights()
     {
         var delivery = Guid.NewGuid();
