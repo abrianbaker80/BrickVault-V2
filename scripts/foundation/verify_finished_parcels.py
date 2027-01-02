@@ -25,6 +25,7 @@ from verify_lot_ownership import signed_in
 from verify_management_exports import download
 from verify_order_discovery import scan
 from verify_order_revisions import collect
+from verify_pooled_offers import CURRENT
 from verify_publication import simulator
 
 
@@ -171,7 +172,7 @@ def queue(owner, expected):
     assert page["order"]["review"] and line["reason"] == expected, (page["order"], line)
 
 
-def mixed_listing(instance, owner, store, port):
+def mixed_listing(instance, owner, store, port, *, unknown_roof=False):
     part = catalog(owner, "part", "TRAIN-PARCEL-BRACKET")
     item = catalog(owner, "set", ITEM)
     location = write(owner, "locations", 0, code=BIN, name="Fictional build shelf")["entityId"]
@@ -186,7 +187,7 @@ def mixed_listing(instance, owner, store, port):
         purchase = write(owner, "receiving/purchases", 0, reference=code, source="Fictional seller", currency="USD",
                          orderedQuantity=1, pendingChargeMinor=None)["entityId"]
         delivery = write(owner, "receiving/deliveries", 1, purchaseId=purchase, catalogId=part, quantity=1,
-                         reference=code, itemCostMinor=cost)["entityId"]
+                         reference=code, itemCostMinor=None if unknown_roof and code == "PARCEL-ROOF" else cost)["entityId"]
         placement = write(owner, "receiving/putaway", 2, purchaseId=purchase, deliveryId=delivery, catalogId=part,
                           locationId=source_bin, confirmedLocationCode=code, quantity=1)
         hold = write(owner, "receiving/holds", placement["revision"], purchaseId=purchase, positionId=placement["entityId"],
@@ -215,7 +216,7 @@ def mixed_listing(instance, owner, store, port):
     save_ownership(owner, bind, headers=HEADERS)
     linked, = owner.call(f"finished-drafts/{position}/ownership", headers=HEADERS)["rows"]
     assert linked["command"] == bind, linked
-    return draft, datetime.fromisoformat(linked["recordedAt"]), purchases
+    return draft, datetime.fromisoformat(linked["recordedAt"]), [] if unknown_roof else purchases
 
 
 def listing(instance, owner, store, port, mixed):
@@ -233,15 +234,20 @@ def shares(owner, pack_id, *, order=FIRST, expected=200):
     return owner.call(f"fulfillment/orders/{order}/finished/{pack_id}/sale-shares", headers=HEADERS, expected=expected)
 
 
-def check_shares(instance, owner, store, orders, page, row, purchases):
+def receiving_jobs(instance):
+    return instance.sql("SELECT command_id,kind FROM brickvault.jobs ORDER BY command_id").splitlines()
+
+
+def check_shares(instance, owner, store, orders, page, row, purchases, *, reason="allocated"):
     tables = ("commands", "audit", "financial_settlement_entries", "financial_invoice_allocations",
               "fulfillment_events", "fulfillment_movements", "sim_customer_demand_events", "sim_marketplace_calls")
     before = row_signatures(instance, instance.database, tables)
+    jobs = receiving_jobs(instance)
     requests = list(store.requests), list(orders.requests)
     result = shares(owner, row["packId"])
     assert shares(owner, row["packId"]) == result
     expected = dict(orderId=str(FIRST), orderRevision=page["orderRevision"], custodyVersion=page["version"],
-                    currency="USD", merchandise="19.5", unallocated="0", reason="allocated")
+                    currency="USD", merchandise="19.5", unallocated="0" if reason == "allocated" else "19.5", reason=reason)
     expected.update({key: row[key] for key in ("inventoryId", "positionId", "eventId", "bindingId", "packId", "parcelId")})
     assert {key: value for key, value in result.items() if key != "purchases"} == expected, result
     assert sorted(result["purchases"], key=lambda item: item["purchaseId"]) == sorted(
@@ -249,6 +255,54 @@ def check_shares(instance, owner, store, orders, page, row, purchases):
     shares(owner, row["packId"], order=SECOND, expected=409)
     assert row_signatures(instance, instance.database, tables) == before
     assert (store.requests, orders.requests) == requests
+    assert receiving_jobs(instance) == jobs
+
+
+def late_material_charge(instance, owner, store, orders, page, row, purchases, draft, costs):
+    # A freight invoice changes the consumed roof's basis from USD 1 to USD 2.
+    # Keep the accepted sale amount, buyer, packing event and material slots.
+    headers = {**HEADERS, "X-BrickVault-Invoice-Components": "1", "X-BrickVault-Invoice-Allocation": "1",
+               "X-BrickVault-Fulfillment-Stock": "1"}
+    roof, = [p for p in purchases if p["purchaseReference"] == "PARCEL-ROOF"]
+    purchase, = [p for p in owner.call(CURRENT, headers=headers)["purchases"] if p["id"] == roof["purchaseId"]]
+    entry = dict(commandId=make_id(), purchaseId=roof["purchaseId"], expectedRevision=purchase["revision"],
+                 currency="USD", componentKind="freight", amountMinor=100, source="Fictional roof freight",
+                 effectiveDate=datetime.now(timezone.utc).date().isoformat())
+    path = "receiving/invoice-components"
+    before = row_signatures(instance, instance.database, ("project_consumption_inputs", "fulfillment_events",
+                            "fulfillment_movements", "sim_customer_demand_events", "financial_settlement_entries"))
+    receipt = owner.call(path, "POST", entry, headers=headers, expected=(200, 201))
+    assert receipt == owner.call(path, "POST", entry, headers=headers)
+    assert row_signatures(instance, instance.database, tuple(before)) == before
+    adjusted = [dict(p, materialMinor="200", share="9.75") for p in purchases]
+    check_shares(instance, owner, store, orders, page, row, adjusted)
+    original, = costs
+    assert original["adjustmentMinor"] == "0" and original["complete"], original
+    expected = [dict(original, adjustmentMinor="100")]
+    check_packed_stock(owner, draft, expected)
+    return expected, entry["commandId"]
+
+
+def unknown_material(instance, owner, store, simulator_port):
+    draft, bound_at, purchases = mixed_listing(instance, owner, store, simulator_port, unknown_roof=True)
+    orders = SimulatedOrders()
+    ordered_at = max(datetime.now(timezone.utc), bound_at + timedelta(microseconds=1))
+    order_read(orders, FIRST, ordered_at, 1)
+    with running_simulator(orders) as order_port:
+        assert scan(instance, order_port, make_id())["status"] == "complete"
+        assert collect(instance, order_port, order_id=FIRST)["status"] == "accepted"
+        page, row = source(owner)
+        submit(owner, finished_command(page, row, "finished-pick"))
+        parcel = make_id()
+        packed = submit(owner, pack(owner, parcel))
+        page, row = check_parcel(owner, parcel, version=packed["revision"], quantity=1, pack_id=packed["entityId"])
+        check_shares(instance, owner, store, orders, page, row, purchases, reason="unknown-cost")
+        today = datetime.now(timezone.utc).date()
+        report = owner.call(f"financials?from={today}&through={today}", headers=HEADERS)
+        unit, = [v for v in report["finishedInventory"] if v["positionId"] == draft["positionId"]]
+        basis, = unit["costs"]
+        assert basis["knownItemMinor"] == "200" and not basis["complete"], basis
+    no_writes(store)
 
 
 def exercise(instance, owner, store, simulator_port, *, mixed):
@@ -265,7 +319,7 @@ def exercise(instance, owner, store, simulator_port, *, mixed):
             assert collect(instance, order_port, order_id=order)["status"] == "accepted"
         costs = check_stock(owner, draft)
         baseline = row_signatures(instance, instance.database, STABLE_STOCK)
-        jobs = instance.sql("SELECT command_id FROM brickvault.jobs ORDER BY command_id")
+        jobs = receiving_jobs(instance)
         parcel = make_id()
         if mixed:
             native = ordinary_pick(owner, FIRST, native_position, TOTE)
@@ -320,6 +374,9 @@ def exercise(instance, owner, store, simulator_port, *, mixed):
         new_path, new_body = make_slip(owner, parcel)
         assert new_path != old_path and new_body != old_body
         check_slip(new_body, receipt_inventory=native_lot)
+        if mixed:
+            costs, invoice = late_material_charge(instance, owner, store, orders, page, row, purchases, draft, costs)
+            jobs.append(f"{invoice}|record-receiving")
         before_cancel = unpack(page, row)
         submit(owner, dict(before_cancel, finishedPackId=packed["entityId"]), expected=409)
 
@@ -354,7 +411,7 @@ def exercise(instance, owner, store, simulator_port, *, mixed):
         assert not returned["finished"].get("toteCode") and not returned["finished"].get("parcelLabel"), returned
         assert fetch_document(owner, new_path)[0] == new_body
     assert row_signatures(instance, instance.database, STABLE_STOCK) == baseline
-    assert instance.sql("SELECT command_id FROM brickvault.jobs ORDER BY command_id") == jobs
+    assert receiving_jobs(instance) == sorted(jobs)
     assert all(method == "GET" and peer == "127.0.0.1" for method, _, peer in orders.requests)
     no_writes(store)
 
@@ -365,7 +422,10 @@ def qualify_finished_parcels(lab, port, browser):
         name = "finished-parcel-mixed" if mixed else "finished-parcel"
         with simulator(store) as simulator_port, isolated_instance(lab, name, port) as instance:
             exercise(instance, signed_in(browser, instance), store, simulator_port, mixed=mixed)
-    print("Verified mixed and finished-only parcels, packing evidence, sale shares and inspected cancellation recovery.")
+    store = PublicationStore()
+    with simulator(store) as simulator_port, isolated_instance(lab, "finished-parcel-unknown", port) as instance:
+        unknown_material(instance, signed_in(browser, instance), store, simulator_port)
+    print("Verified finished parcels, packing evidence, late and unknown costs, sale shares and inspected recovery.")
 
 
 if __name__ == "__main__":
