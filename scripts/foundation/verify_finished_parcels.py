@@ -13,8 +13,9 @@ from inventory_simulator import running_simulator
 from order_simulator import SimulatedOrders
 from publication_simulator import PublicationStore
 from recovery import row_signatures
-from verify_finished_comparison import ITEM, LOT, make_id
-from verify_finished_ownership import DESCRIPTION, no_writes
+from verify_customer_demand import write
+from verify_finished_comparison import BIN, CONTENTS, ITEM, LOT, PRICE, catalog, make_id, show_lot
+from verify_finished_ownership import DESCRIPTION, decision, no_writes, save as save_ownership, sweep
 from verify_finished_picks import (HEADERS as PICK_HEADERS, TOTE, check_stock, custody_route, finished_command,
                                   ordinary_pick, receipt_lot, request, restore_command)
 from verify_finished_reservations import FIRST, SECOND, STABLE, make_listing, order_read
@@ -167,8 +168,88 @@ def queue(owner, expected):
     assert page["order"]["review"] and line["reason"] == expected, (page["order"], line)
 
 
+def mixed_listing(instance, owner, store, port):
+    part = catalog(owner, "part", "TRAIN-PARCEL-BRACKET")
+    item = catalog(owner, "set", ITEM)
+    location = write(owner, "locations", 0, code=BIN, name="Fictional build shelf")["entityId"]
+    project, position, offer = (make_id() for _ in range(3))
+    name = "Training train assembly"
+    write(owner, "build-projects", 0, id=project, name=name, priority=5, notes="", archived=False,
+          workflow=dict(status="in-progress", permanentUse="resale"),
+          lines=[dict(catalogId=part, catalogRevision=1, quantity=2)])
+    purchases = []
+    for code, cost, share in (("PARCEL-FRAME", 200, "13"), ("PARCEL-ROOF", 100, "6.5")):
+        source_bin = write(owner, "locations", 0, code=code, name="Fictional supplier bin")["entityId"]
+        purchase = write(owner, "receiving/purchases", 0, reference=code, source="Fictional seller", currency="USD",
+                         orderedQuantity=1, pendingChargeMinor=None)["entityId"]
+        delivery = write(owner, "receiving/deliveries", 1, purchaseId=purchase, catalogId=part, quantity=1,
+                         reference=code, itemCostMinor=cost)["entityId"]
+        placement = write(owner, "receiving/putaway", 2, purchaseId=purchase, deliveryId=delivery, catalogId=part,
+                          locationId=source_bin, confirmedLocationCode=code, quantity=1)
+        hold = write(owner, "receiving/holds", placement["revision"], purchaseId=purchase, positionId=placement["entityId"],
+                     locationId=source_bin, confirmedLocationCode=code, quantity=1, purpose=name,
+                     reason="Reserve exact project material", project=dict(id=project, revision=1))
+        write(owner, "build-projects/custody", hold["revision"], projectId=project, projectRevision=1,
+              purchaseId=purchase, holdId=hold["entityId"], sourcePlacementId=placement["entityId"], sourceLocationId=source_bin,
+              confirmedSourceLocationCode=code, destinationLocationId=location, confirmedDestinationLocationCode=BIN,
+              quantity=1, action="checkout", inspected=False)
+        purchases.append(dict(purchaseId=purchase, purchaseReference=code, materialMinor=str(cost), share=share))
+    plan, = owner.call("build-projects", headers=HEADERS)["projects"]
+    holds = plan["lines"][0]["holds"]
+    assert len(holds) == 2 and all(h["credited"] and h["checkedOut"] for h in holds), holds
+    inputs = [dict(holdId=h["holdId"], positionId=h["positionId"], purchaseId=h["purchaseId"],
+                   expectedRevision=h["purchaseRevision"], locationId=location, confirmedLocationCode=BIN, quantity=1)
+              for h in sorted(holds, key=lambda hold: hold["holdId"])]
+    output = dict(catalogId=item, catalogRevision=1, locationId=location, confirmedLocationCode=BIN, setContents=CONTENTS)
+    owner.call("build-projects/use", "POST", dict(commandId=position, projectId=project, projectRevision=1, confirmed=True,
+               inputs=inputs, output=output), headers=HEADERS, expected=(200, 201))
+    draft = dict(commandId=offer, positionId=position, action="create", expectedRevision=1, expectedInspectionVersion=0,
+                 expectedDraftVersion=0, offerId=offer, currency="USD", unitPriceMinor=PRICE,
+                 reason="Reviewed the finished set", confirmed=True, **output)
+    owner.call("finished-drafts", "POST", draft, headers=HEADERS, expected=(200, 201))
+    show_lot(store, description=DESCRIPTION)
+    bind = decision(draft, sweep(instance, port))
+    save_ownership(owner, bind, headers=HEADERS)
+    linked, = owner.call(f"finished-drafts/{position}/ownership", headers=HEADERS)["rows"]
+    assert linked["command"] == bind, linked
+    return draft, datetime.fromisoformat(linked["recordedAt"]), purchases
+
+
+def listing(instance, owner, store, port, mixed):
+    if mixed:
+        return mixed_listing(instance, owner, store, port)
+    draft, _, bound_at = make_listing(instance, owner, store, port)
+    project, = owner.call("build-projects", headers=HEADERS)["projects"]
+    evidence = owner.call(f"build-projects/{project['id']}/use/{draft['positionId']}", headers=HEADERS)
+    original, = evidence["command"]["inputs"]
+    return draft, bound_at, [dict(purchaseId=original["purchaseId"], purchaseReference="SOURCE-COMPARE-1",
+                                 materialMinor="300", share="19.5")]
+
+
+def shares(owner, pack_id, *, order=FIRST, expected=200):
+    return owner.call(f"fulfillment/orders/{order}/finished/{pack_id}/sale-shares", headers=HEADERS, expected=expected)
+
+
+def check_shares(instance, owner, store, orders, page, row, purchases):
+    tables = ("commands", "audit", "financial_settlement_entries", "financial_invoice_allocations",
+              "fulfillment_events", "fulfillment_movements", "sim_customer_demand_events", "sim_marketplace_calls")
+    before = row_signatures(instance, instance.database, tables)
+    requests = list(store.requests), list(orders.requests)
+    result = shares(owner, row["packId"])
+    assert shares(owner, row["packId"]) == result
+    expected = dict(orderId=str(FIRST), orderRevision=page["orderRevision"], custodyVersion=page["version"],
+                    currency="USD", merchandise="19.5", unallocated="0", reason="allocated")
+    expected.update({key: row[key] for key in ("inventoryId", "positionId", "eventId", "bindingId", "packId", "parcelId")})
+    assert {key: value for key, value in result.items() if key != "purchases"} == expected, result
+    assert sorted(result["purchases"], key=lambda item: item["purchaseId"]) == sorted(
+        purchases, key=lambda item: item["purchaseId"]), result
+    shares(owner, row["packId"], order=SECOND, expected=409)
+    assert row_signatures(instance, instance.database, tables) == before
+    assert (store.requests, orders.requests) == requests
+
+
 def exercise(instance, owner, store, simulator_port, *, mixed):
-    draft, _, bound_at = make_listing(instance, owner, store, simulator_port)
+    draft, bound_at, purchases = listing(instance, owner, store, simulator_port, mixed)
     native_lot = LOT + 1 if mixed else None
     native_position = receipt_lot(instance, owner, store, simulator_port, draft, native_lot, "RECEIPT-PARCEL") if mixed else None
     ordered_at = max(datetime.now(timezone.utc), bound_at + timedelta(microseconds=1))
@@ -209,6 +290,7 @@ def exercise(instance, owner, store, simulator_port, *, mixed):
         quantity = 2 if mixed else 1
         page, row = check_parcel(owner, parcel, version=version, quantity=quantity, pack_id=packed["entityId"])
         check_packed_stock(owner, draft, costs)
+        check_shares(instance, owner, store, orders, page, row, purchases)
         queue(owner, "finished_handoff_required")
         old_path, old_body = make_slip(owner, parcel)
         check_slip(old_body, receipt_inventory=native_lot)
@@ -220,6 +302,7 @@ def exercise(instance, owner, store, simulator_port, *, mixed):
             submit(owner, dict(unpacking, **witness), expected=409)
         unpacked = submit(owner, unpacking)
         assert submit(owner, unpacking) == unpacked
+        shares(owner, packed["entityId"], expected=409)
         check_parcel(owner, parcel, version=version + 1, quantity=quantity - 1)
         owner.call(custody_route(FIRST), headers=PICK_HEADERS)
         check_stock(owner, draft, costs, picked=True)
@@ -228,6 +311,8 @@ def exercise(instance, owner, store, simulator_port, *, mixed):
 
         repacked = submit(owner, pack(owner, parcel))
         page, row = check_parcel(owner, parcel, version=version + 2, quantity=quantity, pack_id=repacked["entityId"])
+        shares(owner, packed["entityId"], expected=409)
+        check_shares(instance, owner, store, orders, page, row, purchases)
         make_slip(owner, parcel, version=version, expected=409)
         new_path, new_body = make_slip(owner, parcel)
         assert new_path != old_path and new_body != old_body
@@ -238,6 +323,7 @@ def exercise(instance, owner, store, simulator_port, *, mixed):
         order_read(orders, FIRST, ordered_at, 2, status="CANCELLED", receipt_lot=native_lot)
         assert collect(instance, order_port, order_id=FIRST)["status"] == "accepted"
         queue(owner, "finished_restore_required")
+        shares(owner, repacked["entityId"], expected=409)
         make_slip(owner, parcel, expected=409)
         page, row = source(owner)
         assert row["review"] and row["packId"] == repacked["entityId"], row
@@ -256,6 +342,7 @@ def exercise(instance, owner, store, simulator_port, *, mixed):
         assert after["balances"] == page["balances"], after
         submit(owner, restore_command(after, unpacked_row))
         assert not custody(owner).get("finished")
+        shares(owner, repacked["entityId"], expected=409)
         assert custody(owner)["balances"] == after["balances"]
         assert not find_parcel(custody(owner), parcel)["packedQuantity"]
         check_stock(owner, draft, costs)
@@ -275,7 +362,7 @@ def qualify_finished_parcels(lab, port, browser):
         name = "finished-parcel-mixed" if mixed else "finished-parcel"
         with simulator(store) as simulator_port, isolated_instance(lab, name, port) as instance:
             exercise(instance, signed_in(browser, instance), store, simulator_port, mixed=mixed)
-    print("Verified mixed and finished-only parcels, packing evidence and inspected cancellation recovery.")
+    print("Verified mixed and finished-only parcels, packing evidence, sale shares and inspected cancellation recovery.")
 
 
 if __name__ == "__main__":
