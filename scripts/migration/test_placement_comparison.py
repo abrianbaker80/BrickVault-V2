@@ -147,3 +147,81 @@ class PlacementComparisonTests(unittest.TestCase):
                      [{**second, "physical_quantity":-1}], [{**first, "fit":None}]):
             with self.subTest(rows=len(rows), fields=list(rows[0])):
                 self.assert_unresolved(self.review, {**self.case, "shortlist":rows})
+
+
+class PlacementReadTests(unittest.TestCase):
+    def setUp(self):
+        tables = storage_tables()
+        tables["location_part_color_locks"] = [dict(location_id=4, part_num="T-11", color_id=3)]
+        tables["location_code_aliases"] = [dict(alias_id=1, location_id=4, alias_code="TRAIN-LEFT",
+                                                expires_at=None, retired_at=None)]
+        self.review = review_for(tables)
+        self.case = comparison_case(self.review)
+        catalog = self.case["catalog_id"]
+        self.case["locks"] = {self.review["restrictions"][0]["source"]: dict(catalog_id=catalog, color_id=3)}
+        self.case["aliases"] = {self.review["aliases"][0]["source"]: "TRAIN-LEFT"}
+        self.bins = [dict(id=target_id("locations", key), code=f"TRAIN-C-D01-B0{key-3}", revision=1)
+                     for key in (4, 5)]
+        self.lock = dict(locationId=self.bins[0]["id"], part=dict(catalogId=catalog, colorId=3))
+        self.alias = self.bins[0]
+        self.fit = dict(allowed=True, verified=True, score=0, reasons=["Measured fit"])
+        self.suggestions = [dict(location=row, fit=deepcopy(self.fit), matchingQuantity=0,
+                                 physicalQuantity=0) for row in self.bins]
+        self.reads = []
+
+    def get(self, path):
+        self.reads.append(path)
+        catalog = self.case["catalog_id"]
+        if path == "export?scope=reference":
+            return dict(complete=True, scope="foundation-reference", catalog=[
+                dict(id=catalog, revision=1, integrationEligible=True, itemType="part", colorId=3)])
+        if path == "storage-rules":
+            return dict(policy=dict(mixColors=False, mixParts=False, consolidate=True, maxFillPercent=90),
+                        items=[dict(catalogId=catalog, catalogRevision=1, loosePercent=65, stackedPercent=65,
+                                    lengthMm=8, widthMm=8, heightMm=5)],
+                        bins=[dict(locationId=row["id"], cabinet=PRIVATE+"-CABINET", drawer=1, slot=i,
+                                   lengthMm=40, widthMm=40, heightMm=30, storageType="part", sortOrder=i+3,
+                                   condition="any", skuLimit=2, mixParts=None, mixColors=None)
+                              for i, row in enumerate(self.bins, 1)])
+        if path == "bin-locks":
+            return dict(policy=dict(enabled=True), locks=[deepcopy(self.lock)])
+        if path == "locations/lookup?label=TRAIN-LEFT":
+            return dict(complete=True, isCanonical=False, matchedLabel="TRAIN-LEFT",
+                        bin=dict(archived=False, location=self.alias))
+        if path.startswith("locations/") and path.endswith("/capacity"):
+            location, = [row for row in self.bins if row["id"] in path]
+            return dict(complete=True, scope="location-capacity", bin=dict(archived=False, location=location,
+                        capacity=dict(pieceLimit=20), physicalQuantity=0))
+        if path.startswith("storage-rules/check?"):
+            return deepcopy(self.fit)
+        if path.startswith("receiving/intake/add-part/bins?"):
+            return dict(bins=deepcopy(self.suggestions))
+        self.fail("Unexpected resource")
+
+    def compare(self, reader=None):
+        result = compare_placement(self.review, self.case, reader or self.get)
+        self.assertNotIn(PRIVATE, encode(result))
+        self.assertFalse(result["active"] or result["publish_allowed"])
+        return result
+
+    def test_binding_and_drift_are_separate_from_the_rank(self):
+        self.assertEqual(self.compare()["status"], "match")
+        self.lock["part"]["colorId"] = 8
+        self.alias = self.bins[1]
+        self.suggestions.reverse()
+        self.suggestions[0]["fit"]["reasons"] = ["Other"]
+        result = self.compare()
+        self.assertEqual(result["status"], "different")
+        self.assertEqual({d["field"] for d in result["differences"]},
+                         {"alias", "lock.color", "rank", "suggestion.reasons"})
+
+    def test_omitted_bin_is_not_classified_as_forbidden(self):
+        self.suggestions.pop()
+        self.assertEqual(self.compare()["differences"], [dict(field="missing_suggestion", bin=2, rank=2)])
+
+    def test_changes_during_replay_cannot_be_passed_off_as_a_difference(self):
+        def unstable(path):
+            if path == "storage-rules" and path in self.reads:
+                self.suggestions[0]["fit"]["score"] += 1
+            return self.get(path)
+        self.assertEqual(self.compare(unstable)["status"], "unresolved")
