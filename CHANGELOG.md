@@ -2,6 +2,8 @@
 
 ## M8.5 workflow completion
 
+- [Hold a damaged finished build or a set with different contents](docs/verification/m5-fulfillment.md#hold-a-returned-build-for-inspection). Workbench records its bin and opens a linked inspection. The original buyer keeps the reservation during investigation.
+
 - [Return an inspected finished build to another bin](docs/verification/m5-fulfillment.md#return-a-finished-build-to-another-bin) when the original shelf has filled up. Both the custody history and the next pick reflect the confirmed destination.
 
 - [Record postage for parcels containing finished builds](docs/verification/m5-fulfillment.md#record-postage-for-a-finished-build). Workbench keeps each confirmation with the packed units and their exact buyer reservations. Reuse a purchased label after rechecking a changed parcel without recording a second payment.
