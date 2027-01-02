@@ -47,6 +47,7 @@ on:
       - 'src/BrickVault.Api/Migrations/079_finished_reservations.sql'
       - 'src/BrickVault.Api/Migrations/080_finished_picks.sql'
       - 'src/BrickVault.Api/Migrations/081_finished_parcels.sql'
+      - 'src/BrickVault.Api/Migrations/082_handoff_labels.sql'
 permissions:
   contents: read
 jobs:
