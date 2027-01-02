@@ -3,8 +3,9 @@ import { computed, ref, shallowRef, watch } from 'vue'
 import { explain } from './api'
 import { time } from './presentation'
 import { money } from './receiving'
-import { actionLabels, readOrder, type FinishedSource, type OrderDetail } from './fulfillmentOrders'
-import { balanceStates, custodyActions, custodyPath, matchesFinishedSources, readCustody, type Custody, type CustodyCommand, type CustodyTarget, type FinishedAction } from './fulfillmentCustody'
+import { actionLabels, readOrder, sameFinishedSources, type FinishedSource, type OrderDetail } from './fulfillmentOrders'
+import { balanceStates, custodyActions, custodyPath, finishedInParcel, handoffHold, matchesFinishedSources, readCustody,
+  type Custody, type CustodyCommand, type CustodyTarget, type FinishedAction, type Parcel } from './fulfillmentCustody'
 import FulfillmentPending from './FulfillmentPending.vue'
 import FulfillmentCustodyForm from './FulfillmentCustodyForm.vue'
 import OpeningPicks from './OpeningPicks.vue'
@@ -24,7 +25,7 @@ const loading = ref(false), error = ref(''), message = ref(''), refresh = ref(0)
 const conditionNames: Record<string,string> = { N:'New', U:'Used', damaged:'Damaged', unverified:'Unable to verify' }
 const journal = useFulfillmentCommand(props)
 const { submit, pending, busy, storageError } = journal
-const canWrite = computed(() => props.enabled && !error.value && !loading.value && !busy.value && !storageError.value && !pending.value)
+const canWrite = computed(() => props.connected && props.enabled && !error.value && !loading.value && !busy.value && !storageError.value && !pending.value)
 const canPickPack = computed(() => page.value?.current && !page.value.missingOpeningClaim && !page.value.protectedOpening && !page.value.opening && !detail.value?.order.pickup &&
   ['PENDING','UPDATED','PROCESSING','READY','PAID'].includes(page.value.providerStatus))
 const route = computed(() => '#fulfillment/' + props.orderId)
@@ -56,6 +57,11 @@ function canAdvanceFinished(source: FinishedSource) {
   return !!source.catalog && source.reserved && !source.review && !source.inspectionRequired && canPickPack.value
 }
 
+function openHandoff(parcel: Parcel) {
+  if (!page.value || !canWrite.value || !canPickPack.value || selecting.value || handoffHold(page.value, parcel)) return
+  selected.value = { action: 'handoff', parcel, finished: finishedInParcel(page.value, parcel) }
+}
+
 watch([() => props.workspaceId, () => props.orderId], () => {
   page.value = undefined
   detail.value = undefined
@@ -84,9 +90,14 @@ watch([() => props.workspaceId, () => props.orderId, () => props.connected, () =
     const target = selected.value
     if (target && 'source' in target && result.finished?.some(row => row.inventoryId === target.source.inventoryId))
       selected.value = undefined
-    if (target?.action === 'handoff' && (result.finished?.some(row => row.parcelId === target.parcel.id) ||
-        result.balances.some(row => row.parcelId === target.parcel.id && row.state === 'recovery')))
-      selected.value = undefined
+    if (target?.action === 'handoff') {
+      const parcel = result.parcels.find(row => row.id === target.parcel.id)
+      if (!parcel || parcel.handoffEventId || handoffHold(result, parcel) ||
+          !sameFinishedSources(target.finished, finishedInParcel(result, parcel))) {
+        selected.value = undefined
+        message.value = 'Parcel details changed. Review current custody before recording carrier handoff.'
+      }
+    }
     page.value = result
     detail.value = order
   } catch (e) {
@@ -103,12 +114,23 @@ watch([() => props.workspaceId, () => props.orderId, () => props.connected, () =
 
 async function save(command: CustodyCommand) {
   if (!canWrite.value) return
+  if (command.action === 'handoff') {
+    const target = selected.value
+    const current = page.value
+    const parcel = current?.parcels.find(row => row.id === command.parcelId)
+    if (!current || !parcel || target?.action !== 'handoff' || target.parcel.id !== parcel.id || parcel.handoffEventId ||
+        !canPickPack.value || handoffHold(current, parcel) || command.expectedOrderRevision !== current.orderRevision ||
+        command.expectedVersion !== current.version || command.expectedPackVersion !== parcel.packVersion ||
+        !parcel.handoffLabels?.some(label => label.documentId === command.postageDocumentId) ||
+        !sameFinishedSources(target.finished, finishedInParcel(current, parcel))) return
+  }
   try {
     const saved = await submit(custodyPath(props.orderId)+'/commands','fulfillment-custody',command)
     message.value = 'Custody recorded. Receipt ' + saved.commandId
     selected.value = undefined
     finishedSelection.value = undefined
   } catch (e) {
+    if (command.action === 'handoff') selected.value = undefined
     finishedSelection.value = undefined
     message.value=explain(e)
     emit('failure',e)
@@ -243,10 +265,9 @@ function confirmed(id: string) {
           <h3>{{ p.label }} · {{ p.handoffEventId ? 'Handed to carrier' : 'On hand' }}</h3>
           <p>Tote {{ p.toteCode }} · {{ p.packedQuantity }} {{ p.handoffEventId ? 'on the handoff manifest' : 'packed on hand' }} · Pack version {{ p.packVersion }}</p>
           <div class="buttons"><a :href="route+'/shipping'">Shipping documents and postage</a>
-            <p v-if="page.finished?.some(s => s.parcelId === p.id)" class="warning">Carrier handoff is on hold while this parcel contains a finished item.</p>
-            <p v-else-if="page.balances.some(b => b.parcelId === p.id && b.state === 'recovery')" class="warning">Recover the affected stock before confirming this parcel.</p>
+            <p v-if="handoffHold(page, p)" class="warning">{{ handoffHold(page, p) }}</p>
             <button v-else-if="!page.opening && !p.handoffEventId && p.packedQuantity && !selecting" :disabled="!canWrite || !canPickPack"
-              @click="selected={action:'handoff',parcel:p}">Record carrier handoff</button></div>
+              @click="openHandoff(p)">Record carrier handoff</button></div>
         </article>
       </section>
       <section v-if="!page.opening || page.costs.length" class="panel" aria-label="Item cost movements">

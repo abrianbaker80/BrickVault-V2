@@ -162,11 +162,13 @@ SCHEMA_FACTS[82] = SCHEMA_FACTS[81]
 SCHEMA_FACTS[83] = SCHEMA_FACTS[82]
 SCHEMA_FACTS[84] = SCHEMA_FACTS[83]
 SCHEMA_FACTS[85] = SCHEMA_FACTS[84]
+SCHEMA_FACTS[86] = SCHEMA_FACTS[85] + ("finished_shipments",)
 
 
 # Only the stopped-copy upgrade uses these column introductions to reconstruct
 # the historical row shape. Backups and restores sign every current column.
 ADDED_COLUMNS = {
+    86: {"fulfillment_events": ("finished_manifest",)},
     85: {"fulfillment_events": ("finished_review_id",)},
     84: {"fulfillment_events": ("finished_return_revision", "finished_return_source_id", "finished_return_inspection",)},
     83: {"fulfillment_shipping_documents": ("finished_packs",)},

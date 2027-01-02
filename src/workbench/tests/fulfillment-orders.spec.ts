@@ -54,8 +54,12 @@ test('recovers a finished pick, packs the exact set, then unpacks and restores i
   })
   let legacyBins = true
   await page.route(url => url.pathname === path + '/custody', async route => {
-    const response = await route.fetch()
+    // Exercise the pre-handoff custody contract alongside cancellation recovery.
+    const headers = { ...route.request().headers() }
+    delete headers['x-brickvault-finished-handoff']
+    const response = await route.fetch({ headers })
     const value: Schema['FulfillmentCustodyPage'] = await response.json()
+    expect(value.finishedHandoff).toBeUndefined()
     expect(route.request().headers()['x-brickvault-finished-return-bins']).toBe('1')
     expect(value.finishedReturnBins).toBe(true)
     if (legacyBins) delete value.finishedReturnBins
@@ -177,7 +181,8 @@ test('recovers a finished pick, packs the exact set, then unpacks and restores i
   await expect(page.getByText('Carrier handoff is on hold while this parcel contains a finished item.')).toBeVisible()
   await page.goto('/#fulfillment/' + orderId + '/shipping')
   await expect(page.getByRole('button', {name: 'Issue packing slip'})).toBeEnabled()
-  await expect(page.getByText('Carrier handoff is on hold while this parcel contains a finished item.')).toBeVisible()
+  await expect(page.getByRole('link', {name: 'review this parcel for carrier handoff in custody'}))
+    .toHaveAttribute('href', '#fulfillment/' + orderId + '/custody')
   revision = 2
   eventId = randomUUID()
   await page.goto('/#fulfillment/' + orderId + '/custody')

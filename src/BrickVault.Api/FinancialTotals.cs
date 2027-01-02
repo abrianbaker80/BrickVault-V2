@@ -19,6 +19,11 @@ internal sealed partial class FinancialReports
                 LEFT JOIN LATERAL(SELECT line FROM jsonb_array_elements(r.evidence->'lines') line
                     WHERE line->>'inventoryId'=m.inventory_id::text) observed ON true
                 WHERE m.order_id=ANY($1) AND m.shipped AND m.recorded_at<$2
+            UNION SELECT s.order_id,r.evidence->'cost'->>'currencyCode'
+                FROM brickvault.finished_shipments s
+                JOIN brickvault.fulfillment_events e ON e.id=s.handoff_id
+                JOIN brickvault.sim_order_revisions r ON r.order_id=e.order_id AND r.revision=e.order_revision
+                WHERE s.order_id=ANY($1) AND e.recorded_at<$2
             UNION SELECT i.order_id,i.currency FROM brickvault.financial_settlement_entries i
                 WHERE i.order_id=ANY($1) AND i.effective_date<($2 AT TIME ZONE 'UTC')::date AND i.kind<>'pass-through'
             UNION SELECT i.order_id,i.currency FROM brickvault.fulfillment_refund_reviews i
@@ -38,7 +43,7 @@ internal sealed partial class FinancialReports
                 AND i.kind='payment-fee' AND i.effective_date<($2 AT TIME ZONE 'UTC')::date),
             (SELECT status FROM brickvault.fulfillment_refund_reviews i WHERE i.order_id=currencies.order_id
                 AND i.recorded_at<$2 ORDER BY i.sequence_no DESC LIMIT 1),
-            EXISTS(SELECT FROM brickvault.financial_order_custody m WHERE m.order_id=currencies.order_id AND m.shipped AND m.recorded_at<$2),
+            EXISTS(SELECT FROM brickvault.financial_order_handoffs m WHERE m.order_id=currencies.order_id AND m.recorded_at<$2),
             EXISTS(SELECT FROM brickvault.financial_order_custody m
                 WHERE m.order_id=currencies.order_id AND m.currency=currencies.currency AND m.recorded_at<$2
                 AND (m.item_cost_minor IS NULL OR EXISTS(
@@ -125,18 +130,33 @@ internal sealed partial class FinancialReports
             Known(group.Select(r=>r.KnownContribution)), group.Count(r=>r.Missing.Count>0))).ToList();
 
     private sealed record Weight(Guid? PurchaseId, decimal Amount);
+
     private static async Task<List<FinancialFact>> AllocateShared(NpgsqlConnection c, NpgsqlTransaction tx,
-        List<FinancialFact> facts,List<FinancialFact> commercial,long[] ids,DateTime end,CancellationToken token)
+        List<FinancialFact> facts,List<FinancialFact> commercial,long[] ids,DateTime start,DateTime end,
+        SaleHistory history,CancellationToken token)
     {
         var shared = facts.Where(f => f.OrderId is not null && f.Basis == "realized" &&
-            f.Amount.HasValue && (Fee(f.Kind) || f.Kind == "discount")).ToArray();
+            f.Amount.HasValue && (Fee(f.Kind) || f.Kind == "discount")).ToList();
         var result = facts.Where(f=>f.OrderId is not null && f.Basis=="realized" && f.Amount.HasValue &&
                 f.Kind is "seller-shipping" or "seller-other" or "postage" or "refund")
             .Select(f=>f with { Basis="unallocated",Evidence="Observed order-level amount awaiting purchase attribution" }).ToList();
-        if (shared.Length == 0) return result;
+        result.AddRange(history.Attributed);
+        // An adjustment-only period still needs the original fees and coupons,
+        // with their own merchandise cutoffs. Do not recognize those fees again.
+        var changed = history.Units.Where(u => u.Splits.Skip(1).Any(x => x.At >= start))
+            .Select(u=>u.Line.OrderId!).ToHashSet();
+        if (changed.Count>0)
+        {
+            shared.AddRange(commercial.Where(f => f.Kind=="discount" && f.Basis=="realized" &&
+                f.Amount.HasValue && f.OccurredAt<start && changed.Contains(f.OrderId!)));
+            shared.AddRange(await Settlements(c,tx,DateOnly.MinValue,DateOnly.FromDateTime(start),token,
+                ids.Where(id => changed.Contains(Id(id))).ToArray()));
+        }
+        if (shared.Count == 0) return result;
         var movements = await Rows(c, tx, "SELECT "+CustodyColumns+" "+CustodySource+
             " WHERE m.order_id=ANY($1) AND m.shipped AND m.recorded_at<$2", CustodyRow, token, ids, end);
         var byOrder = movements.Select(row => row.Merchandise!).ToLookup(row => row.OrderId);
+        var finished = history.Units.ToLookup(u=>u.Line.OrderId);
         var reconciliations = commercial.Where(f=>f.Kind=="order-line-reconciliation")
             .OrderByDescending(f=>f.OccurredAt).ThenByDescending(f=>f.OrderRevision).ToLookup(f=>f.OrderId);
         foreach (var fact in shared)
@@ -144,35 +164,48 @@ internal sealed partial class FinancialReports
             bool Available(DateTime time) => fact.AllocateBefore is { } cutoff ? time<cutoff :
                 time<=(fact.MerchandiseThrough ?? fact.OccurredAt);
             var lines = byOrder[fact.OrderId].Where(line=>Available(line.OccurredAt)).ToArray();
+            var units = finished[fact.OrderId].Where(u=>Available(u.Line.OccurredAt)).ToArray();
             var proof = reconciliations[fact.OrderId].FirstOrDefault(row=>Available(row.OccurredAt));
-            // Opening lines have no supplier purchase. Keep their share in the denominator
-            // so a known purchase never inherits the unlinked part of a fee or discount.
-            var weights = lines.Where(line => line.Amount > 0).GroupBy(line => line.PurchaseId)
-                .Select(group => new Weight(group.Key, group.Sum(line => line.Amount!.Value)))
-                .OrderBy(weight=>weight.PurchaseId).ToArray();
             if (fact.Currency is null || proof is null || proof.Currency!=fact.Currency || proof.Amount!=0 ||
-                lines.Any(line=>line.OccurredAt>proof.OccurredAt || !line.Amount.HasValue || line.Currency!=fact.Currency) ||
-                weights.Length == 0)
+                lines.Concat(units.Select(u=>u.Line)).Any(line=>line.OccurredAt>proof.OccurredAt ||
+                    !line.Amount.HasValue || line.Currency!=fact.Currency))
             {
-                result.Add(fact with { Basis="unallocated", Evidence="No complete same-currency merchandise reconciliation by the effective evidence cutoff" });
+                if (fact.OccurredAt>=start)
+                    result.Add(fact with { Basis="unallocated", Evidence="No complete same-currency merchandise reconciliation by the effective evidence cutoff" });
                 continue;
             }
-
-            // Calculate exact cumulative shares in minor units. Each successive
-            // boundary retains the residual at the original observed precision.
-            var amounts=Allocate(fact.Amount!.Value,weights.Select(weight=>weight.Amount),fact.Currency);
-            if (amounts is null)
+            // Freeze the eligible lines at recognition. Only the purchase mix
+            // of those finished lines can change later.
+            bool KnownThen(SplitAt change) => fact.AllocateBefore is { } cutoff
+                ? change.At<cutoff && change.Recorded<=fact.KnownAt
+                : change.At<=fact.OccurredAt && change.Recorded<=fact.OccurredAt;
+            var changes=units.SelectMany(unit=>unit.Splits.Skip(1)).ToArray();
+            var initial=lines.Select(row=>(Purchase:row.PurchaseId,Amount:row.Amount!.Value))
+                .Concat(units.SelectMany(unit=>unit.Splits[0].Value.Amounts))
+                .Concat(changes.Where(KnownThen).SelectMany(x=>x.Value.Amounts)).ToArray();
+            Distribution Charges(IEnumerable<SplitAt> later)
             {
-                result.Add(fact with { Basis="unallocated", Evidence="Purchase shares exceed supported exact monetary precision" });
-                continue;
+                var weights=initial.Concat(later.SelectMany(x=>x.Value.Amounts))
+                    .GroupBy(row=>row.Purchase).OrderBy(g=>g.Key)
+                    .Select(g=>new Weight(g.Key,g.Sum(row=>row.Amount))).Where(w=>w.Amount!=0).ToArray();
+                if (weights.Any(w=>w.Amount<0)) throw new InvalidOperationException("Negative merchandise allocation.");
+                var split=weights.Length==0 ? null : Allocate(fact.Amount!.Value,weights.Select(w=>w.Amount),fact.Currency);
+                if (split is null) return new("Unverified share",[(null,fact.Amount!.Value)]);
+                return new("Shared by merchandise",weights.Select((w,i)=>(w.PurchaseId,split[i])).ToArray());
             }
-            for (var index=0; index<weights.Length; index++)
+            var scheduled=Schedule(fact.OccurredAt,fact.EvidenceId,changes.Where(x=>!KnownThen(x))
+                .Select(x=>new Change<SplitAt>(x.At<fact.OccurredAt ? fact.OccurredAt : x.At,x.Recorded,x.Cause,x)),Charges);
+            foreach(var split in scheduled.Where(x=>x.At>=start))
             {
-                var purchase = weights[index].PurchaseId;
-                result.Add(fact with { Basis=purchase.HasValue ? "allocated" : "unallocated", PurchaseId=purchase, Amount=amounts[index],
-                    Evidence=purchase.HasValue ? $"Share of same-currency merchandise reconciled at {proof.OccurredAt:O}"
-                        : "Merchandise has no linked supplier purchase",
-                    ExternalReference=fact.ExternalReference ?? fact.EvidenceId.ToString() });
+                var original=ReferenceEquals(split,scheduled[0]);
+                foreach(var row in split.Value.Amounts)
+                    result.Add(fact with { Basis=row.Purchase.HasValue ? "allocated" : "unallocated",
+                        PurchaseId=row.Purchase, Amount=row.Amount, OccurredAt=split.At,
+                        DateBasis=original ? fact.DateBasis : "invoice-adjustment",
+                        Evidence=!original ? "Dated difference in shared charge after finished sale reallocation"
+                            : row.Purchase.HasValue ? $"Share of same-currency merchandise reconciled at {proof.OccurredAt:O}"
+                            : "Merchandise has no linked supplier purchase or exact share",
+                        ExternalReference=original ? fact.ExternalReference ?? fact.EvidenceId.ToString() : split.Cause.ToString() });
             }
         }
         return result;

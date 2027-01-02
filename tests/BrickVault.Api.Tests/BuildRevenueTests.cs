@@ -8,6 +8,59 @@ public sealed class BuildRevenueTests
     private static readonly Guid Second = Guid.Parse("00000002-0000-0000-0000-000000000002");
     private static readonly Guid Third = Guid.Parse("00000003-0000-0000-0000-000000000003");
 
+    [Fact]
+    public void EarlierEffectiveInvoicePreservesTheOriginalPostingAndCorrectsItsSuccessor()
+    {
+        var start=new DateTime(2026,1,1,0,0,0,DateTimeKind.Utc);
+        var later=new FinancialReports.Change<(decimal A,decimal B)>(start.AddDays(2),start.AddDays(2),Second,(0,1));
+        var backdated=new FinancialReports.Change<(decimal A,decimal B)>(start.AddDays(1),start.AddDays(4),First,(1,0));
+        FinancialReports.Distribution Project(IEnumerable<(decimal A,decimal B)> changes)
+        {
+            var rows=changes.ToArray();
+            var amount=FinancialMoney.Allocate(19.50m,[2+rows.Sum(r=>r.A),1+rows.Sum(r=>r.B)],"USD")!;
+            return new("allocated",[(First,amount[0]),(Second,amount[1])]);
+        }
+        var entries=FinancialReports.Schedule(start,Third,new[]{backdated,later},Project);
+        Assert.Equal(4,entries.Count);
+        Assert.Equal(Second,entries[1].Cause);
+        Assert.Equal(-3.25m,entries[1].Value.Amounts.Single(x=>x.Purchase==First).Amount);
+        Assert.Equal(First,entries[2].Cause);
+        Assert.Equal(start.AddDays(1),entries[2].At);
+        Assert.Equal(start.AddDays(2),entries[3].At);
+        Assert.Equal(start.AddDays(4),entries[3].Recorded);
+        decimal ShareThrough(int day) => entries.Where(e=>e.At<=start.AddDays(day))
+            .SelectMany(e=>e.Value.Amounts).Where(x=>x.Purchase==First).Sum(x=>x.Amount);
+        Assert.Equal(13m,ShareThrough(0));
+        Assert.Equal(14.62m,ShareThrough(1));
+        Assert.Equal(11.70m,ShareThrough(2));
+        Assert.Equal(19.50m,entries.SelectMany(e=>e.Value.Amounts).Sum(x=>x.Amount));
+    }
+
+    [Fact]
+    public void CorrectionsIncludeUnallocatedMerchandiseAndPreserveExactSalePrecision()
+    {
+        (Guid? Purchase, decimal Amount)[] split = [(First,13.0001m),(Second,6.5m)];
+        (Guid? Purchase, decimal Amount)[] unresolved = [(null,19.5001m)];
+        var reverse = FinancialReports.Difference(split,unresolved).ToArray();
+        Assert.Equal(3,reverse.Length);
+        Assert.Equal(0m,reverse.Sum(row=>row.Amount));
+        Assert.Contains(reverse, row=>row.Purchase==First && row.Amount==-13.0001m);
+        Assert.Contains(reverse, row=>row.Purchase==null && row.Amount==19.5001m);
+        Assert.Equal(reverse.Select(row=>(row.Purchase,-row.Amount)),FinancialReports.Difference(unresolved,split));
+        Assert.Empty(FinancialReports.Difference(split,split.Reverse()));
+        Assert.Throws<InvalidOperationException>(() => FinancialReports.Difference(split,[(First,19.50m)]).ToArray());
+    }
+
+    [Fact]
+    public void DatedFeeCorrectionsLeaveAnUnrelatedPurchasesShareAlone()
+    {
+        var delta=FinancialReports.Difference([(First,-2m),(Second,-1m),(Third,-3m)],
+            [(First,-1.5m),(Second,-1.5m),(Third,-3m)]).ToArray();
+        Assert.Equal(2,delta.Length);
+        Assert.Contains(delta,row=>row.Purchase==First && row.Amount==0.5m);
+        Assert.Contains(delta,row=>row.Purchase==Second && row.Amount==-0.5m);
+    }
+
     [Theory]
     [InlineData("USD")]
     [InlineData("JPY")]

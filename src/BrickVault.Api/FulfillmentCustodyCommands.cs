@@ -179,13 +179,29 @@ internal sealed partial class FulfillmentCustody
         if(await verified.ExecuteScalarAsync(token) is not true)
             throw Blocked("Review the amended line and physically recover any excess stock before packing or handoff.");
     }
-    private static async Task Handoff(NpgsqlConnection c,NpgsqlTransaction tx,OrderState order,FulfillmentCommand cmd,Guid eid,CancellationToken token)
+    private static async Task Handoff(NpgsqlConnection c,NpgsqlTransaction tx,OrderState order,FulfillmentCommand cmd,Guid eid,bool finishedHandoff,CancellationToken token)
     {
         if(cmd.ParcelId is not Guid parcel || parcel==Guid.Empty || cmd.Quantity.HasValue || cmd.PositionId.HasValue || cmd.InventoryId is not null) throw Invalid();
         Required(cmd.Reason,500); Required(cmd.Evidence,500); Required(cmd.ToteCode); Required(cmd.ParcelLabel);
-        await RequireReceiptShipping(c,tx,order.Id,parcel,token);
-        if (cmd.PostageDocumentId is not Guid document || document == Guid.Empty || cmd.ExpectedPackVersion is not > 0)
+        if (!finishedHandoff) await RequireReceiptShipping(c,tx,order.Id,parcel,token);
+        if (cmd.PostageDocumentId is not Guid document || document == Guid.Empty || cmd.ExpectedPackVersion is not int packVersion || packVersion < 1)
             throw Blocked("Confirm the tracking label and current pack version for this parcel before handoff.");
+        // The selected document pins the entire finished manifest including buyer
+        // events, even if the pack version stayed the same after reassignment.
+        var hasFinished = false;
+        if (finishedHandoff)
+        {
+            var witness = await Rows(c,tx,"""
+                SELECT d.finished_packs FROM brickvault.fulfillment_parcels p
+                JOIN brickvault.fulfillment_shipping_documents d ON d.parcel_id=p.id
+                WHERE p.order_id=$1 AND p.id=$2 AND p.label=$3 AND p.tote_code=$4
+                  AND d.id=$5 AND d.kind='postage' AND d.pack_version=$6
+                """, r => Text(r,0),token,order.Id,parcel,cmd.ParcelLabel!,cmd.ToteCode!,document,packVersion);
+            if (witness.Count != 1) throw Blocked("Confirm the selected tracking label, parcel and tote.");
+            var packs = witness[0] is string proof
+                ? System.Text.Json.JsonSerializer.Deserialize<FinishedPostagePack[]>(proof,Wire.Json) : null;
+            hasFinished = await VerifyPostage(c,tx,order.Id,parcel,packs,token) is not null;
+        }
         var lines=(await Rows(c,tx,"""
             SELECT b.pick_id,b.inventory_id,b.position_id,b.offer_id,b.quantity FROM brickvault.fulfillment_balances b
             JOIN brickvault.fulfillment_parcels p ON p.id=b.parcel_id JOIN brickvault.fulfillment_parcel_status s ON s.parcel_id=p.id
@@ -195,10 +211,10 @@ internal sealed partial class FulfillmentCustody
             ORDER BY b.inventory_id,b.position_id,b.pick_id
             """,r=>(Pick:r.GetGuid(0),Lot:r.GetInt64(1),Position:r.GetGuid(2),Offer:r.GetGuid(3),Qty:r.GetInt32(4)),
             token,order.Id,parcel,cmd.ToteCode!,cmd.ParcelLabel!));
-        if(lines.Count==0) throw Blocked("Confirm the current parcel, tote and packed stock. A dispatched or recovery parcel cannot be handed off.");
+        if(lines.Count==0 && !hasFinished) throw Blocked("Confirm the current parcel, tote and packed stock. A dispatched or recovery parcel cannot be handed off.");
         foreach(var lot in lines.Select(l=>l.Lot).Distinct()) await CanShip(c,tx,order,lot,token);
         await StampGeneration(c,tx,token);
-        await Event(c,tx,order,cmd,eid,token);
+        await Event(c,tx,order,cmd,eid,token,finishedManifest:hasFinished);
         foreach(var line in lines)
             await Move(c,tx,order.Id,eid,line.Pick,line.Lot,line.Position,line.Offer,cmd.ToteCode!,parcel,"packed","shipped",line.Qty,0,token);
     }

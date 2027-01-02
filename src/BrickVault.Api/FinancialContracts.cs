@@ -9,6 +9,9 @@ internal sealed record FinancialFact(
     Guid? ParcelId = null, string? InventoryId = null, Guid? OfferId = null, int? Quantity = null, string? Slots = null,
     decimal? RecordedMinor = null, string? AmountPrecision = null)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? FinishedPackId { get; init; }
+    internal DateTime? KnownAt { get; init; }
     internal DateTime? AllocateBefore { get; init; }
     internal DateTime? MerchandiseThrough { get; init; }
 }

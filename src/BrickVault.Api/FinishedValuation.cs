@@ -86,7 +86,7 @@ internal sealed partial class BuildProjects
             SELECT o.command_id AS position_id,o.location_id,o.catalog,o.catalog_id,o.catalog_revision,o.set_contents,u.project_id,plan.name,
                    o.inspection_version,o.inspection_stock_revision,o.counted_quantity,o.assessment,o.review_required,o.revision,
                    o.disposition_state,o.disposition_revision,o.disposition_id,o.loss_id
-            FROM brickvault.current_project_outputs o
+            FROM brickvault.onhand_project_outputs o
             JOIN brickvault.project_consumptions u USING(command_id)
             JOIN brickvault.build_project_revisions plan ON plan.command_id=u.completion_id
             WHERE o.disposition_state IS DISTINCT FROM 'lost'

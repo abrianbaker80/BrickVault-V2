@@ -276,7 +276,9 @@ function confirmed(commandId: string) {
         <a :href="'#order-discovery/' + orderId + '/customer-demand'">Review buyer demand and shortfalls</a>
       </section>
       <section v-if="parcel" class="panel" aria-label="Postage and tracking"><h2>Postage and tracking</h2>
-        <p v-if="containsFinished">Carrier handoff is on hold while this parcel contains a finished item.</p>
+        <p v-if="containsFinished && !reviewParcel && page.shippingEligible && !page.openingStock">
+          After verifying postage, <a :href="'#fulfillment/' + orderId + '/custody'">review this parcel for carrier handoff in custody</a>.
+        </p>
         <p v-if="containsFinished && (!finishedPostageSupported || page.openingStock)" class="warning">Recording postage for finished items is unavailable for this parcel.</p>
         <p v-else-if="reviewParcel" class="warning">Review the finished buyer reservation before recording postage.</p>
         <p v-else-if="!page.shippingEligible || !page.destination || page.missingOpeningClaim || page.protectedOpening" class="warning">Review the order before recording postage.</p>

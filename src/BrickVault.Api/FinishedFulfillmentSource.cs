@@ -36,7 +36,7 @@ internal sealed record FinishedFulfillmentSource(string InventoryId, Guid EventI
                    o.catalog,o.set_contents,t.pick_id,t.tote_code,t.pack_id,t.parcel_id,t.parcel_label
             FROM brickvault.current_customer_demands d
             JOIN brickvault.finished_ownership_events b ON b.command_id=d.finished_binding_id
-            JOIN brickvault.current_project_outputs o ON o.command_id=b.position_id
+            JOIN brickvault.onhand_project_outputs o ON o.command_id=b.position_id
             JOIN brickvault.locations l ON l.id=o.location_id
             LEFT JOIN brickvault.finished_totes t ON t.position_id=b.position_id AND t.order_id=d.order_id
             CROSS JOIN latest v

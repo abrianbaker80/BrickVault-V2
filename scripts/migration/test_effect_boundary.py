@@ -50,7 +50,7 @@ class EffectBoundaryTests(TestCase):
         for table in ("storage_policies", "storage_bins", "storage_items", "storage_catalog_history", "build_project_revisions", "project_custody", "project_custody_exceptions",
                       "project_consumptions", "project_consumption_inputs", "project_outputs", "project_output_transfers",
                       "project_output_inspections", "project_output_dispositions", "project_opening_links",
-                      "project_opening_reservations", "project_opening_consumption_inputs", "finished_draft_events", "finished_ownership_events",
+                      "project_opening_reservations", "project_opening_consumption_inputs", "finished_draft_events", "finished_ownership_events", "finished_shipments",
                       "stock_build_holds", "stock_build_hold_releases", "sim_customer_demand_events"):
             with self.subTest(table=table):
                 before, after = sample(1), sample(2)
@@ -207,6 +207,7 @@ class EffectBoundaryTests(TestCase):
         self.assertIn("FROM brickvault.project_output_dispositions t", lab.sql.call_args.args[0])
         self.assertIn("FROM brickvault.finished_draft_events t", lab.sql.call_args.args[0])
         self.assertIn("FROM brickvault.finished_ownership_events t", lab.sql.call_args.args[0])
+        self.assertIn("FROM brickvault.finished_shipments t", lab.sql.call_args.args[0])
         self.assertIn("FROM brickvault.project_opening_links t", lab.sql.call_args.args[0])
         self.assertIn("FROM brickvault.project_opening_reservations t", lab.sql.call_args.args[0])
         self.assertIn("FROM brickvault.project_opening_consumption_inputs t", lab.sql.call_args.args[0])

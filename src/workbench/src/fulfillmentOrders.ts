@@ -24,13 +24,14 @@ export function checkFinishedSources(rows: FinishedSource[]) {
 }
 
 export function checkFinishedParcels(rows: FinishedSource[], parcels: Schema['FulfillmentParcel'][]) {
-  const packed = new Map<string, number>()
+  const packed = new Map<string, number>(), packIds = new Set<string>()
   const byId = new Map(parcels.map(p => [p.id, p]))
   for (const row of rows) {
     if (!row.packId) continue
     const parcel = byId.get(row.parcelId!)
-    if (!parcel || parcel.handoffEventId || parcel.toteCode !== row.toteCode || parcel.label !== row.parcelLabel)
-      throw new ContractFailure()
+    if (packIds.has(row.packId) || !parcel || parcel.handoffEventId ||
+        parcel.toteCode !== row.toteCode || parcel.label !== row.parcelLabel) throw new ContractFailure()
+    packIds.add(row.packId)
     const units = 1 + (packed.get(parcel.id) ?? 0)
     if (units > parcel.packedQuantity) throw new ContractFailure()
     packed.set(parcel.id, units)

@@ -1,7 +1,7 @@
 import { ContractFailure, emptyId, read } from './api'
 import type { components } from './schema'
 import * as valid from './validators.cjs'
-import { checkFinishedSources, checkFinishedParcels, sameFinishedSources, type OrderDetail } from './fulfillmentOrders'
+import { checkFinishedSources, checkFinishedParcels, sameFinishedSources, type FinishedSource, type OrderDetail } from './fulfillmentOrders'
 
 type Schema = components['schemas']
 export type Custody = Schema['FulfillmentCustodyPage']
@@ -13,7 +13,7 @@ export type FinishedAction = 'finished-pick' | 'finished-restore' | 'finished-pa
 export type CustodyTarget =
   | { action: 'pick' | 'short' | 'substitution'; source: PickSource }
   | { action: 'pack' | 'recover' | 'return' | 'inspect'; balance: Balance }
-  | { action: 'handoff'; parcel: Parcel }
+  | { action: 'handoff'; parcel: Parcel; finished: FinishedSource[] }
 
 export const custodyActions = {
   'finished-pack': 'Packed finished item into parcel', 'finished-unpack': 'Unpacked finished item into tote',
@@ -32,7 +32,29 @@ export function matchesFinishedSources(order: OrderDetail, page: Custody) {
   const expected = order.lines.flatMap(line => line.finished ? [line.finished] : [])
   const lots = new Set(expected.map(row => row.inventoryId)), positions = new Set(expected.map(row => row.positionId))
   return sameFinishedSources(expected, page.finished ?? []) &&
-    !page.sources.some(row => lots.has(row.inventoryId) || positions.has(row.positionId))
+    ![...page.sources, ...page.balances].some(row => lots.has(row.inventoryId) || positions.has(row.positionId))
+}
+
+export function finishedInParcel(page: Custody, parcel: Parcel) {
+  return page.finished?.filter(row => row.parcelId === parcel.id) ?? []
+}
+
+export function handoffHold(page: Custody, parcel: Parcel) {
+  if (parcel.handoffEventId || !parcel.packedQuantity) return ''
+  if (page.balances.some(row => row.parcelId === parcel.id && row.state === 'recovery'))
+    return 'Recover the affected stock before confirming this parcel.'
+  const finished = finishedInParcel(page, parcel)
+  if (finished.length && page.finishedHandoff !== true)
+    return 'Carrier handoff is on hold while this parcel contains a finished item.'
+  const packed = page.balances.filter(row => row.parcelId === parcel.id && row.state === 'packed')
+  if (packed.reduce((quantity, row) => quantity + row.quantity, finished.length) !== parcel.packedQuantity ||
+      packed.some(row => row.toteCode !== parcel.toteCode || row.parcelLabel !== parcel.label))
+    return 'The packed contents could not be verified. Refresh custody and review this parcel.'
+  if (finished.some(row => !row.catalog?.integrationEligible || !row.reserved || row.review || row.inspectionRequired))
+    return 'Review the finished buyer reservation before confirming this parcel.'
+  if (finished.length && !parcel.handoffLabels?.length)
+    return 'Verify postage for this parcel before recording carrier handoff.'
+  return ''
 }
 export async function readCustody(workspaceId: string, orderId: string) {
   const page = await read(custodyPath(orderId), valid.FulfillmentCustodyPage, { headers: { 'X-Workspace-Id':workspaceId } })
